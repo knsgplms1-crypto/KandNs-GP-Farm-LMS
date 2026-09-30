@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "Employees": {
+      "title": "Employee",
+      "description": "Employee profiles at K&N's GP Poultry Farm",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "designation": { "type": "string" },
+        "farm": { "type": "string" },
+        "joiningDate": { "type": "string" },
+        "employeeStatus": { "type": "string", "enum": ["Present/Active", "On Leave", "Overdue", "Inactive"] },
+        "createdDate": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["employeeId", "employeeName", "designation", "farm", "joiningDate", "employeeStatus"]
+    },
+    "LeaveBalances": {
+      "title": "LeaveBalance",
+      "description": "Per employee leave type quota balance",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string" },
+        "leaveTypeId": { "type": "string" },
+        "totalQuota": { "type": "number" },
+        "used": { "type": "number" },
+        "remaining": { "type": "number" }
+      },
+      "required": ["employeeId", "leaveTypeId", "totalQuota", "used", "remaining"]
+    },
+    "LeaveRecords": {
+      "title": "LeaveRecord",
+      "description": "Leave transactions for employees",
+      "type": "object",
+      "properties": {
+        "leaveId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "farmId": { "type": "string" },
+        "designation": { "type": "string" },
+        "leaveStartDate": { "type": "string" },
+        "expectedReturnDate": { "type": "string" },
+        "totalLeaveDays": { "type": "number" },
+        "selectedLeaveTypes": { "type": "array" },
+        "status": { "type": "string", "enum": ["Scheduled", "Active", "Overdue", "Returned"] },
+        "remarks": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" }
+      },
+      "required": ["leaveId", "employeeId", "employeeName", "farmId", "designation", "leaveStartDate", "expectedReturnDate", "totalLeaveDays", "selectedLeaveTypes", "status", "createdBy", "createdDate"]
+    },
+    "LeaveExtensions": {
+      "title": "LeaveExtension",
+      "description": "Leave extensions history",
+      "type": "object",
+      "properties": {
+        "extensionId": { "type": "string" },
+        "leaveId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "extensionStartDate": { "type": "string" },
+        "extensionLeaveTypes": { "type": "array" },
+        "extensionDays": { "type": "number" },
+        "totalExtensionDays": { "type": "number" },
+        "previousExpectedReturnDate": { "type": "string" },
+        "newExpectedReturnDate": { "type": "string" },
+        "extensionRemarks": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" }
+      },
+      "required": ["extensionId", "leaveId", "employeeId", "extensionStartDate", "extensionLeaveTypes", "extensionDays", "previousExpectedReturnDate", "newExpectedReturnDate", "createdBy", "createdDate"]
+    },
+    "LeaveClosures": {
+      "title": "LeaveClosure",
+      "description": "Leave closure and actual return record",
+      "type": "object",
+      "properties": {
+        "returnId": { "type": "string" },
+        "leaveId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "leaveStartDate": { "type": "string" },
+        "expectedReturnDate": { "type": "string" },
+        "actualReturnDate": { "type": "string" },
+        "returnStatus": { "type": "string", "enum": ["On Time", "Early", "Late"] },
+        "overdueDays": { "type": "number" },
+        "unusedDaysRestored": { "type": "number" },
+        "closedBy": { "type": "string" },
+        "closureDate": { "type": "string" },
+        "remarks": { "type": "string" }
+      },
+      "required": ["returnId", "leaveId", "employeeId", "leaveStartDate", "expectedReturnDate", "actualReturnDate", "returnStatus", "overdueDays", "unusedDaysRestored", "closedBy", "closureDate"]
+    },
+    "FarmTransferHistory": {
+      "title": "FarmTransferHistory",
+      "description": "Employee farm transfer records",
+      "type": "object",
+      "properties": {
+        "transferId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "previousFarmId": { "type": "string" },
+        "newFarmId": { "type": "string" },
+        "previousDesignation": { "type": "string" },
+        "newDesignation": { "type": "string" },
+        "transferDate": { "type": "string" },
+        "transferRemarks": { "type": "string" },
+        "transferredBy": { "type": "string" },
+        "createdDate": { "type": "string" }
+      },
+      "required": ["transferId", "employeeId", "previousFarmId", "newFarmId", "transferDate", "transferredBy"]
+    },
+    "Designations": {
+      "title": "Designation",
+      "description": "Designations master list",
+      "type": "object",
+      "properties": {
+        "designationId": { "type": "string" },
+        "designationName": { "type": "string" },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["designationId", "designationName", "status"]
+    },
+    "LeaveTypes": {
+      "title": "LeaveType",
+      "description": "Leave types master list",
+      "type": "object",
+      "properties": {
+        "leaveTypeId": { "type": "string" },
+        "leaveTypeName": { "type": "string" },
+        "category": { "type": "string" },
+        "quotaType": { "type": "string" },
+        "totalQuota": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "displayOrder": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["leaveTypeId", "leaveTypeName", "category", "status", "displayOrder"]
+    },
+    "GazettedHolidayEvents": {
+      "title": "GazettedHolidayEvent",
+      "description": "Gazetted and religious holiday events",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string" },
+        "leaveTypeId": { "type": "string" },
+        "eventName": { "type": "string" },
+        "year": { "type": "number" },
+        "eventDate": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["eventId", "leaveTypeId", "eventName", "year", "eventDate"]
+    },
+    "Farms": {
+      "title": "Farm",
+      "description": "Poultry farm branches",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "farmName": { "type": "string" },
+        "farmLocation": { "type": "string" },
+        "farmProfileImage": { "type": "string" },
+        "farmStatus": { "type": "string", "enum": ["Active", "Inactive"] },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["farmId", "farmName", "farmLocation", "farmStatus"]
+    },
+    "Users": {
+      "title": "User",
+      "description": "System authorized users and roles",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["Production Manager", "Farm Manager", "Office Clerk", "Guest"] },
+        "assignedFarmId": { "type": "string" },
+        "accountStatus": { "type": "string", "enum": ["Active", "Inactive"] },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["userId", "fullName", "email", "role", "accountStatus"]
+    },
+    "WebsiteSystemSettings": {
+      "title": "WebsiteSystemSetting",
+      "description": "System settings and information",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string" },
+        "websiteTitle": { "type": "string" },
+        "companyLogo": { "type": "string" },
+        "mainPageImages": { "type": "array" },
+        "mainPageInformation": { "type": "string" },
+        "developerName": { "type": "string" },
+        "developerWhatsApp": { "type": "string" },
+        "developerEmail": { "type": "string" },
+        "lastUpdatedBy": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["companyName", "developerName"]
+    }
+  }
+}

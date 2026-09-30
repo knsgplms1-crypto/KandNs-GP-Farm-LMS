@@ -1,0 +1,342 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: Arial, Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  --color-slate-50: #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #020617;
+
+  --color-blue-50: #eff6ff;
+  --color-blue-100: #dbeafe;
+  --color-blue-200: #bfdbfe;
+  --color-blue-300: #93c5fd;
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #2563eb;
+  --color-blue-700: #1d4ed8;
+  --color-blue-800: #1e40af;
+  --color-blue-900: #1e3a8a;
+  --color-blue-950: #172554;
+
+  --color-emerald-50: #ecfdf5;
+  --color-emerald-100: #d1fae5;
+  --color-emerald-200: #a7f3d0;
+  --color-emerald-300: #6ee7b7;
+  --color-emerald-400: #34d399;
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #059669;
+  --color-emerald-700: #047857;
+  --color-emerald-800: #065f46;
+  --color-emerald-900: #064e3b;
+
+  --color-amber-50: #fffbeb;
+  --color-amber-100: #fef3c7;
+  --color-amber-200: #fde68a;
+  --color-amber-300: #fcd34d;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #d97706;
+  --color-amber-700: #b45309;
+  --color-amber-800: #92400e;
+
+  --color-rose-50: #fff1f2;
+  --color-rose-100: #ffe4e6;
+  --color-rose-200: #fecdd3;
+  --color-rose-300: #fda4af;
+  --color-rose-400: #fb7185;
+  --color-rose-500: #f43f5e;
+  --color-rose-600: #e11d48;
+  --color-rose-700: #be123c;
+  --color-rose-800: #9f1239;
+  --color-rose-900: #881337;
+}
+
+/* ========================================================================= */
+/* UNIVERSAL COMPATIBILITY STYLING FOR OLDER BROWSERS (WINDOWS 7, CHROME 49+, FIREFOX) */
+/* ========================================================================= */
+
+/* 1. Safe Standard System Font Stack */
+html, body, button, input, select, textarea, table, th, td {
+  font-family: Arial, Helvetica, "Nimbus Sans L", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 2. Global Document Foundation */
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #f4f6f9;
+  color: #1e293b;
+  line-height: 1.5;
+}
+
+/* 3. Base Card & Container Surfaces */
+.bg-white {
+  background-color: #ffffff !important;
+}
+
+.bg-slate-50 {
+  background-color: #f8fafc !important;
+}
+
+.bg-slate-100 {
+  background-color: #f1f5f9 !important;
+}
+
+.bg-slate-900 {
+  background-color: #0f172a !important;
+}
+
+.bg-slate-950 {
+  background-color: #020617 !important;
+}
+
+.border-slate-200 {
+  border-color: #e2e8f0 !important;
+}
+
+.border-slate-300 {
+  border-color: #cbd5e1 !important;
+}
+
+.border-slate-800 {
+  border-color: #1e293b !important;
+}
+
+/* 4. Buttons - Explicit Color, Background, Border & Hover Fallbacks */
+button, input[type="submit"], input[type="button"] {
+  cursor: pointer;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+/* Primary Action Buttons */
+button.bg-blue-600,
+button[class*="bg-blue-600"],
+a[class*="bg-blue-600"] {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  border: 1px solid #1d4ed8 !important;
+}
+
+button.bg-blue-600:hover,
+button[class*="bg-blue-600"]:hover {
+  background-color: #1d4ed8 !important;
+}
+
+/* Danger / Delete / Reset Buttons */
+button.bg-rose-600,
+button[class*="bg-rose-600"],
+button[class*="bg-red-600"] {
+  background-color: #dc2626 !important;
+  color: #ffffff !important;
+  border: 1px solid #b91c1c !important;
+}
+
+button.bg-rose-600:hover,
+button[class*="bg-rose-600"]:hover {
+  background-color: #b91c1c !important;
+}
+
+/* Success / Approve / Confirm Buttons */
+button.bg-emerald-600,
+button[class*="bg-emerald-600"],
+button[class*="bg-green-600"] {
+  background-color: #059669 !important;
+  color: #ffffff !important;
+  border: 1px solid #047857 !important;
+}
+
+button.bg-emerald-600:hover,
+button[class*="bg-emerald-600"]:hover {
+  background-color: #047857 !important;
+}
+
+/* Amber / Warning Buttons */
+button.bg-amber-600,
+button[class*="bg-amber-600"] {
+  background-color: #d97706 !important;
+  color: #ffffff !important;
+  border: 1px solid #b45309 !important;
+}
+
+button.bg-amber-600:hover,
+button[class*="bg-amber-600"]:hover {
+  background-color: #b45309 !important;
+}
+
+/* Secondary Neutral Buttons */
+button[class*="border-slate-300"],
+button[class*="border-slate-200"]:not([class*="bg-rose-"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]) {
+  background-color: #ffffff;
+  color: #334155;
+}
+
+button[class*="border-slate-300"]:hover {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+}
+
+/* 5. Forms, Inputs, Selects & Textareas */
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="date"],
+input[type="number"],
+input[type="search"],
+select,
+textarea {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  box-sizing: border-box;
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: 2px solid #2563eb !important;
+  outline-offset: 1px;
+  border-color: #2563eb !important;
+  box-shadow: none !important;
+}
+
+/* Placeholder readability fallback */
+input::placeholder, textarea::placeholder {
+  color: #94a3b8 !important;
+  opacity: 1;
+}
+
+/* 6. Tables - High Contrast, Solid Borders, Alternating Rows */
+table {
+  width: 100%;
+  border-collapse: collapse !important;
+  background-color: #ffffff !important;
+  text-align: left;
+}
+
+table th {
+  background-color: #f1f5f9 !important;
+  color: #334155 !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 10px 14px !important;
+  border-bottom: 2px solid #cbd5e1 !important;
+  border-top: 1px solid #e2e8f0 !important;
+}
+
+table td {
+  padding: 10px 14px !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  color: #1e293b !important;
+  font-size: 12px;
+  vertical-align: middle;
+}
+
+table tbody tr:nth-child(even) {
+  background-color: #f8fafc !important;
+}
+
+table tbody tr:hover {
+  background-color: #eff6ff !important;
+}
+
+/* 7. Status Badges & Pills */
+[class*="bg-emerald-50"] {
+  background-color: #ecfdf5 !important;
+  color: #065f46 !important;
+  border: 1px solid #a7f3d0 !important;
+}
+
+[class*="bg-amber-50"] {
+  background-color: #fffbeb !important;
+  color: #92400e !important;
+  border: 1px solid #fde68a !important;
+}
+
+[class*="bg-rose-50"], [class*="bg-red-50"] {
+  background-color: #fff1f2 !important;
+  color: #9f1239 !important;
+  border: 1px solid #fecdd3 !important;
+}
+
+[class*="bg-blue-50"] {
+  background-color: #eff6ff !important;
+  color: #1e40af !important;
+  border: 1px solid #bfdbfe !important;
+}
+
+[class*="bg-slate-100"] {
+  background-color: #f1f5f9 !important;
+  color: #334155 !important;
+  border: 1px solid #cbd5e1 !important;
+}
+
+/* 8. Modals & Dialog Overlays - 100% Solid & Reliable */
+.fixed.inset-0.z-50 {
+  background-color: rgba(15, 23, 42, 0.75) !important;
+}
+
+/* 9. Sidebar Navigation */
+aside.bg-slate-900 nav button {
+  color: #cbd5e1 !important;
+  background-color: transparent !important;
+  border: 1px solid transparent !important;
+  text-align: left;
+}
+
+aside.bg-slate-900 nav button:hover {
+  background-color: #1e293b !important;
+  color: #ffffff !important;
+  border-color: #334155 !important;
+}
+
+aside.bg-slate-900 nav button[class*="bg-blue-600"] {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  border: 1px solid #1d4ed8 !important;
+}
+
+/* 10. Dashboard KPI Cards */
+.card-solid, [class*="bg-white"][class*="border-slate-200"] {
+  background-color: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+}
+
+/* 11. Alerts & Notifications */
+.alert-error, [class*="bg-rose-50"][class*="border-rose-200"] {
+  background-color: #fff1f2 !important;
+  border: 1px solid #fecdd3 !important;
+  color: #9f1239 !important;
+}
+
+.alert-success, [class*="bg-emerald-50"][class*="border-emerald-200"] {
+  background-color: #ecfdf5 !important;
+  border: 1px solid #a7f3d0 !important;
+  color: #065f46 !important;
+}
+
+.alert-warning, [class*="bg-amber-50"][class*="border-amber-200"] {
+  background-color: #fffbeb !important;
+  border: 1px solid #fde68a !important;
+  color: #92400e !important;
+}
+

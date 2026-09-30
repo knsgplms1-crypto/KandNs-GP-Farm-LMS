@@ -1,0 +1,258 @@
+export type SystemRole = 'Production Manager' | 'Farm Manager' | 'Office Clerk' | 'Guest';
+
+export type EmployeeStatus = 'Present/Active' | 'On Leave' | 'Overdue' | 'Inactive';
+
+export type LeaveRecordStatus = 'Scheduled' | 'Active' | 'Overdue' | 'Returned';
+
+export type ReturnStatus = 'On Time' | 'Early' | 'Late';
+
+export interface UserProfile {
+  userId: string; // Firebase Auth UID
+  uid?: string;
+  fullName: string;
+  name?: string;
+  email: string;
+  loginId?: string;
+  recoveryEmail?: string; // Secure Account Recovery Email for Production Manager
+  role: SystemRole;
+  assignedFarmId: string;
+  farmId?: string;
+  farmName?: string;
+  designation?: string;
+  accountStatus: 'Active' | 'Inactive';
+  status?: 'Active' | 'Inactive';
+  createdBy?: string;
+  createdDate: string;
+  createdAt?: string;
+  lastUpdated?: string;
+}
+
+export interface Farm {
+  farmId: string; // Immutable, unique
+  farmName: string;
+  farmLocation: string;
+  farmProfileImage?: string;
+  farmStatus: 'Active' | 'Inactive';
+  createdBy: string;
+  createdDate: string;
+  lastUpdated?: string;
+}
+
+export interface Designation {
+  designationId: string;
+  designationName: string;
+  status: 'Active' | 'Inactive';
+  createdBy?: string;
+  createdDate: string;
+  lastUpdated?: string;
+}
+
+export type LeaveCategory = 'Card Leaves' | 'Monthly Off Leaves' | 'Gazetted Leaves' | 'Eid Leaves' | 'Custom';
+
+export interface LeaveType {
+  leaveTypeId: string; // Unique, permanent, immutable ID (e.g. LT-001)
+  leaveTypeName: string;
+  leaveCode?: string;
+  category: LeaveCategory;
+  quotaType: 'Standard' | 'Unlimited';
+  totalQuota: number; // Legacy alias for defaultQuota
+  defaultQuota?: number;
+  maxAllowedPerRequest?: number;
+  allowCombinedLeave?: boolean;
+  allowCarryForward?: boolean;
+  expiryRule?: string;
+  status: 'Active' | 'Inactive';
+  displayOrder: number;
+  createdBy?: string;
+  createdDate: string;
+  lastUpdated?: string;
+  lastUpdatedBy?: string;
+}
+
+export interface Employee {
+  employeeId: string; // Required, immutable, unique
+  employeeName: string;
+  designation: string;
+  farm: string; // Farm ID
+  joiningDate: string; // YYYY-MM-DD
+  dailyWageHiringDate?: string; // Optional YYYY-MM-DD
+  dateOfBirth?: string; // Optional YYYY-MM-DD
+  lastTransferDate?: string; // Optional YYYY-MM-DD
+  employmentStatus?: 'Active' | 'Inactive'; // Overall company record status
+  employeeStatus: EmployeeStatus; // Leave / Duty status
+  createdDate: string;
+  lastUpdated?: string;
+}
+
+export interface LeaveBalance {
+  id?: string; // employeeId_leaveTypeId
+  employeeId: string;
+  leaveTypeId: string;
+  totalQuota: number;
+  used: number;
+  remaining: number;
+}
+
+export type ReliefStatus = 'Relief Required' | 'Relief Arranged' | 'Relief Not Required';
+export type SanctionStatus = 'Sanctioned' | 'Pending' | 'Rejected' | 'Cancelled';
+
+export interface ChildLeaveDetail {
+  leaveTypeId: string;
+  leaveTypeName: string;
+  days: number;
+  previousBalance: number | string;
+  deductedDays: number;
+  remainingBalance: number | string;
+}
+
+export interface SelectedLeaveTypeAllocation {
+  leaveTypeId: string;
+  leaveTypeName: string;
+  days: number;
+  previousBalance?: number | string;
+  deductedDays?: number;
+  remainingBalance?: number | string;
+}
+
+export interface LeaveRecord {
+  leaveId: string;
+  employeeId: string;
+  employeeName: string;
+  farmId: string;
+  designation: string;
+  leaveStartDate: string; // YYYY-MM-DD
+  expectedReturnDate: string; // YYYY-MM-DD
+  actualReturnDate?: string;
+  totalLeaveDays: number;
+  selectedLeaveTypes: SelectedLeaveTypeAllocation[];
+  relief?: ReliefStatus;
+  sanctioned?: SanctionStatus;
+  status: LeaveRecordStatus;
+  remarks?: string;
+  createdBy: string;
+  createdDate: string;
+  transactionTime?: string;
+}
+
+export interface LeaveExtension {
+  extensionId: string;
+  leaveId: string;
+  employeeId: string;
+  employeeName: string;
+  extensionStartDate: string;
+  extensionLeaveTypes: SelectedLeaveTypeAllocation[];
+  extensionDays: number;
+  totalExtensionDays: number;
+  previousExpectedReturnDate: string;
+  newExpectedReturnDate: string;
+  extensionRemarks?: string;
+  createdBy: string;
+  createdDate: string;
+}
+
+export interface LeaveClosure {
+  returnId: string;
+  leaveId: string;
+  employeeId: string;
+  leaveStartDate: string;
+  expectedReturnDate: string;
+  actualReturnDate: string;
+  returnStatus: ReturnStatus;
+  overdueDays: number;
+  unusedDaysRestored: number;
+  closedBy: string;
+  closureDate: string;
+  remarks?: string;
+}
+
+export interface CombinedLeaveTransaction {
+  leaveId: string; // e.g. LV-2026-000125 (ONE Leave ID per combined transaction)
+  employeeId: string;
+  employeeName: string;
+  farm: string;
+  designation: string;
+  leaveStartDate: string;
+  leaveEndDate: string;
+  expectedReturnDate: string;
+  actualReturnDate?: string;
+  totalLeaveDays: number;
+  leaveTypes: ChildLeaveDetail[];
+  relief: ReliefStatus;
+  sanctioned: SanctionStatus;
+  status: LeaveRecordStatus | 'Extended' | 'Cancelled';
+  assignedBy: string;
+  transactionDate: string; // YYYY-MM-DD
+  transactionTime: string; // HH:mm:ss
+  createdDate: string;
+  remarks?: string;
+  extensionDetails?: {
+    extensionId: string;
+    extensionDays: number;
+    newEndDate: string;
+    remarks?: string;
+    extendedDate?: string;
+  }[];
+  returnDetails?: {
+    returnId: string;
+    actualReturnDate: string;
+    returnStatus: string;
+    restoredDays: number;
+    overdueDays?: number;
+    remarks?: string;
+    closedDate?: string;
+  };
+}
+
+export interface FarmTransferRecord {
+  transferId: string;
+  employeeId: string;
+  employeeName: string;
+  previousFarmId: string;
+  newFarmId: string;
+  previousDesignation: string;
+  newDesignation: string;
+  transferDate: string;
+  transferRemarks?: string;
+  transferredBy: string;
+  createdDate: string;
+}
+
+export interface GazettedHolidayEvent {
+  eventId: string;
+  leaveTypeId: string;
+  eventName: string;
+  year: number;
+  eventDate: string;
+  category: string;
+  status: 'Active' | 'Inactive';
+  createdBy?: string;
+  createdDate: string;
+  lastUpdated?: string;
+}
+
+export interface WebsiteSystemSettings {
+  companyName: string;
+  websiteTitle: string;
+  companyLogo?: string;
+  mainPageImages?: string[];
+  mainPageInformation?: string;
+  developerName: string;
+  developerWhatsApp?: string;
+  developerEmail?: string;
+  lastUpdatedBy?: string;
+  lastUpdated?: string;
+}
+
+export type MainNavModule =
+  | 'Dashboard'
+  | 'Employee Management'
+  | 'Leave Management'
+  | 'Leave Types'
+  | 'Calculators'
+  | 'Farm Management'
+  | 'Reports'
+  | 'User Management'
+  | 'Backup & Restore'
+  | 'Designations'
+  | 'Website Settings'
+  | 'User Settings';
