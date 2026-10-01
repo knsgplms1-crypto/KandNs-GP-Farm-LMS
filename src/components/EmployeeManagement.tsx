@@ -3,9 +3,11 @@ import * as XLSX from 'xlsx';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord } from '../types';
+import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
-import { calculateTotalService } from '../utils/serviceCalculator';
+import { calculateTotalService, calculateProratedLeaves, getFinancialYearRange } from '../utils/serviceCalculator';
+import { selectOnFocus } from '../utils/formUtils';
+import { validateLeaveQuota } from '../utils/validation';
 import {
   Users,
   UserPlus,
@@ -45,107 +47,29 @@ export const validateLeaveQuotas = (
 
   for (const lt of leaveTypes) {
     const rawVal = quotas[lt.leaveTypeId];
-    let val = 0;
-    if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') {
-      const parsed = Number(rawVal);
-      if (isNaN(parsed)) {
-        errors.push(`Invalid numeric quota entered for ${lt.leaveTypeName}: "${rawVal}".`);
-        invalidFieldIds.push(lt.leaveTypeId);
-        continue;
-      }
-      val = parsed;
-    }
+    const valStr = rawVal !== undefined && rawVal !== null ? String(rawVal) : '';
 
-    // 1. Negative values check
-    if (val < 0) {
-      errors.push(`Invalid Leave Quota for ${lt.leaveTypeName}: negative values are not allowed.`);
-      invalidFieldIds.push(lt.leaveTypeId);
-      continue;
-    }
-
-    // 2. Change Leave Quota specific check: New quota cannot be less than Used
+    // Check Leave Quota specific constraint: New quota cannot be less than Used
     if (balances && balances.length > 0) {
       const bal = balances.find((b) => b.leaveTypeId === lt.leaveTypeId);
       if (bal && lt.quotaType !== 'Unlimited') {
         const used = bal.used || 0;
-        if (val < used) {
-          errors.push(
-            `New quota for ${lt.leaveTypeName} (${val}) cannot be less than used leave (${used}).`
-          );
+        const valNum = Number(valStr);
+        if (!isNaN(valNum) && valNum < used) {
+          errors.push(`New quota for ${lt.leaveTypeName} (${valNum}) cannot be less than used leave (${used}).`);
           invalidFieldIds.push(lt.leaveTypeId);
           continue;
         }
       }
     }
 
-    const nameUpper = (lt.leaveTypeName || '').toUpperCase();
-    const catUpper = (lt.category || '').toUpperCase();
-
-    // LWP is Unlimited - skip max limit checks
-    const isLWP = lt.quotaType === 'Unlimited' || nameUpper === 'LWP' || nameUpper.includes('WITHOUT PAY');
-    if (isLWP) {
-      continue;
-    }
-
-    // 3. MO — Monthly Off (0 - 1 per month)
-    const isMO = catUpper.includes('MONTHLY OFF') || nameUpper.endsWith(' OFF') || nameUpper.includes('OFF');
-    if (isMO) {
-      if (val > 1) {
-        const monthName = lt.leaveTypeName.replace(' Off', '').replace(' OFF', '').trim();
-        errors.push(`Invalid Monthly Off quota for ${monthName}: ${val}. The allowed range is 0–1.`);
-        invalidFieldIds.push(lt.leaveTypeId);
-      }
-      continue;
-    }
-
-    // 4. AL — Annual Leave (0 - 37)
-    const isAL = nameUpper === 'AL' || nameUpper.includes('ANNUAL');
-    if (isAL) {
-      if (val > 37) {
-        errors.push(`Invalid Annual Leave quota: ${val}. The allowed range is 0–37.`);
-        invalidFieldIds.push(lt.leaveTypeId);
-      }
-      continue;
-    }
-
-    // 5. CL — Casual Leave (0 - 10)
-    const isCL = nameUpper === 'CL' || nameUpper.includes('CASUAL');
-    if (isCL) {
-      if (val > 10) {
-        errors.push(`Invalid Casual Leave quota: ${val}. The allowed range is 0–10.`);
-        invalidFieldIds.push(lt.leaveTypeId);
-      }
-      continue;
-    }
-
-    // 6. SL — Sick Leave (0 - 8)
-    const isSL = nameUpper === 'SL' || nameUpper.includes('SICK');
-    if (isSL) {
-      if (val > 8) {
-        errors.push(`Invalid Sick Leave quota: ${val}. The allowed range is 0–8.`);
-        invalidFieldIds.push(lt.leaveTypeId);
-      }
-      continue;
-    }
-
-    // 7. GL — Gazetted Leave (0 - 1 per entry)
-    const isGL = catUpper.includes('GAZETTED') || nameUpper.includes('GAZETTED');
-    if (isGL) {
-      if (val > 1) {
-        errors.push(`Invalid Gazetted Leave quota for ${lt.leaveTypeName}: ${val}. The allowed range is 0–1.`);
-        invalidFieldIds.push(lt.leaveTypeId);
-      }
-      continue;
-    }
-
-    // 8. Eid Leave (0 - 1 per entry)
-    const isEid = catUpper.includes('EID') || nameUpper.includes('EID');
-    if (isEid) {
-      if (val > 1) {
-        errors.push(`Invalid Eid Leave quota for ${lt.leaveTypeName}: ${val}. The allowed range is 0–1.`);
-        invalidFieldIds.push(lt.leaveTypeId);
-      }
-      continue;
+    // Validate using centralized rules
+    const maxLimit = lt.totalQuota !== undefined && lt.totalQuota !== null ? lt.totalQuota : (lt.defaultQuota || 0);
+    const result = validateLeaveQuota(valStr, lt.leaveTypeName, maxLimit, lt.quotaType);
+    
+    if (!result.valid) {
+      errors.push(result.error!);
+      invalidFieldIds.push(lt.leaveTypeId);
     }
   }
 
@@ -204,8 +128,6 @@ export const EmployeeManagement: React.FC = () => {
   const [transferTo, setTransferTo] = useState('');
   const [joiningDateFrom, setJoiningDateFrom] = useState('');
   const [joiningDateTo, setJoiningDateTo] = useState('');
-  const [dailyWageFrom, setDailyWageFrom] = useState('');
-  const [dailyWageTo, setDailyWageTo] = useState('');
 
   const getFarmDisplayName = (farmIdOrName: string) => {
     if (!farmIdOrName) return '-';
@@ -224,18 +146,24 @@ export const EmployeeManagement: React.FC = () => {
   const [employeeClosures, setEmployeeClosures] = useState<any[]>([]);
   const [employeeTransfers, setEmployeeTransfers] = useState<FarmTransferRecord[]>([]);
 
-  // Add Employee Form State (Exact order: 1. ID, 2. Name, 3. Farm, 4. Designation, 5. Joining Date, 6. Daily-Wage Hiring Date, 7. Date of Birth, 8. Last Transfer Date)
+  // Add Employee Form State (1. ID, 2. Name, 3. Farm, 4. Designation, 5. Joining Date, 6. Date of Birth, 7. Last Transfer Date, 8. Province/Region, 9. District, 10. City/Area)
   const [addForm, setAddForm] = useState({
     employeeId: '',
     employeeName: '',
     farm: isPM ? '' : userFarmId,
     designation: '',
     joiningDate: new Date().toISOString().split('T')[0],
-    dailyWageHiringDate: '',
     dateOfBirth: '',
     lastTransferDate: '',
+    provinceRegion: '',
+    district: '',
+    cityArea: '',
   });
   const [quotasToAssign, setQuotasToAssign] = useState<{ [ltId: string]: number }>({});
+  const [showPreCalcModal, setShowPreCalcModal] = useState(false);
+  const [preCalculatedQuotas, setPreCalculatedQuotas] = useState<{ [ltId: string]: number } | null>(null);
+  const [modalInputs, setModalInputs] = useState<{ [ltId: string]: string }>({});
+  const [lastHandledDate, setLastHandledDate] = useState<string | null>(null);
   const [addStep, setAddStep] = useState<'info' | 'quota' | 'review'>('info');
 
   // Edit Employee Profile State
@@ -244,17 +172,21 @@ export const EmployeeManagement: React.FC = () => {
     employeeName: string;
     designation: string;
     joiningDate: string;
-    dailyWageHiringDate: string;
     dateOfBirth: string;
     lastTransferDate: string;
+    provinceRegion: string;
+    district: string;
+    cityArea: string;
     employmentStatus: 'Active' | 'Inactive';
   }>({
     employeeName: '',
     designation: '',
     joiningDate: '',
-    dailyWageHiringDate: '',
     dateOfBirth: '',
     lastTransferDate: '',
+    provinceRegion: '',
+    district: '',
+    cityArea: '',
     employmentStatus: 'Active',
   });
 
@@ -368,8 +300,6 @@ export const EmployeeManagement: React.FC = () => {
     setTransferTo('');
     setJoiningDateFrom('');
     setJoiningDateTo('');
-    setDailyWageFrom('');
-    setDailyWageTo('');
   };
 
   useEffect(() => {
@@ -411,6 +341,59 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
+  // Initialize modal inputs when modal opens
+  useEffect(() => {
+    if (showPreCalcModal && preCalculatedQuotas) {
+      const initial: { [key: string]: string } = {};
+      Object.entries(preCalculatedQuotas).forEach(([id, val]) => initial[id] = val.toString());
+      setModalInputs(initial);
+    }
+  }, [showPreCalcModal, preCalculatedQuotas]);
+
+  // Watch Joining Date for pre-calculation
+  useEffect(() => {
+    if (addStep !== 'quota') return;
+    if (!addForm.joiningDate) return;
+    if (lastHandledDate === addForm.joiningDate) return;
+
+    const joiningDate = new Date(addForm.joiningDate);
+    const { start, end } = getFinancialYearRange(new Date());
+
+    if (joiningDate >= start && joiningDate <= end) {
+      const prorated = calculateProratedLeaves(addForm.joiningDate);
+      if (prorated) {
+        // Robust identification: match by leaveCode (if available) or name keywords
+        const findLt = (keywords: string[]) => {
+          return leaveTypes.find(lt => 
+            keywords.some(keyword => 
+              lt.leaveTypeName.toLowerCase().includes(keyword.toLowerCase()) ||
+              (lt.leaveCode && lt.leaveCode.toLowerCase().includes(keyword.toLowerCase()))
+            )
+          );
+        };
+
+        const alLt = findLt(['annual', 'al']);
+        const clLt = findLt(['casual', 'cl']);
+        const slLt = findLt(['sick', 'sl']);
+
+        if (!alLt) console.warn('Could not identify Annual Leave type');
+        if (!clLt) console.warn('Could not identify Casual Leave type');
+        if (!slLt) console.warn('Could not identify Sick Leave type');
+
+        const calculated: { [ltId: string]: number } = {};
+        if (alLt) calculated[alLt.leaveTypeId] = parseFloat(prorated.al.toString());
+        if (clLt) calculated[clLt.leaveTypeId] = parseFloat(prorated.cl.toString());
+        if (slLt) calculated[slLt.leaveTypeId] = parseFloat(prorated.sl.toString());
+
+        if (Object.keys(calculated).length > 0) {
+          setPreCalculatedQuotas(calculated);
+          setShowPreCalcModal(true);
+          setLastHandledDate(addForm.joiningDate);
+        }
+      }
+    }
+  }, [addForm.joiningDate, leaveTypes, addStep, lastHandledDate]);
+
   // Add Employee Workflow (Requirement 8)
   const handleCreateEmployee = async () => {
     setNotification(null);
@@ -443,9 +426,11 @@ export const EmployeeManagement: React.FC = () => {
         farm: addForm.farm,
         designation: addForm.designation,
         joiningDate: addForm.joiningDate,
-        dailyWageHiringDate: addForm.dailyWageHiringDate ? addForm.dailyWageHiringDate.trim() : '',
         dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
         lastTransferDate: addForm.lastTransferDate ? addForm.lastTransferDate.trim() : '',
+        provinceRegion: addForm.provinceRegion ? addForm.provinceRegion.trim() : '',
+        district: addForm.district ? addForm.district.trim() : '',
+        cityArea: addForm.cityArea ? addForm.cityArea.trim() : '',
         employmentStatus: 'Active',
         employeeStatus: 'Present/Active', // Requirement 8: Starts as Present/Active
         createdDate: now,
@@ -493,11 +478,14 @@ export const EmployeeManagement: React.FC = () => {
         farm: isPM ? '' : userFarmId,
         designation: '',
         joiningDate: new Date().toISOString().split('T')[0],
-        dailyWageHiringDate: '',
         dateOfBirth: '',
         lastTransferDate: '',
+        provinceRegion: '',
+        district: '',
+        cityArea: '',
       });
       setAddStep('info');
+      setLastHandledDate(null);
       setActiveSubTab('list');
       await loadAllData();
     } catch (err: any) {
@@ -506,7 +494,7 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Edit Employee Profile (Allow editing Name, Designation, Joining Date, Daily-Wage Hiring Date, Date of Birth, Last Transfer Date, Employment Status)
+  // Edit Employee Profile (Allow editing Name, Designation, Joining Date, Date of Birth, Last Transfer Date, Province/Region, District, City/Area, Employment Status)
   const handleSaveEditProfile = async () => {
     if (!editingEmployee) return;
     try {
@@ -515,9 +503,11 @@ export const EmployeeManagement: React.FC = () => {
         employeeName: editForm.employeeName.trim(),
         designation: editForm.designation,
         joiningDate: editForm.joiningDate,
-        dailyWageHiringDate: editForm.dailyWageHiringDate ? editForm.dailyWageHiringDate.trim() : '',
         dateOfBirth: editForm.dateOfBirth ? editForm.dateOfBirth.trim() : '',
         lastTransferDate: editForm.lastTransferDate ? editForm.lastTransferDate.trim() : '',
+        provinceRegion: editForm.provinceRegion ? editForm.provinceRegion.trim() : '',
+        district: editForm.district ? editForm.district.trim() : '',
+        cityArea: editForm.cityArea ? editForm.cityArea.trim() : '',
         employmentStatus: editForm.employmentStatus || 'Active',
         lastUpdated: new Date().toISOString(),
       });
@@ -653,12 +643,30 @@ export const EmployeeManagement: React.FC = () => {
       'Employee Name',
       'Farm',
       'Designation',
-      'Joining Date',
-      'Daily-Wage Hiring Date (Optional)',
-      'Date of Birth (Optional)',
-      'Last Transfer Date'
+      'Employee Joining Date',
+      'Date of Birth',
+      'Last Transfer Date',
+      'Province/Region',
+      'District',
+      'City/Area',
     ];
-    leaveTypes.forEach((lt) => {
+
+    // Follow the same category order: Card Leaves, Monthly Off, Gazetted Leaves, Eid Leaves
+    const categoryOrder: LeaveCategory[] = [
+      'Card Leaves',
+      'Monthly Off Leaves',
+      'Gazetted Leaves',
+      'Eid Leaves',
+    ];
+
+    const sortedLeaveTypes = [...leaveTypes].sort((a, b) => {
+      const catA = categoryOrder.indexOf(a.category);
+      const catB = categoryOrder.indexOf(b.category);
+      if (catA !== catB) return catA - catB;
+      return (a.displayOrder || 0) - (b.displayOrder || 0);
+    });
+
+    sortedLeaveTypes.forEach((lt) => {
       cols.push(`${lt.leaveTypeName} Quota`);
     });
     return cols;
@@ -693,11 +701,25 @@ export const EmployeeManagement: React.FC = () => {
     const seenEmpIdsInFile = new Set<string>();
 
     const expectedHeaders = getExcelColumns();
-    const unexpectedCols = headers.filter(h => h && !expectedHeaders.includes(h));
+    const isHeaderRecognized = (h: string) => {
+      if (!h) return false;
+      const clean = h.trim();
+      if (expectedHeaders.includes(clean)) return true;
+      if (clean === 'Joining Date') return true;
+      if (clean === 'Date of Birth (Optional)') return true;
+      if (clean === 'Last Transfer Date (Optional)') return true;
+      if (clean === 'Province/Region (Optional)') return true;
+      if (clean === 'District (Optional)') return true;
+      if (clean === 'City/Area (Optional)') return true;
+      if (leaveTypes.some((lt) => lt.leaveTypeName === clean || `${lt.leaveTypeName} Quota` === clean)) return true;
+      return false;
+    };
+
+    const unexpectedCols = headers.filter((h) => h && !isHeaderRecognized(h));
     if (unexpectedCols.length > 0) {
       errors.push({
         row: 1,
-        message: `Extra unexpected column(s) found: ${unexpectedCols.join(', ')}`
+        message: `Extra unexpected or obsolete column(s) found: ${unexpectedCols.join(', ')}. Please use the updated sample template.`,
       });
     }
 
@@ -705,7 +727,7 @@ export const EmployeeManagement: React.FC = () => {
       const rowNum = rowObj._rowNumber;
       const empId = String(rowObj['Employee ID'] || '').trim();
       const empName = String(rowObj['Employee Name'] || '').trim();
-      const joinDateRaw = String(rowObj['Joining Date'] || '').trim();
+      const joinDateRaw = String(rowObj['Employee Joining Date'] || rowObj['Joining Date'] || '').trim();
       const farmRaw = String(rowObj['Farm'] || '').trim();
       const designationRaw = String(rowObj['Designation'] || '').trim();
 
@@ -729,7 +751,7 @@ export const EmployeeManagement: React.FC = () => {
       }
 
       if (!joinDateRaw) {
-        errors.push({ row: rowNum, empId, message: 'Joining Date is required.' });
+        errors.push({ row: rowNum, empId, message: 'Employee Joining Date is required.' });
       } else {
         const d = new Date(joinDateRaw);
         if (isNaN(d.getTime())) {
@@ -741,7 +763,7 @@ export const EmployeeManagement: React.FC = () => {
         errors.push({ row: rowNum, empId, message: 'Farm is required.' });
       } else {
         const farmExists = farms.some(
-          f => f.farmId.toLowerCase() === farmRaw.toLowerCase() || f.farmName.toLowerCase() === farmRaw.toLowerCase()
+          (f) => f.farmId.toLowerCase() === farmRaw.toLowerCase() || f.farmName.toLowerCase() === farmRaw.toLowerCase()
         );
         if (!farmExists) {
           errors.push({ row: rowNum, empId, message: `Invalid farm "${farmRaw}". Must match an existing Farm ID or Name.` });
@@ -752,10 +774,21 @@ export const EmployeeManagement: React.FC = () => {
         errors.push({ row: rowNum, empId, message: 'Designation is required.' });
       } else {
         const desigExists = designations.some(
-          d => d.designationId.toLowerCase() === designationRaw.toLowerCase() || d.designationName.toLowerCase() === designationRaw.toLowerCase()
+          (d) =>
+            d.designationId.toLowerCase() === designationRaw.toLowerCase() ||
+            d.designationName.toLowerCase() === designationRaw.toLowerCase()
         );
         if (!desigExists) {
           errors.push({ row: rowNum, empId, message: `Invalid designation "${designationRaw}". Must match an existing Designation.` });
+        }
+      }
+
+      // Validate Optional Date of Birth
+      const dobRaw = String(rowObj['Date of Birth'] || rowObj['Date of Birth (Optional)'] || '').trim();
+      if (dobRaw) {
+        const d = new Date(dobRaw);
+        if (isNaN(d.getTime())) {
+          errors.push({ row: rowNum, empId, message: `Invalid Date of Birth "${dobRaw}". Use YYYY-MM-DD format.` });
         }
       }
 
@@ -772,13 +805,17 @@ export const EmployeeManagement: React.FC = () => {
       const rowQuotas: { [ltId: string]: number | string } = {};
       leaveTypes.forEach((lt) => {
         const quotaKey = `${lt.leaveTypeName} Quota`;
-        if (rowObj[quotaKey] !== undefined && rowObj[quotaKey] !== null && String(rowObj[quotaKey]).trim() !== '') {
-          rowQuotas[lt.leaveTypeId] = rowObj[quotaKey];
+        const fallbackKey = lt.leaveTypeName;
+        const val = rowObj[quotaKey] !== undefined ? rowObj[quotaKey] : rowObj[fallbackKey];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+          rowQuotas[lt.leaveTypeId] = val;
         }
       });
       const rowValRes = validateLeaveQuotas(rowQuotas, leaveTypes);
       if (!rowValRes.valid) {
-        errors.push({ row: rowNum, empId, message: rowValRes.error! });
+        rowValRes.errors.forEach((err) => {
+          errors.push({ row: rowNum, empId, message: err });
+        });
       }
     });
 
@@ -819,8 +856,18 @@ export const EmployeeManagement: React.FC = () => {
         }
 
         const headers = (rawRows[0] as string[]).map(h => String(h || '').trim());
-        const requiredKeyHeaders = ['Employee ID', 'Employee Name', 'Joining Date', 'Farm', 'Designation'];
-        const missingRequired = requiredKeyHeaders.filter(h => !headers.includes(h));
+        const hasId = headers.includes('Employee ID');
+        const hasName = headers.includes('Employee Name');
+        const hasFarm = headers.includes('Farm');
+        const hasDesig = headers.includes('Designation');
+        const hasJoin = headers.includes('Employee Joining Date') || headers.includes('Joining Date');
+
+        const missingRequired: string[] = [];
+        if (!hasId) missingRequired.push('Employee ID');
+        if (!hasName) missingRequired.push('Employee Name');
+        if (!hasFarm) missingRequired.push('Farm');
+        if (!hasDesig) missingRequired.push('Designation');
+        if (!hasJoin) missingRequired.push('Employee Joining Date');
         
         if (missingRequired.length > 0) {
           setNotification({
@@ -888,7 +935,7 @@ export const EmployeeManagement: React.FC = () => {
         const empName = String(rowObj['Employee Name'] || '').trim();
         const designationRaw = String(rowObj['Designation'] || '').trim();
         const farmRaw = String(rowObj['Farm'] || '').trim();
-        const joinDateRaw = String(rowObj['Joining Date'] || '').trim();
+        const joinDateRaw = String(rowObj['Employee Joining Date'] || rowObj['Joining Date'] || '').trim();
 
         const targetFarm = farms.find(
           (f) =>
@@ -907,9 +954,11 @@ export const EmployeeManagement: React.FC = () => {
         const d = new Date(joinDateRaw);
         const joiningDate = d.toISOString().split('T')[0];
 
-        const dailyWageRaw = rowObj['Daily-Wage Hiring Date (Optional)'] || rowObj['Daily-Wage Hiring Date'] || '';
-        const dobRaw = rowObj['Date of Birth (Optional)'] || rowObj['Date of Birth'] || '';
+        const dobRaw = rowObj['Date of Birth'] || rowObj['Date of Birth (Optional)'] || '';
         const lastTfRaw = rowObj['Last Transfer Date'] || rowObj['Last Transfer Date (Optional)'] || '';
+        const provinceRaw = rowObj['Province/Region'] || rowObj['Province/Region (Optional)'] || '';
+        const districtRaw = rowObj['District'] || rowObj['District (Optional)'] || '';
+        const cityRaw = rowObj['City/Area'] || rowObj['City/Area (Optional)'] || '';
 
         const newEmp: Employee = {
           employeeId: empId,
@@ -917,9 +966,12 @@ export const EmployeeManagement: React.FC = () => {
           designation: designationName,
           farm: farmId,
           joiningDate: joiningDate,
-          dailyWageHiringDate: dailyWageRaw ? String(dailyWageRaw).trim() : '',
           dateOfBirth: dobRaw ? String(dobRaw).trim() : '',
           lastTransferDate: lastTfRaw ? String(lastTfRaw).trim() : '',
+          provinceRegion: provinceRaw ? String(provinceRaw).trim() : '',
+          district: districtRaw ? String(districtRaw).trim() : '',
+          cityArea: cityRaw ? String(cityRaw).trim() : '',
+          employmentStatus: 'Active',
           employeeStatus: 'Present/Active',
           createdDate: now,
           lastUpdated: now,
@@ -932,12 +984,14 @@ export const EmployeeManagement: React.FC = () => {
 
         leaveTypes.forEach((lt) => {
           const quotaKey = `${lt.leaveTypeName} Quota`;
+          const fallbackKey = lt.leaveTypeName;
+          const raw = rowObj[quotaKey] !== undefined ? rowObj[quotaKey] : rowObj[fallbackKey];
           let assigned = 0;
 
           if (lt.quotaType === 'Unlimited') {
             assigned = 999999;
-          } else if (rowObj[quotaKey] !== undefined && rowObj[quotaKey] !== null && String(rowObj[quotaKey]).trim() !== '') {
-            const parsed = Number(rowObj[quotaKey]);
+          } else if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+            const parsed = Number(raw);
             assigned = isNaN(parsed) ? 0 : Math.max(0, parsed);
           } else {
             assigned = 0;
@@ -1086,7 +1140,6 @@ export const EmployeeManagement: React.FC = () => {
   const dobValidationError = Boolean(dobFrom && dobTo && dobFrom > dobTo);
   const transferValidationError = Boolean(transferFrom && transferTo && transferFrom > transferTo);
   const joiningValidationError = Boolean(joiningDateFrom && joiningDateTo && joiningDateFrom > joiningDateTo);
-  const dailyWageValidationError = Boolean(dailyWageFrom && dailyWageTo && dailyWageFrom > dailyWageTo);
 
   const filteredEmployees = employees.filter((emp) => {
     // 1. Search Query (Employee ID or Employee Name)
@@ -1153,22 +1206,6 @@ export const EmployeeManagement: React.FC = () => {
       }
     }
 
-    // 8. Daily Wage Hired Date Filter
-    let matchesDailyWage = true;
-    if (dailyWageFrom || dailyWageTo) {
-      if (dailyWageValidationError) {
-        matchesDailyWage = false;
-      } else {
-        const empWage = emp.dailyWageHiringDate ? String(emp.dailyWageHiringDate).trim().split('T')[0] : '';
-        if (!empWage) {
-          matchesDailyWage = false;
-        } else {
-          if (dailyWageFrom && empWage < dailyWageFrom) matchesDailyWage = false;
-          if (dailyWageTo && empWage > dailyWageTo) matchesDailyWage = false;
-        }
-      }
-    }
-
     return (
       matchesSearch &&
       matchesFarm &&
@@ -1176,8 +1213,7 @@ export const EmployeeManagement: React.FC = () => {
       matchesStatus &&
       matchesDob &&
       matchesTransfer &&
-      matchesJoining &&
-      matchesDailyWage
+      matchesJoining
     );
   });
 
@@ -1191,9 +1227,7 @@ export const EmployeeManagement: React.FC = () => {
     Boolean(transferFrom) ||
     Boolean(transferTo) ||
     Boolean(joiningDateFrom) ||
-    Boolean(joiningDateTo) ||
-    Boolean(dailyWageFrom) ||
-    Boolean(dailyWageTo);
+    Boolean(joiningDateTo);
 
   // Export Filtered Employees Data Table to Excel
   const handleExportAllEmployeesExcel = () => {
@@ -1220,9 +1254,11 @@ export const EmployeeManagement: React.FC = () => {
         'Designation': emp.designation,
         'Employee Joining Date': emp.joiningDate || '—',
         'Total Service': totalService,
-        'Daily Wage Hiring Date': emp.dailyWageHiringDate || '—',
         'Date of Birth': emp.dateOfBirth || '—',
         'Last Transfer Date': transferDate,
+        'Province/Region': emp.provinceRegion || '—',
+        'District': emp.district || '—',
+        'City/Area': emp.cityArea || '—',
         'Employment Status': employmentStatus,
         'Leave Status': emp.employeeStatus || 'Present/Active',
       };
@@ -1378,7 +1414,7 @@ export const EmployeeManagement: React.FC = () => {
             </div>
 
             {/* Validation Alerts for Invalid Ranges */}
-            {(dobValidationError || transferValidationError || joiningValidationError || dailyWageValidationError) && (
+            {(dobValidationError || transferValidationError || joiningValidationError) && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-1 text-xs text-rose-800">
                 {dobValidationError && (
                   <p className="flex items-center gap-1.5 font-medium">
@@ -1396,12 +1432,6 @@ export const EmployeeManagement: React.FC = () => {
                   <p className="flex items-center gap-1.5 font-medium">
                     <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
                     Invalid Joining Date range: "Joining Date From" cannot be after "Joining Date To".
-                  </p>
-                )}
-                {dailyWageValidationError && (
-                  <p className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                    Invalid Daily Wage Hiring Date range: "From Date" cannot be after "To Date".
                   </p>
                 )}
               </div>
@@ -1470,8 +1500,8 @@ export const EmployeeManagement: React.FC = () => {
               </div>
             </div>
 
-            {/* Row 2: Date Range Filters (DOB, Transfer Date, Joining Date, Daily Wage) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+            {/* Row 2: Date Range Filters (DOB, Transfer Date, Joining Date) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
               {/* Date of Birth Range */}
               <div className="space-y-1">
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
@@ -1558,39 +1588,10 @@ export const EmployeeManagement: React.FC = () => {
                   </div>
                 </div>
               </div>
-
-              {/* Daily Wage Hired Date Range */}
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                  Daily Wage Hiring Date Range
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">From</label>
-                    <input
-                      type="date"
-                      value={dailyWageFrom}
-                      onChange={(e) => setDailyWageFrom(e.target.value)}
-                      title="Daily Wage From"
-                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-[11px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">To</label>
-                    <input
-                      type="date"
-                      value={dailyWageTo}
-                      onChange={(e) => setDailyWageTo(e.target.value)}
-                      title="Daily Wage To"
-                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-[11px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
 
-          {/* Table (12 Columns: ID, Name, Farm Name, Designation, Joining Date, Total Service, Daily Wage Hired Date, Date of Birth, Employment Status, Leave Status, Transfer Date, Actions) */}
+          {/* Table (11 Columns: ID, Name, Farm Name, Designation, Joining Date, Total Service, Date of Birth, Employment Status, Leave Status, Transfer Date, Actions) */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-700">
@@ -1602,7 +1603,6 @@ export const EmployeeManagement: React.FC = () => {
                     <th className="px-4 py-3 font-semibold">Designation</th>
                     <th className="px-4 py-3 font-semibold">Employee Joining Date</th>
                     <th className="px-4 py-3 font-semibold">Total Service</th>
-                    <th className="px-4 py-3 font-semibold">Daily Wage Hired Date</th>
                     <th className="px-4 py-3 font-semibold">Date of Birth</th>
                     <th className="px-4 py-3 font-semibold">Employment Status</th>
                     <th className="px-4 py-3 font-semibold">Leave Status</th>
@@ -1613,13 +1613,13 @@ export const EmployeeManagement: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={12} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
                         Loading employee records...
                       </td>
                     </tr>
                   ) : filteredEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={12} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
                         No employees found matching the specified filters.
                       </td>
                     </tr>
@@ -1650,13 +1650,10 @@ export const EmployeeManagement: React.FC = () => {
                           {calculateTotalService(emp.joiningDate)}
                         </td>
 
-                        {/* 7. Daily Wage Hired Date */}
-                        <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{emp.dailyWageHiringDate || '—'}</td>
-
-                        {/* 8. Date of Birth */}
+                        {/* 7. Date of Birth */}
                         <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{emp.dateOfBirth || '—'}</td>
 
-                        {/* 9. Employment Status (Overall Record Status) */}
+                        {/* 8. Employment Status (Overall Record Status) */}
                         <td className="px-4 py-3">
                           <span
                             className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
@@ -1707,12 +1704,14 @@ export const EmployeeManagement: React.FC = () => {
                                 onClick={() => {
                                   setEditingEmployee(emp);
                                   setEditForm({
-                                    employeeName: emp.employeeName,
-                                    designation: emp.designation,
-                                    joiningDate: emp.joiningDate,
-                                    dailyWageHiringDate: emp.dailyWageHiringDate || '',
+                                    employeeName: emp.employeeName || '',
+                                    designation: emp.designation || '',
+                                    joiningDate: emp.joiningDate || '',
                                     dateOfBirth: emp.dateOfBirth || '',
                                     lastTransferDate: emp.lastTransferDate || '',
+                                    provinceRegion: emp.provinceRegion || '',
+                                    district: emp.district || '',
+                                    cityArea: emp.cityArea || '',
                                     employmentStatus: emp.employmentStatus || 'Active',
                                   });
                                 }}
@@ -1841,11 +1840,11 @@ export const EmployeeManagement: React.FC = () => {
             </div>
           </div>
 
-          {/* STEP 1: EMPLOYEE INFO (Exact 7-field order) */}
+          {/* STEP 1: EMPLOYEE INFORMATION (Exact 10-field order) */}
           {addStep === 'info' && (
             <div className="space-y-4">
               <p className="text-xs text-slate-500 leading-relaxed">
-                Step 1: Enter employee bio details. Fields 1 to 5 are required; Daily-Wage Hiring Date and Date of Birth are optional. Employee status starts automatically as{' '}
+                Step 1: Enter employee information. Fields 1 to 5 are required; Date of Birth, Last Transfer Date, Province/Region, District, and City/Area are optional. Employee status starts automatically as{' '}
                 <span className="text-emerald-600 font-semibold">Present/Active</span>.
               </p>
 
@@ -1859,6 +1858,7 @@ export const EmployeeManagement: React.FC = () => {
                     type="text"
                     required
                     value={addForm.employeeId}
+                    onFocus={selectOnFocus}
                     onChange={(e) => setAddForm({ ...addForm, employeeId: e.target.value.toUpperCase() })}
                     placeholder="e.g. EMP-101"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -1875,6 +1875,7 @@ export const EmployeeManagement: React.FC = () => {
                     type="text"
                     required
                     value={addForm.employeeName}
+                    onFocus={selectOnFocus}
                     onChange={(e) => setAddForm({ ...addForm, employeeName: e.target.value })}
                     placeholder="Full legal employee name"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -1935,24 +1936,10 @@ export const EmployeeManagement: React.FC = () => {
                   <p className="text-[10px] text-slate-400 mt-1">Official regular joining date.</p>
                 </div>
 
-                {/* 6. Daily-Wage Hiring Date — Optional */}
+                {/* 6. Date of Birth — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    6. Daily-Wage Hiring Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
-                  </label>
-                  <input
-                    type="date"
-                    value={addForm.dailyWageHiringDate}
-                    onChange={(e) => setAddForm({ ...addForm, dailyWageHiringDate: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional. Can be entered or updated later.</p>
-                </div>
-
-                {/* 7. Date of Birth — Optional */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    7. Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    6. Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="date"
@@ -1963,10 +1950,10 @@ export const EmployeeManagement: React.FC = () => {
                   <p className="text-[10px] text-slate-400 mt-1">Optional. Can be entered or updated later.</p>
                 </div>
 
-                {/* 8. Last Transfer Date — Optional */}
+                {/* 7. Last Transfer Date — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    8. Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    7. Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="date"
@@ -1975,6 +1962,54 @@ export const EmployeeManagement: React.FC = () => {
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                   <p className="text-[10px] text-slate-400 mt-1">Optional. Date of most recent transfer if applicable.</p>
+                </div>
+
+                {/* 8. Province/Region — Optional */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    8. Province/Region <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={addForm.provinceRegion}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setAddForm({ ...addForm, provinceRegion: e.target.value })}
+                    placeholder="e.g. Punjab, Sindh, KPK, Balochistan"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">Optional province or administrative region.</p>
+                </div>
+
+                {/* 9. District — Optional */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    9. District <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={addForm.district}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setAddForm({ ...addForm, district: e.target.value })}
+                    placeholder="e.g. Rawalpindi, Lahore, Abbottabad"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">Optional district.</p>
+                </div>
+
+                {/* 10. City/Area — Optional */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    10. City/Area <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={addForm.cityArea}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setAddForm({ ...addForm, cityArea: e.target.value })}
+                    placeholder="e.g. Gujar Khan, Taxila, Chakwal"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">Optional city or local area name.</p>
                 </div>
               </div>
 
@@ -1996,7 +2031,7 @@ export const EmployeeManagement: React.FC = () => {
                       !addForm.designation ||
                       !addForm.joiningDate
                     ) {
-                      setNotification({ type: 'error', text: 'Please fill all 5 required employee fields.' });
+                      setNotification({ type: 'error', text: 'Please fill all 5 required employee fields: Employee ID, Employee Name, Farm, Designation, and Employee Joining Date.' });
                       return;
                     }
                     setAddStep('quota');
@@ -2009,124 +2044,290 @@ export const EmployeeManagement: React.FC = () => {
             </div>
           )}
 
-          {/* STEP 2: LEAVE QUOTA ASSIGNMENT (Manual quota assignment for all active leave types) */}
-          {addStep === 'quota' && (
-            <div className="space-y-4">
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Step 2: Assign leave quotas for all currently active leave types. Quota assignment is manual. LWP is
-                unlimited.
-              </p>
+          {/* STEP 2: LEAVE CODE ASSIGNMENT (Category-wise organization: 4 separate cards) */}
+          {addStep === 'quota' && (() => {
+            const isCardCategory = (lt: LeaveType) =>
+              lt.category === 'Card Leaves' || lt.category?.toLowerCase().includes('card');
 
-              {/* Multi-error alert panel in Step 2 */}
-              {quotaValidationErrors.length > 0 && (
-                <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-1.5 text-xs text-rose-800 animate-fadeIn">
-                  <div className="flex items-center justify-between font-bold text-rose-900 pb-1 border-b border-rose-200/60">
-                    <span className="flex items-center gap-1.5">
-                      <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                      Validation Errors ({quotaValidationErrors.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuotaValidationErrors([]);
-                        setInvalidQuotaFields([]);
-                      }}
-                      className="text-rose-500 hover:text-rose-800 text-[11px] font-semibold cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
+            const isMonthlyCategory = (lt: LeaveType) =>
+              lt.category === 'Monthly Off Leaves' ||
+              lt.category?.toLowerCase().includes('monthly') ||
+              lt.leaveTypeName.toLowerCase().includes('off');
+
+            const isGazettedCategory = (lt: LeaveType) =>
+              (lt.category === 'Gazetted Leaves' || lt.category?.toLowerCase().includes('gazetted')) &&
+              !isMonthlyCategory(lt);
+
+            const isEidCategory = (lt: LeaveType) =>
+              lt.category === 'Eid Leaves' || lt.category?.toLowerCase().includes('eid');
+
+            const cardLeavesList = leaveTypes.filter((lt) => isCardCategory(lt));
+            const monthlyOffLeavesList = leaveTypes.filter((lt) => !isCardCategory(lt) && isMonthlyCategory(lt));
+            const gazettedLeavesList = leaveTypes.filter(
+              (lt) => !isCardCategory(lt) && !isMonthlyCategory(lt) && isGazettedCategory(lt)
+            );
+            const eidLeavesList = leaveTypes.filter(
+              (lt) => !isCardCategory(lt) && !isMonthlyCategory(lt) && !isGazettedCategory(lt) && isEidCategory(lt)
+            );
+            const otherLeavesList = leaveTypes.filter(
+              (lt) =>
+                !isCardCategory(lt) &&
+                !isMonthlyCategory(lt) &&
+                !isGazettedCategory(lt) &&
+                !isEidCategory(lt)
+            );
+
+            const renderLeaveTypeInput = (lt: LeaveType) => {
+              const isInvalid = invalidQuotaFields.includes(lt.leaveTypeId);
+              const maxLimit = lt.totalQuota !== undefined && lt.totalQuota !== null ? lt.totalQuota : lt.defaultQuota;
+
+              return (
+                <div
+                  key={lt.leaveTypeId}
+                  className={`p-3 bg-white rounded-xl border transition flex items-center justify-between gap-3 ${
+                    isInvalid
+                      ? 'border-rose-300 bg-rose-50/40 ring-1 ring-rose-400'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className={`text-xs font-semibold truncate ${isInvalid ? 'text-rose-900 font-bold' : 'text-slate-900'}`}>
+                        {lt.leaveTypeName}
+                      </p>
+                      {lt.leaveCode && lt.leaveCode !== lt.leaveTypeName && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
+                          {lt.leaveCode}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      {lt.quotaType === 'Unlimited' ? (
+                        <span className="text-emerald-600 font-medium">Unlimited Quota</span>
+                      ) : maxLimit !== undefined && maxLimit !== null && maxLimit >= 0 ? (
+                        <span>Default / Max Limit: <strong className="text-slate-700">{maxLimit} d</strong></span>
+                      ) : (
+                        <span>Standard Quota</span>
+                      )}
+                    </p>
                   </div>
-                  <ul className="list-disc list-inside space-y-1 pt-1 text-[11px]">
-                    {quotaValidationErrors.map((err, idx) => (
-                      <li key={idx} className="leading-snug">
-                        {err}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
 
-              <div className="max-h-96 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50 p-2">
-                {leaveTypes.map((lt) => {
-                  const isInvalid = invalidQuotaFields.includes(lt.leaveTypeId);
-                  return (
-                    <div
-                      key={lt.leaveTypeId}
-                      className={`p-3 flex items-center justify-between gap-4 transition rounded-lg ${
-                        isInvalid ? 'bg-rose-50/50' : ''
-                      }`}
-                    >
-                      <div>
-                        <p className={`text-xs font-semibold ${isInvalid ? 'text-rose-900 font-bold' : 'text-slate-900'}`}>
-                          {lt.leaveTypeName}
-                        </p>
-                        <p className="text-[10px] text-slate-500">{lt.category}</p>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {lt.quotaType === 'Unlimited' ? (
+                      <span className="text-xs font-semibold text-emerald-700 px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-lg whitespace-nowrap">
+                        Unlimited (LWP)
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <label className="text-[11px] text-slate-500 font-medium">Quota:</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={quotasToAssign[lt.leaveTypeId] !== undefined ? quotasToAssign[lt.leaveTypeId] : ''}
+                          placeholder="0"
+                          onFocus={selectOnFocus}
+                          onChange={(e) => {
+                            const val = e.target.value === '' ? ('' as any) : parseInt(e.target.value);
+                            setQuotasToAssign({
+                              ...quotasToAssign,
+                              [lt.leaveTypeId]: val,
+                            });
+                            if (isInvalid) {
+                              const updatedInvalid = invalidQuotaFields.filter((id) => id !== lt.leaveTypeId);
+                              setInvalidQuotaFields(updatedInvalid);
+                              if (updatedInvalid.length === 0) setQuotaValidationErrors([]);
+                            }
+                          }}
+                          className={`w-20 px-2.5 py-1.5 bg-white border rounded-lg text-xs text-right font-medium focus:outline-none transition ${
+                            isInvalid
+                              ? 'border-rose-500 bg-rose-50/70 text-rose-900 ring-2 ring-rose-500/20 font-bold'
+                              : 'border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'
+                          }`}
+                        />
+                        <span className="text-[11px] text-slate-500">Days</span>
                       </div>
+                    )}
+                  </div>
+                </div>
+              );
+            };
 
-                      <div className="flex items-center gap-3">
-                        {lt.quotaType === 'Unlimited' ? (
-                          <span className="text-xs font-semibold text-emerald-700 px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-lg">
-                            Unlimited (LWP)
-                          </span>
-                        ) : (
-                          <div className="flex items-center gap-2">
-                            <label className="text-[11px] text-slate-500">Quota:</label>
-                            <input
-                              type="number"
-                              value={quotasToAssign[lt.leaveTypeId] !== undefined ? quotasToAssign[lt.leaveTypeId] : ''}
-                              placeholder="0"
-                              onChange={(e) => {
-                                const val = e.target.value === '' ? ('' as any) : parseInt(e.target.value);
-                                setQuotasToAssign({
-                                  ...quotasToAssign,
-                                  [lt.leaveTypeId]: val,
-                                });
-                                if (isInvalid) {
-                                  const updatedInvalid = invalidQuotaFields.filter((id) => id !== lt.leaveTypeId);
-                                  setInvalidQuotaFields(updatedInvalid);
-                                  if (updatedInvalid.length === 0) setQuotaValidationErrors([]);
-                                }
-                              }}
-                              className={`w-20 px-2.5 py-1 bg-white border rounded-lg text-xs text-right focus:outline-none transition ${
-                                isInvalid
-                                  ? 'border-rose-500 bg-rose-50/60 text-rose-900 ring-2 ring-rose-500/20 font-bold'
-                                  : 'border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'
-                              }`}
-                            />
-                            <span className="text-[11px] text-slate-500">Days</span>
-                          </div>
-                        )}
+            return (
+              <div className="space-y-5">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Step 2: Leave Code Assignment</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Assign initial leave quotas for this employee. Leave types and rules are synchronized dynamically from the centralized Leave Types module.
+                  </p>
+                </div>
+
+                {/* Multi-error alert panel in Step 2 */}
+                {quotaValidationErrors.length > 0 && (
+                  <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-1.5 text-xs text-rose-800 animate-fadeIn">
+                    <div className="flex items-center justify-between font-bold text-rose-900 pb-1 border-b border-rose-200/60">
+                      <span className="flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                        Validation Errors ({quotaValidationErrors.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuotaValidationErrors([]);
+                          setInvalidQuotaFields([]);
+                        }}
+                        className="text-rose-500 hover:text-rose-800 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                    <ul className="list-disc list-inside space-y-1 pt-1 text-[11px]">
+                      {quotaValidationErrors.map((err, idx) => (
+                        <li key={idx} className="leading-snug">
+                          {err}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* CATEGORY 1: Card Leaves */}
+                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
+                  <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Card Leaves</h4>
+                    </div>
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      {cardLeavesList.length} leave type{cardLeavesList.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    {cardLeavesList.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic py-2 text-center">No active Card Leaves configured.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {cardLeavesList.map(renderLeaveTypeInput)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* CATEGORY 2: Monthly Off */}
+                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
+                  <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Monthly Off</h4>
+                    </div>
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      {monthlyOffLeavesList.length} leave type{monthlyOffLeavesList.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    {monthlyOffLeavesList.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic py-2 text-center">No active Monthly Off leaves configured.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {monthlyOffLeavesList.map(renderLeaveTypeInput)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* CATEGORY 3: Gazetted Leaves */}
+                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
+                  <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-600"></span>
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Gazetted Leaves</h4>
+                    </div>
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      {gazettedLeavesList.length} leave type{gazettedLeavesList.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    {gazettedLeavesList.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic py-2 text-center">No active Gazetted Leaves configured.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {gazettedLeavesList.map(renderLeaveTypeInput)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* CATEGORY 4: Eid Leaves */}
+                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
+                  <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-purple-600"></span>
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Eid Leaves</h4>
+                    </div>
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      {eidLeavesList.length} leave type{eidLeavesList.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    {eidLeavesList.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic py-2 text-center">No active Eid Leaves configured.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {eidLeavesList.map(renderLeaveTypeInput)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Additional / Custom Category if configured in centralized Leave Types */}
+                {otherLeavesList.length > 0 && (
+                  <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
+                    <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-slate-600"></span>
+                        <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Other Leaves</h4>
+                      </div>
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        {otherLeavesList.length} leave type{otherLeavesList.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <div className="p-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {otherLeavesList.map(renderLeaveTypeInput)}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                )}
 
-              <div className="flex justify-between items-center pt-4 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setAddStep('info')}
-                  className="px-4 py-2 rounded-xl text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                >
-                  ← Back to Bio Details
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const valRes = validateLeaveQuotas(quotasToAssign, leaveTypes);
-                    if (!valRes.valid) {
-                      setNotification({ type: 'error', text: valRes.error! });
-                      return;
-                    }
-                    setAddStep('review');
-                  }}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
-                >
-                  Review Details & Confirm →
-                </button>
+                <div className="flex justify-between items-center pt-4 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setAddStep('info')}
+                    className="px-4 py-2 rounded-xl text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    ← Back to Bio Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const valRes = validateLeaveQuotas(quotasToAssign, leaveTypes);
+                      if (!valRes.valid) {
+                        setQuotaValidationErrors(valRes.errors);
+                        setInvalidQuotaFields(valRes.invalidFieldIds);
+                        setNotification({ type: 'error', text: valRes.error! });
+                        return;
+                      }
+                      setQuotaValidationErrors([]);
+                      setInvalidQuotaFields([]);
+                      setAddStep('review');
+                    }}
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
+                  >
+                    Review Details & Confirm →
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* STEP 3: REVIEW & CONFIRM */}
           {addStep === 'review' && (() => {
@@ -2142,91 +2343,143 @@ export const EmployeeManagement: React.FC = () => {
               return 0;
             };
 
+            const isCardCategory = (lt: LeaveType) =>
+              lt.category === 'Card Leaves' || lt.category?.toLowerCase().includes('card');
+
+            const isMonthlyCategory = (lt: LeaveType) =>
+              lt.category === 'Monthly Off Leaves' ||
+              lt.category?.toLowerCase().includes('monthly') ||
+              lt.leaveTypeName.toLowerCase().includes('off');
+
+            const isGazettedCategory = (lt: LeaveType) =>
+              (lt.category === 'Gazetted Leaves' || lt.category?.toLowerCase().includes('gazetted')) &&
+              !isMonthlyCategory(lt);
+
+            const isEidCategory = (lt: LeaveType) =>
+              lt.category === 'Eid Leaves' || lt.category?.toLowerCase().includes('eid');
+
+            // Zero Leave Quotas Rule: If quota has value 0, do NOT display it
             const positiveItems = leaveTypes
               .map((lt) => ({ lt, val: getAssignedQuotaVal(lt) }))
               .filter((item) => item.val > 0);
 
-            const cardLeavesPos = positiveItems.filter(
-              ({ lt }) => lt.category === 'Card Leaves'
-            );
-            const monthlyOffPos = positiveItems.filter(
-              ({ lt }) => lt.category === 'Monthly Off Leaves' || lt.leaveTypeName.toLowerCase().includes('off')
-            );
+            const cardLeavesPos = positiveItems.filter(({ lt }) => isCardCategory(lt));
+            const monthlyOffPos = positiveItems.filter(({ lt }) => !isCardCategory(lt) && isMonthlyCategory(lt));
             const gazettedPos = positiveItems.filter(
-              ({ lt }) =>
-                (lt.category === 'Gazetted Leaves' || lt.leaveTypeName.toLowerCase().includes('gazetted')) &&
-                !lt.leaveTypeName.toLowerCase().includes('off')
+              ({ lt }) => !isCardCategory(lt) && !isMonthlyCategory(lt) && isGazettedCategory(lt)
             );
             const eidPos = positiveItems.filter(
-              ({ lt }) => lt.category === 'Eid Leaves' || lt.leaveTypeName.toLowerCase().includes('eid')
+              ({ lt }) => !isCardCategory(lt) && !isMonthlyCategory(lt) && !isGazettedCategory(lt) && isEidCategory(lt)
             );
             const otherPos = positiveItems.filter(
               ({ lt }) =>
-                !cardLeavesPos.some((x) => x.lt.leaveTypeId === lt.leaveTypeId) &&
-                !monthlyOffPos.some((x) => x.lt.leaveTypeId === lt.leaveTypeId) &&
-                !gazettedPos.some((x) => x.lt.leaveTypeId === lt.leaveTypeId) &&
-                !eidPos.some((x) => x.lt.leaveTypeId === lt.leaveTypeId)
+                !isCardCategory(lt) &&
+                !isMonthlyCategory(lt) &&
+                !isGazettedCategory(lt) &&
+                !isEidCategory(lt)
             );
 
             return (
               <div className="space-y-4">
-                {/* Employee Record Details */}
+                {/* Employee Information Summary (Required fields always shown; Empty optional fields omitted) */}
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                  <h3 className="text-xs font-bold text-blue-700 uppercase tracking-wider">Central Employee Record Summary</h3>
+                  <h3 className="text-xs font-bold text-blue-700 uppercase tracking-wider">
+                    Employee Information Summary
+                  </h3>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
+                    {/* 1. Employee ID — Required */}
                     <div>
                       <span className="text-slate-500">1. Employee ID:</span>
                       <p className="font-mono font-bold text-slate-900">{addForm.employeeId}</p>
                     </div>
+
+                    {/* 2. Employee Name — Required */}
                     <div>
                       <span className="text-slate-500">2. Employee Name:</span>
                       <p className="font-semibold text-slate-900">{addForm.employeeName}</p>
                     </div>
+
+                    {/* 3. Farm — Required */}
                     <div>
                       <span className="text-slate-500">3. Farm:</span>
-                      <p className="text-slate-800 font-medium">{getFarmDisplayName(addForm.farm)} ({addForm.farm})</p>
+                      <p className="text-slate-800 font-medium">
+                        {getFarmDisplayName(addForm.farm)} ({addForm.farm})
+                      </p>
                     </div>
+
+                    {/* 4. Designation — Required */}
                     <div>
                       <span className="text-slate-500">4. Designation:</span>
                       <p className="text-slate-800 font-medium">{addForm.designation}</p>
                     </div>
+
+                    {/* 5. Employee Joining Date — Required */}
                     <div>
-                      <span className="text-slate-500">5. Joining Date:</span>
+                      <span className="text-slate-500">5. Employee Joining Date:</span>
                       <p className="text-slate-800 font-medium">{addForm.joiningDate}</p>
                     </div>
+
+                    {/* 6. Date of Birth — Optional (Omit if empty) */}
+                    {addForm.dateOfBirth && addForm.dateOfBirth.trim() !== '' && (
+                      <div>
+                        <span className="text-slate-500">6. Date of Birth:</span>
+                        <p className="text-slate-800">{addForm.dateOfBirth}</p>
+                      </div>
+                    )}
+
+                    {/* 7. Last Transfer Date — Optional (Omit if empty) */}
+                    {addForm.lastTransferDate && addForm.lastTransferDate.trim() !== '' && (
+                      <div>
+                        <span className="text-slate-500">7. Last Transfer Date:</span>
+                        <p className="text-slate-800">{addForm.lastTransferDate}</p>
+                      </div>
+                    )}
+
+                    {/* 8. Province/Region — Optional (Omit if empty) */}
+                    {addForm.provinceRegion && addForm.provinceRegion.trim() !== '' && (
+                      <div>
+                        <span className="text-slate-500">8. Province/Region:</span>
+                        <p className="text-slate-800">{addForm.provinceRegion}</p>
+                      </div>
+                    )}
+
+                    {/* 9. District — Optional (Omit if empty) */}
+                    {addForm.district && addForm.district.trim() !== '' && (
+                      <div>
+                        <span className="text-slate-500">9. District:</span>
+                        <p className="text-slate-800">{addForm.district}</p>
+                      </div>
+                    )}
+
+                    {/* 10. City/Area — Optional (Omit if empty) */}
+                    {addForm.cityArea && addForm.cityArea.trim() !== '' && (
+                      <div>
+                        <span className="text-slate-500">10. City/Area:</span>
+                        <p className="text-slate-800">{addForm.cityArea}</p>
+                      </div>
+                    )}
+
                     <div>
-                      <span className="text-slate-500">6. Daily-Wage Hiring Date:</span>
-                      <p className="text-slate-800">{addForm.dailyWageHiringDate || <span className="text-slate-400 italic">Not Specified</span>}</p>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">7. Date of Birth:</span>
-                      <p className="text-slate-800">{addForm.dateOfBirth || <span className="text-slate-400 italic">Not Specified</span>}</p>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">8. Last Transfer Date:</span>
-                      <p className="text-slate-800">{addForm.lastTransferDate || <span className="text-slate-400 italic">—</span>}</p>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">Status:</span>
+                      <span className="text-slate-500">Initial Status:</span>
                       <p className="text-emerald-600 font-semibold">Present/Active</p>
                     </div>
                   </div>
                 </div>
 
-                {/* CONDITIONAL PRE-SUBMIT LEAVE QUOTA SUMMARY */}
+                {/* ASSIGNED LEAVE QUOTAS SUMMARY (Only non-zero quotas displayed) */}
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-bold text-blue-700 uppercase tracking-wider">
                       Assigned Leave Quotas Summary
                     </h3>
                     <span className="text-[11px] text-slate-500 font-medium">
-                      {positiveItems.length === 0 ? 'No positive quotas assigned' : `${positiveItems.length} active assignment(s)`}
+                      {positiveItems.length === 0 ? 'No positive quotas assigned' : `${positiveItems.length} non-zero assignment(s)`}
                     </span>
                   </div>
 
                   {positiveItems.length === 0 ? (
                     <div className="p-3 bg-white border border-slate-200 rounded-lg text-center text-slate-500 text-xs italic">
-                      No positive leave quotas assigned. All leave quotas will be stored as numeric 0.
+                      No positive leave quotas assigned. All unassigned leave quotas will be stored as numeric 0.
                     </div>
                   ) : (
                     <div className="space-y-3 text-xs">
@@ -2238,7 +2491,7 @@ export const EmployeeManagement: React.FC = () => {
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                             {cardLeavesPos.map(({ lt, val }) => (
                               <div key={lt.leaveTypeId} className="p-2 bg-slate-50 rounded border border-slate-200">
-                                <span className="text-[10px] text-slate-500 block">{lt.leaveTypeName}</span>
+                                <span className="text-[10px] text-slate-500 block truncate">{lt.leaveTypeName}</span>
                                 <span className="font-bold text-slate-900">
                                   {lt.quotaType === 'Unlimited' ? 'Unlimited' : `${val} d`}
                                 </span>
@@ -2256,8 +2509,8 @@ export const EmployeeManagement: React.FC = () => {
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                             {monthlyOffPos.map(({ lt, val }) => (
                               <div key={lt.leaveTypeId} className="p-2 bg-slate-50 rounded border border-slate-200 flex justify-between items-center">
-                                <span className="text-slate-700 font-medium">{lt.leaveTypeName.replace(' Off', '')}:</span>
-                                <span className="font-bold text-blue-700">{val}</span>
+                                <span className="text-slate-700 font-medium truncate">{lt.leaveTypeName}:</span>
+                                <span className="font-bold text-blue-700 ml-1">{val}</span>
                               </div>
                             ))}
                           </div>
@@ -2533,15 +2786,11 @@ export const EmployeeManagement: React.FC = () => {
                       <span className="text-slate-800 font-medium">{selectedEmployee.joiningDate}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">6. Daily-Wage Hiring Date:</span>
-                      <span className="text-slate-800">{selectedEmployee.dailyWageHiringDate || <span className="text-slate-400 italic">Not Specified</span>}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">7. Date of Birth:</span>
+                      <span className="text-slate-500 block">6. Date of Birth:</span>
                       <span className="text-slate-800">{selectedEmployee.dateOfBirth || <span className="text-slate-400 italic">Not Specified</span>}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">8. Last Transfer Date:</span>
+                      <span className="text-slate-500 block">7. Last Transfer Date:</span>
                       <span className="text-slate-800 font-medium">
                         {getEmployeeTransferDate(selectedEmployee.employeeId, selectedEmployee.farm) !== '—'
                           ? getEmployeeTransferDate(selectedEmployee.employeeId, selectedEmployee.farm)
@@ -2549,17 +2798,29 @@ export const EmployeeManagement: React.FC = () => {
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">9. Total Service:</span>
+                      <span className="text-slate-500 block">8. Province/Region:</span>
+                      <span className="text-slate-800">{selectedEmployee.provinceRegion || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">9. District:</span>
+                      <span className="text-slate-800">{selectedEmployee.district || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">10. City/Area:</span>
+                      <span className="text-slate-800">{selectedEmployee.cityArea || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Total Service:</span>
                       <span className="font-semibold text-blue-700">{calculateTotalService(selectedEmployee.joiningDate)}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">10. Employment Status:</span>
+                      <span className="text-slate-500 block">Employment Status:</span>
                       <span className={`font-bold ${(selectedEmployee.employmentStatus || 'Active') === 'Active' ? 'text-emerald-600' : 'text-slate-600'}`}>
                         {selectedEmployee.employmentStatus || 'Active'}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">11. Leave Status:</span>
+                      <span className="text-slate-500 block">Leave Status:</span>
                       <span className="font-bold text-emerald-600">{selectedEmployee.employeeStatus}</span>
                     </div>
                   </div>
@@ -2769,18 +3030,6 @@ export const EmployeeManagement: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Daily-Wage Hiring Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
-              </label>
-              <input
-                type="date"
-                value={editForm.dailyWageHiringDate}
-                onChange={(e) => setEditForm({ ...editForm, dailyWageHiringDate: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
               </label>
               <input
@@ -2800,6 +3049,45 @@ export const EmployeeManagement: React.FC = () => {
                 value={editForm.lastTransferDate}
                 onChange={(e) => setEditForm({ ...editForm, lastTransferDate: e.target.value })}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Province/Region <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={editForm.provinceRegion}
+                onChange={(e) => setEditForm({ ...editForm, provinceRegion: e.target.value })}
+                placeholder="e.g. Punjab, Sindh, KPK, Balochistan"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                District <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={editForm.district}
+                onChange={(e) => setEditForm({ ...editForm, district: e.target.value })}
+                placeholder="e.g. Rawalpindi, Lahore, Abbottabad"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                City/Area <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={editForm.cityArea}
+                onChange={(e) => setEditForm({ ...editForm, cityArea: e.target.value })}
+                placeholder="e.g. Gujar Khan, Taxila, Chakwal"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               />
             </div>
 
@@ -3235,6 +3523,53 @@ export const EmployeeManagement: React.FC = () => {
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Permanent Delete Employee</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Leave Quota Pre-Calculation Dialog */}
+      {showPreCalcModal && preCalculatedQuotas && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl space-y-4">
+            <h2 className="text-sm font-bold text-slate-900">Leave Quota Pre-Calculation</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              The following leave quota values have been calculated based on the employee's Joining Date. You may review, edit, or clear these values before saving.
+            </p>
+            <div className="bg-slate-50 p-4 rounded-xl space-y-2">
+              {leaveTypes.filter(lt => preCalculatedQuotas[lt.leaveTypeId] !== undefined).map(lt => (
+                <div key={lt.leaveTypeId} className="flex justify-between items-center text-xs gap-3">
+                  <span className="font-semibold text-slate-700 flex-1">{lt.leaveTypeName}</span>
+                  <input 
+                    type="number"
+                    value={modalInputs[lt.leaveTypeId] || ''}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setModalInputs(prev => ({ ...prev, [lt.leaveTypeId]: e.target.value }))}
+                    className="w-20 px-2 py-1 border border-slate-300 rounded text-right font-mono text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                onClick={() => { setShowPreCalcModal(false); setPreCalculatedQuotas(null); setModalInputs({}); }}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  const finalQuotas: { [key: string]: number } = {};
+                  Object.entries(modalInputs).forEach(([id, val]) => {
+                     finalQuotas[id] = parseFloat(val) || 0;
+                  });
+                  setQuotasToAssign({ ...quotasToAssign, ...finalQuotas });
+                  setShowPreCalcModal(false);
+                  setModalInputs({});
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+              >
+                Accept / OK
               </button>
             </div>
           </div>

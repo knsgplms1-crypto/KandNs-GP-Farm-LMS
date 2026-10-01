@@ -75,9 +75,11 @@ export interface Employee {
   designation: string;
   farm: string; // Farm ID
   joiningDate: string; // YYYY-MM-DD
-  dailyWageHiringDate?: string; // Optional YYYY-MM-DD
   dateOfBirth?: string; // Optional YYYY-MM-DD
   lastTransferDate?: string; // Optional YYYY-MM-DD
+  provinceRegion?: string; // Optional Province/Region
+  district?: string; // Optional District
+  cityArea?: string; // Optional City/Area
   employmentStatus?: 'Active' | 'Inactive'; // Overall company record status
   employeeStatus: EmployeeStatus; // Leave / Duty status
   createdDate: string;

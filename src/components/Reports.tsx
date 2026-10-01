@@ -635,10 +635,6 @@ export const Reports: React.FC = () => {
                       <span className="text-slate-800 font-medium">{emp.joiningDate}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Daily-Wage Date:</span>
-                      <span className="text-slate-800">{emp.dailyWageHiringDate || 'N/A'}</span>
-                    </div>
-                    <div>
                       <span className="text-slate-500 block">Date of Birth:</span>
                       <span className="text-slate-800">{emp.dateOfBirth || 'N/A'}</span>
                     </div>

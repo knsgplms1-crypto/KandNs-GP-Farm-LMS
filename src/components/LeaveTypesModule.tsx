@@ -3,6 +3,8 @@ import { collection, getDocs, doc, setDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { LeaveType, LeaveCategory } from '../types';
+import { selectOnFocus } from '../utils/formUtils';
+import { validateLeaveQuota } from '../utils/validation';
 import {
   Layers,
   Plus,
@@ -40,12 +42,12 @@ export const LeaveTypesModule: React.FC = () => {
     leaveCode: string;
     category: LeaveCategory;
     quotaType: 'Standard' | 'Unlimited';
-    defaultQuota: number;
-    maxAllowedPerRequest: number;
+    defaultQuota: number | string;
+    maxAllowedPerRequest: number | string;
     allowCombinedLeave: boolean;
     allowCarryForward: boolean;
     expiryRule: string;
-    displayOrder: number;
+    displayOrder: number | string;
     status: 'Active' | 'Inactive';
     createdBy?: string;
     createdDate?: string;
@@ -55,12 +57,12 @@ export const LeaveTypesModule: React.FC = () => {
     leaveCode: '',
     category: 'Card Leaves',
     quotaType: 'Standard',
-    defaultQuota: 5,
-    maxAllowedPerRequest: 5,
+    defaultQuota: '5',
+    maxAllowedPerRequest: '5',
     allowCombinedLeave: true,
     allowCarryForward: false,
     expiryRule: 'None',
-    displayOrder: 1,
+    displayOrder: '1',
     status: 'Active',
   });
 
@@ -178,14 +180,36 @@ export const LeaveTypesModule: React.FC = () => {
     }
 
     const defQuotaNum = ltForm.quotaType === 'Unlimited' ? 999999 : Number(ltForm.defaultQuota || 0);
-    if (ltForm.quotaType === 'Standard' && (isNaN(defQuotaNum) || defQuotaNum < 0)) {
-      setModalError('Default Quota must be a valid non-negative number.');
+    const maxReqNum = Number(ltForm.maxAllowedPerRequest || 0);
+    const dispOrderNum = Number(ltForm.displayOrder || 0);
+
+    const defQuotaRes = ltForm.quotaType === 'Standard' 
+        ? validateLeaveQuota(ltForm.defaultQuota, ltForm.leaveTypeName, 999999, 'Standard') 
+        : { valid: true };
+    if (!defQuotaRes.valid) {
+        setModalError(defQuotaRes.error!);
+        return;
+    }
+
+    const maxReqRes = validateField(ltForm.maxAllowedPerRequest, {
+      required: true,
+      type: 'integer',
+      min: 0,
+      label: 'Maximum Allowed Per Request'
+    });
+    if (!maxReqRes.valid) {
+      setModalError(maxReqRes.error!);
       return;
     }
 
-    const maxReqNum = Number(ltForm.maxAllowedPerRequest || 0);
-    if (isNaN(maxReqNum) || maxReqNum < 0) {
-      setModalError('Maximum Allowed Per Request must be a valid non-negative number.');
+    const dispOrderRes = validateField(ltForm.displayOrder, {
+      required: true,
+      type: 'integer',
+      min: 0,
+      label: 'Display Order'
+    });
+    if (!dispOrderRes.valid) {
+      setModalError(dispOrderRes.error!);
       return;
     }
 
@@ -640,7 +664,8 @@ export const LeaveTypesModule: React.FC = () => {
                     disabled={ltForm.quotaType === 'Unlimited'}
                     min={0}
                     value={ltForm.quotaType === 'Unlimited' ? 'Unlimited' : ltForm.defaultQuota}
-                    onChange={(e) => setLtForm({ ...ltForm, defaultQuota: Number(e.target.value) })}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setLtForm({ ...ltForm, defaultQuota: e.target.value })}
                     placeholder="e.g. 5"
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-500"
                   />
@@ -655,7 +680,8 @@ export const LeaveTypesModule: React.FC = () => {
                     type="number"
                     min={0}
                     value={ltForm.maxAllowedPerRequest}
-                    onChange={(e) => setLtForm({ ...ltForm, maxAllowedPerRequest: Number(e.target.value) })}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setLtForm({ ...ltForm, maxAllowedPerRequest: e.target.value })}
                     placeholder="e.g. 5"
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
@@ -686,7 +712,8 @@ export const LeaveTypesModule: React.FC = () => {
                   <input
                     type="number"
                     value={ltForm.displayOrder}
-                    onChange={(e) => setLtForm({ ...ltForm, displayOrder: Number(e.target.value) })}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setLtForm({ ...ltForm, displayOrder: e.target.value })}
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                 </div>
