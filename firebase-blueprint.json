@@ -10,6 +10,8 @@
         "designation": { "type": "string" },
         "farm": { "type": "string" },
         "joiningDate": { "type": "string" },
+        "dateOfBirth": { "type": "string" },
+        "transferDate": { "type": "string" },
         "employeeStatus": { "type": "string", "enum": ["Present/Active", "On Leave", "Overdue", "Inactive"] },
         "createdDate": { "type": "string" },
         "lastUpdated": { "type": "string" }

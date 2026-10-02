@@ -146,7 +146,7 @@ export const EmployeeManagement: React.FC = () => {
   const [employeeClosures, setEmployeeClosures] = useState<any[]>([]);
   const [employeeTransfers, setEmployeeTransfers] = useState<FarmTransferRecord[]>([]);
 
-  // Add Employee Form State (1. ID, 2. Name, 3. Farm, 4. Designation, 5. Joining Date, 6. Date of Birth, 7. Last Transfer Date, 8. Province/Region, 9. District, 10. City/Area)
+  // Add Employee Form State (1. ID, 2. Name, 3. Farm, 4. Designation, 5. Joining Date, 6. Date of Birth, 7. Transfer Date, 8. Province/Region, 9. District, 10. City/Area)
   const [addForm, setAddForm] = useState({
     employeeId: '',
     employeeName: '',
@@ -154,7 +154,7 @@ export const EmployeeManagement: React.FC = () => {
     designation: '',
     joiningDate: new Date().toISOString().split('T')[0],
     dateOfBirth: '',
-    lastTransferDate: '',
+    transferDate: '',
     provinceRegion: '',
     district: '',
     cityArea: '',
@@ -168,7 +168,7 @@ export const EmployeeManagement: React.FC = () => {
     designation: string;
     joiningDate: string;
     dateOfBirth: string;
-    lastTransferDate: string;
+    transferDate: string;
     provinceRegion: string;
     district: string;
     cityArea: string;
@@ -178,7 +178,7 @@ export const EmployeeManagement: React.FC = () => {
     designation: '',
     joiningDate: '',
     dateOfBirth: '',
-    lastTransferDate: '',
+    transferDate: '',
     provinceRegion: '',
     district: '',
     cityArea: '',
@@ -235,7 +235,13 @@ export const EmployeeManagement: React.FC = () => {
       // 4. Employees
       let empQuery = collection(db, 'Employees');
       const empSnap = await getDocs(empQuery);
-      let empList = empSnap.docs.map((d) => d.data() as Employee);
+      let empList = empSnap.docs.map((d) => {
+        const data = d.data() as Employee;
+        return {
+          ...data,
+          transferDate: data.transferDate || data.lastTransferDate || '',
+        };
+      });
 
       // Enforce farm-based access strictly
       if (!isPM) {
@@ -360,7 +366,7 @@ export const EmployeeManagement: React.FC = () => {
         designation: addForm.designation,
         joiningDate: addForm.joiningDate,
         dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
-        lastTransferDate: addForm.lastTransferDate ? addForm.lastTransferDate.trim() : '',
+        transferDate: addForm.transferDate ? addForm.transferDate.trim() : '',
         provinceRegion: addForm.provinceRegion ? addForm.provinceRegion.trim() : '',
         district: addForm.district ? addForm.district.trim() : '',
         cityArea: addForm.cityArea ? addForm.cityArea.trim() : '',
@@ -382,7 +388,7 @@ export const EmployeeManagement: React.FC = () => {
         designation: '',
         joiningDate: new Date().toISOString().split('T')[0],
         dateOfBirth: '',
-        lastTransferDate: '',
+        transferDate: '',
         provinceRegion: '',
         district: '',
         cityArea: '',
@@ -396,7 +402,7 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Edit Employee Profile (Allow editing Name, Designation, Joining Date, Date of Birth, Last Transfer Date, Province/Region, District, City/Area, Employment Status)
+  // Edit Employee Profile (Allow editing Name, Designation, Joining Date, Date of Birth, Transfer Date, Province/Region, District, City/Area, Employment Status)
   const handleSaveEditProfile = async () => {
     if (!editingEmployee) return;
     try {
@@ -406,7 +412,7 @@ export const EmployeeManagement: React.FC = () => {
         designation: editForm.designation,
         joiningDate: editForm.joiningDate,
         dateOfBirth: editForm.dateOfBirth ? editForm.dateOfBirth.trim() : '',
-        lastTransferDate: editForm.lastTransferDate ? editForm.lastTransferDate.trim() : '',
+        transferDate: editForm.transferDate ? editForm.transferDate.trim() : '',
         provinceRegion: editForm.provinceRegion ? editForm.provinceRegion.trim() : '',
         district: editForm.district ? editForm.district.trim() : '',
         cityArea: editForm.cityArea ? editForm.cityArea.trim() : '',
@@ -547,7 +553,7 @@ export const EmployeeManagement: React.FC = () => {
       'Designation',
       'Employee Joining Date',
       'Date of Birth',
-      'Last Transfer Date',
+      'Transfer Date',
       'Province/Region',
       'District',
       'City/Area',
@@ -609,7 +615,8 @@ export const EmployeeManagement: React.FC = () => {
       if (expectedHeaders.includes(clean)) return true;
       if (clean === 'Joining Date') return true;
       if (clean === 'Date of Birth (Optional)') return true;
-      if (clean === 'Last Transfer Date (Optional)') return true;
+      if (clean === 'Transfer Date' || clean === 'Transfer Date (Optional)') return true;
+      if (clean === 'Last Transfer Date' || clean === 'Last Transfer Date (Optional)') return true;
       if (clean === 'Province/Region (Optional)') return true;
       if (clean === 'District (Optional)') return true;
       if (clean === 'City/Area (Optional)') return true;
@@ -694,12 +701,12 @@ export const EmployeeManagement: React.FC = () => {
         }
       }
 
-      // Validate Optional Last Transfer Date
-      const lastTfRaw = String(rowObj['Last Transfer Date'] || rowObj['Last Transfer Date (Optional)'] || '').trim();
-      if (lastTfRaw) {
-        const d = new Date(lastTfRaw);
+      // Validate Optional Transfer Date
+      const tfRaw = String(rowObj['Transfer Date'] || rowObj['Transfer Date (Optional)'] || rowObj['Last Transfer Date'] || rowObj['Last Transfer Date (Optional)'] || '').trim();
+      if (tfRaw) {
+        const d = new Date(tfRaw);
         if (isNaN(d.getTime())) {
-          errors.push({ row: rowNum, empId, message: `Invalid Last Transfer Date "${lastTfRaw}". Use YYYY-MM-DD format.` });
+          errors.push({ row: rowNum, empId, message: `Invalid Transfer Date "${tfRaw}". Use YYYY-MM-DD format.` });
         }
       }
 
@@ -857,7 +864,7 @@ export const EmployeeManagement: React.FC = () => {
         const joiningDate = d.toISOString().split('T')[0];
 
         const dobRaw = rowObj['Date of Birth'] || rowObj['Date of Birth (Optional)'] || '';
-        const lastTfRaw = rowObj['Last Transfer Date'] || rowObj['Last Transfer Date (Optional)'] || '';
+        const tfRaw = rowObj['Transfer Date'] || rowObj['Transfer Date (Optional)'] || rowObj['Last Transfer Date'] || rowObj['Last Transfer Date (Optional)'] || '';
         const provinceRaw = rowObj['Province/Region'] || rowObj['Province/Region (Optional)'] || '';
         const districtRaw = rowObj['District'] || rowObj['District (Optional)'] || '';
         const cityRaw = rowObj['City/Area'] || rowObj['City/Area (Optional)'] || '';
@@ -869,7 +876,7 @@ export const EmployeeManagement: React.FC = () => {
           farm: farmId,
           joiningDate: joiningDate,
           dateOfBirth: dobRaw ? String(dobRaw).trim() : '',
-          lastTransferDate: lastTfRaw ? String(lastTfRaw).trim() : '',
+          transferDate: tfRaw ? String(tfRaw).trim() : '',
           provinceRegion: provinceRaw ? String(provinceRaw).trim() : '',
           district: districtRaw ? String(districtRaw).trim() : '',
           cityArea: cityRaw ? String(cityRaw).trim() : '',
@@ -973,6 +980,7 @@ export const EmployeeManagement: React.FC = () => {
       await updateDoc(doc(db, 'Employees', transferringEmployee.employeeId), {
         farm: transferForm.newFarmId,
         designation: transferForm.newDesignation || transferringEmployee.designation,
+        transferDate: transferForm.transferDate,
         lastUpdated: now,
       });
 
@@ -1081,13 +1089,12 @@ export const EmployeeManagement: React.FC = () => {
       if (transferValidationError) {
         matchesTransfer = false; // Do not match invalid range
       } else {
-        const empTfDate = getEmployeeTransferDate(emp.employeeId, emp.farm);
-        if (!empTfDate || empTfDate === '—') {
-          matchesTransfer = false; // "—" / No transfer date does not match filter
+        const empTfDate = (emp.transferDate || emp.lastTransferDate) ? String(emp.transferDate || emp.lastTransferDate).trim().split('T')[0] : '';
+        if (!empTfDate) {
+          matchesTransfer = false; // Empty transfer date does not match filter
         } else {
-          const cleanTfDate = empTfDate.split('T')[0];
-          if (transferFrom && cleanTfDate < transferFrom) matchesTransfer = false;
-          if (transferTo && cleanTfDate > transferTo) matchesTransfer = false;
+          if (transferFrom && empTfDate < transferFrom) matchesTransfer = false;
+          if (transferTo && empTfDate > transferTo) matchesTransfer = false;
         }
       }
     }
@@ -1143,10 +1150,9 @@ export const EmployeeManagement: React.FC = () => {
 
     const exportData = filteredEmployees.map((emp) => {
       const totalService = calculateTotalService(emp.joiningDate);
-      const transferDate =
-        getEmployeeTransferDate(emp.employeeId, emp.farm) !== '—'
-          ? getEmployeeTransferDate(emp.employeeId, emp.farm)
-          : emp.lastTransferDate || '—';
+      const transferDate = (emp.transferDate || emp.lastTransferDate)
+        ? String(emp.transferDate || emp.lastTransferDate).trim().split('T')[0]
+        : '—';
       const employmentStatus = emp.employmentStatus || 'Active';
 
       return {
@@ -1157,7 +1163,7 @@ export const EmployeeManagement: React.FC = () => {
         'Employee Joining Date': emp.joiningDate || '—',
         'Total Service': totalService,
         'Date of Birth': emp.dateOfBirth || '—',
-        'Last Transfer Date': transferDate,
+        'Transfer Date': transferDate,
         'Province/Region': emp.provinceRegion || '—',
         'District': emp.district || '—',
         'City/Area': emp.cityArea || '—',
@@ -1585,9 +1591,9 @@ export const EmployeeManagement: React.FC = () => {
                           </span>
                         </td>
 
-                        {/* 11. Transfer Date (Read-Only) */}
+                        {/* 11. Transfer Date */}
                         <td className="px-4 py-3 text-slate-600 font-mono text-[11px] font-medium">
-                          {getEmployeeTransferDate(emp.employeeId, emp.farm)}
+                          {(emp.transferDate || emp.lastTransferDate) ? String(emp.transferDate || emp.lastTransferDate).trim().split('T')[0] : '—'}
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex items-center justify-end gap-1.5">
@@ -1610,7 +1616,7 @@ export const EmployeeManagement: React.FC = () => {
                                     designation: emp.designation || '',
                                     joiningDate: emp.joiningDate || '',
                                     dateOfBirth: emp.dateOfBirth || '',
-                                    lastTransferDate: emp.lastTransferDate || '',
+                                    transferDate: emp.transferDate || emp.lastTransferDate || '',
                                     provinceRegion: emp.provinceRegion || '',
                                     district: emp.district || '',
                                     cityArea: emp.cityArea || '',
@@ -1744,7 +1750,7 @@ export const EmployeeManagement: React.FC = () => {
           {addStep === 'info' && (
             <div className="space-y-4">
               <p className="text-xs text-slate-500 leading-relaxed">
-                Step 1: Enter employee information. Fields 1 to 5 are required; Date of Birth, Last Transfer Date, Province/Region, District, and City/Area are optional. Employee status starts automatically as{' '}
+                Step 1: Enter employee information. Fields 1 to 5 are required; Date of Birth, Transfer Date, Province/Region, District, and City/Area are optional. Employee status starts automatically as{' '}
                 <span className="text-emerald-600 font-semibold">Present/Active</span>.
               </p>
 
@@ -1850,18 +1856,18 @@ export const EmployeeManagement: React.FC = () => {
                   <p className="text-[10px] text-slate-400 mt-1">Optional. Can be entered or updated later.</p>
                 </div>
 
-                {/* 7. Last Transfer Date — Optional */}
+                {/* 7. Transfer Date — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    7. Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    7. Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="date"
-                    value={addForm.lastTransferDate}
-                    onChange={(e) => setAddForm({ ...addForm, lastTransferDate: e.target.value })}
+                    value={addForm.transferDate}
+                    onChange={(e) => setAddForm({ ...addForm, transferDate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional. Date of most recent transfer if applicable.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">Optional. Date of transfer if applicable.</p>
                 </div>
 
                 {/* 8. Province/Region — Optional */}
@@ -1995,11 +2001,11 @@ export const EmployeeManagement: React.FC = () => {
                       </div>
                     )}
 
-                    {/* 7. Last Transfer Date — Optional (Omit if empty) */}
-                    {addForm.lastTransferDate && addForm.lastTransferDate.trim() !== '' && (
+                    {/* 7. Transfer Date — Optional (Omit if empty) */}
+                    {addForm.transferDate && addForm.transferDate.trim() !== '' && (
                       <div>
-                        <span className="text-slate-500">7. Last Transfer Date:</span>
-                        <p className="text-slate-800">{addForm.lastTransferDate}</p>
+                        <span className="text-slate-500">7. Transfer Date:</span>
+                        <p className="text-slate-800">{addForm.transferDate}</p>
                       </div>
                     )}
 
@@ -2255,11 +2261,13 @@ export const EmployeeManagement: React.FC = () => {
                       <span className="text-slate-800">{selectedEmployee.dateOfBirth || <span className="text-slate-400 italic">Not Specified</span>}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">7. Last Transfer Date:</span>
+                      <span className="text-slate-500 block">7. Transfer Date:</span>
                       <span className="text-slate-800 font-medium">
-                        {getEmployeeTransferDate(selectedEmployee.employeeId, selectedEmployee.farm) !== '—'
-                          ? getEmployeeTransferDate(selectedEmployee.employeeId, selectedEmployee.farm)
-                          : (selectedEmployee.lastTransferDate || <span className="text-slate-400 italic">—</span>)}
+                        {(selectedEmployee.transferDate || selectedEmployee.lastTransferDate) ? (
+                          String(selectedEmployee.transferDate || selectedEmployee.lastTransferDate).trim().split('T')[0]
+                        ) : (
+                          <span className="text-slate-400 italic">—</span>
+                        )}
                       </span>
                     </div>
                     <div>
@@ -2507,12 +2515,12 @@ export const EmployeeManagement: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
               </label>
               <input
                 type="date"
-                value={editForm.lastTransferDate}
-                onChange={(e) => setEditForm({ ...editForm, lastTransferDate: e.target.value })}
+                value={editForm.transferDate}
+                onChange={(e) => setEditForm({ ...editForm, transferDate: e.target.value })}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               />
             </div>

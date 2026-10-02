@@ -4,7 +4,7 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { LeaveType, LeaveCategory } from '../types';
 import { selectOnFocus } from '../utils/formUtils';
-import { validateLeaveQuota } from '../utils/validation';
+import { validateLeaveQuota, validateField } from '../utils/validation';
 import {
   Layers,
   Plus,

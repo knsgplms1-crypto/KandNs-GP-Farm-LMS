@@ -231,7 +231,7 @@ export const Reports: React.FC = () => {
             <div className="flex justify-end">
               <button
                 onClick={() => {
-                  const headers = ['Employee ID', 'Name', 'Designation', 'Farm', 'Joining Date', 'Total Service', 'Last Transfer Date', 'Employment Status', 'Leave Status'];
+                  const headers = ['Employee ID', 'Name', 'Designation', 'Farm', 'Joining Date', 'Total Service', 'Transfer Date', 'Employment Status', 'Leave Status'];
                   const rows = [
                     headers,
                     ...filtered.map((e) => [
@@ -241,7 +241,7 @@ export const Reports: React.FC = () => {
                       e.farm,
                       e.joiningDate,
                       calculateTotalService(e.joiningDate),
-                      e.lastTransferDate || '—',
+                      e.transferDate || e.lastTransferDate || '—',
                       e.employmentStatus || 'Active',
                       e.employeeStatus,
                     ]),
@@ -266,7 +266,7 @@ export const Reports: React.FC = () => {
                     <th className="px-4 py-3.5">Farm</th>
                     <th className="px-4 py-3.5">Joining Date</th>
                     <th className="px-4 py-3.5">Total Service</th>
-                    <th className="px-4 py-3.5">Last Transfer Date</th>
+                    <th className="px-4 py-3.5">Transfer Date</th>
                     <th className="px-4 py-3.5">Employment Status</th>
                     <th className="px-4 py-3.5">Leave Status</th>
                   </tr>
@@ -280,7 +280,7 @@ export const Reports: React.FC = () => {
                       <td className="px-4 py-2.5 text-slate-600">{e.farm}</td>
                       <td className="px-4 py-2.5 text-slate-600">{e.joiningDate}</td>
                       <td className="px-4 py-2.5 text-slate-800 font-medium whitespace-nowrap">{calculateTotalService(e.joiningDate)}</td>
-                      <td className="px-4 py-2.5 text-slate-600 font-mono text-[11px]">{e.lastTransferDate || '—'}</td>
+                      <td className="px-4 py-2.5 text-slate-600 font-mono text-[11px]">{e.transferDate || e.lastTransferDate || '—'}</td>
                       <td className="px-4 py-2.5 font-medium">
                         <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold border ${
                           (e.employmentStatus || 'Active') === 'Active'

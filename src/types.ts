@@ -76,7 +76,8 @@ export interface Employee {
   farm: string; // Farm ID
   joiningDate: string; // YYYY-MM-DD
   dateOfBirth?: string; // Optional YYYY-MM-DD
-  lastTransferDate?: string; // Optional YYYY-MM-DD
+  transferDate?: string; // Optional YYYY-MM-DD (Employee-level Transfer Date)
+  lastTransferDate?: string; // Optional YYYY-MM-DD (Preserved for backward compatibility)
   provinceRegion?: string; // Optional Province/Region
   district?: string; // Optional District
   cityArea?: string; // Optional City/Area
