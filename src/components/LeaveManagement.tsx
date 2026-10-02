@@ -483,8 +483,8 @@ export const LeaveManagement: React.FC = () => {
           const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
           const bal = employeeBalances[ltId];
           const isUnlimited = lt?.quotaType === 'Unlimited';
-          const prevTotal = bal ? bal.totalQuota : (lt?.totalQuota || 0);
-          const prevRemaining = isUnlimited ? 'Unlimited' : (bal ? bal.remaining : (lt?.totalQuota || 0));
+          const prevTotal = bal ? bal.totalQuota : 0;
+          const prevRemaining = isUnlimited ? 'Unlimited' : (bal ? bal.remaining : 0);
           const prevUsed = bal ? bal.used : 0;
           const newUsed = prevUsed + days;
           const newRemaining = isUnlimited ? 'Unlimited' : prevTotal - newUsed;
@@ -565,7 +565,7 @@ export const LeaveManagement: React.FC = () => {
           const balRef = doc(db, 'LeaveBalances', `${selectedEmployee.employeeId}_${ltId}`);
 
           const prevUsed = bal ? bal.used : 0;
-          const prevTotal = bal ? bal.totalQuota : (lt?.totalQuota || 0);
+          const prevTotal = bal ? bal.totalQuota : 0;
 
           const newUsed = prevUsed + days;
           const newRemaining = isUnlimited ? 999999 : prevTotal - newUsed;
@@ -733,7 +733,7 @@ export const LeaveManagement: React.FC = () => {
           const balRef = doc(db, 'LeaveBalances', `${targetExtendRecord.employeeId}_${ltId}`);
 
           const prevUsed = bal ? bal.used : 0;
-          const prevTotal = bal ? bal.totalQuota : (lt?.totalQuota || 0);
+          const prevTotal = bal ? bal.totalQuota : 0;
 
           const newUsed = prevUsed + days;
           const newRemaining = isUnlimited ? 999999 : prevTotal - newUsed;
@@ -1400,7 +1400,7 @@ export const LeaveManagement: React.FC = () => {
                           </span>
                         ) : (
                           <span className="text-[10px] text-slate-500">
-                            Total: {balObj ? balObj.totalQuota : lt.totalQuota}
+                            Total: {balObj ? balObj.totalQuota : 0}
                           </span>
                         )}
                       </div>
@@ -2437,9 +2437,9 @@ export const LeaveManagement: React.FC = () => {
                           <span className="text-[10px] text-slate-500">{lt.category}</span>
                         </div>
                         <div className="mt-2 flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
-                          <span className="text-slate-500">Total: {isUnlimited ? '∞' : bal?.totalQuota ?? lt.totalQuota}</span>
+                          <span className="text-slate-500">Total: {isUnlimited ? '∞' : bal?.totalQuota ?? 0}</span>
                           <span className="text-amber-600 font-medium">Used: {bal?.used ?? 0}</span>
-                          <span className="font-bold text-emerald-600">Rem: {isUnlimited ? '∞' : bal?.remaining ?? lt.totalQuota}</span>
+                          <span className="font-bold text-emerald-600">Rem: {isUnlimited ? '∞' : bal?.remaining ?? 0}</span>
                         </div>
                       </div>
                     );

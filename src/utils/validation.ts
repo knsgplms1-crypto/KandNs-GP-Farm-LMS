@@ -135,20 +135,163 @@ export const parseFlexibleDate = (raw: any): ParsedDateResult => {
   return { valid: false, isoDate: '', displayDate: '', raw: str };
 };
 
+/**
+ * Helper to retrieve the authoritative Maximum Quota for any Leave Type.
+ * Dynamically reads the LeaveType configuration object without hardcoding names.
+ */
+export const getLeaveTypeMaxQuota = (lt: {
+  quotaType?: 'Standard' | 'Unlimited';
+  maximumQuota?: number;
+  totalQuota?: number;
+  defaultQuota?: number;
+}): { isUnlimited: boolean; maxQuota: number } => {
+  const isUnlimited = lt.quotaType === 'Unlimited';
+  if (isUnlimited) {
+    return { isUnlimited: true, maxQuota: Infinity };
+  }
+  const maxQuota =
+    lt.maximumQuota !== undefined && lt.maximumQuota !== null
+      ? Number(lt.maximumQuota)
+      : lt.totalQuota !== undefined && lt.totalQuota !== null
+      ? Number(lt.totalQuota)
+      : Number(lt.defaultQuota || 0);
+  return { isUnlimited: false, maxQuota: isNaN(maxQuota) ? 0 : maxQuota };
+};
+
+/**
+ * Validates a single assigned employee leave quota against a Leave Type's configuration.
+ *
+ * Rules:
+ * - Empty string, undefined, or null is treated as 0 (valid).
+ * - Negative values are rejected.
+ * - Non-integer values are rejected.
+ * - If quotaType is Unlimited: any non-negative integer is accepted (no numeric max limit).
+ * - If quotaType is Standard: 0 <= Assigned Quota <= Maximum Quota.
+ * - If usedDays is provided: Assigned Quota cannot be less than usedDays.
+ */
+export const validateAssignedLeaveQuota = (
+  value: string | number | undefined | null,
+  leaveType: {
+    leaveTypeId?: string;
+    leaveTypeName: string;
+    quotaType?: 'Standard' | 'Unlimited';
+    maximumQuota?: number;
+    totalQuota?: number;
+    defaultQuota?: number;
+  },
+  usedDays?: number
+): ValidationResult => {
+  // Empty, null, or undefined is treated as 0
+  if (value === undefined || value === null || String(value).trim() === '') {
+    if (usedDays !== undefined && usedDays > 0) {
+      return {
+        valid: false,
+        error: `New quota for ${leaveType.leaveTypeName} (0) cannot be less than used leave (${usedDays}).`,
+      };
+    }
+    return { valid: true };
+  }
+
+  const str = String(value).trim();
+  const num = Number(str);
+
+  if (isNaN(num) || !Number.isInteger(num)) {
+    return {
+      valid: false,
+      error: `Assigned quota for ${leaveType.leaveTypeName} must be a whole number.`,
+    };
+  }
+
+  if (num < 0) {
+    return {
+      valid: false,
+      error: `Assigned quota cannot be negative for ${leaveType.leaveTypeName}.`,
+    };
+  }
+
+  if (usedDays !== undefined && num < usedDays && leaveType.quotaType !== 'Unlimited') {
+    return {
+      valid: false,
+      error: `New quota for ${leaveType.leaveTypeName} (${num}) cannot be less than used leave (${usedDays}).`,
+    };
+  }
+
+  const { isUnlimited, maxQuota } = getLeaveTypeMaxQuota(leaveType);
+
+  if (!isUnlimited && num > maxQuota) {
+    return {
+      valid: false,
+      error: `Assigned quota cannot exceed the maximum quota of ${maxQuota} for ${leaveType.leaveTypeName}.`,
+    };
+  }
+
+  return { valid: true };
+};
+
+export interface BatchQuotaValidationResult {
+  valid: boolean;
+  error?: string;
+  errors: string[];
+  invalidFieldIds: string[];
+}
+
+/**
+ * Centralized batch validator for employee leave quotas.
+ * Every part of the application that creates, edits, imports, or changes employee leave quotas
+ * must use this centralized validation logic.
+ */
+export const validateBatchLeaveQuotas = (
+  quotas: { [ltId: string]: number | string | undefined | null },
+  leaveTypes: Array<{
+    leaveTypeId: string;
+    leaveTypeName: string;
+    quotaType?: 'Standard' | 'Unlimited';
+    maximumQuota?: number;
+    totalQuota?: number;
+    defaultQuota?: number;
+  }>,
+  balances?: Array<{
+    leaveTypeId: string;
+    used?: number;
+    totalQuota?: number;
+  }>
+): BatchQuotaValidationResult => {
+  const errors: string[] = [];
+  const invalidFieldIds: string[] = [];
+
+  for (const lt of leaveTypes) {
+    const rawVal = quotas[lt.leaveTypeId];
+    const bal = balances?.find((b) => b.leaveTypeId === lt.leaveTypeId);
+    const usedDays = bal?.used || 0;
+
+    const res = validateAssignedLeaveQuota(rawVal, lt, usedDays);
+    if (!res.valid) {
+      errors.push(res.error!);
+      invalidFieldIds.push(lt.leaveTypeId);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    error: errors.length > 0 ? errors[0] : undefined,
+    errors,
+    invalidFieldIds,
+  };
+};
+
+/**
+ * Legacy wrapper preserved for backward compatibility.
+ */
 export const validateLeaveQuota = (
   value: string | number,
   leaveTypeName: string,
   maxAllowed: number,
   quotaType: 'Standard' | 'Unlimited'
 ): ValidationResult => {
-  if (quotaType === 'Unlimited') return { valid: true };
-  
-  return validateField(value, {
-    required: true,
-    type: 'integer',
-    min: 0,
-    max: maxAllowed,
-    label: `${leaveTypeName} quota`
+  return validateAssignedLeaveQuota(value, {
+    leaveTypeName,
+    quotaType,
+    maximumQuota: maxAllowed,
   });
 };
 

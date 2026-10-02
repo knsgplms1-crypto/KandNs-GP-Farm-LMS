@@ -42,7 +42,7 @@ export const LeaveTypesModule: React.FC = () => {
     leaveCode: string;
     category: LeaveCategory;
     quotaType: 'Standard' | 'Unlimited';
-    defaultQuota: number | string;
+    maximumQuota: number | string;
     maxAllowedPerRequest: number | string;
     allowCombinedLeave: boolean;
     allowCarryForward: boolean;
@@ -57,7 +57,7 @@ export const LeaveTypesModule: React.FC = () => {
     leaveCode: '',
     category: 'Card Leaves',
     quotaType: 'Standard',
-    defaultQuota: '5',
+    maximumQuota: '5',
     maxAllowedPerRequest: '5',
     allowCombinedLeave: true,
     allowCarryForward: false,
@@ -108,7 +108,7 @@ export const LeaveTypesModule: React.FC = () => {
       leaveCode: '',
       category: 'Card Leaves',
       quotaType: 'Standard',
-      defaultQuota: 5,
+      maximumQuota: 5,
       maxAllowedPerRequest: 5,
       allowCombinedLeave: true,
       allowCarryForward: false,
@@ -122,14 +122,15 @@ export const LeaveTypesModule: React.FC = () => {
   };
 
   const handleOpenEditLtModal = (lt: LeaveType) => {
+    const maxQ = lt.maximumQuota ?? lt.totalQuota ?? lt.defaultQuota ?? (lt.quotaType === 'Unlimited' ? 0 : 5);
     setLtForm({
       leaveTypeId: lt.leaveTypeId,
       leaveTypeName: lt.leaveTypeName,
       leaveCode: lt.leaveCode || lt.leaveTypeName,
       category: lt.category,
       quotaType: lt.quotaType,
-      defaultQuota: lt.defaultQuota ?? lt.totalQuota,
-      maxAllowedPerRequest: lt.maxAllowedPerRequest ?? (lt.quotaType === 'Unlimited' ? 999999 : lt.totalQuota),
+      maximumQuota: lt.quotaType === 'Unlimited' ? 'Unlimited' : maxQ,
+      maxAllowedPerRequest: lt.maxAllowedPerRequest ?? (lt.quotaType === 'Unlimited' ? 999999 : maxQ),
       allowCombinedLeave: lt.allowCombinedLeave !== false,
       allowCarryForward: !!lt.allowCarryForward,
       expiryRule: lt.expiryRule || (lt.leaveTypeName === 'AL' ? 'Fiscal Year End' : 'None'),
@@ -179,16 +180,21 @@ export const LeaveTypesModule: React.FC = () => {
       return;
     }
 
-    const defQuotaNum = ltForm.quotaType === 'Unlimited' ? 999999 : Number(ltForm.defaultQuota || 0);
+    const maxQuotaNum = ltForm.quotaType === 'Unlimited' ? 0 : Number(ltForm.maximumQuota || 0);
     const maxReqNum = Number(ltForm.maxAllowedPerRequest || 0);
     const dispOrderNum = Number(ltForm.displayOrder || 0);
 
-    const defQuotaRes = ltForm.quotaType === 'Standard' 
-        ? validateLeaveQuota(ltForm.defaultQuota, ltForm.leaveTypeName, 999999, 'Standard') 
-        : { valid: true };
-    if (!defQuotaRes.valid) {
-        setModalError(defQuotaRes.error!);
+    if (ltForm.quotaType === 'Standard') {
+      const maxQuotaRes = validateField(ltForm.maximumQuota, {
+        required: true,
+        type: 'integer',
+        min: 0,
+        label: 'Maximum Quota',
+      });
+      if (!maxQuotaRes.valid) {
+        setModalError(maxQuotaRes.error!);
         return;
+      }
     }
 
     const maxReqRes = validateField(ltForm.maxAllowedPerRequest, {
@@ -224,8 +230,8 @@ export const LeaveTypesModule: React.FC = () => {
         leaveCode: cleanCode,
         category: ltForm.category,
         quotaType: ltForm.quotaType,
-        totalQuota: defQuotaNum,
-        defaultQuota: defQuotaNum,
+        maximumQuota: maxQuotaNum,
+        totalQuota: maxQuotaNum,
         maxAllowedPerRequest: maxReqNum,
         allowCombinedLeave: ltForm.allowCombinedLeave,
         allowCarryForward: ltForm.allowCarryForward,
@@ -290,7 +296,7 @@ export const LeaveTypesModule: React.FC = () => {
             Dynamic Leave Type Management
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Central Single Source of Truth for Leave Type policies, default quotas, request limits, combined leave, and carry-forward rules.
+            Central Single Source of Truth for Leave Type policies, maximum quotas (validation limits), request limits, combined leave, and carry-forward rules.
           </p>
         </div>
 
@@ -376,7 +382,7 @@ export const LeaveTypesModule: React.FC = () => {
                 <th className="py-3 px-4 w-12 text-center">#</th>
                 <th className="py-3 px-4">Leave Type</th>
                 <th className="py-3 px-4">Category</th>
-                <th className="py-3 px-4">Quota & Type</th>
+                <th className="py-3 px-4">Maximum Quota</th>
                 <th className="py-3 px-4">Max / Request</th>
                 <th className="py-3 px-4 text-center">Combined Leave</th>
                 <th className="py-3 px-4 text-center">Carry Forward</th>
@@ -408,6 +414,8 @@ export const LeaveTypesModule: React.FC = () => {
                       ? 'Eid Leave'
                       : lt.category;
 
+                  const maxQ = lt.maximumQuota ?? lt.totalQuota ?? lt.defaultQuota ?? 0;
+
                   return (
                     <tr key={lt.leaveTypeId} className="hover:bg-slate-50/80 transition">
                       <td className="py-3 px-4 text-slate-400 font-mono text-[11px] text-center">
@@ -435,15 +443,18 @@ export const LeaveTypesModule: React.FC = () => {
                             Unlimited
                           </span>
                         ) : (
-                          <span className="font-semibold text-slate-800">
-                            {lt.defaultQuota ?? lt.totalQuota} Days
-                          </span>
+                          <div>
+                            <span className="font-semibold text-slate-800">
+                              {maxQ} Days
+                            </span>
+                            <span className="text-[10px] text-slate-400 block font-normal">Max allowed limit</span>
+                          </div>
                         )}
                       </td>
                       <td className="py-3 px-4 text-slate-700 font-medium">
                         {lt.quotaType === 'Unlimited'
                           ? 'Unlimited'
-                          : `${lt.maxAllowedPerRequest ?? (lt.defaultQuota ?? lt.totalQuota)} Days`}
+                          : `${lt.maxAllowedPerRequest ?? maxQ} Days`}
                       </td>
                       <td className="py-3 px-4 text-center">
                         {lt.allowCombinedLeave !== false ? (
@@ -644,31 +655,37 @@ export const LeaveTypesModule: React.FC = () => {
                       setLtForm({
                         ...ltForm,
                         quotaType: e.target.value as any,
-                        defaultQuota: e.target.value === 'Unlimited' ? 999999 : (ltForm.defaultQuota || 5),
+                        maximumQuota: e.target.value === 'Unlimited' ? 'Unlimited' : (ltForm.maximumQuota === 'Unlimited' ? 5 : (ltForm.maximumQuota || 5)),
                       })
                     }
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   >
                     <option value="Standard">Standard</option>
-                    <option value="Unlimited font-semibold text-purple-700">Unlimited</option>
+                    <option value="Unlimited">Unlimited</option>
                   </select>
                 </div>
 
-                {/* Default Quota */}
+                {/* Maximum Quota (Validation Limit Only) */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">
-                    Default Quota (Days) <span className="text-rose-500">*</span>
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
+                      Maximum Quota (Days) <span className="text-rose-500">*</span>
+                    </label>
+                    <span className="text-[10px] text-blue-600 font-medium">Validation limit only</span>
+                  </div>
                   <input
                     type="number"
                     disabled={ltForm.quotaType === 'Unlimited'}
                     min={0}
-                    value={ltForm.quotaType === 'Unlimited' ? 'Unlimited' : ltForm.defaultQuota}
+                    value={ltForm.quotaType === 'Unlimited' ? 'Unlimited' : ltForm.maximumQuota}
                     onFocus={selectOnFocus}
-                    onChange={(e) => setLtForm({ ...ltForm, defaultQuota: e.target.value })}
-                    placeholder="e.g. 5"
+                    onChange={(e) => setLtForm({ ...ltForm, maximumQuota: e.target.value })}
+                    placeholder="e.g. 37 for AL, 10 for CL, 8 for SL"
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-500"
                   />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Maximum limit allowed for employee assignment. Initial employee quota is always 0.
+                  </p>
                 </div>
 
                 {/* Maximum Allowed Per Request */}

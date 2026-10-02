@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, onAuthStateChanged, signOut as firebaseSignOut, deleteUser } from 'firebase/auth';
-import { doc, getDoc, collection, getDocs, limit, query, where, setDoc, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, collection, getDocs, limit, query, where, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { UserProfile, WebsiteSystemSettings, Farm } from '../types';
 import { AUTHORITATIVE_DESIGNATIONS, AUTHORITATIVE_LEAVE_TYPES, INITIAL_SYSTEM_SETTINGS } from '../constants';
@@ -105,9 +105,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             leaveCode: def.name,
             category: def.category,
             quotaType: def.quotaType,
-            totalQuota: def.defaultQuota,
-            defaultQuota: def.defaultQuota,
-            maxAllowedPerRequest: def.quotaType === 'Unlimited' ? 999999 : (def.name === 'AL' ? 37 : def.defaultQuota),
+            maximumQuota: def.maximumQuota,
+            totalQuota: def.maximumQuota,
+            maxAllowedPerRequest: def.quotaType === 'Unlimited' ? 999999 : (def.name === 'AL' ? 37 : def.maximumQuota),
             allowCombinedLeave: true,
             allowCarryForward: def.name === 'AL',
             expiryRule: def.name === 'AL' ? 'Fiscal Year End' : 'None',
@@ -117,6 +117,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             createdDate: new Date().toISOString(),
             lastUpdated: new Date().toISOString(),
           });
+        }
+      } else {
+        // Safe migration for existing LeaveTypes:
+        // Ensure maximumQuota is defined on every LeaveType record without touching any employee quotas.
+        // Migrate defaultQuota value to maximumQuota where intended to represent the maximum limit.
+        for (const d of leaveTypeSnap.docs) {
+          const ltData = d.data();
+          if (ltData.maximumQuota === undefined || ltData.maximumQuota === null) {
+            let maxQ = 0;
+            if (ltData.quotaType === 'Unlimited') {
+              maxQ = 0;
+            } else if (ltData.leaveTypeName === 'AL') {
+              maxQ = 37;
+            } else if (ltData.leaveTypeName === 'CL') {
+              maxQ = 10;
+            } else if (ltData.leaveTypeName === 'SL') {
+              maxQ = 8;
+            } else if (
+              ltData.category === 'Monthly Off Leaves' ||
+              ltData.category === 'Gazetted Leaves' ||
+              ltData.category === 'Eid Leaves'
+            ) {
+              maxQ = 1;
+            } else {
+              maxQ = Number(ltData.maxAllowedPerRequest ?? ltData.defaultQuota ?? ltData.totalQuota ?? 0);
+            }
+            await updateDoc(d.ref, {
+              maximumQuota: maxQ,
+              totalQuota: maxQ,
+              lastUpdated: new Date().toISOString(),
+            });
+          }
         }
       }
 

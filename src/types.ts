@@ -55,8 +55,9 @@ export interface LeaveType {
   leaveCode?: string;
   category: LeaveCategory;
   quotaType: 'Standard' | 'Unlimited';
-  totalQuota: number; // Legacy alias for defaultQuota
-  defaultQuota?: number;
+  maximumQuota: number; // Configured maximum allowed quota (validation limit only)
+  totalQuota?: number; // Legacy alias preserved for backwards compatibility
+  defaultQuota?: number; // Deprecated legacy alias
   maxAllowedPerRequest?: number;
   allowCombinedLeave?: boolean;
   allowCarryForward?: boolean;

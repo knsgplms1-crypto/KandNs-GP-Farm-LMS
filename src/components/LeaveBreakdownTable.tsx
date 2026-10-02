@@ -79,9 +79,7 @@ export function computeLeaveBreakdownRows(
       ? 'Unlimited'
       : balObj
       ? balObj.remaining
-      : ltConfig
-      ? ltConfig.totalQuota
-      : '—';
+      : 0;
 
     return {
       leaveTypeId: item.leaveTypeId,

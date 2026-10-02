@@ -427,9 +427,9 @@ export const Reports: React.FC = () => {
                       {leaveTypes.map((lt) => {
                         const b = bals.find((x) => x.leaveTypeId === lt.leaveTypeId);
                         const isUnlimited = lt.quotaType === 'Unlimited';
-                        const total = isUnlimited ? '∞' : b?.totalQuota ?? lt.totalQuota;
+                        const total = isUnlimited ? '∞' : b?.totalQuota ?? 0;
                         const used = b?.used ?? 0;
-                        const remaining = isUnlimited ? '∞' : b?.remaining ?? lt.totalQuota;
+                        const remaining = isUnlimited ? '∞' : b?.remaining ?? 0;
 
                         return (
                           <div key={lt.leaveTypeId} className="p-2 bg-slate-50 rounded-lg border border-slate-200">
