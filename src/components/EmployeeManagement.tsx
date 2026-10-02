@@ -5,7 +5,7 @@ import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
-import { calculateTotalService, calculateProratedLeaves, getFinancialYearRange } from '../utils/serviceCalculator';
+import { calculateTotalService } from '../utils/serviceCalculator';
 import { selectOnFocus } from '../utils/formUtils';
 import { validateLeaveQuota } from '../utils/validation';
 import {
@@ -66,7 +66,7 @@ export const validateLeaveQuotas = (
     // Validate using centralized rules
     const maxLimit = lt.totalQuota !== undefined && lt.totalQuota !== null ? lt.totalQuota : (lt.defaultQuota || 0);
     const result = validateLeaveQuota(valStr, lt.leaveTypeName, maxLimit, lt.quotaType);
-    
+
     if (!result.valid) {
       errors.push(result.error!);
       invalidFieldIds.push(lt.leaveTypeId);
@@ -159,12 +159,7 @@ export const EmployeeManagement: React.FC = () => {
     district: '',
     cityArea: '',
   });
-  const [quotasToAssign, setQuotasToAssign] = useState<{ [ltId: string]: number }>({});
-  const [showPreCalcModal, setShowPreCalcModal] = useState(false);
-  const [preCalculatedQuotas, setPreCalculatedQuotas] = useState<{ [ltId: string]: number } | null>(null);
-  const [modalInputs, setModalInputs] = useState<{ [ltId: string]: string }>({});
-  const [lastHandledDate, setLastHandledDate] = useState<string | null>(null);
-  const [addStep, setAddStep] = useState<'info' | 'quota' | 'review'>('info');
+  const [addStep, setAddStep] = useState<'info' | 'summary'>('info');
 
   // Edit Employee Profile State
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
@@ -236,8 +231,6 @@ export const EmployeeManagement: React.FC = () => {
         .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
       setLeaveTypes(ltList.filter((lt) => lt.status === 'Active'));
 
-      // Initial empty quotas for adding new employee (do not prefill values)
-      setQuotasToAssign({});
 
       // 4. Employees
       let empQuery = collection(db, 'Employees');
@@ -341,60 +334,7 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Initialize modal inputs when modal opens
-  useEffect(() => {
-    if (showPreCalcModal && preCalculatedQuotas) {
-      const initial: { [key: string]: string } = {};
-      Object.entries(preCalculatedQuotas).forEach(([id, val]) => initial[id] = val.toString());
-      setModalInputs(initial);
-    }
-  }, [showPreCalcModal, preCalculatedQuotas]);
-
-  // Watch Joining Date for pre-calculation
-  useEffect(() => {
-    if (addStep !== 'quota') return;
-    if (!addForm.joiningDate) return;
-    if (lastHandledDate === addForm.joiningDate) return;
-
-    const joiningDate = new Date(addForm.joiningDate);
-    const { start, end } = getFinancialYearRange(new Date());
-
-    if (joiningDate >= start && joiningDate <= end) {
-      const prorated = calculateProratedLeaves(addForm.joiningDate);
-      if (prorated) {
-        // Robust identification: match by leaveCode (if available) or name keywords
-        const findLt = (keywords: string[]) => {
-          return leaveTypes.find(lt => 
-            keywords.some(keyword => 
-              lt.leaveTypeName.toLowerCase().includes(keyword.toLowerCase()) ||
-              (lt.leaveCode && lt.leaveCode.toLowerCase().includes(keyword.toLowerCase()))
-            )
-          );
-        };
-
-        const alLt = findLt(['annual', 'al']);
-        const clLt = findLt(['casual', 'cl']);
-        const slLt = findLt(['sick', 'sl']);
-
-        if (!alLt) console.warn('Could not identify Annual Leave type');
-        if (!clLt) console.warn('Could not identify Casual Leave type');
-        if (!slLt) console.warn('Could not identify Sick Leave type');
-
-        const calculated: { [ltId: string]: number } = {};
-        if (alLt) calculated[alLt.leaveTypeId] = parseFloat(prorated.al.toString());
-        if (clLt) calculated[clLt.leaveTypeId] = parseFloat(prorated.cl.toString());
-        if (slLt) calculated[slLt.leaveTypeId] = parseFloat(prorated.sl.toString());
-
-        if (Object.keys(calculated).length > 0) {
-          setPreCalculatedQuotas(calculated);
-          setShowPreCalcModal(true);
-          setLastHandledDate(addForm.joiningDate);
-        }
-      }
-    }
-  }, [addForm.joiningDate, leaveTypes, addStep, lastHandledDate]);
-
-  // Add Employee Workflow (Requirement 8)
+  // Add Employee Workflow
   const handleCreateEmployee = async () => {
     setNotification(null);
     const empId = addForm.employeeId.trim();
@@ -408,13 +348,6 @@ export const EmployeeManagement: React.FC = () => {
     const exists = employees.some((e) => e.employeeId.toLowerCase() === empId.toLowerCase());
     if (exists) {
       setNotification({ type: 'error', text: 'Employee ID already exists. Please enter a unique Employee ID.' });
-      return;
-    }
-
-    // Validate quotas before saving to Firestore
-    const valRes = validateLeaveQuotas(quotasToAssign, leaveTypes);
-    if (!valRes.valid) {
-      setNotification({ type: 'error', text: valRes.error! });
       return;
     }
 
@@ -432,45 +365,15 @@ export const EmployeeManagement: React.FC = () => {
         district: addForm.district ? addForm.district.trim() : '',
         cityArea: addForm.cityArea ? addForm.cityArea.trim() : '',
         employmentStatus: 'Active',
-        employeeStatus: 'Present/Active', // Requirement 8: Starts as Present/Active
+        employeeStatus: 'Present/Active',
         createdDate: now,
         lastUpdated: now,
       };
 
-      const batch = writeBatch(db);
-
-      // Save Employee doc
       const empRef = doc(db, 'Employees', empId);
-      batch.set(empRef, newEmp);
+      await setDoc(empRef, newEmp);
 
-      // Assign Quota for ALL currently active leave types (Empty input = 0)
-      leaveTypes.forEach((lt) => {
-        let assigned = 0;
-        if (lt.quotaType === 'Unlimited') {
-          assigned = 999999;
-        } else {
-          const rawVal = quotasToAssign[lt.leaveTypeId];
-          if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') {
-            const parsed = Number(rawVal);
-            assigned = isNaN(parsed) ? 0 : Math.max(0, parsed);
-          } else {
-            assigned = 0;
-          }
-        }
-
-        const balRef = doc(db, 'LeaveBalances', `${empId}_${lt.leaveTypeId}`);
-        batch.set(balRef, {
-          employeeId: empId,
-          leaveTypeId: lt.leaveTypeId,
-          totalQuota: assigned,
-          used: 0,
-          remaining: assigned,
-        });
-      });
-
-      await batch.commit();
-
-      setNotification({ type: 'success', text: `Employee ${empId} created successfully with assigned leave quotas.` });
+      setNotification({ type: 'success', text: `Employee ${empId} created successfully.` });
       // Reset form
       setAddForm({
         employeeId: '',
@@ -485,7 +388,6 @@ export const EmployeeManagement: React.FC = () => {
         cityArea: '',
       });
       setAddStep('info');
-      setLastHandledDate(null);
       setActiveSubTab('list');
       await loadAllData();
     } catch (err: any) {
@@ -868,7 +770,7 @@ export const EmployeeManagement: React.FC = () => {
         if (!hasFarm) missingRequired.push('Farm');
         if (!hasDesig) missingRequired.push('Designation');
         if (!hasJoin) missingRequired.push('Employee Joining Date');
-        
+
         if (missingRequired.length > 0) {
           setNotification({
             type: 'error',
@@ -879,7 +781,7 @@ export const EmployeeManagement: React.FC = () => {
 
         const dataRows = rawRows.slice(1).filter((r: any) => r && r.length > 0 && r.some((val: any) => val !== undefined && val !== null && String(val).trim() !== ''));
         const formatted: any[] = [];
-        
+
         dataRows.forEach((row: any, index: number) => {
           const rowObj: any = {};
           headers.forEach((header: string, hIdx: number) => {
@@ -1816,26 +1718,24 @@ export const EmployeeManagement: React.FC = () => {
             <div className="flex items-center gap-3">
               <span
                 className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
-                  addStep === 'quota' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'
+                  addStep === 'summary' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'
                 }`}
               >
                 2
               </span>
-              <span className={`text-xs font-semibold ${addStep === 'quota' ? 'text-slate-900' : 'text-slate-400'}`}>
-                Leave Quota Assignment
+              <span className={`text-xs font-semibold ${addStep === 'summary' ? 'text-slate-900' : 'text-slate-400'}`}>
+                Employee Summary
               </span>
             </div>
             <span className="text-slate-300">→</span>
             <div className="flex items-center gap-3">
               <span
-                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
-                  addStep === 'review' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'
-                }`}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold bg-slate-100 text-slate-500"
               >
                 3
               </span>
-              <span className={`text-xs font-semibold ${addStep === 'review' ? 'text-slate-900' : 'text-slate-400'}`}>
-                Review & Confirm
+              <span className="text-xs font-semibold text-slate-400">
+                Submit / Save Employee
               </span>
             </div>
           </div>
@@ -2034,352 +1934,20 @@ export const EmployeeManagement: React.FC = () => {
                       setNotification({ type: 'error', text: 'Please fill all 5 required employee fields: Employee ID, Employee Name, Farm, Designation, and Employee Joining Date.' });
                       return;
                     }
-                    setAddStep('quota');
+                    setAddStep('summary');
                   }}
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
                 >
-                  Next: Assign Leave Quotas →
+                  Next: Employee Summary →
                 </button>
               </div>
             </div>
           )}
 
-          {/* STEP 2: LEAVE CODE ASSIGNMENT (Category-wise organization: 4 separate cards) */}
-          {addStep === 'quota' && (() => {
-            const isCardCategory = (lt: LeaveType) =>
-              lt.category === 'Card Leaves' || lt.category?.toLowerCase().includes('card');
 
-            const isMonthlyCategory = (lt: LeaveType) =>
-              lt.category === 'Monthly Off Leaves' ||
-              lt.category?.toLowerCase().includes('monthly') ||
-              lt.leaveTypeName.toLowerCase().includes('off');
 
-            const isGazettedCategory = (lt: LeaveType) =>
-              (lt.category === 'Gazetted Leaves' || lt.category?.toLowerCase().includes('gazetted')) &&
-              !isMonthlyCategory(lt);
-
-            const isEidCategory = (lt: LeaveType) =>
-              lt.category === 'Eid Leaves' || lt.category?.toLowerCase().includes('eid');
-
-            const cardLeavesList = leaveTypes.filter((lt) => isCardCategory(lt));
-            const monthlyOffLeavesList = leaveTypes.filter((lt) => !isCardCategory(lt) && isMonthlyCategory(lt));
-            const gazettedLeavesList = leaveTypes.filter(
-              (lt) => !isCardCategory(lt) && !isMonthlyCategory(lt) && isGazettedCategory(lt)
-            );
-            const eidLeavesList = leaveTypes.filter(
-              (lt) => !isCardCategory(lt) && !isMonthlyCategory(lt) && !isGazettedCategory(lt) && isEidCategory(lt)
-            );
-            const otherLeavesList = leaveTypes.filter(
-              (lt) =>
-                !isCardCategory(lt) &&
-                !isMonthlyCategory(lt) &&
-                !isGazettedCategory(lt) &&
-                !isEidCategory(lt)
-            );
-
-            const renderLeaveTypeInput = (lt: LeaveType) => {
-              const isInvalid = invalidQuotaFields.includes(lt.leaveTypeId);
-              const maxLimit = lt.totalQuota !== undefined && lt.totalQuota !== null ? lt.totalQuota : lt.defaultQuota;
-
-              return (
-                <div
-                  key={lt.leaveTypeId}
-                  className={`p-3 bg-white rounded-xl border transition flex items-center justify-between gap-3 ${
-                    isInvalid
-                      ? 'border-rose-300 bg-rose-50/40 ring-1 ring-rose-400'
-                      : 'border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className={`text-xs font-semibold truncate ${isInvalid ? 'text-rose-900 font-bold' : 'text-slate-900'}`}>
-                        {lt.leaveTypeName}
-                      </p>
-                      {lt.leaveCode && lt.leaveCode !== lt.leaveTypeName && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
-                          {lt.leaveCode}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {lt.quotaType === 'Unlimited' ? (
-                        <span className="text-emerald-600 font-medium">Unlimited Quota</span>
-                      ) : maxLimit !== undefined && maxLimit !== null && maxLimit >= 0 ? (
-                        <span>Default / Max Limit: <strong className="text-slate-700">{maxLimit} d</strong></span>
-                      ) : (
-                        <span>Standard Quota</span>
-                      )}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {lt.quotaType === 'Unlimited' ? (
-                      <span className="text-xs font-semibold text-emerald-700 px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-lg whitespace-nowrap">
-                        Unlimited (LWP)
-                      </span>
-                    ) : (
-                      <div className="flex items-center gap-1.5">
-                        <label className="text-[11px] text-slate-500 font-medium">Quota:</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={quotasToAssign[lt.leaveTypeId] !== undefined ? quotasToAssign[lt.leaveTypeId] : ''}
-                          placeholder="0"
-                          onFocus={selectOnFocus}
-                          onChange={(e) => {
-                            const val = e.target.value === '' ? ('' as any) : parseInt(e.target.value);
-                            setQuotasToAssign({
-                              ...quotasToAssign,
-                              [lt.leaveTypeId]: val,
-                            });
-                            if (isInvalid) {
-                              const updatedInvalid = invalidQuotaFields.filter((id) => id !== lt.leaveTypeId);
-                              setInvalidQuotaFields(updatedInvalid);
-                              if (updatedInvalid.length === 0) setQuotaValidationErrors([]);
-                            }
-                          }}
-                          className={`w-20 px-2.5 py-1.5 bg-white border rounded-lg text-xs text-right font-medium focus:outline-none transition ${
-                            isInvalid
-                              ? 'border-rose-500 bg-rose-50/70 text-rose-900 ring-2 ring-rose-500/20 font-bold'
-                              : 'border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'
-                          }`}
-                        />
-                        <span className="text-[11px] text-slate-500">Days</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            };
-
-            return (
-              <div className="space-y-5">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Step 2: Leave Code Assignment</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Assign initial leave quotas for this employee. Leave types and rules are synchronized dynamically from the centralized Leave Types module.
-                  </p>
-                </div>
-
-                {/* Multi-error alert panel in Step 2 */}
-                {quotaValidationErrors.length > 0 && (
-                  <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-1.5 text-xs text-rose-800 animate-fadeIn">
-                    <div className="flex items-center justify-between font-bold text-rose-900 pb-1 border-b border-rose-200/60">
-                      <span className="flex items-center gap-1.5">
-                        <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                        Validation Errors ({quotaValidationErrors.length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuotaValidationErrors([]);
-                          setInvalidQuotaFields([]);
-                        }}
-                        className="text-rose-500 hover:text-rose-800 text-[11px] font-semibold cursor-pointer"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                    <ul className="list-disc list-inside space-y-1 pt-1 text-[11px]">
-                      {quotaValidationErrors.map((err, idx) => (
-                        <li key={idx} className="leading-snug">
-                          {err}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* CATEGORY 1: Card Leaves */}
-                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
-                  <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
-                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Card Leaves</h4>
-                    </div>
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      {cardLeavesList.length} leave type{cardLeavesList.length === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  <div className="p-3">
-                    {cardLeavesList.length === 0 ? (
-                      <p className="text-xs text-slate-400 italic py-2 text-center">No active Card Leaves configured.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {cardLeavesList.map(renderLeaveTypeInput)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* CATEGORY 2: Monthly Off */}
-                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
-                  <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Monthly Off</h4>
-                    </div>
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      {monthlyOffLeavesList.length} leave type{monthlyOffLeavesList.length === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  <div className="p-3">
-                    {monthlyOffLeavesList.length === 0 ? (
-                      <p className="text-xs text-slate-400 italic py-2 text-center">No active Monthly Off leaves configured.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {monthlyOffLeavesList.map(renderLeaveTypeInput)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* CATEGORY 3: Gazetted Leaves */}
-                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
-                  <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-600"></span>
-                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Gazetted Leaves</h4>
-                    </div>
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      {gazettedLeavesList.length} leave type{gazettedLeavesList.length === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  <div className="p-3">
-                    {gazettedLeavesList.length === 0 ? (
-                      <p className="text-xs text-slate-400 italic py-2 text-center">No active Gazetted Leaves configured.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {gazettedLeavesList.map(renderLeaveTypeInput)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* CATEGORY 4: Eid Leaves */}
-                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
-                  <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-purple-600"></span>
-                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Eid Leaves</h4>
-                    </div>
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      {eidLeavesList.length} leave type{eidLeavesList.length === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  <div className="p-3">
-                    {eidLeavesList.length === 0 ? (
-                      <p className="text-xs text-slate-400 italic py-2 text-center">No active Eid Leaves configured.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {eidLeavesList.map(renderLeaveTypeInput)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Additional / Custom Category if configured in centralized Leave Types */}
-                {otherLeavesList.length > 0 && (
-                  <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40 shadow-xs">
-                    <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-slate-600"></span>
-                        <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Other Leaves</h4>
-                      </div>
-                      <span className="text-[11px] text-slate-500 font-medium">
-                        {otherLeavesList.length} leave type{otherLeavesList.length === 1 ? '' : 's'}
-                      </span>
-                    </div>
-                    <div className="p-3">
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {otherLeavesList.map(renderLeaveTypeInput)}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex justify-between items-center pt-4 border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setAddStep('info')}
-                    className="px-4 py-2 rounded-xl text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                  >
-                    ← Back to Bio Details
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const valRes = validateLeaveQuotas(quotasToAssign, leaveTypes);
-                      if (!valRes.valid) {
-                        setQuotaValidationErrors(valRes.errors);
-                        setInvalidQuotaFields(valRes.invalidFieldIds);
-                        setNotification({ type: 'error', text: valRes.error! });
-                        return;
-                      }
-                      setQuotaValidationErrors([]);
-                      setInvalidQuotaFields([]);
-                      setAddStep('review');
-                    }}
-                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
-                  >
-                    Review Details & Confirm →
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* STEP 3: REVIEW & CONFIRM */}
-          {addStep === 'review' && (() => {
-            const getAssignedQuotaVal = (lt: LeaveType) => {
-              const rawVal = quotasToAssign[lt.leaveTypeId];
-              if (lt.quotaType === 'Unlimited') {
-                return rawVal === 0 ? 0 : 999999;
-              }
-              if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') {
-                const parsed = Number(rawVal);
-                return isNaN(parsed) ? 0 : Math.max(0, parsed);
-              }
-              return 0;
-            };
-
-            const isCardCategory = (lt: LeaveType) =>
-              lt.category === 'Card Leaves' || lt.category?.toLowerCase().includes('card');
-
-            const isMonthlyCategory = (lt: LeaveType) =>
-              lt.category === 'Monthly Off Leaves' ||
-              lt.category?.toLowerCase().includes('monthly') ||
-              lt.leaveTypeName.toLowerCase().includes('off');
-
-            const isGazettedCategory = (lt: LeaveType) =>
-              (lt.category === 'Gazetted Leaves' || lt.category?.toLowerCase().includes('gazetted')) &&
-              !isMonthlyCategory(lt);
-
-            const isEidCategory = (lt: LeaveType) =>
-              lt.category === 'Eid Leaves' || lt.category?.toLowerCase().includes('eid');
-
-            // Zero Leave Quotas Rule: If quota has value 0, do NOT display it
-            const positiveItems = leaveTypes
-              .map((lt) => ({ lt, val: getAssignedQuotaVal(lt) }))
-              .filter((item) => item.val > 0);
-
-            const cardLeavesPos = positiveItems.filter(({ lt }) => isCardCategory(lt));
-            const monthlyOffPos = positiveItems.filter(({ lt }) => !isCardCategory(lt) && isMonthlyCategory(lt));
-            const gazettedPos = positiveItems.filter(
-              ({ lt }) => !isCardCategory(lt) && !isMonthlyCategory(lt) && isGazettedCategory(lt)
-            );
-            const eidPos = positiveItems.filter(
-              ({ lt }) => !isCardCategory(lt) && !isMonthlyCategory(lt) && !isGazettedCategory(lt) && isEidCategory(lt)
-            );
-            const otherPos = positiveItems.filter(
-              ({ lt }) =>
-                !isCardCategory(lt) &&
-                !isMonthlyCategory(lt) &&
-                !isGazettedCategory(lt) &&
-                !isEidCategory(lt)
-            );
-
-            return (
+          {/* STEP 2: EMPLOYEE SUMMARY */}
+          {addStep === 'summary' && (
               <div className="space-y-4">
                 {/* Employee Information Summary (Required fields always shown; Empty optional fields omitted) */}
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
@@ -2466,127 +2034,24 @@ export const EmployeeManagement: React.FC = () => {
                   </div>
                 </div>
 
-                {/* ASSIGNED LEAVE QUOTAS SUMMARY (Only non-zero quotas displayed) */}
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold text-blue-700 uppercase tracking-wider">
-                      Assigned Leave Quotas Summary
-                    </h3>
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      {positiveItems.length === 0 ? 'No positive quotas assigned' : `${positiveItems.length} non-zero assignment(s)`}
-                    </span>
-                  </div>
-
-                  {positiveItems.length === 0 ? (
-                    <div className="p-3 bg-white border border-slate-200 rounded-lg text-center text-slate-500 text-xs italic">
-                      No positive leave quotas assigned. All unassigned leave quotas will be stored as numeric 0.
-                    </div>
-                  ) : (
-                    <div className="space-y-3 text-xs">
-                      {cardLeavesPos.length > 0 && (
-                        <div className="bg-white p-3 rounded-lg border border-slate-200">
-                          <p className="text-[10px] font-bold text-slate-700 uppercase tracking-wider mb-2 border-b border-slate-100 pb-1">
-                            Card Leaves
-                          </p>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            {cardLeavesPos.map(({ lt, val }) => (
-                              <div key={lt.leaveTypeId} className="p-2 bg-slate-50 rounded border border-slate-200">
-                                <span className="text-[10px] text-slate-500 block truncate">{lt.leaveTypeName}</span>
-                                <span className="font-bold text-slate-900">
-                                  {lt.quotaType === 'Unlimited' ? 'Unlimited' : `${val} d`}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {monthlyOffPos.length > 0 && (
-                        <div className="bg-white p-3 rounded-lg border border-slate-200">
-                          <p className="text-[10px] font-bold text-slate-700 uppercase tracking-wider mb-2 border-b border-slate-100 pb-1">
-                            Monthly Off
-                          </p>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            {monthlyOffPos.map(({ lt, val }) => (
-                              <div key={lt.leaveTypeId} className="p-2 bg-slate-50 rounded border border-slate-200 flex justify-between items-center">
-                                <span className="text-slate-700 font-medium truncate">{lt.leaveTypeName}:</span>
-                                <span className="font-bold text-blue-700 ml-1">{val}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {gazettedPos.length > 0 && (
-                        <div className="bg-white p-3 rounded-lg border border-slate-200">
-                          <p className="text-[10px] font-bold text-slate-700 uppercase tracking-wider mb-2 border-b border-slate-100 pb-1">
-                            Gazetted Leaves
-                          </p>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-                            {gazettedPos.map(({ lt, val }) => (
-                              <div key={lt.leaveTypeId} className="p-2 bg-slate-50 rounded border border-slate-200 flex justify-between items-center">
-                                <span className="text-slate-700 font-medium text-[11px] truncate">{lt.leaveTypeName}:</span>
-                                <span className="font-bold text-blue-700 ml-1">{val}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {eidPos.length > 0 && (
-                        <div className="bg-white p-3 rounded-lg border border-slate-200">
-                          <p className="text-[10px] font-bold text-slate-700 uppercase tracking-wider mb-2 border-b border-slate-100 pb-1">
-                            Eid Leaves
-                          </p>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-                            {eidPos.map(({ lt, val }) => (
-                              <div key={lt.leaveTypeId} className="p-2 bg-slate-50 rounded border border-slate-200 flex justify-between items-center">
-                                <span className="text-slate-700 font-medium text-[11px] truncate">{lt.leaveTypeName}:</span>
-                                <span className="font-bold text-blue-700 ml-1">{val}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {otherPos.length > 0 && (
-                        <div className="bg-white p-3 rounded-lg border border-slate-200">
-                          <p className="text-[10px] font-bold text-slate-700 uppercase tracking-wider mb-2 border-b border-slate-100 pb-1">
-                            Other Leaves
-                          </p>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            {otherPos.map(({ lt, val }) => (
-                              <div key={lt.leaveTypeId} className="p-2 bg-slate-50 rounded border border-slate-200 flex justify-between items-center">
-                                <span className="text-slate-700 font-medium text-[11px] truncate">{lt.leaveTypeName}:</span>
-                                <span className="font-bold text-blue-700 ml-1">{val}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex justify-between items-center pt-4 border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setAddStep('quota')}
-                    className="px-4 py-2 rounded-xl text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                  >
-                    ← Back to Quota Assignment
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCreateEmployee}
-                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
-                  >
-                    Confirm & Create Employee Record
-                  </button>
-                </div>
+              <div className="flex justify-between items-center pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setAddStep('info')}
+                  className="px-4 py-2 rounded-xl text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  ← Back to Employee Information
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreateEmployee}
+                  className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
+                >
+                  Submit / Save Employee
+                </button>
               </div>
-            );
-          })()}
+            </div>
+          )}
         </div>
       )}
 
@@ -3528,53 +2993,7 @@ export const EmployeeManagement: React.FC = () => {
           </div>
         </div>
       )}
-      {/* Leave Quota Pre-Calculation Dialog */}
-      {showPreCalcModal && preCalculatedQuotas && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl space-y-4">
-            <h2 className="text-sm font-bold text-slate-900">Leave Quota Pre-Calculation</h2>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              The following leave quota values have been calculated based on the employee's Joining Date. You may review, edit, or clear these values before saving.
-            </p>
-            <div className="bg-slate-50 p-4 rounded-xl space-y-2">
-              {leaveTypes.filter(lt => preCalculatedQuotas[lt.leaveTypeId] !== undefined).map(lt => (
-                <div key={lt.leaveTypeId} className="flex justify-between items-center text-xs gap-3">
-                  <span className="font-semibold text-slate-700 flex-1">{lt.leaveTypeName}</span>
-                  <input 
-                    type="number"
-                    value={modalInputs[lt.leaveTypeId] || ''}
-                    onFocus={selectOnFocus}
-                    onChange={(e) => setModalInputs(prev => ({ ...prev, [lt.leaveTypeId]: e.target.value }))}
-                    className="w-20 px-2 py-1 border border-slate-300 rounded text-right font-mono text-xs"
-                  />
-                </div>
-              ))}
-            </div>
-            <div className="flex gap-2 justify-end">
-              <button
-                onClick={() => { setShowPreCalcModal(false); setPreCalculatedQuotas(null); setModalInputs({}); }}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  const finalQuotas: { [key: string]: number } = {};
-                  Object.entries(modalInputs).forEach(([id, val]) => {
-                     finalQuotas[id] = parseFloat(val) || 0;
-                  });
-                  setQuotasToAssign({ ...quotasToAssign, ...finalQuotas });
-                  setShowPreCalcModal(false);
-                  setModalInputs({});
-                }}
-                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700"
-              >
-                Accept / OK
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
+
