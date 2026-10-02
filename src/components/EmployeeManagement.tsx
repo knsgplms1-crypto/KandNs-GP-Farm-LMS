@@ -3,11 +3,12 @@ import * as XLSX from 'xlsx';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory } from '../types';
+import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory, EmployeeRegistrationType } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
 import { calculateTotalService } from '../utils/serviceCalculator';
 import { selectOnFocus } from '../utils/formUtils';
-import { validateLeaveQuota } from '../utils/validation';
+import { validateLeaveQuota, validateEmployeeData, parseFlexibleDate } from '../utils/validation';
+import { AUTHORITATIVE_EMPLOYEE_FIELDS } from '../constants';
 import {
   Users,
   UserPlus,
@@ -146,16 +147,31 @@ export const EmployeeManagement: React.FC = () => {
   const [employeeClosures, setEmployeeClosures] = useState<any[]>([]);
   const [employeeTransfers, setEmployeeTransfers] = useState<FarmTransferRecord[]>([]);
 
-  // Add Employee Form State (1. ID, 2. Name, 3. Farm, 4. Designation, 5. Joining Date, 6. Date of Birth, 7. Transfer Date, 8. Province/Region, 9. District, 10. City/Area)
-  const [addForm, setAddForm] = useState({
+  // Add Employee Form State (12 Authoritative Fields per specification)
+  const [addForm, setAddForm] = useState<{
+    registrationType: EmployeeRegistrationType | '';
+    employeeId: string;
+    employeeName: string;
+    designation: string;
+    farm: string;
+    joiningDate: string;
+    dateOfBirth: string;
+    dailyWagesHireDate: string;
+    lastTransferDate: string;
+    province: string;
+    district: string;
+    cityArea: string;
+  }>({
+    registrationType: '',
     employeeId: '',
     employeeName: '',
-    farm: isPM ? '' : userFarmId,
     designation: '',
+    farm: isPM ? '' : userFarmId,
     joiningDate: new Date().toISOString().split('T')[0],
     dateOfBirth: '',
-    transferDate: '',
-    provinceRegion: '',
+    dailyWagesHireDate: '',
+    lastTransferDate: '',
+    province: '',
     district: '',
     cityArea: '',
   });
@@ -237,9 +253,14 @@ export const EmployeeManagement: React.FC = () => {
       const empSnap = await getDocs(empQuery);
       let empList = empSnap.docs.map((d) => {
         const data = d.data() as Employee;
+        const tfDate = data.lastTransferDate || data.transferDate || '';
+        const prov = data.province || data.provinceRegion || '';
         return {
           ...data,
-          transferDate: data.transferDate || data.lastTransferDate || '',
+          lastTransferDate: tfDate,
+          transferDate: tfDate,
+          province: prov,
+          provinceRegion: prov,
         };
       });
 
@@ -340,34 +361,40 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Add Employee Workflow
+  // Add Employee Workflow (12 Fields per specification)
   const handleCreateEmployee = async () => {
     setNotification(null);
+
+    const validation = validateEmployeeData(
+      addForm,
+      employees,
+      designations,
+      farms
+    );
+
+    if (!validation.valid) {
+      setNotification({ type: 'error', text: validation.errors[0] });
+      return;
+    }
+
     const empId = addForm.employeeId.trim();
-
-    if (!empId || !addForm.employeeName.trim() || !addForm.designation || !addForm.farm || !addForm.joiningDate) {
-      setNotification({ type: 'error', text: 'This field is required. Please fill all fields.' });
-      return;
-    }
-
-    // Check duplicate ID
-    const exists = employees.some((e) => e.employeeId.toLowerCase() === empId.toLowerCase());
-    if (exists) {
-      setNotification({ type: 'error', text: 'Employee ID already exists. Please enter a unique Employee ID.' });
-      return;
-    }
 
     try {
       const now = new Date().toISOString();
+      const lastTf = addForm.registrationType === 'New Employee' ? '' : (addForm.lastTransferDate ? addForm.lastTransferDate.trim() : '');
       const newEmp: Employee = {
         employeeId: empId,
         employeeName: addForm.employeeName.trim(),
+        registrationType: addForm.registrationType,
         farm: addForm.farm,
         designation: addForm.designation,
         joiningDate: addForm.joiningDate,
         dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
-        transferDate: addForm.transferDate ? addForm.transferDate.trim() : '',
-        provinceRegion: addForm.provinceRegion ? addForm.provinceRegion.trim() : '',
+        dailyWagesHireDate: addForm.dailyWagesHireDate ? addForm.dailyWagesHireDate.trim() : '',
+        lastTransferDate: lastTf,
+        transferDate: lastTf, // Preserved for backward compatibility
+        province: addForm.province ? addForm.province.trim() : '',
+        provinceRegion: addForm.province ? addForm.province.trim() : '', // Preserved for backward compatibility
         district: addForm.district ? addForm.district.trim() : '',
         cityArea: addForm.cityArea ? addForm.cityArea.trim() : '',
         employmentStatus: 'Active',
@@ -382,14 +409,16 @@ export const EmployeeManagement: React.FC = () => {
       setNotification({ type: 'success', text: `Employee ${empId} created successfully.` });
       // Reset form
       setAddForm({
+        registrationType: '',
         employeeId: '',
         employeeName: '',
         farm: isPM ? '' : userFarmId,
         designation: '',
         joiningDate: new Date().toISOString().split('T')[0],
         dateOfBirth: '',
-        transferDate: '',
-        provinceRegion: '',
+        dailyWagesHireDate: '',
+        lastTransferDate: '',
+        province: '',
         district: '',
         cityArea: '',
       });
@@ -544,47 +573,61 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Dynamic columns generator for Excel bulk import (strictly matching Add New Employee form fields)
+  // Dynamic columns generator for Excel bulk import (strictly matching the 12 Add New Employee form fields)
   const getExcelColumns = () => {
-    const cols = [
-      'Employee ID',
-      'Employee Name',
-      'Farm',
-      'Designation',
-      'Employee Joining Date',
-      'Date of Birth',
-      'Transfer Date',
-      'Province/Region',
-      'District',
-      'City/Area',
-    ];
-
-    // Follow the same category order: Card Leaves, Monthly Off, Gazetted Leaves, Eid Leaves
-    const categoryOrder: LeaveCategory[] = [
-      'Card Leaves',
-      'Monthly Off Leaves',
-      'Gazetted Leaves',
-      'Eid Leaves',
-    ];
-
-    const sortedLeaveTypes = [...leaveTypes].sort((a, b) => {
-      const catA = categoryOrder.indexOf(a.category);
-      const catB = categoryOrder.indexOf(b.category);
-      if (catA !== catB) return catA - catB;
-      return (a.displayOrder || 0) - (b.displayOrder || 0);
-    });
-
-    sortedLeaveTypes.forEach((lt) => {
-      cols.push(`${lt.leaveTypeName} Quota`);
-    });
-    return cols;
+    return AUTHORITATIVE_EMPLOYEE_FIELDS.map((f) => f.excelHeader);
   };
 
-  // 1. Download Blank dynamically generated Excel Sample File
+  // 1. Download Blank dynamically generated Excel Sample File with 2 demonstration rows
   const handleDownloadSampleFile = () => {
     try {
       const headers = getExcelColumns();
-      const worksheet = XLSX.utils.aoa_to_sheet([headers]);
+      const sampleRow1 = [
+        'New Employee',
+        'SAMPLE-001',
+        'Muhammad Ali',
+        'Poultry Attendant',
+        'SAMPLE FARM',
+        '01/10/2026',
+        '15/05/1995',
+        '',
+        '',
+        'Khyber Pakhtunkhwa',
+        'Abbottabad',
+        'Abbottabad',
+      ];
+      const sampleRow2 = [
+        'Already in Service',
+        'SAMPLE-002',
+        'Ahmad Khan',
+        'Farm Manager',
+        'SAMPLE FARM',
+        '10/03/2020',
+        '20/08/1988',
+        '',
+        '15/07/2025',
+        'Khyber Pakhtunkhwa',
+        'Abbottabad',
+        'Abbottabad',
+      ];
+
+      const worksheet = XLSX.utils.aoa_to_sheet([headers, sampleRow1, sampleRow2]);
+
+      worksheet['!cols'] = [
+        { wch: 28 }, // Employee Registration Type
+        { wch: 16 }, // Employee ID
+        { wch: 24 }, // Employee Name
+        { wch: 24 }, // Designation
+        { wch: 18 }, // Farm
+        { wch: 16 }, // Joining Date
+        { wch: 16 }, // Date of Birth
+        { wch: 24 }, // Daily Wages Hire Date
+        { wch: 20 }, // Last Transfer Date
+        { wch: 24 }, // Province
+        { wch: 20 }, // District
+        { wch: 20 }, // City / Area
+      ];
+
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Sample Template');
 
@@ -613,14 +656,14 @@ export const EmployeeManagement: React.FC = () => {
       if (!h) return false;
       const clean = h.trim();
       if (expectedHeaders.includes(clean)) return true;
-      if (clean === 'Joining Date') return true;
-      if (clean === 'Date of Birth (Optional)') return true;
-      if (clean === 'Transfer Date' || clean === 'Transfer Date (Optional)') return true;
-      if (clean === 'Last Transfer Date' || clean === 'Last Transfer Date (Optional)') return true;
-      if (clean === 'Province/Region (Optional)') return true;
-      if (clean === 'District (Optional)') return true;
-      if (clean === 'City/Area (Optional)') return true;
-      if (leaveTypes.some((lt) => lt.leaveTypeName === clean || `${lt.leaveTypeName} Quota` === clean)) return true;
+      if (clean === 'Employee Registration Type' || clean === 'Registration Type') return true;
+      if (clean === 'Joining Date' || clean === 'Employee Joining Date') return true;
+      if (clean === 'Date of Birth' || clean === 'Date of Birth (Optional)') return true;
+      if (clean === 'Daily Wages Hire Date' || clean === 'Daily Wages Hire Date (Optional)') return true;
+      if (clean === 'Last Transfer Date' || clean === 'Last Transfer Date (Optional)' || clean === 'Transfer Date' || clean === 'Transfer Date (Optional)') return true;
+      if (clean === 'Province' || clean === 'Province (Optional)' || clean === 'Province/Region' || clean === 'Province/Region (Optional)') return true;
+      if (clean === 'District' || clean === 'District (Optional)') return true;
+      if (clean === 'City / Area' || clean === 'City / Area (Optional)' || clean === 'City/Area' || clean === 'City/Area (Optional)') return true;
       return false;
     };
 
@@ -628,102 +671,114 @@ export const EmployeeManagement: React.FC = () => {
     if (unexpectedCols.length > 0) {
       errors.push({
         row: 1,
-        message: `Extra unexpected or obsolete column(s) found: ${unexpectedCols.join(', ')}. Please use the updated sample template.`,
+        message: `Extra unexpected or obsolete column(s) found: ${unexpectedCols.join(', ')}. Please use the updated sample template (Quota columns are not permitted in employee bulk import).`,
       });
     }
 
     data.forEach((rowObj) => {
       const rowNum = rowObj._rowNumber;
+      const regTypeRaw = String(rowObj['Employee Registration Type'] || rowObj['Registration Type'] || '').trim();
       const empId = String(rowObj['Employee ID'] || '').trim();
       const empName = String(rowObj['Employee Name'] || '').trim();
-      const joinDateRaw = String(rowObj['Employee Joining Date'] || rowObj['Joining Date'] || '').trim();
       const farmRaw = String(rowObj['Farm'] || '').trim();
       const designationRaw = String(rowObj['Designation'] || '').trim();
+      const joinDateRaw = String(rowObj['Joining Date'] || rowObj['Employee Joining Date'] || '').trim();
+      const dobRaw = String(rowObj['Date of Birth'] || rowObj['Date of Birth (Optional)'] || '').trim();
+      const dwRaw = String(rowObj['Daily Wages Hire Date'] || rowObj['Daily Wages Hire Date (Optional)'] || '').trim();
+      const tfRaw = String(
+        rowObj['Last Transfer Date'] ||
+        rowObj['Last Transfer Date (Optional)'] ||
+        rowObj['Transfer Date'] ||
+        rowObj['Transfer Date (Optional)'] ||
+        ''
+      ).trim();
+      const provinceRaw = String(
+        rowObj['Province'] ||
+        rowObj['Province (Optional)'] ||
+        rowObj['Province/Region'] ||
+        rowObj['Province/Region (Optional)'] ||
+        ''
+      ).trim();
+      const districtRaw = String(rowObj['District'] || rowObj['District (Optional)'] || '').trim();
+      const cityRaw = String(
+        rowObj['City / Area'] ||
+        rowObj['City / Area (Optional)'] ||
+        rowObj['City/Area'] ||
+        rowObj['City/Area (Optional)'] ||
+        ''
+      ).trim();
 
-      if (!empId) {
-        errors.push({ row: rowNum, message: 'Employee ID is required.' });
-      } else {
+      // Check if sample row was left in the file
+      const isSample =
+        empId.toUpperCase().startsWith('SAMPLE') ||
+        farmRaw.toUpperCase().includes('SAMPLE') ||
+        empName.toUpperCase().includes('SAMPLE');
+
+      if (isSample) {
+        errors.push({
+          row: rowNum,
+          empId,
+          message: `Sample/example row detected ("${empId || empName}"). Sample rows must be removed from the Excel file before importing.`,
+        });
+        return;
+      }
+
+      // Check duplicates in uploaded file
+      if (empId) {
         if (seenEmpIdsInFile.has(empId.toLowerCase())) {
           errors.push({ row: rowNum, empId, message: `Duplicate Employee ID "${empId}" inside the Excel file.` });
         } else {
           seenEmpIdsInFile.add(empId.toLowerCase());
         }
-
-        const existsInDb = employees.some((e) => e.employeeId.toLowerCase() === empId.toLowerCase());
-        if (existsInDb) {
-          errors.push({ row: rowNum, empId, message: `Employee ID "${empId}" already exists in the database.` });
-        }
       }
 
-      if (!empName) {
-        errors.push({ row: rowNum, empId, message: 'Employee Name is required.' });
+      // Check date formats and values
+      const joinParsed = parseFlexibleDate(joinDateRaw);
+      const dobParsed = parseFlexibleDate(dobRaw);
+      const dwParsed = parseFlexibleDate(dwRaw);
+      const tfParsed = parseFlexibleDate(tfRaw);
+
+      if (joinDateRaw && (!joinParsed.valid || !joinParsed.isoDate)) {
+        errors.push({ row: rowNum, empId, message: `Invalid Joining Date "${joinDateRaw}". Expected format: DD/MM/YYYY.` });
+      }
+      if (dobRaw && (!dobParsed.valid || !dobParsed.isoDate)) {
+        errors.push({ row: rowNum, empId, message: `Invalid Date of Birth "${dobRaw}". Expected format: DD/MM/YYYY.` });
+      }
+      if (dwRaw && (!dwParsed.valid || !dwParsed.isoDate)) {
+        errors.push({ row: rowNum, empId, message: `Invalid Daily Wages Hire Date "${dwRaw}". Expected format: DD/MM/YYYY.` });
+      }
+      if (regTypeRaw === 'New Employee' && tfRaw) {
+        errors.push({ row: rowNum, empId, message: 'Last Transfer Date must be blank when Employee Registration Type is "New Employee".' });
+      } else if (regTypeRaw === 'Already in Service' && tfRaw && (!tfParsed.valid || !tfParsed.isoDate)) {
+        errors.push({ row: rowNum, empId, message: `Invalid Last Transfer Date "${tfRaw}". Expected format: DD/MM/YYYY.` });
       }
 
-      if (!joinDateRaw) {
-        errors.push({ row: rowNum, empId, message: 'Employee Joining Date is required.' });
-      } else {
-        const d = new Date(joinDateRaw);
-        if (isNaN(d.getTime())) {
-          errors.push({ row: rowNum, empId, message: `Invalid Joining Date "${joinDateRaw}". Use YYYY-MM-DD format.` });
-        }
-      }
+      // Authoritative unified employee validation
+      const empVal = validateEmployeeData(
+        {
+          registrationType: regTypeRaw,
+          employeeId: empId,
+          employeeName: empName,
+          designation: designationRaw,
+          farm: farmRaw,
+          joiningDate: joinParsed.valid && joinParsed.isoDate ? joinParsed.isoDate : joinDateRaw,
+          dateOfBirth: dobParsed.valid && dobParsed.isoDate ? dobParsed.isoDate : dobRaw,
+          dailyWagesHireDate: dwParsed.valid && dwParsed.isoDate ? dwParsed.isoDate : dwRaw,
+          lastTransferDate: tfParsed.valid && tfParsed.isoDate ? tfParsed.isoDate : tfRaw,
+          province: provinceRaw,
+          district: districtRaw,
+          cityArea: cityRaw,
+        },
+        employees,
+        designations,
+        farms
+      );
 
-      if (!farmRaw) {
-        errors.push({ row: rowNum, empId, message: 'Farm is required.' });
-      } else {
-        const farmExists = farms.some(
-          (f) => f.farmId.toLowerCase() === farmRaw.toLowerCase() || f.farmName.toLowerCase() === farmRaw.toLowerCase()
-        );
-        if (!farmExists) {
-          errors.push({ row: rowNum, empId, message: `Invalid farm "${farmRaw}". Must match an existing Farm ID or Name.` });
-        }
-      }
-
-      if (!designationRaw) {
-        errors.push({ row: rowNum, empId, message: 'Designation is required.' });
-      } else {
-        const desigExists = designations.some(
-          (d) =>
-            d.designationId.toLowerCase() === designationRaw.toLowerCase() ||
-            d.designationName.toLowerCase() === designationRaw.toLowerCase()
-        );
-        if (!desigExists) {
-          errors.push({ row: rowNum, empId, message: `Invalid designation "${designationRaw}". Must match an existing Designation.` });
-        }
-      }
-
-      // Validate Optional Date of Birth
-      const dobRaw = String(rowObj['Date of Birth'] || rowObj['Date of Birth (Optional)'] || '').trim();
-      if (dobRaw) {
-        const d = new Date(dobRaw);
-        if (isNaN(d.getTime())) {
-          errors.push({ row: rowNum, empId, message: `Invalid Date of Birth "${dobRaw}". Use YYYY-MM-DD format.` });
-        }
-      }
-
-      // Validate Optional Transfer Date
-      const tfRaw = String(rowObj['Transfer Date'] || rowObj['Transfer Date (Optional)'] || rowObj['Last Transfer Date'] || rowObj['Last Transfer Date (Optional)'] || '').trim();
-      if (tfRaw) {
-        const d = new Date(tfRaw);
-        if (isNaN(d.getTime())) {
-          errors.push({ row: rowNum, empId, message: `Invalid Transfer Date "${tfRaw}". Use YYYY-MM-DD format.` });
-        }
-      }
-
-      // Validate leave quotas against central rules
-      const rowQuotas: { [ltId: string]: number | string } = {};
-      leaveTypes.forEach((lt) => {
-        const quotaKey = `${lt.leaveTypeName} Quota`;
-        const fallbackKey = lt.leaveTypeName;
-        const val = rowObj[quotaKey] !== undefined ? rowObj[quotaKey] : rowObj[fallbackKey];
-        if (val !== undefined && val !== null && String(val).trim() !== '') {
-          rowQuotas[lt.leaveTypeId] = val;
-        }
-      });
-      const rowValRes = validateLeaveQuotas(rowQuotas, leaveTypes);
-      if (!rowValRes.valid) {
-        rowValRes.errors.forEach((err) => {
-          errors.push({ row: rowNum, empId, message: err });
+      if (!empVal.valid) {
+        empVal.errors.forEach((err) => {
+          if (!errors.some((e) => e.row === rowNum && e.message === err)) {
+            errors.push({ row: rowNum, empId, message: err });
+          }
         });
       }
     });
@@ -754,7 +809,7 @@ export const EmployeeManagement: React.FC = () => {
     reader.onload = (evt) => {
       try {
         const data = new Uint8Array(evt.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
+        const workbook = XLSX.read(data, { type: 'array', cellDates: false });
         const firstSheetName = workbook.SheetNames[0];
         const worksheet = workbook.Sheets[firstSheetName];
         const rawRows = XLSX.utils.sheet_to_json<any>(worksheet, { header: 1 });
@@ -764,19 +819,21 @@ export const EmployeeManagement: React.FC = () => {
           return;
         }
 
-        const headers = (rawRows[0] as string[]).map(h => String(h || '').trim());
+        const headers = (rawRows[0] as string[]).map((h) => String(h || '').trim());
+        const hasRegType = headers.includes('Employee Registration Type') || headers.includes('Registration Type');
         const hasId = headers.includes('Employee ID');
         const hasName = headers.includes('Employee Name');
-        const hasFarm = headers.includes('Farm');
         const hasDesig = headers.includes('Designation');
-        const hasJoin = headers.includes('Employee Joining Date') || headers.includes('Joining Date');
+        const hasFarm = headers.includes('Farm');
+        const hasJoin = headers.includes('Joining Date') || headers.includes('Employee Joining Date');
 
         const missingRequired: string[] = [];
+        if (!hasRegType) missingRequired.push('Employee Registration Type');
         if (!hasId) missingRequired.push('Employee ID');
         if (!hasName) missingRequired.push('Employee Name');
-        if (!hasFarm) missingRequired.push('Farm');
         if (!hasDesig) missingRequired.push('Designation');
-        if (!hasJoin) missingRequired.push('Employee Joining Date');
+        if (!hasFarm) missingRequired.push('Farm');
+        if (!hasJoin) missingRequired.push('Joining Date');
 
         if (missingRequired.length > 0) {
           setNotification({
@@ -840,11 +897,12 @@ export const EmployeeManagement: React.FC = () => {
       };
 
       for (const rowObj of parsedData) {
+        const regTypeRaw = String(rowObj['Employee Registration Type'] || rowObj['Registration Type'] || '').trim();
         const empId = String(rowObj['Employee ID'] || '').trim();
         const empName = String(rowObj['Employee Name'] || '').trim();
         const designationRaw = String(rowObj['Designation'] || '').trim();
         const farmRaw = String(rowObj['Farm'] || '').trim();
-        const joinDateRaw = String(rowObj['Employee Joining Date'] || rowObj['Joining Date'] || '').trim();
+        const joinDateRaw = String(rowObj['Joining Date'] || rowObj['Employee Joining Date'] || '').trim();
 
         const targetFarm = farms.find(
           (f) =>
@@ -860,26 +918,58 @@ export const EmployeeManagement: React.FC = () => {
         );
         const designationName = targetDesig ? targetDesig.designationName : designationRaw;
 
-        const d = new Date(joinDateRaw);
-        const joiningDate = d.toISOString().split('T')[0];
+        const joinParsed = parseFlexibleDate(joinDateRaw);
+        const joiningDate = joinParsed.isoDate || joinDateRaw;
 
-        const dobRaw = rowObj['Date of Birth'] || rowObj['Date of Birth (Optional)'] || '';
-        const tfRaw = rowObj['Transfer Date'] || rowObj['Transfer Date (Optional)'] || rowObj['Last Transfer Date'] || rowObj['Last Transfer Date (Optional)'] || '';
-        const provinceRaw = rowObj['Province/Region'] || rowObj['Province/Region (Optional)'] || '';
-        const districtRaw = rowObj['District'] || rowObj['District (Optional)'] || '';
-        const cityRaw = rowObj['City/Area'] || rowObj['City/Area (Optional)'] || '';
+        const dobRaw = String(rowObj['Date of Birth'] || rowObj['Date of Birth (Optional)'] || '').trim();
+        const dobParsed = parseFlexibleDate(dobRaw);
+        const dobFormatted = dobParsed.isoDate || '';
+
+        const dwRaw = String(rowObj['Daily Wages Hire Date'] || rowObj['Daily Wages Hire Date (Optional)'] || '').trim();
+        const dwParsed = parseFlexibleDate(dwRaw);
+        const dwFormatted = dwParsed.isoDate || '';
+
+        const tfRaw = String(
+          rowObj['Last Transfer Date'] ||
+          rowObj['Last Transfer Date (Optional)'] ||
+          rowObj['Transfer Date'] ||
+          rowObj['Transfer Date (Optional)'] ||
+          ''
+        ).trim();
+        const tfParsed = parseFlexibleDate(tfRaw);
+        const tfFormatted = (regTypeRaw === 'Already in Service' && tfParsed.isoDate) ? tfParsed.isoDate : '';
+
+        const provinceRaw = String(
+          rowObj['Province'] ||
+          rowObj['Province (Optional)'] ||
+          rowObj['Province/Region'] ||
+          rowObj['Province/Region (Optional)'] ||
+          ''
+        ).trim();
+        const districtRaw = String(rowObj['District'] || rowObj['District (Optional)'] || '').trim();
+        const cityRaw = String(
+          rowObj['City / Area'] ||
+          rowObj['City / Area (Optional)'] ||
+          rowObj['City/Area'] ||
+          rowObj['City/Area (Optional)'] ||
+          ''
+        ).trim();
 
         const newEmp: Employee = {
           employeeId: empId,
           employeeName: empName,
+          registrationType: regTypeRaw as 'New Employee' | 'Already in Service',
           designation: designationName,
           farm: farmId,
           joiningDate: joiningDate,
-          dateOfBirth: dobRaw ? String(dobRaw).trim() : '',
-          transferDate: tfRaw ? String(tfRaw).trim() : '',
-          provinceRegion: provinceRaw ? String(provinceRaw).trim() : '',
-          district: districtRaw ? String(districtRaw).trim() : '',
-          cityArea: cityRaw ? String(cityRaw).trim() : '',
+          dateOfBirth: dobFormatted,
+          dailyWagesHireDate: dwFormatted,
+          lastTransferDate: tfFormatted,
+          transferDate: tfFormatted,
+          province: provinceRaw,
+          provinceRegion: provinceRaw,
+          district: districtRaw,
+          cityArea: cityRaw,
           employmentStatus: 'Active',
           employeeStatus: 'Present/Active',
           createdDate: now,
@@ -891,33 +981,6 @@ export const EmployeeManagement: React.FC = () => {
         count++;
         await commitBatchIfNeeded();
 
-        leaveTypes.forEach((lt) => {
-          const quotaKey = `${lt.leaveTypeName} Quota`;
-          const fallbackKey = lt.leaveTypeName;
-          const raw = rowObj[quotaKey] !== undefined ? rowObj[quotaKey] : rowObj[fallbackKey];
-          let assigned = 0;
-
-          if (lt.quotaType === 'Unlimited') {
-            assigned = 999999;
-          } else if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
-            const parsed = Number(raw);
-            assigned = isNaN(parsed) ? 0 : Math.max(0, parsed);
-          } else {
-            assigned = 0;
-          }
-
-          const balRef = doc(db, 'LeaveBalances', `${empId}_${lt.leaveTypeId}`);
-          batch.set(balRef, {
-            employeeId: empId,
-            leaveTypeId: lt.leaveTypeId,
-            totalQuota: assigned,
-            used: 0,
-            remaining: assigned,
-          });
-          count++;
-        });
-
-        await commitBatchIfNeeded();
         successCount++;
       }
 
@@ -1746,19 +1809,43 @@ export const EmployeeManagement: React.FC = () => {
             </div>
           </div>
 
-          {/* STEP 1: EMPLOYEE INFORMATION (Exact 10-field order) */}
+          {/* STEP 1: EMPLOYEE INFORMATION (Exact 12-field order) */}
           {addStep === 'info' && (
             <div className="space-y-4">
               <p className="text-xs text-slate-500 leading-relaxed">
-                Step 1: Enter employee information. Fields 1 to 5 are required; Date of Birth, Transfer Date, Province/Region, District, and City/Area are optional. Employee status starts automatically as{' '}
+                Step 1: Enter employee information. Fields 1 to 6 are required; Date of Birth, Daily Wages Hire Date, Last Transfer Date (conditional), Province, District, and City / Area are optional. Employee status starts automatically as{' '}
                 <span className="text-emerald-600 font-semibold">Present/Active</span>.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* 1. Employee ID — Required */}
+                {/* 1. Employee Registration Type — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    1. Employee ID <span className="text-rose-500">*</span>
+                    1. Employee Registration Type <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={addForm.registrationType}
+                    onChange={(e) => {
+                      const val = e.target.value as EmployeeRegistrationType | '';
+                      setAddForm({
+                        ...addForm,
+                        registrationType: val,
+                        lastTransferDate: val === 'New Employee' ? '' : addForm.lastTransferDate,
+                      });
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  >
+                    <option value="">Select Registration Type...</option>
+                    <option value="New Employee">New Employee</option>
+                    <option value="Already in Service">Already in Service</option>
+                  </select>
+                  <p className="text-[10px] text-slate-400 mt-1">Select registration status (New Employee or Already in Service).</p>
+                </div>
+
+                {/* 2. Employee ID — Required */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    2. Employee ID <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -1769,13 +1856,13 @@ export const EmployeeManagement: React.FC = () => {
                     placeholder="e.g. EMP-101"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Unique, manually entered, permanent ID.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">Unique, permanent, immutable Employee ID.</p>
                 </div>
 
-                {/* 2. Employee Name — Required */}
+                {/* 3. Employee Name — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    2. Employee Name <span className="text-rose-500">*</span>
+                    3. Employee Name <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -1786,26 +1873,6 @@ export const EmployeeManagement: React.FC = () => {
                     placeholder="Full legal employee name"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                </div>
-
-                {/* 3. Farm — Required */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    3. Farm <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={addForm.farm}
-                    onChange={(e) => setAddForm({ ...addForm, farm: e.target.value })}
-                    disabled={!isPM}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:opacity-60"
-                  >
-                    <option value="">Select Farm...</option>
-                    {farms.map((f) => (
-                      <option key={f.farmId} value={f.farmId}>
-                        {f.farmName} ({f.farmId})
-                      </option>
-                    ))}
-                  </select>
                 </div>
 
                 {/* 4. Designation — Required */}
@@ -1827,10 +1894,30 @@ export const EmployeeManagement: React.FC = () => {
                   </select>
                 </div>
 
-                {/* 5. Employee Joining Date — Required */}
+                {/* 5. Farm — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    5. Employee Joining Date <span className="text-rose-500">*</span>
+                    5. Farm <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={addForm.farm}
+                    onChange={(e) => setAddForm({ ...addForm, farm: e.target.value })}
+                    disabled={!isPM}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:opacity-60"
+                  >
+                    <option value="">Select Farm...</option>
+                    {farms.map((f) => (
+                      <option key={f.farmId} value={f.farmId}>
+                        {f.farmName} ({f.farmId})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 6. Joining Date — Required */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    6. Joining Date <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="date"
@@ -1839,13 +1926,13 @@ export const EmployeeManagement: React.FC = () => {
                     onChange={(e) => setAddForm({ ...addForm, joiningDate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Official regular joining date.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">Official joining date.</p>
                 </div>
 
-                {/* 6. Date of Birth — Optional */}
+                {/* 7. Date of Birth — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    6. Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    7. Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="date"
@@ -1856,40 +1943,65 @@ export const EmployeeManagement: React.FC = () => {
                   <p className="text-[10px] text-slate-400 mt-1">Optional. Can be entered or updated later.</p>
                 </div>
 
-                {/* 7. Transfer Date — Optional */}
+                {/* 8. Daily Wages Hire Date — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    7. Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    8. Daily Wages Hire Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="date"
-                    value={addForm.transferDate}
-                    onChange={(e) => setAddForm({ ...addForm, transferDate: e.target.value })}
+                    value={addForm.dailyWagesHireDate}
+                    onChange={(e) => setAddForm({ ...addForm, dailyWagesHireDate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional. Date of transfer if applicable.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">Optional date of initial daily wages hire if applicable.</p>
                 </div>
 
-                {/* 8. Province/Region — Optional */}
+                {/* 9. Last Transfer Date — Optional / Conditional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    8. Province/Region <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    9. Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  </label>
+                  <input
+                    type="date"
+                    disabled={addForm.registrationType === 'New Employee' || !addForm.registrationType}
+                    value={addForm.lastTransferDate}
+                    onChange={(e) => setAddForm({ ...addForm, lastTransferDate: e.target.value })}
+                    className={`w-full px-3 py-2 border rounded-xl text-xs focus:outline-none ${
+                      addForm.registrationType === 'New Employee' || !addForm.registrationType
+                        ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                        : 'bg-white border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'
+                    }`}
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    {addForm.registrationType === 'New Employee'
+                      ? 'Disabled for New Employee. User cannot enter a Last Transfer Date.'
+                      : addForm.registrationType === 'Already in Service'
+                      ? 'Optional. Enter employee’s latest transfer date if applicable.'
+                      : 'Disabled. Select Employee Registration Type first.'}
+                  </p>
+                </div>
+
+                {/* 10. Province — Optional */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    10. Province <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="text"
-                    value={addForm.provinceRegion}
+                    value={addForm.province}
                     onFocus={selectOnFocus}
-                    onChange={(e) => setAddForm({ ...addForm, provinceRegion: e.target.value })}
+                    onChange={(e) => setAddForm({ ...addForm, province: e.target.value })}
                     placeholder="e.g. Punjab, Sindh, KPK, Balochistan"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                   <p className="text-[10px] text-slate-400 mt-1">Optional province or administrative region.</p>
                 </div>
 
-                {/* 9. District — Optional */}
+                {/* 11. District — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    9. District <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    11. District <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="text"
@@ -1902,10 +2014,10 @@ export const EmployeeManagement: React.FC = () => {
                   <p className="text-[10px] text-slate-400 mt-1">Optional district.</p>
                 </div>
 
-                {/* 10. City/Area — Optional */}
+                {/* 12. City / Area — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    10. City/Area <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    12. City / Area <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="text"
@@ -1930,14 +2042,14 @@ export const EmployeeManagement: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    if (
-                      !addForm.employeeId.trim() ||
-                      !addForm.employeeName.trim() ||
-                      !addForm.farm ||
-                      !addForm.designation ||
-                      !addForm.joiningDate
-                    ) {
-                      setNotification({ type: 'error', text: 'Please fill all 5 required employee fields: Employee ID, Employee Name, Farm, Designation, and Employee Joining Date.' });
+                    const validation = validateEmployeeData(
+                      addForm,
+                      employees,
+                      designations,
+                      farms
+                    );
+                    if (!validation.valid) {
+                      setNotification({ type: 'error', text: validation.errors[0] });
                       return;
                     }
                     setAddStep('summary');
@@ -1950,95 +2062,106 @@ export const EmployeeManagement: React.FC = () => {
             </div>
           )}
 
-
-
           {/* STEP 2: EMPLOYEE SUMMARY */}
           {addStep === 'summary' && (
-              <div className="space-y-4">
-                {/* Employee Information Summary (Required fields always shown; Empty optional fields omitted) */}
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                  <h3 className="text-xs font-bold text-blue-700 uppercase tracking-wider">
-                    Employee Information Summary
-                  </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
-                    {/* 1. Employee ID — Required */}
+            <div className="space-y-4">
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                <h3 className="text-xs font-bold text-blue-700 uppercase tracking-wider">
+                  Employee Information Summary
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
+                  {/* 1. Employee Registration Type */}
+                  <div>
+                    <span className="text-slate-500">1. Registration Type:</span>
+                    <p className="font-semibold text-blue-700">{addForm.registrationType}</p>
+                  </div>
+
+                  {/* 2. Employee ID */}
+                  <div>
+                    <span className="text-slate-500">2. Employee ID:</span>
+                    <p className="font-mono font-bold text-slate-900">{addForm.employeeId}</p>
+                  </div>
+
+                  {/* 3. Employee Name */}
+                  <div>
+                    <span className="text-slate-500">3. Employee Name:</span>
+                    <p className="font-semibold text-slate-900">{addForm.employeeName}</p>
+                  </div>
+
+                  {/* 4. Designation */}
+                  <div>
+                    <span className="text-slate-500">4. Designation:</span>
+                    <p className="text-slate-800 font-medium">{addForm.designation}</p>
+                  </div>
+
+                  {/* 5. Farm */}
+                  <div>
+                    <span className="text-slate-500">5. Farm:</span>
+                    <p className="text-slate-800 font-medium">
+                      {getFarmDisplayName(addForm.farm)} ({addForm.farm})
+                    </p>
+                  </div>
+
+                  {/* 6. Joining Date */}
+                  <div>
+                    <span className="text-slate-500">6. Joining Date:</span>
+                    <p className="text-slate-800 font-medium">{addForm.joiningDate}</p>
+                  </div>
+
+                  {/* 7. Date of Birth — Optional */}
+                  {addForm.dateOfBirth && addForm.dateOfBirth.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">1. Employee ID:</span>
-                      <p className="font-mono font-bold text-slate-900">{addForm.employeeId}</p>
+                      <span className="text-slate-500">7. Date of Birth:</span>
+                      <p className="text-slate-800">{addForm.dateOfBirth}</p>
                     </div>
+                  )}
 
-                    {/* 2. Employee Name — Required */}
+                  {/* 8. Daily Wages Hire Date — Optional */}
+                  {addForm.dailyWagesHireDate && addForm.dailyWagesHireDate.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">2. Employee Name:</span>
-                      <p className="font-semibold text-slate-900">{addForm.employeeName}</p>
+                      <span className="text-slate-500">8. Daily Wages Hire Date:</span>
+                      <p className="text-slate-800">{addForm.dailyWagesHireDate}</p>
                     </div>
+                  )}
 
-                    {/* 3. Farm — Required */}
+                  {/* 9. Last Transfer Date — Conditional */}
+                  {addForm.registrationType === 'Already in Service' && addForm.lastTransferDate && addForm.lastTransferDate.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">3. Farm:</span>
-                      <p className="text-slate-800 font-medium">
-                        {getFarmDisplayName(addForm.farm)} ({addForm.farm})
-                      </p>
+                      <span className="text-slate-500">9. Last Transfer Date:</span>
+                      <p className="text-slate-800">{addForm.lastTransferDate}</p>
                     </div>
+                  )}
 
-                    {/* 4. Designation — Required */}
+                  {/* 10. Province — Optional */}
+                  {addForm.province && addForm.province.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">4. Designation:</span>
-                      <p className="text-slate-800 font-medium">{addForm.designation}</p>
+                      <span className="text-slate-500">10. Province:</span>
+                      <p className="text-slate-800">{addForm.province}</p>
                     </div>
+                  )}
 
-                    {/* 5. Employee Joining Date — Required */}
+                  {/* 11. District — Optional */}
+                  {addForm.district && addForm.district.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">5. Employee Joining Date:</span>
-                      <p className="text-slate-800 font-medium">{addForm.joiningDate}</p>
+                      <span className="text-slate-500">11. District:</span>
+                      <p className="text-slate-800">{addForm.district}</p>
                     </div>
+                  )}
 
-                    {/* 6. Date of Birth — Optional (Omit if empty) */}
-                    {addForm.dateOfBirth && addForm.dateOfBirth.trim() !== '' && (
-                      <div>
-                        <span className="text-slate-500">6. Date of Birth:</span>
-                        <p className="text-slate-800">{addForm.dateOfBirth}</p>
-                      </div>
-                    )}
-
-                    {/* 7. Transfer Date — Optional (Omit if empty) */}
-                    {addForm.transferDate && addForm.transferDate.trim() !== '' && (
-                      <div>
-                        <span className="text-slate-500">7. Transfer Date:</span>
-                        <p className="text-slate-800">{addForm.transferDate}</p>
-                      </div>
-                    )}
-
-                    {/* 8. Province/Region — Optional (Omit if empty) */}
-                    {addForm.provinceRegion && addForm.provinceRegion.trim() !== '' && (
-                      <div>
-                        <span className="text-slate-500">8. Province/Region:</span>
-                        <p className="text-slate-800">{addForm.provinceRegion}</p>
-                      </div>
-                    )}
-
-                    {/* 9. District — Optional (Omit if empty) */}
-                    {addForm.district && addForm.district.trim() !== '' && (
-                      <div>
-                        <span className="text-slate-500">9. District:</span>
-                        <p className="text-slate-800">{addForm.district}</p>
-                      </div>
-                    )}
-
-                    {/* 10. City/Area — Optional (Omit if empty) */}
-                    {addForm.cityArea && addForm.cityArea.trim() !== '' && (
-                      <div>
-                        <span className="text-slate-500">10. City/Area:</span>
-                        <p className="text-slate-800">{addForm.cityArea}</p>
-                      </div>
-                    )}
-
+                  {/* 12. City / Area — Optional */}
+                  {addForm.cityArea && addForm.cityArea.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">Initial Status:</span>
-                      <p className="text-emerald-600 font-semibold">Present/Active</p>
+                      <span className="text-slate-500">12. City / Area:</span>
+                      <p className="text-slate-800">{addForm.cityArea}</p>
                     </div>
+                  )}
+
+                  <div>
+                    <span className="text-slate-500">Initial Status:</span>
+                    <p className="text-emerald-600 font-semibold">Present/Active</p>
                   </div>
                 </div>
+              </div>
 
               <div className="flex justify-between items-center pt-4 border-t border-slate-200">
                 <button
@@ -2071,9 +2194,34 @@ export const EmployeeManagement: React.FC = () => {
             <div>
               <h2 className="text-base font-bold text-slate-900">Bulk Import</h2>
               <p className="text-xs text-slate-500">
-                Download a dynamically synchronized sample template, fill details, and upload.
+                Download the synchronized sample Excel template, fill employee details, and upload.
               </p>
             </div>
+          </div>
+
+          {/* Bulk Import Guidance Card */}
+          <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2 text-xs text-slate-700">
+            <div className="font-semibold text-blue-900 flex items-center gap-1.5 text-xs">
+              <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+              <span>Bulk Import Guidelines (Synchronized with Add New Employee Form):</span>
+            </div>
+            <ul className="space-y-1 list-disc list-inside text-[11px] text-slate-600 leading-relaxed">
+              <li>
+                <span className="font-medium text-slate-800">12 Form Fields:</span> Registration Type, Employee ID, Employee Name, Designation, Farm, Joining Date, Date of Birth, Daily Wages Hire Date, Last Transfer Date, Province, District, City / Area.
+              </li>
+              <li>
+                <span className="font-medium text-slate-800">Standard Date Format:</span> Use <span className="font-mono font-semibold text-blue-800">DD/MM/YYYY</span> (e.g. <span className="font-mono text-slate-800">01/10/2026</span>, <span className="font-mono text-slate-800">15/05/1995</span>).
+              </li>
+              <li>
+                <span className="font-medium text-slate-800">Two Sample Rows:</span> The template includes 2 example rows (<span className="font-mono font-semibold">SAMPLE-001</span> & <span className="font-mono font-semibold">SAMPLE-002</span>) for demonstration. Please remove or replace them before importing.
+              </li>
+              <li>
+                <span className="font-medium text-slate-800">Last Transfer Date:</span> Must be blank for <span className="italic">New Employee</span>; optional for <span className="italic">Already in Service</span>.
+              </li>
+              <li>
+                <span className="font-medium text-slate-800">No Leave Quotas:</span> Leave quotas and balances are managed separately under Quota Management and must NOT be added to this import template.
+              </li>
+            </ul>
           </div>
 
           {/* Action Buttons in exact sequence */}
@@ -2237,6 +2385,10 @@ export const EmployeeManagement: React.FC = () => {
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
                     <div>
+                      <span className="text-slate-500 block">Registration Type:</span>
+                      <span className="font-semibold text-blue-700">{selectedEmployee.registrationType || <span className="text-slate-400 italic">—</span>}</span>
+                    </div>
+                    <div>
                       <span className="text-slate-500 block">1. Employee ID:</span>
                       <span className="font-mono font-bold text-blue-600 text-sm">{selectedEmployee.employeeId}</span>
                     </div>
@@ -2261,25 +2413,29 @@ export const EmployeeManagement: React.FC = () => {
                       <span className="text-slate-800">{selectedEmployee.dateOfBirth || <span className="text-slate-400 italic">Not Specified</span>}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">7. Transfer Date:</span>
+                      <span className="text-slate-500 block">7. Daily Wages Hire Date:</span>
+                      <span className="text-slate-800">{selectedEmployee.dailyWagesHireDate || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">8. Last Transfer Date:</span>
                       <span className="text-slate-800 font-medium">
-                        {(selectedEmployee.transferDate || selectedEmployee.lastTransferDate) ? (
-                          String(selectedEmployee.transferDate || selectedEmployee.lastTransferDate).trim().split('T')[0]
+                        {(selectedEmployee.lastTransferDate || selectedEmployee.transferDate) ? (
+                          String(selectedEmployee.lastTransferDate || selectedEmployee.transferDate).trim().split('T')[0]
                         ) : (
                           <span className="text-slate-400 italic">—</span>
                         )}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">8. Province/Region:</span>
-                      <span className="text-slate-800">{selectedEmployee.provinceRegion || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                      <span className="text-slate-500 block">9. Province:</span>
+                      <span className="text-slate-800">{selectedEmployee.province || selectedEmployee.provinceRegion || <span className="text-slate-400 italic">Not Specified</span>}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">9. District:</span>
+                      <span className="text-slate-500 block">10. District:</span>
                       <span className="text-slate-800">{selectedEmployee.district || <span className="text-slate-400 italic">Not Specified</span>}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">10. City/Area:</span>
+                      <span className="text-slate-500 block">11. City / Area:</span>
                       <span className="text-slate-800">{selectedEmployee.cityArea || <span className="text-slate-400 italic">Not Specified</span>}</span>
                     </div>
                     <div>

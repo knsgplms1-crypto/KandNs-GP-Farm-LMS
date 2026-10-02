@@ -69,18 +69,24 @@ export interface LeaveType {
   lastUpdatedBy?: string;
 }
 
+export type EmployeeRegistrationType = 'New Employee' | 'Already in Service';
+
 export interface Employee {
   employeeId: string; // Required, immutable, unique
   employeeName: string;
+  registrationType?: EmployeeRegistrationType | string; // 1. Employee Registration Type
   designation: string;
   farm: string; // Farm ID
   joiningDate: string; // YYYY-MM-DD
   dateOfBirth?: string; // Optional YYYY-MM-DD
-  transferDate?: string; // Optional YYYY-MM-DD (Employee-level Transfer Date)
-  lastTransferDate?: string; // Optional YYYY-MM-DD (Preserved for backward compatibility)
-  provinceRegion?: string; // Optional Province/Region
+  dailyWagesHireDate?: string; // Optional YYYY-MM-DD
+  transferDate?: string; // Optional YYYY-MM-DD (Preserved for backward compatibility)
+  lastTransferDate?: string; // Optional YYYY-MM-DD
+  province?: string; // Optional Province
+  provinceRegion?: string; // Optional Province/Region (Preserved for backward compatibility)
   district?: string; // Optional District
   cityArea?: string; // Optional City/Area
+  employmentType?: string; // Historical field preserved for backward compatibility
   employmentStatus?: 'Active' | 'Inactive'; // Overall company record status
   employeeStatus: EmployeeStatus; // Leave / Duty status
   createdDate: string;

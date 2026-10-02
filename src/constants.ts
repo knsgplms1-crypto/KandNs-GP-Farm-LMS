@@ -90,3 +90,133 @@ export const INITIAL_SYSTEM_SETTINGS: WebsiteSystemSettings = {
   developerWhatsApp: "+92 300 0000000",
   mainPageInformation: "Official Employee & Leave Management Portal for K&N's Grand Parent (GP) Poultry Farm operations.",
 };
+
+export interface AuthoritativeEmployeeField {
+  fieldNumber: number;
+  key: string;
+  label: string;
+  excelHeader: string;
+  required: boolean;
+  type: 'select' | 'text' | 'date';
+  options?: readonly string[];
+  helperText?: string;
+  placeholder?: string;
+}
+
+export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[] = [
+  {
+    fieldNumber: 1,
+    key: 'registrationType',
+    label: 'Employee Registration Type',
+    excelHeader: 'Employee Registration Type',
+    required: true,
+    type: 'select',
+    options: ['New Employee', 'Already in Service'],
+    helperText: 'Required. Options: New Employee, Already in Service.',
+  },
+  {
+    fieldNumber: 2,
+    key: 'employeeId',
+    label: 'Employee ID',
+    excelHeader: 'Employee ID',
+    required: true,
+    type: 'text',
+    placeholder: 'e.g. EMP-101',
+    helperText: 'Required. Unique, immutable Employee ID.',
+  },
+  {
+    fieldNumber: 3,
+    key: 'employeeName',
+    label: 'Employee Name',
+    excelHeader: 'Employee Name',
+    required: true,
+    type: 'text',
+    placeholder: 'Full legal employee name',
+    helperText: 'Required.',
+  },
+  {
+    fieldNumber: 4,
+    key: 'designation',
+    label: 'Designation',
+    excelHeader: 'Designation',
+    required: true,
+    type: 'select',
+    helperText: 'Required. Select from active designations.',
+  },
+  {
+    fieldNumber: 5,
+    key: 'farm',
+    label: 'Farm',
+    excelHeader: 'Farm',
+    required: true,
+    type: 'select',
+    helperText: 'Required. Select farm branch.',
+  },
+  {
+    fieldNumber: 6,
+    key: 'joiningDate',
+    label: 'Joining Date',
+    excelHeader: 'Joining Date',
+    required: true,
+    type: 'date',
+    helperText: 'Required. Official joining date (YYYY-MM-DD).',
+  },
+  {
+    fieldNumber: 7,
+    key: 'dateOfBirth',
+    label: 'Date of Birth',
+    excelHeader: 'Date of Birth',
+    required: false,
+    type: 'date',
+    helperText: 'Optional. Valid date if provided.',
+  },
+  {
+    fieldNumber: 8,
+    key: 'dailyWagesHireDate',
+    label: 'Daily Wages Hire Date',
+    excelHeader: 'Daily Wages Hire Date',
+    required: false,
+    type: 'date',
+    helperText: 'Optional. Date of daily wages hire if applicable.',
+  },
+  {
+    fieldNumber: 9,
+    key: 'lastTransferDate',
+    label: 'Last Transfer Date',
+    excelHeader: 'Last Transfer Date',
+    required: false,
+    type: 'date',
+    helperText: 'Conditional: Disabled for New Employee; Optional for Already in Service.',
+  },
+  {
+    fieldNumber: 10,
+    key: 'province',
+    label: 'Province',
+    excelHeader: 'Province',
+    required: false,
+    type: 'text',
+    placeholder: 'e.g. Punjab, Sindh, KPK, Balochistan',
+    helperText: 'Optional province/region.',
+  },
+  {
+    fieldNumber: 11,
+    key: 'district',
+    label: 'District',
+    excelHeader: 'District',
+    required: false,
+    type: 'text',
+    placeholder: 'e.g. Rawalpindi, Lahore, Abbottabad',
+    helperText: 'Optional district.',
+  },
+  {
+    fieldNumber: 12,
+    key: 'cityArea',
+    label: 'City / Area',
+    excelHeader: 'City / Area',
+    required: false,
+    type: 'text',
+    placeholder: 'e.g. Gujar Khan, Taxila, Chakwal',
+    helperText: 'Optional city or local area.',
+  },
+] as const;
+
