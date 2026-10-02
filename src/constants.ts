@@ -172,15 +172,6 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
   },
   {
     fieldNumber: 8,
-    key: 'dailyWagesHireDate',
-    label: 'Daily Wages Hire Date',
-    excelHeader: 'Daily Wages Hire Date',
-    required: false,
-    type: 'date',
-    helperText: 'Optional. Date of daily wages hire if applicable.',
-  },
-  {
-    fieldNumber: 9,
     key: 'lastTransferDate',
     label: 'Last Transfer Date',
     excelHeader: 'Last Transfer Date',
@@ -189,7 +180,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Conditional: Disabled for New Employee; Optional for Already in Service.',
   },
   {
-    fieldNumber: 10,
+    fieldNumber: 9,
     key: 'province',
     label: 'Province',
     excelHeader: 'Province',
@@ -199,7 +190,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Optional province/region.',
   },
   {
-    fieldNumber: 11,
+    fieldNumber: 10,
     key: 'district',
     label: 'District',
     excelHeader: 'District',
@@ -209,7 +200,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Optional district.',
   },
   {
-    fieldNumber: 12,
+    fieldNumber: 11,
     key: 'cityArea',
     label: 'City / Area',
     excelHeader: 'City / Area',

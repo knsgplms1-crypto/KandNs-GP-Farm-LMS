@@ -160,7 +160,6 @@ export interface EmployeeInputData {
   farm: string;
   joiningDate: string;
   dateOfBirth?: string;
-  dailyWagesHireDate?: string;
   lastTransferDate?: string;
   province?: string;
   district?: string;
@@ -256,16 +255,7 @@ export const validateEmployeeData = (
     }
   }
 
-  // 8. Daily Wages Hire Date (Optional, validate date if provided)
-  const dwDate = (data.dailyWagesHireDate || '').trim();
-  if (dwDate) {
-    const pDate = parseFlexibleDate(dwDate);
-    if (!pDate.valid || !pDate.isoDate) {
-      errors.push(`Invalid Daily Wages Hire Date "${dwDate}". Expected format: DD/MM/YYYY or YYYY-MM-DD.`);
-    }
-  }
-
-  // 9. Last Transfer Date (Conditional on registrationType)
+  // 8. Last Transfer Date (Conditional on registrationType)
   const tfDate = (data.lastTransferDate || '').trim();
   if (regType === 'New Employee') {
     if (tfDate) {
@@ -280,9 +270,9 @@ export const validateEmployeeData = (
     }
   }
 
-  // 10. Province (Optional - blank allowed)
-  // 11. District (Optional - blank allowed)
-  // 12. City / Area (Optional - blank allowed)
+  // 9. Province (Optional - blank allowed)
+  // 10. District (Optional - blank allowed)
+  // 11. City / Area (Optional - blank allowed)
 
   return {
     valid: errors.length === 0,
