@@ -36,6 +36,22 @@ interface LeaveTransactionsReportProps {
   userFarmId: string;
 }
 
+// Helper to get local date strings avoiding timezone offset bugs
+const getLocalTodayDateStr = (): string => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const getLocalFirstDayOfCurrentMonthStr = (): string => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}-01`;
+};
+
 export const LeaveTransactionsReport: React.FC<LeaveTransactionsReportProps> = ({
   transactions,
   employees,
@@ -46,11 +62,11 @@ export const LeaveTransactionsReport: React.FC<LeaveTransactionsReportProps> = (
   isPM,
   userFarmId,
 }) => {
-  // Filters
+  // Filters (Defaults: From Date = 1st of current month, To Date = Today)
   const [filterFY, setFilterFY] = useState<string>('ALL');
   const [filterMonth, setFilterMonth] = useState<string>('ALL');
-  const [filterDateFrom, setFilterDateFrom] = useState<string>('');
-  const [filterDateTo, setFilterDateTo] = useState<string>('');
+  const [filterDateFrom, setFilterDateFrom] = useState<string>(() => getLocalFirstDayOfCurrentMonthStr());
+  const [filterDateTo, setFilterDateTo] = useState<string>(() => getLocalTodayDateStr());
   const [filterFarm, setFilterFarm] = useState<string>(isPM ? 'ALL' : userFarmId || 'ALL');
   const [filterEmpQuery, setFilterEmpQuery] = useState<string>('');
   const [filterDesignation, setFilterDesignation] = useState<string>('ALL');
@@ -62,8 +78,8 @@ export const LeaveTransactionsReport: React.FC<LeaveTransactionsReportProps> = (
   const handleResetFilters = () => {
     setFilterFY('ALL');
     setFilterMonth('ALL');
-    setFilterDateFrom('');
-    setFilterDateTo('');
+    setFilterDateFrom(getLocalFirstDayOfCurrentMonthStr());
+    setFilterDateTo(getLocalTodayDateStr());
     setFilterFarm(isPM ? 'ALL' : userFarmId || 'ALL');
     setFilterEmpQuery('');
     setFilterDesignation('ALL');

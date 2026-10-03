@@ -5,6 +5,29 @@ import { useAuth } from '../context/AuthContext';
 import { Employee } from '../types';
 import { Calculator, Calendar, Clock, UserCheck } from 'lucide-react';
 
+// Helper to get local today date avoiding timezone shift
+const getLocalTodayDateStr = (): string => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+// Default dates for New Employee Leave Quota Calculator:
+// From Date: 1 October of the current Financial Year (runs July to June)
+// To Date: 30 June of the following year (end of FY period)
+const getDefaultQuotaCalculatorDates = (): { fromDate: string; toDate: string } => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = d.getMonth() + 1; // 1-12
+  // Financial Year in K&N GP Poultry runs 1 July (year) to 30 June (year + 1)
+  const fyStartYear = month >= 7 ? year : year - 1;
+  const fromDate = `${fyStartYear}-10-01`;
+  const toDate = `${fyStartYear + 1}-06-30`;
+  return { fromDate, toDate };
+};
+
 export const Calculators: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
@@ -20,14 +43,12 @@ export const Calculators: React.FC = () => {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selectedEmpId, setSelectedEmpId] = useState('');
   const [selectedEmp, setSelectedEmp] = useState<Employee | null>(null);
-  const [serviceAsOfDate, setServiceAsOfDate] = useState(new Date().toISOString().split('T')[0]);
+  const [serviceAsOfDate, setServiceAsOfDate] = useState(getLocalTodayDateStr);
   const [serviceResult, setServiceResult] = useState<{ years: number; months: number; days: number } | null>(null);
 
-  // New Employee Leave Quota Calculator State
-  const [quotaJoiningDate, setQuotaJoiningDate] = useState(new Date().toISOString().split('T')[0]);
-  const [quotaToDate, setQuotaToDate] = useState(
-    new Date(new Date().getFullYear(), 11, 31).toISOString().split('T')[0]
-  );
+  // New Employee Leave Quota Calculator State (Defaults: 1 Oct of current FY -> 30 Jun of following year)
+  const [quotaJoiningDate, setQuotaJoiningDate] = useState(() => getDefaultQuotaCalculatorDates().fromDate);
+  const [quotaToDate, setQuotaToDate] = useState(() => getDefaultQuotaCalculatorDates().toDate);
   const [calculatedQuotas, setCalculatedQuotas] = useState<{
     days: number;
     al: number;
@@ -266,7 +287,7 @@ export const Calculators: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                To Date (Inclusive, e.g. Year End Dec 31)
+                To Date (Inclusive, e.g. FY End Jun 30)
               </label>
               <input
                 type="date"
