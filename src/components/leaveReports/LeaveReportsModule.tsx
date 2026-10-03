@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
@@ -13,7 +13,6 @@ import {
   CombinedLeaveTransaction,
   LeaveClosure,
   LeaveExtension,
-  LeaveBalance,
 } from '../../types';
 import { INITIAL_DEFAULT_FINANCIAL_YEARS } from '../quota/quotaUtils';
 import { reconcileEmployeeQuotasList } from '../../utils/leaveCalculations';
@@ -68,43 +67,46 @@ interface ReportSubModuleConfig {
 export const LeaveReportsModule: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
-  const isGuest = userProfile?.role === 'Guest';
   const userFarmId = userProfile?.assignedFarmId || '';
 
   const [activeTab, setActiveTab] = useState<LeaveReportTabId>('transactions');
 
-  // Master Data State
+  // Master Metadata State (Farms, Designations, LeaveTypes, Employees, FinancialYears)
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [farms, setFarms] = useState<Farm[]>([]);
   const [designations, setDesignations] = useState<Designation[]>([]);
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   const [financialYears, setFinancialYears] = useState<FinancialYear[]>(INITIAL_DEFAULT_FINANCIAL_YEARS);
+  const [metadataLoading, setMetadataLoading] = useState(true);
+
+  // Company-wide Transaction State (Loaded lazily ONLY for multi-employee / company-wide reports)
   const [quotas, setQuotas] = useState<EmployeeQuota[]>([]);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
   const [transactions, setTransactions] = useState<CombinedLeaveTransaction[]>([]);
   const [leaveClosures, setLeaveClosures] = useState<LeaveClosure[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [companyDataLoading, setCompanyDataLoading] = useState(false);
+  const companyDataLoadedRef = useRef(false);
 
-  // Load all authoritative collections
-  const loadMasterData = async () => {
-    setLoading(true);
+  // 1. Load Master Metadata (lightweight & required for dropdowns/search across all reports)
+  const loadMasterMetadata = useCallback(async () => {
+    setMetadataLoading(true);
     try {
-      // 1. Farms
+      // Farms
       const farmSnap = await getDocs(collection(db, 'Farms'));
       setFarms(farmSnap.docs.map((d) => d.data() as Farm));
 
-      // 2. Designations
+      // Designations
       const desigSnap = await getDocs(collection(db, 'Designations'));
       setDesignations(desigSnap.docs.map((d) => d.data() as Designation));
 
-      // 3. Leave Types
+      // Leave Types
       const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
       const ltList = ltSnap.docs
         .map((d) => d.data() as LeaveType)
         .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
       setLeaveTypes(ltList);
 
-      // 4. Employees
+      // Employees (scoped by farm if not PM)
       const empSnap = await getDocs(collection(db, 'Employees'));
       let empList = empSnap.docs.map((d) => d.data() as Employee);
       if (!isPM && userFarmId) {
@@ -112,14 +114,26 @@ export const LeaveReportsModule: React.FC = () => {
       }
       setEmployees(empList);
 
-      // 5. Financial Years
+      // Financial Years
       const fySnap = await getDocs(collection(db, 'FinancialYears'));
       const fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
       if (fyList.length > 0) {
         setFinancialYears(fyList);
       }
+    } catch (err) {
+      console.error('Failed to load master metadata:', err);
+    } finally {
+      setMetadataLoading(false);
+    }
+  }, [isPM, userFarmId]);
 
-      // 6. Leave Records
+  // 2. Load Company-wide Transaction Collections (ONLY for company-wide reports; skipped for Reports 3 & 9)
+  const loadCompanyTransactions = useCallback(async () => {
+    if (companyDataLoadedRef.current) return;
+    setCompanyDataLoading(true);
+
+    try {
+      // Leave Records
       const recSnap = await getDocs(collection(db, 'LeaveRecords'));
       let recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
       if (!isPM && userFarmId) {
@@ -128,16 +142,16 @@ export const LeaveReportsModule: React.FC = () => {
       recList.sort((a, b) => (b.leaveStartDate || '').localeCompare(a.leaveStartDate || ''));
       setLeaveRecords(recList);
 
-      // 7. Extensions
+      // Extensions
       const extSnap = await getDocs(collection(db, 'LeaveExtensions'));
       const extList = extSnap.docs.map((d) => d.data() as LeaveExtension);
 
-      // 8. Closures
+      // Closures
       const clSnap = await getDocs(collection(db, 'LeaveClosures'));
-      let closureList = clSnap.docs.map((d) => d.data() as LeaveClosure);
+      const closureList = clSnap.docs.map((d) => d.data() as LeaveClosure);
       setLeaveClosures(closureList);
 
-      // 9. Quotas - Reconcile dynamically with authoritative leave usage engine
+      // Quotas - Reconcile dynamically with authoritative leave usage engine
       const quotaSnap = await getDocs(collection(db, 'EmployeeQuotas'));
       let quotaList = quotaSnap.docs.map((d) => d.data() as EmployeeQuota);
       if (!isPM && userFarmId) {
@@ -146,16 +160,16 @@ export const LeaveReportsModule: React.FC = () => {
 
       const reconciledQuotas = reconcileEmployeeQuotasList({
         quotas: quotaList,
-        employees: empList,
-        leaveTypes: ltList,
-        financialYears: fyList.length > 0 ? fyList : INITIAL_DEFAULT_FINANCIAL_YEARS,
+        employees,
+        leaveTypes,
+        financialYears,
         leaveRecords: recList,
         extensions: extList,
         closures: closureList,
       });
       setQuotas(reconciledQuotas);
 
-      // 10. Combined Transactions
+      // Combined Transactions
       const txnSnap = await getDocs(collection(db, 'LeavesTransactions'));
       const storedMap = new Map<string, CombinedLeaveTransaction>();
       txnSnap.docs.forEach((d) => {
@@ -163,17 +177,17 @@ export const LeaveReportsModule: React.FC = () => {
         storedMap.set(t.leaveId, t);
       });
 
-      // Synchronize combined transactions from LeaveRecords
       const combinedList: CombinedLeaveTransaction[] = recList.map((rec) => {
         const stored = storedMap.get(rec.leaveId);
-        const childTypes = rec.selectedLeaveTypes?.map((slt) => ({
-          leaveTypeId: slt.leaveTypeId,
-          leaveTypeName: slt.leaveTypeName,
-          days: slt.days,
-          previousBalance: slt.previousBalance ?? '—',
-          deductedDays: slt.deductedDays ?? slt.days,
-          remainingBalance: slt.remainingBalance ?? '—',
-        })) || [];
+        const childTypes =
+          rec.selectedLeaveTypes?.map((slt) => ({
+            leaveTypeId: slt.leaveTypeId,
+            leaveTypeName: slt.leaveTypeName,
+            days: slt.days,
+            previousBalance: slt.previousBalance ?? '—',
+            deductedDays: slt.deductedDays ?? slt.days,
+            remainingBalance: slt.remainingBalance ?? '—',
+          })) || [];
 
         return {
           leaveId: rec.leaveId,
@@ -200,16 +214,33 @@ export const LeaveReportsModule: React.FC = () => {
       });
 
       setTransactions(combinedList);
+      companyDataLoadedRef.current = true;
     } catch (err) {
-      console.error('Failed to load leave reports master data:', err);
+      console.error('Failed to load company transactions:', err);
     } finally {
-      setLoading(false);
+      setCompanyDataLoading(false);
+    }
+  }, [isPM, userFarmId, employees, leaveTypes, financialYears]);
+
+  // Initial metadata load
+  useEffect(() => {
+    loadMasterMetadata();
+  }, [loadMasterMetadata]);
+
+  // If active tab is a company-wide report (NOT Report #3 Balance and NOT Report #9 FY Leave), ensure company data is loaded
+  useEffect(() => {
+    if (activeTab !== 'balance' && activeTab !== 'financial_year' && !metadataLoading) {
+      loadCompanyTransactions();
+    }
+  }, [activeTab, metadataLoading, loadCompanyTransactions]);
+
+  const handleRefresh = async () => {
+    companyDataLoadedRef.current = false;
+    await loadMasterMetadata();
+    if (activeTab !== 'balance' && activeTab !== 'financial_year') {
+      await loadCompanyTransactions();
     }
   };
-
-  useEffect(() => {
-    loadMasterData();
-  }, [userProfile]);
 
   // Exactly 11 sub-modules as requested
   const subModules: ReportSubModuleConfig[] = [
@@ -232,7 +263,7 @@ export const LeaveReportsModule: React.FC = () => {
       shortNumber: '3',
       title: 'Leave Balance',
       icon: Layers,
-      description: 'Detailed FY quota ledger with entitled quota, carry forward, adjustments, and remaining pool',
+      description: 'Single-employee FY quota ledger with opening quota, carry forward, adjustments, and closing pool',
     },
     {
       id: 'usage',
@@ -274,7 +305,7 @@ export const LeaveReportsModule: React.FC = () => {
       shortNumber: '9',
       title: 'Financial Year Leave',
       icon: Calendar,
-      description: 'Annual statutory leave report for 1 July to 30 June with strict financial year segregation',
+      description: 'Single-employee annual statutory leave report for 1 July to 30 June with strict financial year segregation',
     },
     {
       id: 'closure',
@@ -291,6 +322,9 @@ export const LeaveReportsModule: React.FC = () => {
       description: 'Complete career chronological dossier for an individual employee',
     },
   ];
+
+  const isCurrentTabLoading =
+    metadataLoading || (activeTab !== 'balance' && activeTab !== 'financial_year' && companyDataLoading);
 
   return (
     <div className="space-y-6">
@@ -313,11 +347,11 @@ export const LeaveReportsModule: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={loadMasterData}
-            disabled={loading}
+            onClick={handleRefresh}
+            disabled={isCurrentTabLoading}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-blue-600' : 'text-slate-600'}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isCurrentTabLoading ? 'animate-spin text-blue-600' : 'text-slate-600'}`} />
             <span>Refresh Data</span>
           </button>
           <button
@@ -365,13 +399,15 @@ export const LeaveReportsModule: React.FC = () => {
       </div>
 
       {/* Loading Overlay */}
-      {loading ? (
+      {isCurrentTabLoading ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-16 flex flex-col items-center justify-center text-slate-500 shadow-sm">
           <Loader2 className="w-8 h-8 text-blue-600 animate-spin mb-3" />
           <p className="text-xs uppercase tracking-widest font-bold text-slate-600">
-            Calculating Authoritative Leave Reports...
+            Loading Report Data...
           </p>
-          <p className="text-[11px] text-slate-400 mt-1">Aggregating real-time quotas, transactions, and balances.</p>
+          <p className="text-[11px] text-slate-400 mt-1">
+            Retrieving master structures and parameters.
+          </p>
         </div>
       ) : (
         /* Report View Body */
@@ -403,6 +439,7 @@ export const LeaveReportsModule: React.FC = () => {
             />
           )}
 
+          {/* REPORT #3: LEAVE BALANCE (Optimized Search-First Single Employee) */}
           {activeTab === 'balance' && (
             <LeaveBalanceReport
               employees={employees}
@@ -410,9 +447,6 @@ export const LeaveReportsModule: React.FC = () => {
               designations={designations}
               leaveTypes={leaveTypes}
               financialYears={financialYears}
-              quotas={quotas}
-              leaveRecords={leaveRecords}
-              leaveClosures={leaveClosures}
               isPM={isPM}
               userFarmId={userFarmId}
             />
@@ -487,6 +521,7 @@ export const LeaveReportsModule: React.FC = () => {
             />
           )}
 
+          {/* REPORT #9: FINANCIAL YEAR LEAVE (Optimized Search-First Single Employee) */}
           {activeTab === 'financial_year' && (
             <FinancialYearLeaveReport
               employees={employees}
@@ -494,9 +529,6 @@ export const LeaveReportsModule: React.FC = () => {
               designations={designations}
               leaveTypes={leaveTypes}
               financialYears={financialYears}
-              quotas={quotas}
-              leaveRecords={leaveRecords}
-              leaveClosures={leaveClosures}
               isPM={isPM}
               userFarmId={userFarmId}
             />

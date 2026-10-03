@@ -1,4 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { collection, query, where, getDocs } from 'firebase/firestore';
+import { db } from '../../../firebase';
 import {
   Employee,
   Farm,
@@ -7,18 +9,23 @@ import {
   FinancialYear,
   EmployeeQuota,
   LeaveRecord,
+  LeaveExtension,
   LeaveClosure,
 } from '../../../types';
+import { calculateAuthoritativeLeaveUsage } from '../../../utils/leaveCalculations';
 import { exportReportToExcel } from '../leaveReportUtils';
+import { EmployeeSearchSelect } from '../EmployeeSearchSelect';
 import {
   Layers,
   Search,
   Download,
   RotateCcw,
   Filter,
+  Loader2,
+  AlertCircle,
   CheckCircle2,
-  AlertTriangle,
   Coins,
+  Calendar,
 } from 'lucide-react';
 
 interface LeaveBalanceReportProps {
@@ -27,11 +34,29 @@ interface LeaveBalanceReportProps {
   designations: Designation[];
   leaveTypes: LeaveType[];
   financialYears: FinancialYear[];
-  quotas: EmployeeQuota[];
-  leaveRecords: LeaveRecord[];
-  leaveClosures: LeaveClosure[];
   isPM: boolean;
   userFarmId: string;
+}
+
+export interface CalculatedBalanceRow {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  farmId: string;
+  designation: string;
+  financialYearId: string;
+  leaveTypeId: string;
+  leaveTypeName: string;
+  category: string;
+  quotaType: 'Standard' | 'Unlimited';
+  originalQuota: number;
+  carryForward: number;
+  adjustments: number;
+  assigned: number | string;
+  used: number;
+  active: number;
+  restored: number;
+  remaining: number | string;
 }
 
 export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
@@ -40,157 +65,300 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
   designations,
   leaveTypes,
   financialYears,
-  quotas,
-  leaveRecords,
-  leaveClosures,
   isPM,
   userFarmId,
 }) => {
+  // Single selected employee state
+  const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+
+  // Scoped employee transaction and quota data (loaded ON-DEMAND ONLY after employee selection)
+  const [employeeQuotas, setEmployeeQuotas] = useState<EmployeeQuota[]>([]);
+  const [employeeLeaveRecords, setEmployeeLeaveRecords] = useState<LeaveRecord[]>([]);
+  const [employeeExtensions, setEmployeeExtensions] = useState<LeaveExtension[]>([]);
+  const [employeeClosures, setEmployeeClosures] = useState<LeaveClosure[]>([]);
+  const [loadingEmployeeData, setLoadingEmployeeData] = useState<boolean>(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
   // Filters
   const [filterFY, setFilterFY] = useState<string>('FY-2026-27');
-  const [filterFarm, setFilterFarm] = useState<string>(isPM ? 'ALL' : userFarmId || 'ALL');
-  const [filterDesignation, setFilterDesignation] = useState<string>('ALL');
   const [filterLeaveType, setFilterLeaveType] = useState<string>('ALL');
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
-  const [filterEmpQuery, setFilterEmpQuery] = useState<string>('');
   const [filterBalanceStatus, setFilterBalanceStatus] = useState<string>('ALL');
+
+  // Fetch data specifically for the selected employee
+  const fetchSelectedEmployeeData = useCallback(async (empId: string) => {
+    setLoadingEmployeeData(true);
+    setFetchError(null);
+
+    try {
+      // 1. Quotas for this specific employee
+      const quotaQuery = query(collection(db, 'EmployeeQuotas'), where('employeeId', '==', empId));
+      const quotaSnap = await getDocs(quotaQuery);
+      const qList = quotaSnap.docs.map((d) => d.data() as EmployeeQuota);
+
+      // 2. Leave Records for this specific employee
+      const recQuery = query(collection(db, 'LeaveRecords'), where('employeeId', '==', empId));
+      const recSnap = await getDocs(recQuery);
+      const rList = recSnap.docs.map((d) => d.data() as LeaveRecord);
+
+      // 3. Leave Extensions for this specific employee
+      const extQuery = query(collection(db, 'LeaveExtensions'), where('employeeId', '==', empId));
+      const extSnap = await getDocs(extQuery);
+      const eList = extSnap.docs.map((d) => d.data() as LeaveExtension);
+
+      // 4. Leave Closures for this specific employee
+      const clQuery = query(collection(db, 'LeaveClosures'), where('employeeId', '==', empId));
+      const clSnap = await getDocs(clQuery);
+      const cList = clSnap.docs.map((d) => d.data() as LeaveClosure);
+
+      setEmployeeQuotas(qList);
+      setEmployeeLeaveRecords(rList);
+      setEmployeeExtensions(eList);
+      setEmployeeClosures(cList);
+    } catch (err) {
+      console.error('Failed to fetch employee leave balance data:', err);
+      setFetchError('Failed to load leave records for the selected employee. Please try again.');
+    } finally {
+      setLoadingEmployeeData(false);
+    }
+  }, []);
+
+  // When selected employee changes, fetch or clear data
+  useEffect(() => {
+    if (selectedEmployee?.employeeId) {
+      fetchSelectedEmployeeData(selectedEmployee.employeeId);
+    } else {
+      // Clear data immediately when employee is cleared
+      setEmployeeQuotas([]);
+      setEmployeeLeaveRecords([]);
+      setEmployeeExtensions([]);
+      setEmployeeClosures([]);
+      setFetchError(null);
+    }
+  }, [selectedEmployee, fetchSelectedEmployeeData]);
 
   const handleResetFilters = () => {
     setFilterFY('FY-2026-27');
-    setFilterFarm(isPM ? 'ALL' : userFarmId || 'ALL');
-    setFilterDesignation('ALL');
     setFilterLeaveType('ALL');
     setFilterCategory('ALL');
-    setFilterEmpQuery('');
     setFilterBalanceStatus('ALL');
   };
 
-  // Build active leaves map: employeeId_leaveTypeId -> active days
+  // Build active leaves map for selected employee in this FY
   const activeLeaveMap = useMemo(() => {
     const map = new Map<string, number>();
-    leaveRecords.forEach((rec) => {
+    employeeLeaveRecords.forEach((rec) => {
       if (rec.status === 'Active' || rec.status === 'Scheduled') {
         rec.selectedLeaveTypes?.forEach((slt) => {
-          const key = `${rec.employeeId}_${slt.leaveTypeId}`;
+          const key = slt.leaveTypeId;
           map.set(key, (map.get(key) || 0) + (slt.days || 0));
         });
       }
     });
     return map;
-  }, [leaveRecords]);
+  }, [employeeLeaveRecords]);
 
-  // Build restored days map: employeeId_leaveTypeId -> restored days
+  // Build restored days map for selected employee in this FY
   const restoredDaysMap = useMemo(() => {
     const map = new Map<string, number>();
-    leaveClosures.forEach((c) => {
+    employeeClosures.forEach((c) => {
       if (c.unusedDaysRestored > 0) {
-        // Find corresponding leave record to find leave types
-        const rec = leaveRecords.find((r) => r.leaveId === c.leaveId);
+        const rec = employeeLeaveRecords.find((r) => r.leaveId === c.leaveId);
         if (rec && rec.selectedLeaveTypes?.length === 1) {
           const ltId = rec.selectedLeaveTypes[0].leaveTypeId;
-          const key = `${c.employeeId}_${ltId}`;
-          map.set(key, (map.get(key) || 0) + c.unusedDaysRestored);
+          map.set(ltId, (map.get(ltId) || 0) + c.unusedDaysRestored);
         }
       }
     });
     return map;
-  }, [leaveClosures, leaveRecords]);
+  }, [employeeClosures, employeeLeaveRecords]);
 
-  // Process and filter Quota Balance records
+  // Dynamically calculate authoritative balance for ALL leave types for the selected employee in the selected FY
+  const calculatedRows = useMemo<CalculatedBalanceRow[]>(() => {
+    if (!selectedEmployee) return [];
+
+    const rows: CalculatedBalanceRow[] = [];
+    const processedLeaveTypeIds = new Set<string>();
+
+    // 1. Process all configured Leave Types in system
+    leaveTypes.forEach((lt) => {
+      processedLeaveTypeIds.add(lt.leaveTypeId);
+
+      // Find if employee has a stored quota for this FY and leave type
+      const storedQ = employeeQuotas.find(
+        (q) => q.financialYearId === filterFY && q.leaveTypeId === lt.leaveTypeId
+      );
+
+      const isUnlimited = lt.quotaType === 'Unlimited' || storedQ?.quotaType === 'Unlimited';
+      const originalQuota = isUnlimited ? 0 : (storedQ?.originalQuota ?? lt.defaultQuota ?? lt.maximumQuota ?? 0);
+      const carryForward = isUnlimited ? 0 : (storedQ?.carryForward ?? 0);
+      const adjustments = isUnlimited ? 0 : (storedQ?.adjustments ?? 0);
+      const totalEffectiveQuota = isUnlimited ? 999999 : originalQuota + carryForward + adjustments;
+
+      // Authoritative leave usage calculation
+      const usage = calculateAuthoritativeLeaveUsage({
+        employeeId: selectedEmployee.employeeId,
+        leaveTypeId: lt.leaveTypeId,
+        financialYearId: filterFY,
+        leaveRecords: employeeLeaveRecords,
+        extensions: employeeExtensions,
+        closures: employeeClosures,
+      });
+
+      const activeDays = activeLeaveMap.get(lt.leaveTypeId) || 0;
+      const restoredDays = usage.restoredDays || restoredDaysMap.get(lt.leaveTypeId) || 0;
+      const remainingDays = isUnlimited
+        ? 'Unlimited'
+        : Math.max(0, totalEffectiveQuota - usage.netUsedDays);
+
+      rows.push({
+        id: `${selectedEmployee.employeeId}_${filterFY}_${lt.leaveTypeId}`,
+        employeeId: selectedEmployee.employeeId,
+        employeeName: selectedEmployee.employeeName,
+        farmId: selectedEmployee.farm,
+        designation: selectedEmployee.designation,
+        financialYearId: filterFY,
+        leaveTypeId: lt.leaveTypeId,
+        leaveTypeName: lt.leaveTypeName,
+        category: lt.category || 'Card Leaves',
+        quotaType: isUnlimited ? 'Unlimited' : 'Standard',
+        originalQuota,
+        carryForward,
+        adjustments,
+        assigned: isUnlimited ? 'Unlimited' : originalQuota + carryForward + adjustments,
+        used: usage.netUsedDays,
+        active: activeDays,
+        restored: restoredDays,
+        remaining: remainingDays,
+      });
+    });
+
+    // 2. Include any custom employee quotas for this FY not in standard leaveTypes list
+    employeeQuotas
+      .filter((q) => q.financialYearId === filterFY && !processedLeaveTypeIds.has(q.leaveTypeId))
+      .forEach((q) => {
+        const isUnlimited = q.quotaType === 'Unlimited';
+        const originalQuota = isUnlimited ? 0 : (q.originalQuota || 0);
+        const carryForward = isUnlimited ? 0 : (q.carryForward || 0);
+        const adjustments = isUnlimited ? 0 : (q.adjustments || 0);
+        const totalEffectiveQuota = isUnlimited ? 999999 : originalQuota + carryForward + adjustments;
+
+        const usage = calculateAuthoritativeLeaveUsage({
+          employeeId: selectedEmployee.employeeId,
+          leaveTypeId: q.leaveTypeId,
+          financialYearId: filterFY,
+          leaveRecords: employeeLeaveRecords,
+          extensions: employeeExtensions,
+          closures: employeeClosures,
+        });
+
+        const activeDays = activeLeaveMap.get(q.leaveTypeId) || 0;
+        const remainingDays = isUnlimited
+          ? 'Unlimited'
+          : Math.max(0, totalEffectiveQuota - usage.netUsedDays);
+
+        rows.push({
+          id: `${selectedEmployee.employeeId}_${filterFY}_${q.leaveTypeId}`,
+          employeeId: selectedEmployee.employeeId,
+          employeeName: selectedEmployee.employeeName,
+          farmId: selectedEmployee.farm,
+          designation: selectedEmployee.designation,
+          financialYearId: filterFY,
+          leaveTypeId: q.leaveTypeId,
+          leaveTypeName: q.leaveTypeName || q.leaveTypeId,
+          category: q.category || 'Card Leaves',
+          quotaType: isUnlimited ? 'Unlimited' : 'Standard',
+          originalQuota,
+          carryForward,
+          adjustments,
+          assigned: isUnlimited ? 'Unlimited' : originalQuota + carryForward + adjustments,
+          used: usage.netUsedDays,
+          active: activeDays,
+          restored: usage.restoredDays,
+          remaining: remainingDays,
+        });
+      });
+
+    return rows;
+  }, [
+    selectedEmployee,
+    filterFY,
+    leaveTypes,
+    employeeQuotas,
+    employeeLeaveRecords,
+    employeeExtensions,
+    employeeClosures,
+    activeLeaveMap,
+    restoredDaysMap,
+  ]);
+
+  // Apply UI Filters to the calculated employee quota rows
   const filteredData = useMemo(() => {
-    return quotas.filter((q) => {
-      // 1. FY Filter
-      if (q.financialYearId !== filterFY) return false;
+    return calculatedRows.filter((r) => {
+      // 1. Leave Type Filter
+      if (filterLeaveType !== 'ALL' && r.leaveTypeId !== filterLeaveType) return false;
 
-      // 2. Farm Scope
-      if (!isPM && userFarmId && q.farmId !== userFarmId) return false;
-      if (filterFarm !== 'ALL' && q.farmId !== filterFarm) return false;
+      // 2. Category Filter
+      if (filterCategory !== 'ALL' && r.category !== filterCategory) return false;
 
-      // 3. Designation
-      if (filterDesignation !== 'ALL' && q.designation !== filterDesignation) return false;
-
-      // 4. Leave Type
-      if (filterLeaveType !== 'ALL' && q.leaveTypeId !== filterLeaveType) return false;
-
-      // 5. Category
-      if (filterCategory !== 'ALL' && q.category !== filterCategory) return false;
-
-      // 6. Employee Query
-      if (filterEmpQuery.trim()) {
-        const query = filterEmpQuery.toLowerCase().trim();
-        const matchId = q.employeeId.toLowerCase().includes(query);
-        const matchName = q.employeeName.toLowerCase().includes(query);
-        if (!matchId && !matchName) return false;
-      }
-
-      // 7. Balance Status
+      // 3. Balance Status Filter
       if (filterBalanceStatus === 'has_balance') {
-        if (q.quotaType === 'Unlimited') return true;
-        if (q.remaining <= 0) return false;
+        if (r.quotaType === 'Unlimited') return true;
+        if (typeof r.remaining === 'number' && r.remaining <= 0) return false;
       } else if (filterBalanceStatus === 'exhausted') {
-        if (q.quotaType === 'Unlimited') return false;
-        if (q.remaining > 0) return false;
+        if (r.quotaType === 'Unlimited') return false;
+        if (typeof r.remaining === 'number' && r.remaining > 0) return false;
       } else if (filterBalanceStatus === 'has_carry_forward') {
-        if ((q.carryForward || 0) <= 0) return false;
+        if ((r.carryForward || 0) <= 0) return false;
       }
 
       return true;
     });
-  }, [
-    quotas,
-    filterFY,
-    filterFarm,
-    filterDesignation,
-    filterLeaveType,
-    filterCategory,
-    filterEmpQuery,
-    filterBalanceStatus,
-    isPM,
-    userFarmId,
-  ]);
+  }, [calculatedRows, filterLeaveType, filterCategory, filterBalanceStatus]);
 
-  // Numeric totals
+  // Numeric totals for the selected employee in this FY
   const totals = useMemo(() => {
     let openingTotal = 0;
-    let assignedTotal = 0;
     let carryForwardTotal = 0;
     let adjustmentsTotal = 0;
+    let assignedTotal = 0;
     let usedTotal = 0;
     let activeTotal = 0;
     let restoredTotal = 0;
     let remainingTotal = 0;
 
     filteredData.forEach((q) => {
-      const active = activeLeaveMap.get(`${q.employeeId}_${q.leaveTypeId}`) || 0;
-      const restored = restoredDaysMap.get(`${q.employeeId}_${q.leaveTypeId}`) || 0;
-
       if (q.quotaType !== 'Unlimited') {
         openingTotal += q.originalQuota || 0;
-        assignedTotal += (q.originalQuota || 0) + (q.adjustments || 0);
         carryForwardTotal += q.carryForward || 0;
         adjustmentsTotal += q.adjustments || 0;
-        remainingTotal += q.remaining || 0;
+        assignedTotal += (q.originalQuota || 0) + (q.carryForward || 0) + (q.adjustments || 0);
+        if (typeof q.remaining === 'number') {
+          remainingTotal += q.remaining;
+        }
       }
       usedTotal += q.used || 0;
-      activeTotal += active;
-      restoredTotal += restored;
+      activeTotal += q.active || 0;
+      restoredTotal += q.restored || 0;
     });
 
     return {
       recordCount: filteredData.length,
       openingTotal,
-      assignedTotal,
       carryForwardTotal,
       adjustmentsTotal,
+      assignedTotal,
       usedTotal,
       activeTotal,
       restoredTotal,
       remainingTotal,
     };
-  }, [filteredData, activeLeaveMap, restoredDaysMap]);
+  }, [filteredData]);
 
-  // Export to Excel
+  // Export to Excel for the selected employee
   const handleExportExcel = () => {
+    if (!selectedEmployee) return;
+
     const columns = [
       { header: 'Employee ID', key: 'employeeId', width: 14 },
       { header: 'Employee Name', key: 'employeeName', width: 22 },
@@ -202,7 +370,7 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
       { header: 'Opening Quota', key: 'originalQuota', width: 14, align: 'right' as const },
       { header: 'Carry Forward', key: 'carryForward', width: 14, align: 'right' as const },
       { header: 'Adjustments', key: 'adjustments', width: 14, align: 'right' as const },
-      { header: 'Entitled/Assigned', key: 'revisedQuota', width: 16, align: 'right' as const },
+      { header: 'Entitled/Assigned', key: 'assigned', width: 16, align: 'right' as const },
       { header: 'Used (Days)', key: 'used', width: 14, align: 'right' as const },
       { header: 'Active (Days)', key: 'active', width: 14, align: 'right' as const },
       { header: 'Restored (Days)', key: 'restored', width: 14, align: 'right' as const },
@@ -210,10 +378,6 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
     ];
 
     const rows = filteredData.map((q) => {
-      const isUnlimited = q.quotaType === 'Unlimited';
-      const active = activeLeaveMap.get(`${q.employeeId}_${q.leaveTypeId}`) || 0;
-      const restored = restoredDaysMap.get(`${q.employeeId}_${q.leaveTypeId}`) || 0;
-
       return {
         employeeId: q.employeeId,
         employeeName: q.employeeName,
@@ -222,29 +386,29 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
         financialYear: q.financialYearId,
         leaveTypeName: q.leaveTypeName,
         category: q.category,
-        originalQuota: isUnlimited ? 'Unlimited' : q.originalQuota || 0,
-        carryForward: isUnlimited ? 0 : q.carryForward || 0,
-        adjustments: isUnlimited ? 0 : q.adjustments || 0,
-        revisedQuota: isUnlimited ? 'Unlimited' : (q.originalQuota || 0) + (q.adjustments || 0) + (q.carryForward || 0),
+        originalQuota: q.quotaType === 'Unlimited' ? 'Unlimited' : q.originalQuota || 0,
+        carryForward: q.quotaType === 'Unlimited' ? 0 : q.carryForward || 0,
+        adjustments: q.quotaType === 'Unlimited' ? 0 : q.adjustments || 0,
+        assigned: q.assigned,
         used: q.used || 0,
-        active,
-        restored,
-        remaining: isUnlimited ? 'Unlimited' : q.remaining || 0,
+        active: q.active || 0,
+        restored: q.restored || 0,
+        remaining: q.remaining,
       };
     });
 
     const totalsRow: Record<string, any> = {
       employeeId: 'TOTAL',
-      employeeName: `Count: ${totals.recordCount} Quotas`,
-      farm: '',
-      designation: '',
+      employeeName: `${selectedEmployee.employeeName} (${totals.recordCount} Leave Types)`,
+      farm: selectedEmployee.farm,
+      designation: selectedEmployee.designation,
       financialYear: filterFY,
       leaveTypeName: '',
       category: '',
       originalQuota: totals.openingTotal,
       carryForward: totals.carryForwardTotal,
       adjustments: totals.adjustmentsTotal,
-      revisedQuota: totals.assignedTotal + totals.carryForwardTotal,
+      assigned: totals.assignedTotal,
       used: totals.usedTotal,
       active: totals.activeTotal,
       restored: totals.restoredTotal,
@@ -252,21 +416,25 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
     };
 
     exportReportToExcel({
-      reportTitle: 'Leave Balance Report',
-      subTitle: `Authoritative employee quota and leave balance report for ${filterFY}`,
+      reportTitle: `Leave Balance Report - ${selectedEmployee.employeeName} (${selectedEmployee.employeeId})`,
+      subTitle: `Farm: ${selectedEmployee.farm} · Designation: ${selectedEmployee.designation} · Financial Year: ${filterFY}`,
       appliedFilters: [
+        { label: 'Employee', value: `${selectedEmployee.employeeName} (${selectedEmployee.employeeId})` },
         { label: 'Financial Year', value: filterFY },
-        { label: 'Farm', value: filterFarm },
-        { label: 'Designation', value: filterDesignation },
-        { label: 'Leave Type', value: filterLeaveType !== 'ALL' ? (leaveTypes.find((lt) => lt.leaveTypeId === filterLeaveType)?.leaveTypeName || filterLeaveType) : 'ALL' },
+        {
+          label: 'Leave Type',
+          value:
+            filterLeaveType !== 'ALL'
+              ? leaveTypes.find((lt) => lt.leaveTypeId === filterLeaveType)?.leaveTypeName || filterLeaveType
+              : 'ALL',
+        },
         { label: 'Category', value: filterCategory },
         { label: 'Balance Status', value: filterBalanceStatus },
-        { label: 'Employee Query', value: filterEmpQuery },
       ],
       columns,
       rows,
       totalsRow,
-      fileName: `Leave_Balance_Report_${filterFY}`,
+      fileName: `Leave_Balance_${selectedEmployee.employeeId}_${filterFY}`,
     });
   };
 
@@ -282,7 +450,7 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
             <h2 className="text-base font-bold text-slate-900">3. Leave Balance Report</h2>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Detailed financial-year quota ledger with opening balance, entitled quota, carry forward, adjustments, utilized days, and closing balance.
+            Detailed financial-year quota ledger for ONE employee: opening balance, entitled quota, carry forward, adjustments, utilized days, and closing balance.
           </p>
         </div>
 
@@ -298,7 +466,8 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
           <button
             type="button"
             onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl shadow-sm transition cursor-pointer"
+            disabled={!selectedEmployee || filteredData.length === 0}
+            className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-sm transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Download Excel</span>
@@ -306,268 +475,273 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
         </div>
       </div>
 
-      {/* Summary KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-          <span className="text-[11px] font-medium text-slate-500 block">Total Quotas Mapped</span>
-          <span className="text-lg font-mono font-bold text-slate-900 mt-0.5 block">{totals.recordCount}</span>
+      {/* 1. EMPLOYEE SEARCH-FIRST COMPONENT (Single Select) */}
+      <EmployeeSearchSelect
+        employees={employees}
+        selectedEmployee={selectedEmployee}
+        onSelectEmployee={setSelectedEmployee}
+        isPM={isPM}
+        userFarmId={userFarmId}
+        placeholder="Search employee by Name or ID (e.g. 'Ali', 'EMP-102')..."
+        reportName="Leave Balance"
+      />
+
+      {/* Fetch Error Display */}
+      {fetchError && (
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-700 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{fetchError}</span>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-          <span className="text-[11px] font-medium text-slate-500 block">Total Assigned (Days)</span>
-          <span className="text-lg font-mono font-bold text-blue-600 mt-0.5 block">
-            {totals.assignedTotal + totals.carryForwardTotal}d
-          </span>
+      )}
+
+      {/* Loading State for Selected Employee */}
+      {loadingEmployeeData ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-12 flex flex-col items-center justify-center text-slate-500 shadow-sm">
+          <Loader2 className="w-8 h-8 text-blue-600 animate-spin mb-3" />
+          <p className="text-xs uppercase tracking-widest font-bold text-slate-700">
+            Querying Leave Ledger for {selectedEmployee?.employeeName}...
+          </p>
+          <p className="text-[11px] text-slate-400 mt-1">
+            Loading employee quotas, leave records, and closures directly from Firestore.
+          </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-          <span className="text-[11px] font-medium text-slate-500 block">Total Used (Days)</span>
-          <span className="text-lg font-mono font-bold text-amber-600 mt-0.5 block">{totals.usedTotal}d</span>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-          <span className="text-[11px] font-medium text-slate-500 block">Total Remaining (Days)</span>
-          <span className="text-lg font-mono font-bold text-emerald-600 mt-0.5 block">{totals.remainingTotal}d</span>
-        </div>
-      </div>
-
-      {/* Filters Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-slate-800 pb-2 border-b border-slate-100">
-          <Filter className="w-3.5 h-3.5 text-blue-600" />
-          <span>Filters & Scope</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          {/* 1. FY */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Financial Year</label>
-            <select
-              value={filterFY}
-              onChange={(e) => setFilterFY(e.target.value)}
-              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              {financialYears.map((fy) => (
-                <option key={fy.id} value={fy.id}>
-                  {fy.yearName} ({fy.status})
-                </option>
-              ))}
-            </select>
+      ) : selectedEmployee ? (
+        /* Report View for Selected Employee */
+        <div className="space-y-5">
+          {/* Summary KPI Cards for Selected Employee */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+              <span className="text-[11px] font-medium text-slate-500 block">Leave Types Mapped</span>
+              <span className="text-lg font-mono font-bold text-slate-900 mt-0.5 block">{totals.recordCount}</span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+              <span className="text-[11px] font-medium text-slate-500 block">Total Assigned (Days)</span>
+              <span className="text-lg font-mono font-bold text-blue-600 mt-0.5 block">
+                {totals.assignedTotal}d
+              </span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+              <span className="text-[11px] font-medium text-slate-500 block">Total Used (Days)</span>
+              <span className="text-lg font-mono font-bold text-amber-600 mt-0.5 block">{totals.usedTotal}d</span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+              <span className="text-[11px] font-medium text-slate-500 block">Total Remaining (Days)</span>
+              <span className="text-lg font-mono font-bold text-emerald-600 mt-0.5 block">
+                {totals.remainingTotal}d
+              </span>
+            </div>
           </div>
 
-          {/* 2. Farm */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Farm</label>
-            <select
-              value={filterFarm}
-              disabled={!isPM}
-              onChange={(e) => setFilterFarm(e.target.value)}
-              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100"
-            >
-              {isPM && <option value="ALL">All GP Farms</option>}
-              {farms.map((f) => (
-                <option key={f.farmId} value={f.farmId}>
-                  {f.farmName} ({f.farmId})
-                </option>
-              ))}
-            </select>
+          {/* Filters Bar */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-800 pb-2 border-b border-slate-100">
+              <Filter className="w-3.5 h-3.5 text-blue-600" />
+              <span>Filters & Scope for {selectedEmployee.employeeName}</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {/* 1. FY */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Financial Year</label>
+                <select
+                  value={filterFY}
+                  onChange={(e) => setFilterFY(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 font-bold text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                >
+                  {financialYears.map((fy) => (
+                    <option key={fy.id} value={fy.id}>
+                      {fy.yearName} ({fy.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 2. Leave Type */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Leave Type</label>
+                <select
+                  value={filterLeaveType}
+                  onChange={(e) => setFilterLeaveType(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                >
+                  <option value="ALL">All Leave Types ({leaveTypes.length})</option>
+                  {leaveTypes.map((lt) => (
+                    <option key={lt.leaveTypeId} value={lt.leaveTypeId}>
+                      {lt.leaveTypeName} ({lt.category})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 3. Leave Category */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Leave Category</label>
+                <select
+                  value={filterCategory}
+                  onChange={(e) => setFilterCategory(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                >
+                  <option value="ALL">All Categories</option>
+                  <option value="Card Leaves">Card Leaves</option>
+                  <option value="Monthly Off Leaves">Monthly Off Leaves</option>
+                  <option value="Gazetted Leaves">Gazetted Leaves</option>
+                  <option value="Islamic Holidays">Islamic Holidays</option>
+                  <option value="Eid Leaves">Eid Leaves</option>
+                </select>
+              </div>
+
+              {/* 4. Balance Status */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Balance Status</label>
+                <select
+                  value={filterBalanceStatus}
+                  onChange={(e) => setFilterBalanceStatus(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                >
+                  <option value="ALL">All Balance Statuses</option>
+                  <option value="has_balance">Available Balance &gt; 0</option>
+                  <option value="exhausted">Quota Exhausted (= 0)</option>
+                  <option value="has_carry_forward">Has Carry Forward &gt; 0</option>
+                </select>
+              </div>
+            </div>
           </div>
 
-          {/* 3. Leave Type */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Leave Type</label>
-            <select
-              value={filterLeaveType}
-              onChange={(e) => setFilterLeaveType(e.target.value)}
-              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="ALL">All Leave Types</option>
-              {leaveTypes.map((lt) => (
-                <option key={lt.leaveTypeId} value={lt.leaveTypeId}>
-                  {lt.leaveTypeName} ({lt.category})
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* Main Table */}
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
+                    <th className="px-3.5 py-3 whitespace-nowrap">Emp ID</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Employee Name</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Farm</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Designation</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Financial Year</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Leave Type</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Category</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Opening</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Carry Fwd</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Adjust</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap text-blue-700 font-bold">Assigned</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap text-amber-700 font-bold">Used</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap text-rose-600">Active</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap text-emerald-600">Restored</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap text-emerald-700 font-bold">
+                      Closing Balance
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-800">
+                  {filteredData.length === 0 ? (
+                    <tr>
+                      <td colSpan={15} className="py-12 text-center text-slate-400">
+                        No leave balance records match the selected filters for {selectedEmployee.employeeName}.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredData.map((q) => {
+                      const isUnlimited = q.quotaType === 'Unlimited';
 
-          {/* 4. Leave Category */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Leave Category</label>
-            <select
-              value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value)}
-              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="ALL">All Categories</option>
-              <option value="Card Leaves">Card Leaves</option>
-              <option value="Monthly Off Leaves">Monthly Off Leaves</option>
-              <option value="Gazetted Leaves">Gazetted Leaves</option>
-              <option value="Islamic Holidays">Islamic Holidays</option>
-              <option value="Eid Leaves">Eid Leaves</option>
-            </select>
-          </div>
+                      return (
+                        <tr key={q.id} className="hover:bg-slate-50/80 transition">
+                          <td className="px-3.5 py-2.5 font-mono font-bold text-blue-600 whitespace-nowrap">
+                            {q.employeeId}
+                          </td>
+                          <td className="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">
+                            {q.employeeName}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{q.farmId}</td>
+                          <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{q.designation}</td>
+                          <td className="px-3 py-2.5 font-mono text-slate-600 whitespace-nowrap">{q.financialYearId}</td>
+                          <td className="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                            {q.leaveTypeName}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-500 text-[11px] whitespace-nowrap">{q.category}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
+                            {isUnlimited ? '∞' : q.originalQuota}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
+                            {isUnlimited ? '0' : q.carryForward || 0}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
+                            {isUnlimited ? '0' : q.adjustments || 0}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold text-blue-700 whitespace-nowrap">
+                            {isUnlimited ? '∞' : q.assigned}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold text-amber-700 whitespace-nowrap">
+                            {q.used || 0}d
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-medium text-rose-600 whitespace-nowrap">
+                            {q.active > 0 ? `${q.active}d` : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-medium text-emerald-600 whitespace-nowrap">
+                            {q.restored > 0 ? `+${q.restored}d` : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
+                            {isUnlimited ? '∞' : `${q.remaining}d`}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
 
-          {/* 5. Designation */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Designation</label>
-            <select
-              value={filterDesignation}
-              onChange={(e) => setFilterDesignation(e.target.value)}
-              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="ALL">All Designations</option>
-              {designations.map((d) => (
-                <option key={d.designationId} value={d.designationName}>
-                  {d.designationName}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 6. Balance Status */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Balance Status</label>
-            <select
-              value={filterBalanceStatus}
-              onChange={(e) => setFilterBalanceStatus(e.target.value)}
-              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="ALL">All Balance Statuses</option>
-              <option value="has_balance">Available Balance &gt; 0</option>
-              <option value="exhausted">Quota Exhausted (= 0)</option>
-              <option value="has_carry_forward">Has Carry Forward &gt; 0</option>
-            </select>
-          </div>
-
-          {/* 7. Employee Search */}
-          <div className="lg:col-span-2">
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Search Employee (ID / Name)</label>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={filterEmpQuery}
-                onChange={(e) => setFilterEmpQuery(e.target.value)}
-                placeholder="Search Employee ID or Name..."
-                className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              />
+                {/* TOTALS FOOTER */}
+                {filteredData.length > 0 && (
+                  <tfoot>
+                    <tr className="bg-slate-900 text-white font-bold text-xs border-t-2 border-slate-800">
+                      <td className="px-3.5 py-3 uppercase tracking-wider" colSpan={7}>
+                        TOTAL FOR {selectedEmployee.employeeName} ({totals.recordCount} Leave Types in {filterFY})
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-slate-300">
+                        {totals.openingTotal}d
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-slate-300">
+                        {totals.carryForwardTotal}d
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-slate-300">
+                        {totals.adjustmentsTotal}d
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-blue-300">
+                        {totals.assignedTotal}d
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-amber-300">
+                        {totals.usedTotal}d
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-rose-300">
+                        {totals.activeTotal}d
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-emerald-300">
+                        {totals.restoredTotal}d
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-emerald-400">
+                        {totals.remainingTotal}d
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Main Table */}
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
-                <th className="px-3.5 py-3 whitespace-nowrap">Emp ID</th>
-                <th className="px-3 py-3 whitespace-nowrap">Employee Name</th>
-                <th className="px-3 py-3 whitespace-nowrap">Farm</th>
-                <th className="px-3 py-3 whitespace-nowrap">Designation</th>
-                <th className="px-3 py-3 whitespace-nowrap">Leave Type</th>
-                <th className="px-3 py-3 whitespace-nowrap">Category</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">Opening</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">Carry Fwd</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">Adjust</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap text-blue-700 font-bold">Assigned</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap text-amber-700 font-bold">Used</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap text-rose-600">Active</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap text-emerald-600">Restored</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap text-emerald-700 font-bold">Closing Balance</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-800">
-              {filteredData.length === 0 ? (
-                <tr>
-                  <td colSpan={14} className="py-12 text-center text-slate-400">
-                    No leave balance records match the selected filters.
-                  </td>
-                </tr>
-              ) : (
-                filteredData.map((q) => {
-                  const isUnlimited = q.quotaType === 'Unlimited';
-                  const active = activeLeaveMap.get(`${q.employeeId}_${q.leaveTypeId}`) || 0;
-                  const restored = restoredDaysMap.get(`${q.employeeId}_${q.leaveTypeId}`) || 0;
-                  const assigned = isUnlimited
-                    ? '∞'
-                    : (q.originalQuota || 0) + (q.adjustments || 0) + (q.carryForward || 0);
-
-                  return (
-                    <tr key={q.id || `${q.employeeId}_${q.leaveTypeId}`} className="hover:bg-slate-50/80 transition">
-                      <td className="px-3.5 py-2.5 font-mono font-bold text-blue-600 whitespace-nowrap">
-                        {q.employeeId}
-                      </td>
-                      <td className="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">{q.employeeName}</td>
-                      <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{q.farmId}</td>
-                      <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{q.designation}</td>
-                      <td className="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap">{q.leaveTypeName}</td>
-                      <td className="px-3 py-2.5 text-slate-500 text-[11px] whitespace-nowrap">{q.category}</td>
-                      <td className="px-3 py-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
-                        {isUnlimited ? '∞' : q.originalQuota}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
-                        {isUnlimited ? '0' : q.carryForward || 0}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
-                        {isUnlimited ? '0' : q.adjustments || 0}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-bold text-blue-700 whitespace-nowrap">
-                        {assigned}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-bold text-amber-700 whitespace-nowrap">
-                        {q.used || 0}d
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-medium text-rose-600 whitespace-nowrap">
-                        {active > 0 ? `${active}d` : '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-medium text-emerald-600 whitespace-nowrap">
-                        {restored > 0 ? `+${restored}d` : '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                        {isUnlimited ? '∞' : `${q.remaining}d`}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-
-            {/* TOTALS */}
-            {filteredData.length > 0 && (
-              <tfoot>
-                <tr className="bg-slate-900 text-white font-bold text-xs border-t-2 border-slate-800">
-                  <td className="px-3.5 py-3 uppercase tracking-wider" colSpan={6}>
-                    TOTAL ({totals.recordCount} Quotas)
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-slate-300">
-                    {totals.openingTotal}d
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-slate-300">
-                    {totals.carryForwardTotal}d
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-slate-300">
-                    {totals.adjustmentsTotal}d
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-blue-300">
-                    {totals.assignedTotal + totals.carryForwardTotal}d
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-amber-300">
-                    {totals.usedTotal}d
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-rose-300">
-                    {totals.activeTotal}d
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-emerald-300">
-                    {totals.restoredTotal}d
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-emerald-400">
-                    {totals.remainingTotal}d
-                  </td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
+      ) : (
+        /* Empty State when no employee is selected */
+        <div className="bg-white border border-slate-200 rounded-2xl p-16 text-center text-slate-400 shadow-sm space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto border border-blue-100">
+            <Search className="w-6 h-6" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-800">
+              Please search and select an employee to view the leave balance report.
+            </h3>
+            <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+              This report provides a single-employee leave balance ledger. Use the search bar above to select an employee by name or employee ID.
+            </p>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };
