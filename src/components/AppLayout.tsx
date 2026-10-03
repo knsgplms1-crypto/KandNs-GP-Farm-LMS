@@ -18,6 +18,7 @@ import {
   Database,
   Layers,
   Globe,
+  Coins,
 } from 'lucide-react';
 
 interface AppLayoutProps {
@@ -36,6 +37,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
     { label: 'Dashboard', icon: LayoutDashboard, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
     { label: 'Employee Management', icon: Users, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
     { label: 'Leave Management', icon: CalendarCheck, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
+    { label: 'Quota Management', icon: Coins, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
     { label: 'Leave Types', icon: Layers, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
     { label: 'Calculators', icon: Calculator, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
     { label: 'Farm Management', icon: Building2, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },

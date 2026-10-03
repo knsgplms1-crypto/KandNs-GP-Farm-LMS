@@ -486,6 +486,9 @@ export const EmployeeManagement: React.FC = () => {
       const txnSnap = await getDocs(query(collection(db, 'LeaveTransactions'), where('employeeId', '==', empId)));
       const tfSnap = await getDocs(query(collection(db, 'FarmTransferHistory'), where('employeeId', '==', empId)));
       const usrSnap = await getDocs(query(collection(db, 'Users'), where('employeeId', '==', empId)));
+      const qSnap = await getDocs(query(collection(db, 'EmployeeQuotas'), where('employeeId', '==', empId)));
+      const adjSnap = await getDocs(query(collection(db, 'QuotaAdjustments'), where('employeeId', '==', empId)));
+      const cfSnap = await getDocs(query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', empId)));
 
       let batch = writeBatch(db);
       let count = 0;
@@ -508,6 +511,9 @@ export const EmployeeManagement: React.FC = () => {
       for (const d of txnSnap.docs) await addToBatch(d.ref);
       for (const d of tfSnap.docs) await addToBatch(d.ref);
       for (const d of usrSnap.docs) await addToBatch(d.ref);
+      for (const d of qSnap.docs) await addToBatch(d.ref);
+      for (const d of adjSnap.docs) await addToBatch(d.ref);
+      for (const d of cfSnap.docs) await addToBatch(d.ref);
 
       // Call backend API to delete linked Firebase Auth user account(s) if any
       const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
@@ -3161,7 +3167,10 @@ export const EmployeeManagement: React.FC = () => {
               </p>
               <ul className="list-disc list-inside space-y-0.5 text-[11px] text-rose-800 font-medium">
                 <li>Employee Profile document (`Employees`)</li>
-                <li>All Leave Balances for all 34 leave types (`LeaveBalances`)</li>
+                <li>All Employee Quota records & Multi-Year History (`EmployeeQuotas`)</li>
+                <li>All Quota Adjustments audit records (`QuotaAdjustments`)</li>
+                <li>All Carry-Forward transactions (`CarryForwardRecords`)</li>
+                <li>All Leave Balances for all leave types (`LeaveBalances`)</li>
                 <li>All Active, Scheduled, Overdue & Returned Leave Records (`LeaveRecords`)</li>
                 <li>All Leave Extensions (`LeaveExtensions`) & Return Closures (`LeaveClosures`)</li>
                 <li>All Leave Transaction Logs (`LeavesTransactions` & `LeaveTransactions`)</li>

@@ -1144,7 +1144,7 @@ export const LeaveManagement: React.FC = () => {
   const cardLeaves = leaveTypes.filter((lt) => lt.category === 'Card Leaves');
   const monthlyOffLeaves = leaveTypes.filter((lt) => lt.category === 'Monthly Off Leaves');
   const gazettedLeaves = leaveTypes.filter((lt) => lt.category === 'Gazetted Leaves');
-  const eidLeaves = leaveTypes.filter((lt) => lt.category === 'Eid Leaves');
+  const eidLeaves = leaveTypes.filter((lt) => lt.category === 'Islamic Holidays' || lt.category === 'Eid Leaves');
 
   // Filtered Active Leaves
   const activeLeavesList = leaveRecords.filter((r) => {
@@ -1617,14 +1617,14 @@ export const LeaveManagement: React.FC = () => {
               </div>
             </div>
 
-            {/* STEP 4: EID LEAVES */}
+            {/* STEP 4: ISLAMIC HOLIDAYS */}
             <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
               <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
                 <div className="flex items-center gap-2">
                   <span className="w-6 h-6 rounded-lg bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center font-bold text-xs">
                     4
                   </span>
-                  <h3 className="text-sm font-bold text-slate-900">Eid Leaves</h3>
+                  <h3 className="text-sm font-bold text-slate-900">Islamic Holidays</h3>
                 </div>
                 <span className="text-xs text-slate-500">Religious Eid Entitlements</span>
               </div>

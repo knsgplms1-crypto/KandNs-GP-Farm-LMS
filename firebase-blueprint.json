@@ -221,6 +221,78 @@
         "lastUpdated": { "type": "string" }
       },
       "required": ["companyName", "developerName"]
+    },
+    "FinancialYears": {
+      "title": "FinancialYear",
+      "description": "Centralized Financial Years",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "yearName": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["Upcoming", "Current", "Closed"] },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" }
+      },
+      "required": ["id", "yearName", "startDate", "endDate", "status"]
+    },
+    "EmployeeQuotas": {
+      "title": "EmployeeQuota",
+      "description": "Annual quota allocations per employee and financial year",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "farmId": { "type": "string" },
+        "financialYearId": { "type": "string" },
+        "leaveTypeId": { "type": "string" },
+        "leaveTypeName": { "type": "string" },
+        "originalQuota": { "type": "number" },
+        "adjustments": { "type": "number" },
+        "revisedQuota": { "type": "number" },
+        "carryForward": { "type": "number" },
+        "used": { "type": "number" },
+        "remaining": { "type": "number" }
+      },
+      "required": ["id", "employeeId", "financialYearId", "leaveTypeId", "originalQuota", "revisedQuota", "remaining"]
+    },
+    "QuotaAdjustments": {
+      "title": "QuotaAdjustment",
+      "description": "Immutable audit log of quota adjustments",
+      "type": "object",
+      "properties": {
+        "adjustmentId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "financialYearId": { "type": "string" },
+        "leaveTypeId": { "type": "string" },
+        "previousQuota": { "type": "number" },
+        "adjustmentQuantity": { "type": "number" },
+        "newQuota": { "type": "number" },
+        "reason": { "type": "string" },
+        "adjustmentDate": { "type": "string" },
+        "changedBy": { "type": "string" }
+      },
+      "required": ["adjustmentId", "employeeId", "financialYearId", "leaveTypeId", "previousQuota", "adjustmentQuantity", "newQuota", "reason", "changedBy"]
+    },
+    "CarryForwardRecords": {
+      "title": "CarryForwardRecord",
+      "description": "Annual leave carry forward transactions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "leaveTypeId": { "type": "string" },
+        "previousFinancialYearId": { "type": "string" },
+        "newFinancialYearId": { "type": "string" },
+        "closingBalance": { "type": "number" },
+        "eligibleCarryForward": { "type": "number" },
+        "actualCarryForward": { "type": "number" },
+        "nonCarriedExpired": { "type": "number" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "employeeId", "leaveTypeId", "previousFinancialYearId", "newFinancialYearId", "actualCarryForward", "status"]
     }
   }
 }

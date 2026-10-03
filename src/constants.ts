@@ -33,17 +33,19 @@ export const AUTHORITATIVE_DESIGNATIONS: string[] = [
 
 export interface InitialLeaveTypeDefinition {
   name: string;
-  category: 'Card Leaves' | 'Monthly Off Leaves' | 'Gazetted Leaves' | 'Eid Leaves';
+  category: 'Card Leaves' | 'Monthly Off Leaves' | 'Gazetted Leaves' | 'Islamic Holidays' | 'Eid Leaves';
   quotaType: 'Standard' | 'Unlimited';
   maximumQuota: number;
+  allowCarryForward?: boolean;
+  maximumCarryForward?: number;
 }
 
 export const AUTHORITATIVE_LEAVE_TYPES: InitialLeaveTypeDefinition[] = [
   // 1-4: Card Leaves
-  { name: 'AL', category: 'Card Leaves', quotaType: 'Standard', maximumQuota: 37 },
-  { name: 'CL', category: 'Card Leaves', quotaType: 'Standard', maximumQuota: 10 },
-  { name: 'SL', category: 'Card Leaves', quotaType: 'Standard', maximumQuota: 8 },
-  { name: 'LWP', category: 'Card Leaves', quotaType: 'Unlimited', maximumQuota: 0 },
+  { name: 'AL', category: 'Card Leaves', quotaType: 'Standard', maximumQuota: 37, allowCarryForward: true, maximumCarryForward: 10 },
+  { name: 'CL', category: 'Card Leaves', quotaType: 'Standard', maximumQuota: 10, allowCarryForward: false, maximumCarryForward: 0 },
+  { name: 'SL', category: 'Card Leaves', quotaType: 'Standard', maximumQuota: 8, allowCarryForward: false, maximumCarryForward: 0 },
+  { name: 'LWP', category: 'Card Leaves', quotaType: 'Unlimited', maximumQuota: 0, allowCarryForward: false, maximumCarryForward: 0 },
 
   // 5-16: Monthly Off Leaves (Maximum Quota = 1)
   { name: 'Jan Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
@@ -71,15 +73,15 @@ export const AUTHORITATIVE_LEAVE_TYPES: InitialLeaveTypeDefinition[] = [
   { name: '1 May', category: 'Gazetted Leaves', quotaType: 'Standard', maximumQuota: 1 },
   { name: '28 May', category: 'Gazetted Leaves', quotaType: 'Standard', maximumQuota: 1 },
 
-  // 27-34: Eid Leaves (Maximum Quota = 1)
-  { name: 'Eid ul Fiter 1st Day', category: 'Eid Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'Eid ul Fiter 2nd Day', category: 'Eid Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'Eid ul Fiter 3rd Day', category: 'Eid Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'Eid ul Fiter 4th Day', category: 'Eid Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'Eid ul Azha 1st Day', category: 'Eid Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'Eid ul Azha 2nd Day', category: 'Eid Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'Eid ul Azha 3rd Day', category: 'Eid Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'Eid ul Azha 4th Day', category: 'Eid Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  // 27-34: Islamic Holidays (Maximum Quota = 1)
+  { name: 'Eid ul Fiter 1st Day', category: 'Islamic Holidays', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Eid ul Fiter 2nd Day', category: 'Islamic Holidays', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Eid ul Fiter 3rd Day', category: 'Islamic Holidays', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Eid ul Fiter 4th Day', category: 'Islamic Holidays', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Eid ul Azha 1st Day', category: 'Islamic Holidays', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Eid ul Azha 2nd Day', category: 'Islamic Holidays', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Eid ul Azha 3rd Day', category: 'Islamic Holidays', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Eid ul Azha 4th Day', category: 'Islamic Holidays', quotaType: 'Standard', maximumQuota: 1 },
 ];
 
 export const INITIAL_SYSTEM_SETTINGS: WebsiteSystemSettings = {

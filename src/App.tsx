@@ -14,6 +14,7 @@ import { SettingsModule } from './components/SettingsModule';
 import { BackupRestore } from './components/BackupRestore';
 import { DesignationsMaster } from './components/DesignationsMaster';
 import { WebsiteSettings } from './components/WebsiteSettings';
+import { QuotaManagement } from './components/QuotaManagement';
 import { MainNavModule } from './types';
 import { Loader2 } from 'lucide-react';
 
@@ -42,6 +43,7 @@ const MainApp: React.FC = () => {
       {currentModule === 'Dashboard' && <Dashboard onNavigate={(mod) => setCurrentModule(mod)} />}
       {currentModule === 'Employee Management' && <EmployeeManagement />}
       {currentModule === 'Leave Management' && <LeaveManagement />}
+      {currentModule === 'Quota Management' && <QuotaManagement />}
       {currentModule === 'Leave Types' && <LeaveTypesModule />}
       {currentModule === 'Calculators' && <Calculators />}
       {currentModule === 'Farm Management' && <FarmManagement />}

@@ -175,5 +175,32 @@ service cloud.firestore {
       allow read: if true; // Public read for login page branding/info
       allow create, update, delete: if isProductionManager();
     }
+
+    // 14. FinancialYears Collection
+    match /FinancialYears/{yearId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isProductionManager();
+    }
+
+    // 15. EmployeeQuotas Collection
+    match /EmployeeQuotas/{quotaId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
+      allow delete: if isActiveUser() && isProductionManager();
+    }
+
+    // 16. QuotaAdjustments Collection (Immutable Audit Log)
+    match /QuotaAdjustments/{adjustmentId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
+      allow update, delete: if false; // Immutable log
+    }
+
+    // 17. CarryForwardRecords Collection
+    match /CarryForwardRecords/{cfId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
+      allow delete: if isActiveUser() && isProductionManager();
+    }
   }
 }

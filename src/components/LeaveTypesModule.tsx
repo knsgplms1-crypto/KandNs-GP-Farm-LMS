@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { collection, getDocs, doc, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { LeaveType, LeaveCategory } from '../types';
@@ -16,6 +16,7 @@ import {
   Edit2,
   Shield,
   Clock,
+  Trash2,
 } from 'lucide-react';
 
 export const LeaveTypesModule: React.FC = () => {
@@ -36,6 +37,10 @@ export const LeaveTypesModule: React.FC = () => {
   const [modalError, setModalError] = useState<string | null>(null);
   const [savingLt, setSavingLt] = useState(false);
 
+  // Delete Action State
+  const [deletingLt, setDeletingLt] = useState<LeaveType | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   const [ltForm, setLtForm] = useState<{
     leaveTypeId: string;
     leaveTypeName: string;
@@ -46,6 +51,7 @@ export const LeaveTypesModule: React.FC = () => {
     maxAllowedPerRequest: number | string;
     allowCombinedLeave: boolean;
     allowCarryForward: boolean;
+    maximumCarryForward: number | string;
     expiryRule: string;
     displayOrder: number | string;
     status: 'Active' | 'Inactive';
@@ -61,6 +67,7 @@ export const LeaveTypesModule: React.FC = () => {
     maxAllowedPerRequest: '5',
     allowCombinedLeave: true,
     allowCarryForward: false,
+    maximumCarryForward: '0',
     expiryRule: 'None',
     displayOrder: '1',
     status: 'Active',
@@ -70,10 +77,55 @@ export const LeaveTypesModule: React.FC = () => {
     setLoading(true);
     try {
       const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
-      const ltList = ltSnap.docs
-        .map((d) => d.data() as LeaveType)
-        .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
-      setLeaveTypes(ltList);
+      const rawList = ltSnap.docs.map((d) => ({
+        id: d.id,
+        ref: d.ref,
+        data: d.data() as LeaveType,
+      }));
+
+      // In-line safe migration for CHANGE 3:
+      // If any existing Eid leave type in Firestore has category 'Eid Leaves' or 'Eid Leave',
+      // or is an Eid Day leave type still under the old category,
+      // migrate its category to 'Islamic Holidays' in Firestore (if user is PM),
+      // and immediately display it under 'Islamic Holidays'.
+      const migratedList: LeaveType[] = [];
+      const pendingUpdates: Promise<any>[] = [];
+
+      for (const item of rawList) {
+        const lt = item.data;
+        const rawCat = lt.category as string;
+        const isEidRelated =
+          rawCat === 'Eid Leaves' ||
+          rawCat === 'Eid Leave' ||
+          (lt.leaveTypeName && lt.leaveTypeName.toLowerCase().includes('eid'));
+
+        if (rawCat === 'Eid Leaves' || rawCat === 'Eid Leave' || (isEidRelated && rawCat !== 'Islamic Holidays')) {
+          const updatedLt: LeaveType = {
+            ...lt,
+            category: 'Islamic Holidays' as LeaveCategory,
+          };
+          migratedList.push(updatedLt);
+
+          if (isPM) {
+            pendingUpdates.push(
+              updateDoc(item.ref, {
+                category: 'Islamic Holidays',
+                lastUpdated: new Date().toISOString(),
+                lastUpdatedBy: userProfile?.fullName || 'Production Manager',
+              }).catch((e) => console.warn('Non-blocking category update notice:', e))
+            );
+          }
+        } else {
+          migratedList.push(lt);
+        }
+      }
+
+      if (pendingUpdates.length > 0) {
+        await Promise.all(pendingUpdates);
+      }
+
+      migratedList.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+      setLeaveTypes(migratedList);
     } catch (err: any) {
       console.error('Failed to load leave types:', err);
     } finally {
@@ -112,6 +164,7 @@ export const LeaveTypesModule: React.FC = () => {
       maxAllowedPerRequest: 5,
       allowCombinedLeave: true,
       allowCarryForward: false,
+      maximumCarryForward: 0,
       expiryRule: 'None',
       displayOrder: leaveTypes.length + 1,
       status: 'Active',
@@ -123,16 +176,21 @@ export const LeaveTypesModule: React.FC = () => {
 
   const handleOpenEditLtModal = (lt: LeaveType) => {
     const maxQ = lt.maximumQuota ?? lt.totalQuota ?? lt.defaultQuota ?? (lt.quotaType === 'Unlimited' ? 0 : 5);
+    const initialCategory =
+      lt.category === 'Eid Leaves' || (lt.category as string) === 'Eid Leave'
+        ? 'Islamic Holidays'
+        : lt.category;
     setLtForm({
       leaveTypeId: lt.leaveTypeId,
       leaveTypeName: lt.leaveTypeName,
       leaveCode: lt.leaveCode || lt.leaveTypeName,
-      category: lt.category,
+      category: initialCategory,
       quotaType: lt.quotaType,
       maximumQuota: lt.quotaType === 'Unlimited' ? 'Unlimited' : maxQ,
       maxAllowedPerRequest: lt.maxAllowedPerRequest ?? (lt.quotaType === 'Unlimited' ? 999999 : maxQ),
       allowCombinedLeave: lt.allowCombinedLeave !== false,
       allowCarryForward: !!lt.allowCarryForward,
+      maximumCarryForward: lt.maximumCarryForward ?? (lt.leaveTypeName === 'AL' ? 10 : 0),
       expiryRule: lt.expiryRule || (lt.leaveTypeName === 'AL' ? 'Fiscal Year End' : 'None'),
       displayOrder: lt.displayOrder || 0,
       status: lt.status,
@@ -235,6 +293,7 @@ export const LeaveTypesModule: React.FC = () => {
         maxAllowedPerRequest: maxReqNum,
         allowCombinedLeave: ltForm.allowCombinedLeave,
         allowCarryForward: ltForm.allowCarryForward,
+        maximumCarryForward: ltForm.allowCarryForward ? Number(ltForm.maximumCarryForward || 0) : 0,
         expiryRule: ltForm.expiryRule || 'None',
         displayOrder: Number(ltForm.displayOrder) || (leaveTypes.length + 1),
         status: ltForm.status,
@@ -283,6 +342,33 @@ export const LeaveTypesModule: React.FC = () => {
       await loadData();
     } catch (err: any) {
       setNotification({ type: 'error', text: 'Failed to update leave type: ' + (err.message || '') });
+    }
+  };
+
+  // CHANGE 1 — Delete Action Handlers
+  const handleOpenDeleteLtModal = (lt: LeaveType) => {
+    setDeletingLt(lt);
+  };
+
+  const handleConfirmDeleteLt = async () => {
+    if (!isPM || !deletingLt) return;
+    setIsDeleting(true);
+    try {
+      await deleteDoc(doc(db, 'LeaveTypes', deletingLt.leaveTypeId));
+      setNotification({
+        type: 'success',
+        text: `Leave Type "${deletingLt.leaveTypeName}" (${deletingLt.leaveTypeId}) was deleted successfully.`,
+      });
+      setDeletingLt(null);
+      await loadData();
+    } catch (err: any) {
+      console.error('Failed to delete leave type:', err);
+      setNotification({
+        type: 'error',
+        text: 'Failed to delete leave type: ' + (err?.message || 'Error occurred.'),
+      });
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -354,7 +440,7 @@ export const LeaveTypesModule: React.FC = () => {
               { id: 'Card Leaves', label: 'Card Leave' },
               { id: 'Monthly Off Leaves', label: 'Monthly Off' },
               { id: 'Gazetted Leaves', label: 'Gazetted Leave' },
-              { id: 'Eid Leaves', label: 'Eid Leave' },
+              { id: 'Islamic Holidays', label: 'Islamic Holidays' },
             ] as const
           ).map((cat) => (
             <button
@@ -393,7 +479,11 @@ export const LeaveTypesModule: React.FC = () => {
             <tbody className="divide-y divide-slate-100 text-xs">
               {leaveTypes
                 .filter((lt) => {
-                  const matchesCat = ltCategoryFilter === 'ALL' || lt.category === ltCategoryFilter;
+                  const matchesCat =
+                    ltCategoryFilter === 'ALL' ||
+                    lt.category === ltCategoryFilter ||
+                    (ltCategoryFilter === 'Islamic Holidays' &&
+                      (lt.category === 'Eid Leaves' || (lt.category as string) === 'Eid Leave'));
                   const q = ltSearchQuery.trim().toLowerCase();
                   const matchesQ =
                     !q ||
@@ -410,8 +500,8 @@ export const LeaveTypesModule: React.FC = () => {
                       ? 'Monthly Off'
                       : lt.category === 'Gazetted Leaves'
                       ? 'Gazetted Leave'
-                      : lt.category === 'Eid Leaves'
-                      ? 'Eid Leave'
+                      : lt.category === 'Islamic Holidays' || lt.category === 'Eid Leaves' || (lt.category as string) === 'Eid Leave'
+                      ? 'Islamic Holidays'
                       : lt.category;
 
                   const maxQ = lt.maximumQuota ?? lt.totalQuota ?? lt.defaultQuota ?? 0;
@@ -503,15 +593,26 @@ export const LeaveTypesModule: React.FC = () => {
                       </td>
                       <td className="py-3 px-4 text-right">
                         {isPM && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditLtModal(lt)}
-                            className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center gap-1 font-semibold text-xs"
-                            title="Edit Leave Type Configuration"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditLtModal(lt)}
+                              className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center gap-1 font-semibold text-xs"
+                              title="Edit Leave Type Configuration"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDeleteLtModal(lt)}
+                              className="p-1.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg transition cursor-pointer inline-flex items-center gap-1 font-semibold text-xs"
+                              title="Delete Leave Type"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -633,14 +734,18 @@ export const LeaveTypesModule: React.FC = () => {
                     Leave Category <span className="text-rose-500">*</span>
                   </label>
                   <select
-                    value={ltForm.category}
+                    value={
+                      ltForm.category === 'Eid Leaves' || (ltForm.category as string) === 'Eid Leave'
+                        ? 'Islamic Holidays'
+                        : ltForm.category
+                    }
                     onChange={(e) => setLtForm({ ...ltForm, category: e.target.value as any })}
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
                   >
                     <option value="Card Leaves">Card Leave</option>
                     <option value="Monthly Off Leaves">Monthly Off</option>
                     <option value="Gazetted Leaves">Gazetted Leave</option>
-                    <option value="Eid Leaves">Eid Leave</option>
+                    <option value="Islamic Holidays">Islamic Holidays</option>
                   </select>
                 </div>
 
@@ -757,6 +862,26 @@ export const LeaveTypesModule: React.FC = () => {
                   />
                   <span>Allow Carry Forward to Next Fiscal Year</span>
                 </label>
+
+                {ltForm.allowCarryForward && (
+                  <div className="pl-6 pt-1 animate-fadeIn">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">
+                      Maximum Carry Forward (Days)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={ltForm.maximumCarryForward}
+                      onFocus={selectOnFocus}
+                      onChange={(e) => setLtForm({ ...ltForm, maximumCarryForward: e.target.value })}
+                      placeholder="e.g. 10 for AL"
+                      className="w-48 py-1.5 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono font-bold"
+                    />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Leave balance up to this maximum quantity will be eligible to carry forward into the next Financial Year. (AL default: 10).
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
@@ -777,6 +902,65 @@ export const LeaveTypesModule: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* CHANGE 1 — DELETE LEAVE TYPE CONFIRMATION MODAL */}
+      {deletingLt && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 bg-rose-100 text-rose-600 rounded-xl shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-slate-900">Delete Leave Type</h3>
+                <p className="text-xs text-slate-500">
+                  Are you sure you want to permanently delete the leave type{' '}
+                  <span className="font-semibold text-slate-800">
+                    "{deletingLt.leaveTypeName}" ({deletingLt.leaveTypeId})
+                  </span>
+                  ? This action cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-600 space-y-1">
+              <div>
+                <span className="font-semibold text-slate-700">Category:</span>{' '}
+                {deletingLt.category === 'Eid Leaves' || (deletingLt.category as string) === 'Eid Leave'
+                  ? 'Islamic Holidays'
+                  : deletingLt.category}
+              </div>
+              <div>
+                <span className="font-semibold text-slate-700">Quota Type:</span> {deletingLt.quotaType} (
+                {deletingLt.quotaType === 'Unlimited' ? 'Unlimited' : `${deletingLt.maximumQuota} Days`})
+              </div>
+              <div>
+                <span className="font-semibold text-slate-700">Status:</span> {deletingLt.status}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeletingLt(null)}
+                className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={handleConfirmDeleteLt}
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white font-semibold text-xs rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeleting ? 'Deleting...' : 'Delete Leave Type'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

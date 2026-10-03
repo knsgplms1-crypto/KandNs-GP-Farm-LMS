@@ -137,6 +137,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             } else if (
               ltData.category === 'Monthly Off Leaves' ||
               ltData.category === 'Gazetted Leaves' ||
+              ltData.category === 'Islamic Holidays' ||
               ltData.category === 'Eid Leaves'
             ) {
               maxQ = 1;
@@ -146,6 +147,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             await updateDoc(d.ref, {
               maximumQuota: maxQ,
               totalQuota: maxQ,
+              lastUpdated: new Date().toISOString(),
+            });
+          }
+
+          // Migrate existing Eid Leave category to Islamic Holidays while preserving ID and all other data
+          const rawCat = ltData.category as string;
+          const isEidRelated =
+            rawCat === 'Eid Leaves' ||
+            rawCat === 'Eid Leave' ||
+            (ltData.leaveTypeName && String(ltData.leaveTypeName).toLowerCase().includes('eid'));
+
+          if (rawCat === 'Eid Leaves' || rawCat === 'Eid Leave' || (isEidRelated && rawCat !== 'Islamic Holidays')) {
+            await updateDoc(d.ref, {
+              category: 'Islamic Holidays',
               lastUpdated: new Date().toISOString(),
             });
           }

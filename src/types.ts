@@ -47,7 +47,7 @@ export interface Designation {
   lastUpdated?: string;
 }
 
-export type LeaveCategory = 'Card Leaves' | 'Monthly Off Leaves' | 'Gazetted Leaves' | 'Eid Leaves' | 'Custom';
+export type LeaveCategory = 'Card Leaves' | 'Monthly Off Leaves' | 'Gazetted Leaves' | 'Islamic Holidays' | 'Eid Leaves' | 'Custom';
 
 export interface LeaveType {
   leaveTypeId: string; // Unique, permanent, immutable ID (e.g. LT-001)
@@ -61,6 +61,7 @@ export interface LeaveType {
   maxAllowedPerRequest?: number;
   allowCombinedLeave?: boolean;
   allowCarryForward?: boolean;
+  maximumCarryForward?: number; // Configured maximum carry forward limit per Leave Type (e.g. AL max 10)
   expiryRule?: string;
   status: 'Active' | 'Inactive';
   displayOrder: number;
@@ -253,10 +254,95 @@ export interface WebsiteSystemSettings {
   lastUpdated?: string;
 }
 
+export type FinancialYearStatus = 'Upcoming' | 'Current' | 'Closed';
+
+export interface FinancialYear {
+  id: string; // e.g. FY-2026-27
+  yearName: string; // e.g. FY 2026–27
+  startDate: string; // YYYY-MM-DD e.g. 2026-07-01
+  endDate: string; // YYYY-MM-DD e.g. 2027-06-30
+  status: FinancialYearStatus;
+  isDefault?: boolean;
+  notes?: string;
+  createdBy: string;
+  createdDate: string;
+  closedDate?: string;
+  closedBy?: string;
+  lastUpdated?: string;
+}
+
+export interface EmployeeQuota {
+  id: string; // ${employeeId}_${financialYearId}_${leaveTypeId}
+  employeeId: string;
+  employeeName: string;
+  farmId: string;
+  designation: string;
+  financialYearId: string;
+  financialYearName: string;
+  leaveTypeId: string;
+  leaveTypeName: string;
+  category: LeaveCategory;
+  quotaType: 'Standard' | 'Unlimited';
+  originalQuota: number;
+  adjustments: number;
+  revisedQuota: number; // originalQuota + adjustments
+  carryForward: number;
+  used: number; // actual used days from leave records
+  remaining: number; // revisedQuota + carryForward - used
+  closingBalance?: number;
+  expiredAmount?: number;
+  isClosed?: boolean;
+  createdDate: string;
+  createdBy: string;
+  lastUpdated?: string;
+  lastUpdatedBy?: string;
+}
+
+export interface QuotaAdjustment {
+  adjustmentId: string;
+  employeeId: string;
+  employeeName: string;
+  farmId: string;
+  financialYearId: string;
+  financialYearName?: string;
+  leaveTypeId: string;
+  leaveTypeName: string;
+  previousQuota: number;
+  adjustmentQuantity: number; // +/- number
+  newQuota: number;
+  reason: string;
+  adjustmentDate: string;
+  changedBy: string;
+  createdDate: string;
+}
+
+export interface CarryForwardRecord {
+  id: string; // ${employeeId}_${leaveTypeId}_${prevFinancialYearId}_${newFinancialYearId}
+  employeeId: string;
+  employeeName: string;
+  farmId: string;
+  designation?: string;
+  leaveTypeId: string;
+  leaveTypeName: string;
+  previousFinancialYearId: string;
+  newFinancialYearId: string;
+  closingBalance: number;
+  carryForwardAllowed: boolean;
+  maximumCarryForward: number;
+  eligibleCarryForward: number;
+  actualCarryForward: number;
+  nonCarriedExpired: number;
+  processingDate: string;
+  processedBy: string;
+  status: 'Pending' | 'Completed' | 'Rejected';
+  remarks?: string;
+}
+
 export type MainNavModule =
   | 'Dashboard'
   | 'Employee Management'
   | 'Leave Management'
+  | 'Quota Management'
   | 'Leave Types'
   | 'Calculators'
   | 'Farm Management'
