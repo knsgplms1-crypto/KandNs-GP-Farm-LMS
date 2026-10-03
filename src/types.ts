@@ -188,8 +188,8 @@ export interface CombinedLeaveTransaction {
   actualReturnDate?: string;
   totalLeaveDays: number;
   leaveTypes: ChildLeaveDetail[];
-  relief: ReliefStatus;
-  sanctioned: SanctionStatus;
+  relief?: ReliefStatus;
+  sanctioned?: SanctionStatus;
   status: LeaveRecordStatus | 'Extended' | 'Cancelled';
   assignedBy: string;
   transactionDate: string; // YYYY-MM-DD
@@ -346,7 +346,7 @@ export type MainNavModule =
   | 'Leave Types'
   | 'Calculators'
   | 'Farm Management'
-  | 'Reports'
+  | 'Leave Reports'
   | 'User Management'
   | 'Backup & Restore'
   | 'Designations'

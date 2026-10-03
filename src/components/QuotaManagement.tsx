@@ -16,6 +16,8 @@ import {
   QuotaAdjustment,
   CarryForwardRecord,
   LeaveRecord,
+  LeaveExtension,
+  LeaveClosure,
   Farm,
   Designation,
 } from '../types';
@@ -32,6 +34,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { INITIAL_DEFAULT_FINANCIAL_YEARS, calculateUsedLeaveInYear } from './quota/quotaUtils';
+import { reconcileEmployeeQuotasList } from '../utils/leaveCalculations';
 import { QuotaDashboardTab } from './quota/QuotaDashboardTab';
 import { EmployeeQuotaSetupTab } from './quota/EmployeeQuotaSetupTab';
 import { QuotaAdjustmentTab } from './quota/QuotaAdjustmentTab';
@@ -115,43 +118,35 @@ export const QuotaManagement: React.FC = () => {
         setSelectedFYId(currentFY.id);
       }
 
-      // 6. Leave Records (Used leave is derived directly from Leave Management)
+      // 6. Leave Records
       const recSnap = await getDocs(collection(db, 'LeaveRecords'));
       const recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
       setLeaveRecords(recList);
 
-      // 7. Employee Quotas
+      // 7. Extensions & Closures
+      const extSnap = await getDocs(collection(db, 'LeaveExtensions'));
+      const extList = extSnap.docs.map((d) => d.data() as LeaveExtension);
+
+      const clsSnap = await getDocs(collection(db, 'LeaveClosures'));
+      const clsList = clsSnap.docs.map((d) => d.data() as LeaveClosure);
+
+      // 8. Employee Quotas - Reconcile dynamically with authoritative leave usage engine
       const qSnap = await getDocs(collection(db, 'EmployeeQuotas'));
       let qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
 
-      // Reconcile and dynamically compute actual used leave for each quota record from actual leave records
-      const activeFY = fyList.find((f) => f.id === (selectedFYId || currentFY?.id)) || currentFY;
-      if (activeFY) {
-        qList = qList.map((q) => {
-          if (q.financialYearId === activeFY.id) {
-            const actualUsed = calculateUsedLeaveInYear(
-              q.employeeId,
-              q.leaveTypeId,
-              activeFY.startDate,
-              activeFY.endDate,
-              recList
-            );
-            const isUnlimited = q.quotaType === 'Unlimited';
-            const remaining = isUnlimited
-              ? 999999
-              : Math.max(0, (q.revisedQuota || q.originalQuota) + (q.carryForward || 0) - actualUsed);
-            return {
-              ...q,
-              used: actualUsed,
-              remaining,
-            };
-          }
-          return q;
-        });
-      }
-      setQuotas(qList);
+      const reconciledQuotas = reconcileEmployeeQuotasList({
+        quotas: qList,
+        employees: empList,
+        leaveTypes: ltList,
+        financialYears: fyList,
+        leaveRecords: recList,
+        extensions: extList,
+        closures: clsList,
+        selectedFYId: selectedFYId || currentFY?.id,
+      });
+      setQuotas(reconciledQuotas);
 
-      // 8. Quota Adjustments
+      // 9. Quota Adjustments
       const adjSnap = await getDocs(collection(db, 'QuotaAdjustments'));
       const adjList = adjSnap.docs.map((d) => d.data() as QuotaAdjustment);
       adjList.sort((a, b) => (b.adjustmentDate || '').localeCompare(a.adjustmentDate || ''));

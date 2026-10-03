@@ -1,0 +1,335 @@
+import React, { useState, useEffect } from 'react';
+import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
+import { db } from '../../../firebase';
+import { useAuth } from '../../../context/AuthContext';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType } from '../../../types';
+import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
+import { Trash2, X, AlertTriangle, RotateCcw, ShieldAlert } from 'lucide-react';
+
+interface DeleteLeaveModalProps {
+  record: LeaveRecord | CombinedLeaveTransaction | null;
+  leaveTypes: LeaveType[];
+  allLeaveRecords: LeaveRecord[];
+  onClose: () => void;
+  onSuccess: (msg: string) => void;
+}
+
+export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
+  record,
+  leaveTypes,
+  allLeaveRecords,
+  onClose,
+  onSuccess,
+}) => {
+  const { userProfile } = useAuth();
+  const [extensions, setExtensions] = useState<LeaveExtension[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [fetching, setFetching] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!record) return;
+    setFetching(true);
+    setError(null);
+
+    // Fetch extensions
+    getDocs(query(collection(db, 'LeaveExtensions'), where('leaveId', '==', record.leaveId)))
+      .then((snap) => {
+        setExtensions(snap.docs.map((d) => d.data() as LeaveExtension));
+      })
+      .catch((err) => {
+        console.warn('Error fetching extensions for delete preview:', err);
+        setExtensions([]);
+      })
+      .finally(() => setFetching(false));
+  }, [record]);
+
+  if (!record) return null;
+
+  // Build restoration breakdown map (Original + Extensions)
+  const restorationMap: Record<string, { leaveTypeId: string; leaveTypeName: string; totalDays: number }> = {};
+
+  const originalList =
+    'selectedLeaveTypes' in record && record.selectedLeaveTypes
+      ? record.selectedLeaveTypes
+      : 'leaveTypes' in record && record.leaveTypes
+      ? record.leaveTypes
+      : [];
+
+  originalList.forEach((slt) => {
+    if (slt.days > 0) {
+      restorationMap[slt.leaveTypeId] = {
+        leaveTypeId: slt.leaveTypeId,
+        leaveTypeName: slt.leaveTypeName || slt.leaveTypeId,
+        totalDays: (restorationMap[slt.leaveTypeId]?.totalDays || 0) + slt.days,
+      };
+    }
+  });
+
+  extensions.forEach((ext) => {
+    const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
+    list.forEach((elt: any) => {
+      if (elt.days > 0) {
+        restorationMap[elt.leaveTypeId] = {
+          leaveTypeId: elt.leaveTypeId,
+          leaveTypeName: elt.leaveTypeName || elt.leaveTypeId,
+          totalDays: (restorationMap[elt.leaveTypeId]?.totalDays || 0) + elt.days,
+        };
+      }
+    });
+  });
+
+  const totalRestoredDays = Object.values(restorationMap).reduce((acc, v) => acc + v.totalDays, 0);
+
+  const handleConfirmDelete = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const cleanLeaveId = record.leaveId;
+
+      // 1. Idempotency Check
+      const recRef = doc(db, 'LeaveRecords', cleanLeaveId);
+      const recCheck = await getDoc(recRef);
+      if (!recCheck.exists()) {
+        onSuccess(`Leave record ${cleanLeaveId} was already removed or does not exist.`);
+        onClose();
+        return;
+      }
+
+      // 2. Fetch extensions & closures docs
+      const extSnap = await getDocs(
+        query(collection(db, 'LeaveExtensions'), where('leaveId', '==', cleanLeaveId))
+      );
+      const clsSnap = await getDocs(
+        query(collection(db, 'LeaveClosures'), where('leaveId', '==', cleanLeaveId))
+      );
+
+      const batch = writeBatch(db);
+
+      // 3. Restore Leave Balances and EmployeeQuotas
+      const fyId = getFinancialYearFromDate(record.leaveStartDate);
+
+      for (const item of Object.values(restorationMap)) {
+        if (item.totalDays <= 0) continue;
+        const balRef = doc(db, 'LeaveBalances', `${record.employeeId}_${item.leaveTypeId}`);
+        const balDoc = await getDoc(balRef);
+        if (balDoc.exists()) {
+          const b = balDoc.data() as LeaveBalance;
+          const lt = leaveTypes.find((l) => l.leaveTypeId === item.leaveTypeId);
+          const isUnlimited = lt?.quotaType === 'Unlimited' || b.totalQuota >= 999999;
+          const newUsed = Math.max(0, b.used - item.totalDays);
+          const newRem = isUnlimited ? 999999 : Math.max(0, b.totalQuota - newUsed);
+
+          batch.update(balRef, {
+            used: newUsed,
+            remaining: newRem,
+          });
+
+          // Also update EmployeeQuotas
+          const quotaDocId = `${record.employeeId}_${fyId}_${item.leaveTypeId}`;
+          const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
+          batch.set(
+            quotaRef,
+            {
+              id: quotaDocId,
+              employeeId: record.employeeId,
+              financialYearId: fyId,
+              leaveTypeId: item.leaveTypeId,
+              used: newUsed,
+              remaining: newRem,
+              lastUpdated: new Date().toISOString(),
+              lastUpdatedBy: userProfile?.fullName || 'Staff',
+            },
+            { merge: true }
+          );
+        }
+      }
+
+      // 4. Delete linked LeaveExtensions
+      for (const extDoc of extSnap.docs) {
+        batch.delete(extDoc.ref);
+      }
+
+      // 5. Delete linked LeaveClosures
+      for (const clsDoc of clsSnap.docs) {
+        batch.delete(clsDoc.ref);
+      }
+
+      // 6. Restore Employee status if necessary
+      const otherActive = allLeaveRecords.filter(
+        (r) =>
+          r.employeeId === record.employeeId &&
+          r.leaveId !== cleanLeaveId &&
+          (r.status === 'Active' || r.status === 'Overdue' || r.status === 'Scheduled')
+      );
+      if (otherActive.length === 0) {
+        const empRef = doc(db, 'Employees', record.employeeId);
+        batch.update(empRef, {
+          employeeStatus: 'Present/Active',
+          lastUpdated: new Date().toISOString(),
+        });
+      }
+
+      // 7. Delete LeaveRecord
+      batch.delete(recRef);
+
+      // 8. Update LeavesTransactions to Cancelled
+      const txnRef = doc(db, 'LeavesTransactions', cleanLeaveId);
+      batch.set(
+        txnRef,
+        {
+          status: 'Cancelled',
+          sanctioned: 'Cancelled',
+          remarks: `Cancelled & Quota Restored (${totalRestoredDays}d) by ${
+            userProfile?.fullName || 'Staff'
+          } on ${new Date().toISOString().split('T')[0]}`,
+        },
+        { merge: true }
+      );
+
+      await batch.commit();
+      onSuccess(
+        `Leave ${cleanLeaveId} deleted successfully. Restored ${totalRestoredDays} total leave days across ${Object.keys(restorationMap).length} balance buckets.`
+      );
+      onClose();
+    } catch (err: any) {
+      console.error('Error deleting leave:', err);
+      setError('Failed to delete leave: ' + (err.message || ''));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs overflow-y-auto">
+      <div className="bg-white rounded-3xl shadow-2xl max-w-xl w-full border border-slate-200 overflow-hidden my-8">
+        {/* Header */}
+        <div className="bg-rose-600 p-5 text-white flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-rose-700 flex items-center justify-center font-bold text-white shadow-sm">
+              <Trash2 className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-rose-100 font-medium">Safe Deletion</span>
+                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-rose-900/60 text-rose-100 border border-rose-400/40">
+                  {record.leaveId}
+                </span>
+              </div>
+              <h3 className="text-base font-bold text-white mt-0.5">Delete & Reverse Leave</h3>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-rose-100 transition cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Content */}
+        <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+          {error && (
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2 text-xs text-rose-700 font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="text-xs text-amber-900 space-y-1">
+              <p className="font-bold">Are you sure you want to permanently delete this leave transaction?</p>
+              <p className="text-amber-800">
+                This will safely restore all deducted leave quota days back to the employee's available leave balance and reset duty status to Present/Active if applicable.
+              </p>
+            </div>
+          </div>
+
+          {/* Record Info */}
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2 text-xs">
+            <div className="flex justify-between py-1 border-b border-slate-200/60">
+              <span className="text-slate-500">Employee:</span>
+              <span className="font-bold text-slate-900">{record.employeeName} ({record.employeeId})</span>
+            </div>
+            <div className="flex justify-between py-1 border-b border-slate-200/60">
+              <span className="text-slate-500">Farm / Location:</span>
+              <span className="text-slate-800">{('farmId' in record ? record.farmId : record.farm)}</span>
+            </div>
+            <div className="flex justify-between py-1 border-b border-slate-200/60">
+              <span className="text-slate-500">Leave Duration:</span>
+              <span className="font-mono font-semibold text-slate-800">
+                {record.leaveStartDate} → {record.expectedReturnDate} ({record.totalLeaveDays}d)
+              </span>
+            </div>
+            <div className="flex justify-between py-1">
+              <span className="text-slate-500">Current Status:</span>
+              <span className="font-bold text-slate-800">{record.status}</span>
+            </div>
+          </div>
+
+          {/* Restoration preview table */}
+          <div className="space-y-2">
+            <div className="flex justify-between items-center">
+              <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                Quota Restoration Breakdown
+              </span>
+              <span className="text-xs font-bold font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                Total Restored: +{totalRestoredDays} Days
+              </span>
+            </div>
+
+            {fetching ? (
+              <p className="text-xs text-slate-400 py-2">Loading linked extensions...</p>
+            ) : Object.keys(restorationMap).length === 0 ? (
+              <p className="text-xs text-slate-400 italic py-2">No allocated days recorded.</p>
+            ) : (
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                    <tr>
+                      <th className="px-3 py-2">Leave Type</th>
+                      <th className="px-3 py-2 text-right">Quota Days to Refund</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {Object.values(restorationMap).map((item) => (
+                      <tr key={item.leaveTypeId} className="hover:bg-slate-50">
+                        <td className="px-3 py-2 font-medium text-slate-900">{item.leaveTypeName}</td>
+                        <td className="px-3 py-2 text-right font-mono font-bold text-emerald-700">
+                          +{item.totalDays} Days
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={loading}
+            className="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 font-semibold cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleConfirmDelete}
+            className="flex items-center gap-1.5 px-5 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>{loading ? 'Reversing & Deleting...' : 'Confirm Delete & Restore Balances'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

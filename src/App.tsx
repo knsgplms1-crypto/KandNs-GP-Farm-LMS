@@ -8,7 +8,7 @@ import { LeaveManagement } from './components/LeaveManagement';
 import { LeaveTypesModule } from './components/LeaveTypesModule';
 import { FarmManagement } from './components/FarmManagement';
 import { UserManagement } from './components/UserManagement';
-import { Reports } from './components/Reports';
+import { LeaveReportsModule } from './components/leaveReports/LeaveReportsModule';
 import { Calculators } from './components/Calculators';
 import { SettingsModule } from './components/SettingsModule';
 import { BackupRestore } from './components/BackupRestore';
@@ -47,7 +47,7 @@ const MainApp: React.FC = () => {
       {currentModule === 'Leave Types' && <LeaveTypesModule />}
       {currentModule === 'Calculators' && <Calculators />}
       {currentModule === 'Farm Management' && <FarmManagement />}
-      {currentModule === 'Reports' && <Reports />}
+      {currentModule === 'Leave Reports' && <LeaveReportsModule />}
       {currentModule === 'User Management' && <UserManagement />}
       {currentModule === 'Backup & Restore' && <BackupRestore />}
       {currentModule === 'Designations' && <DesignationsMaster />}

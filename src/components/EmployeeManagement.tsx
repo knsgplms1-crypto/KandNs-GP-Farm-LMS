@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory, EmployeeRegistrationType } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
 import { calculateTotalService } from '../utils/serviceCalculator';
+import { calculateAuthoritativeLeaveBalance } from '../utils/leaveCalculations';
 import { selectOnFocus } from '../utils/formUtils';
 import {
   validateLeaveQuota,
@@ -39,17 +40,6 @@ import {
   Download,
 } from 'lucide-react';
 
-export type QuotaValidationResult = BatchQuotaValidationResult;
-
-export const validateLeaveQuotas = (
-  quotas: { [ltId: string]: number | string },
-  leaveTypes: LeaveType[],
-  balances?: LeaveBalance[]
-): QuotaValidationResult => {
-  // Use ONE centralized validation function
-  return validateBatchLeaveQuotas(quotas, leaveTypes, balances);
-};
-
 export const EmployeeManagement: React.FC = () => {
   const { userProfile, assignedFarm } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
@@ -57,7 +47,7 @@ export const EmployeeManagement: React.FC = () => {
   const userFarmId = userProfile?.assignedFarmId || '';
 
   // Tabs / Views
-  const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'quotaChange' | 'delete'>('list');
+  const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'delete'>('list');
 
   // Delete Sub-module State
   const [deleteSubSearch, setDeleteSubSearch] = useState('');
@@ -142,7 +132,6 @@ export const EmployeeManagement: React.FC = () => {
     cityArea: '',
   });
   const [addStep, setAddStep] = useState<'info' | 'summary'>('info');
-  const [addQuotas, setAddQuotas] = useState<{ [ltId: string]: string | number }>({});
 
   // Edit Employee Profile State
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
@@ -176,14 +165,6 @@ export const EmployeeManagement: React.FC = () => {
     transferDate: new Date().toISOString().split('T')[0],
     transferRemarks: '',
   });
-
-  // Change Leave Quota State
-  const [quotaTargetEmployee, setQuotaTargetEmployee] = useState<Employee | null>(null);
-  const [quotaChanges, setQuotaChanges] = useState<{ [ltId: string]: number | string }>({});
-
-  // Quota Validation Error Details & Highlight States
-  const [quotaValidationErrors, setQuotaValidationErrors] = useState<string[]>([]);
-  const [invalidQuotaFields, setInvalidQuotaFields] = useState<string[]>([]);
 
   // Delete Confirmation Modal
   const [employeeToDelete, setEmployeeToDelete] = useState<Employee | null>(null);
@@ -328,7 +309,7 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Add Employee Workflow (12 Fields per specification)
+  // Add Employee Workflow (11 Fields per specification)
   const handleCreateEmployee = async () => {
     setNotification(null);
 
@@ -341,13 +322,6 @@ export const EmployeeManagement: React.FC = () => {
 
     if (!validation.valid) {
       setNotification({ type: 'error', text: validation.errors[0] });
-      return;
-    }
-
-    // Centralized validation for initial employee leave quotas
-    const quotaVal = validateBatchLeaveQuotas(addQuotas, leaveTypes);
-    if (!quotaVal.valid) {
-      setNotification({ type: 'error', text: quotaVal.error! });
       return;
     }
 
@@ -376,25 +350,7 @@ export const EmployeeManagement: React.FC = () => {
         lastUpdated: now,
       };
 
-      const batch = writeBatch(db);
-      const empRef = doc(db, 'Employees', empId);
-      batch.set(empRef, newEmp);
-
-      // Initialize all applicable leave type balances to 0 (or manually assigned quota)
-      for (const lt of leaveTypes) {
-        const rawQ = addQuotas[lt.leaveTypeId];
-        const assignedQ = (rawQ === undefined || rawQ === null || String(rawQ).trim() === '') ? 0 : Number(rawQ);
-        const balRef = doc(db, 'LeaveBalances', `${empId}_${lt.leaveTypeId}`);
-        batch.set(balRef, {
-          employeeId: empId,
-          leaveTypeId: lt.leaveTypeId,
-          totalQuota: assignedQ,
-          used: 0,
-          remaining: assignedQ,
-        });
-      }
-
-      await batch.commit();
+      await setDoc(doc(db, 'Employees', empId), newEmp);
 
       setNotification({ type: 'success', text: `Employee ${empId} created successfully.` });
       // Reset form
@@ -411,7 +367,6 @@ export const EmployeeManagement: React.FC = () => {
         district: '',
         cityArea: '',
       });
-      setAddQuotas({});
       setAddStep('info');
       setActiveSubTab('list');
       await loadAllData();
@@ -1053,59 +1008,6 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Change Leave Quota (Requirement 18: New quota cannot be less than Used)
-  const handleSaveQuotaChanges = async () => {
-    if (!quotaTargetEmployee) return;
-
-    // Validate quotas before saving to Firestore
-    const valRes = validateLeaveQuotas(quotaChanges, leaveTypes, employeeBalances);
-    if (!valRes.valid) {
-      setQuotaValidationErrors(valRes.errors);
-      setInvalidQuotaFields(valRes.invalidFieldIds);
-      setNotification({ type: 'error', text: valRes.error! });
-      return;
-    }
-
-    try {
-      const batch = writeBatch(db);
-
-      for (const lt of leaveTypes) {
-        let newQuota = quotaChanges[lt.leaveTypeId];
-        if (newQuota === undefined || newQuota === null || String(newQuota).trim() === '') {
-          newQuota = 0;
-        } else {
-          newQuota = Number(newQuota);
-        }
-
-        const currentBal = employeeBalances.find((b) => b.leaveTypeId === lt.leaveTypeId);
-        const used = currentBal?.used || 0;
-
-        const balRef = doc(db, 'LeaveBalances', `${quotaTargetEmployee.employeeId}_${lt.leaveTypeId}`);
-        const total = newQuota;
-        const remaining = total - used;
-
-        batch.set(
-          balRef,
-          {
-            employeeId: quotaTargetEmployee.employeeId,
-            leaveTypeId: lt.leaveTypeId,
-            totalQuota: total,
-            used: used,
-            remaining: remaining,
-          },
-          { merge: true }
-        );
-      }
-
-      await batch.commit();
-      setNotification({ type: 'success', text: `Leave quotas updated for employee ${quotaTargetEmployee.employeeId}.` });
-      setQuotaTargetEmployee(null);
-      await loadAllData();
-    } catch (err: any) {
-      setNotification({ type: 'error', text: 'Failed to update leave quota: ' + (err.message || '') });
-    }
-  };
-
   // Filtered employees list
   const dobValidationError = Boolean(dobFrom && dobTo && dobFrom > dobTo);
   const transferValidationError = Boolean(transferFrom && transferTo && transferFrom > transferTo);
@@ -1265,7 +1167,7 @@ export const EmployeeManagement: React.FC = () => {
             Employee Management
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Manage employee profiles, leave quota allocations, farm transfers, and bio records.
+            Manage employee profiles, farm transfers, and bio records.
           </p>
         </div>
 
@@ -1690,38 +1592,6 @@ export const EmployeeManagement: React.FC = () => {
                               </button>
                             )}
 
-                            {/* Change Leave Quota */}
-                            {!isGuest && (
-                              <button
-                                onClick={async () => {
-                                  setQuotaTargetEmployee(emp);
-                                  const balQuery = query(
-                                    collection(db, 'LeaveBalances'),
-                                    where('employeeId', '==', emp.employeeId)
-                                  );
-                                  const balSnap = await getDocs(balQuery);
-                                  const bals = balSnap.docs.map((d) => d.data() as LeaveBalance);
-                                  setEmployeeBalances(bals);
-                                  const initQ: { [key: string]: number } = {};
-                                  bals.forEach((b) => {
-                                    initQ[b.leaveTypeId] = b.totalQuota;
-                                  });
-                                  leaveTypes.forEach((lt) => {
-                                    if (initQ[lt.leaveTypeId] === undefined) {
-                                      initQ[lt.leaveTypeId] = 0;
-                                    }
-                                  });
-                                  setQuotaChanges(initQ);
-                                  setQuotaValidationErrors([]);
-                                  setInvalidQuotaFields([]);
-                                }}
-                                title="Change Leave Quota"
-                                className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 transition cursor-pointer"
-                              >
-                                <Coins className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
                             {/* Farm Transfer (PM Only) */}
                             {isPM && (
                               <button
@@ -2021,57 +1891,6 @@ export const EmployeeManagement: React.FC = () => {
                 </div>
               </div>
 
-              {/* Optional Leave Quotas Assignment (Defaults to 0) */}
-              <div className="pt-4 border-t border-slate-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <Coins className="w-4 h-4 text-blue-600" />
-                      Initial Leave Quota Allocations (Optional - Defaults to 0)
-                    </h3>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Every applicable Leave Type starts with quota = 0. Maximum Quota represents the validation limit only.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  {leaveTypes.map((lt) => {
-                    const isUnlimited = lt.quotaType === 'Unlimited';
-                    const maxAllowed = isUnlimited ? 'Unlimited' : (lt.maximumQuota ?? lt.totalQuota ?? 0);
-                    const val = addQuotas[lt.leaveTypeId] !== undefined ? addQuotas[lt.leaveTypeId] : 0;
-                    return (
-                      <div key={lt.leaveTypeId} className="p-2.5 bg-white border border-slate-200 rounded-lg shadow-2xs space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-900">{lt.leaveTypeName}</span>
-                          <span className="text-[10px] text-slate-400 font-mono">
-                            Max: <strong className="text-slate-700">{maxAllowed}</strong>
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-slate-500">Assigned Quota:</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={isUnlimited ? undefined : (typeof maxAllowed === 'number' ? maxAllowed : undefined)}
-                            value={val === '' ? '' : val}
-                            placeholder="0"
-                            onChange={(e) => {
-                              const entered = e.target.value === '' ? ('' as any) : parseInt(e.target.value, 10);
-                              setAddQuotas({
-                                ...addQuotas,
-                                [lt.leaveTypeId]: entered,
-                              });
-                            }}
-                            className="w-16 px-2 py-1 bg-white border border-slate-300 rounded-md text-xs text-right font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-200">
                 <button
                   type="button"
@@ -2091,11 +1910,6 @@ export const EmployeeManagement: React.FC = () => {
                     );
                     if (!validation.valid) {
                       setNotification({ type: 'error', text: validation.errors[0] });
-                      return;
-                    }
-                    const qValidation = validateBatchLeaveQuotas(addQuotas, leaveTypes);
-                    if (!qValidation.valid) {
-                      setNotification({ type: 'error', text: qValidation.error! });
                       return;
                     }
                     setAddStep('summary');
@@ -2197,24 +2011,6 @@ export const EmployeeManagement: React.FC = () => {
                   <div>
                     <span className="text-slate-500">Initial Status:</span>
                     <p className="text-emerald-600 font-semibold">Present/Active</p>
-                  </div>
-                </div>
-
-                {/* Initial Leave Quotas Breakdown in Summary */}
-                <div className="pt-3 border-t border-slate-200">
-                  <span className="text-slate-700 text-xs font-semibold block mb-2">Initial Assigned Leave Quotas:</span>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
-                    {leaveTypes.map((lt) => {
-                      const q = addQuotas[lt.leaveTypeId] !== undefined && addQuotas[lt.leaveTypeId] !== '' ? addQuotas[lt.leaveTypeId] : 0;
-                      const isUnlimited = lt.quotaType === 'Unlimited';
-                      const maxAllowed = isUnlimited ? 'Unlimited' : (lt.maximumQuota ?? lt.totalQuota ?? 0);
-                      return (
-                        <div key={lt.leaveTypeId} className="p-2 bg-white rounded-lg border border-slate-200 flex justify-between items-center text-[11px]">
-                          <span className="font-medium text-slate-800">{lt.leaveTypeName}:</span>
-                          <span className="font-mono font-bold text-blue-700">{q} <span className="text-[9px] text-slate-400 font-normal">(Max: {maxAllowed})</span></span>
-                        </div>
-                      );
-                    })}
                   </div>
                 </div>
               </div>
@@ -2514,10 +2310,19 @@ export const EmployeeManagement: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {leaveTypes.map((lt) => {
                       const b = employeeBalances.find((x) => x.leaveTypeId === lt.leaveTypeId);
+                      const authBal = calculateAuthoritativeLeaveBalance({
+                        employeeId: selectedEmployee.employeeId,
+                        leaveTypeId: lt.leaveTypeId,
+                        leaveType: lt,
+                        leaveRecords: employeeRecords as any[],
+                        extensions: employeeExtensions as any[],
+                        closures: employeeClosures as any[],
+                      });
+
                       const isUnlimited = lt.quotaType === 'Unlimited';
-                      const assigned = b ? b.totalQuota : 0;
-                      const used = b ? b.used : 0;
-                      const remaining = b ? b.remaining : 0;
+                      const assigned = isUnlimited ? 'Unlimited' : (b ? b.totalQuota : authBal.totalEffectiveQuota);
+                      const used = authBal.usedDays;
+                      const remaining = isUnlimited ? 'Unlimited' : (typeof assigned === 'number' ? Math.max(0, assigned - used) : authBal.remainingDays);
                       const maxLimit = isUnlimited ? 'Unlimited' : (lt.maximumQuota ?? lt.totalQuota ?? 0);
                       return (
                         <div key={lt.leaveTypeId} className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm">
@@ -2906,148 +2711,6 @@ export const EmployeeManagement: React.FC = () => {
                 className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
               >
                 Confirm Farm Transfer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 4: CHANGE LEAVE QUOTA (Requirement 18) */}
-      {quotaTargetEmployee && (
-        <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
-            <div className="flex justify-between items-center">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Coins className="w-4 h-4 text-blue-600" />
-                  Change Leave Quota
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Employee: <span className="text-slate-900 font-semibold">{quotaTargetEmployee.employeeName}</span> ({quotaTargetEmployee.employeeId})
-                </p>
-              </div>
-              <button
-                onClick={() => setQuotaTargetEmployee(null)}
-                className="p-1.5 rounded-lg bg-slate-200 text-slate-500 hover:text-slate-900 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800">
-              Rule: 0 &le; Assigned Quota &le; Maximum Allowed. Assigned quota cannot be less than Used leave days. If left empty, saved as 0.
-            </div>
-
-            {/* Multi-error alert box in Modal 4 */}
-            {quotaValidationErrors.length > 0 && (
-              <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-1.5 text-xs text-rose-800 animate-fadeIn">
-                <div className="flex items-center justify-between font-bold text-rose-900 pb-1 border-b border-rose-200/60">
-                  <span className="flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                    Validation Errors ({quotaValidationErrors.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuotaValidationErrors([]);
-                      setInvalidQuotaFields([]);
-                    }}
-                    className="text-rose-500 hover:text-rose-800 text-[11px] font-semibold cursor-pointer"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-                <ul className="list-disc list-inside space-y-1 pt-1 text-[11px]">
-                  {quotaValidationErrors.map((err, idx) => (
-                    <li key={idx} className="leading-snug">
-                      {err}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-slate-50/50 p-2">
-              {leaveTypes.map((lt) => {
-                const bal = employeeBalances.find((b) => b.leaveTypeId === lt.leaveTypeId);
-                const used = bal?.used || 0;
-                const currentAssigned = bal ? bal.totalQuota : 0;
-                const isUnlimited = lt.quotaType === 'Unlimited';
-                const maxAllowed = isUnlimited ? 'Unlimited' : (lt.maximumQuota ?? lt.totalQuota ?? 0);
-                const assignedVal = quotaChanges[lt.leaveTypeId] !== undefined ? quotaChanges[lt.leaveTypeId] : currentAssigned;
-                const isInvalid = invalidQuotaFields.includes(lt.leaveTypeId);
-
-                return (
-                  <div
-                    key={lt.leaveTypeId}
-                    className={`p-3 flex items-center justify-between gap-3 text-xs rounded-xl transition ${
-                      isInvalid ? 'bg-rose-50/60 ring-1 ring-rose-300' : 'hover:bg-white'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className={`font-semibold ${isInvalid ? 'text-rose-900 font-bold' : 'text-slate-900'}`}>
-                          {lt.leaveTypeName}
-                        </span>
-                        <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                          {lt.category}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-slate-500 mt-1 flex items-center gap-2">
-                        <span>Used Days: <strong className="text-amber-600 font-mono">{used}</strong></span>
-                        <span>•</span>
-                        <span>Maximum Allowed: <strong className="text-slate-700 font-mono">{maxAllowed}</strong></span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2.5">
-                      <label className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
-                        Assigned Quota:
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={isUnlimited ? undefined : (typeof maxAllowed === 'number' ? maxAllowed : undefined)}
-                        value={assignedVal === '' ? '' : assignedVal}
-                        placeholder="0"
-                        onChange={(e) => {
-                          const val = e.target.value === '' ? ('' as any) : parseInt(e.target.value, 10);
-                          setQuotaChanges({
-                            ...quotaChanges,
-                            [lt.leaveTypeId]: val,
-                          });
-                          if (isInvalid) {
-                            const updatedInvalid = invalidQuotaFields.filter((id) => id !== lt.leaveTypeId);
-                            setInvalidQuotaFields(updatedInvalid);
-                            if (updatedInvalid.length === 0) setQuotaValidationErrors([]);
-                          }
-                        }}
-                        className={`w-20 px-2.5 py-1.5 bg-white border rounded-xl text-xs text-right font-mono focus:outline-none transition ${
-                          isInvalid
-                            ? 'border-rose-500 bg-rose-50/80 text-rose-900 ring-2 ring-rose-500/20 font-bold'
-                            : 'border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-semibold'
-                        }`}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setQuotaTargetEmployee(null)}
-                className="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveQuotaChanges}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
-              >
-                Save Quota Changes
               </button>
             </div>
           </div>

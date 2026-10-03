@@ -7,7 +7,7 @@ import {
   CalendarCheck,
   Calculator,
   Building2,
-  FileBarChart,
+  FileSpreadsheet,
   UserCog,
   Settings,
   LogOut,
@@ -41,7 +41,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
     { label: 'Leave Types', icon: Layers, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
     { label: 'Calculators', icon: Calculator, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
     { label: 'Farm Management', icon: Building2, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'Reports', icon: FileBarChart, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
+    { label: 'Leave Reports', icon: FileSpreadsheet, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
     { label: 'User Management', icon: UserCog, roles: ['Production Manager'] }, // PM only
     { label: 'Backup & Restore', icon: Database, roles: ['Production Manager'] }, // PM only
     { label: 'Designations', icon: Layers, roles: ['Production Manager'] }, // PM only

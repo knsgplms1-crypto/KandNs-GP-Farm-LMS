@@ -141,7 +141,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
         {/* On Duty */}
         <div
-          onClick={() => onNavigate('Reports')}
+          onClick={() => onNavigate('Leave Reports')}
           className="bg-white border border-slate-200 hover:border-slate-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
         >
           <div className="flex items-center justify-between">
@@ -175,7 +175,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
         {/* Overdue */}
         <div
-          onClick={() => onNavigate('Reports')}
+          onClick={() => onNavigate('Leave Reports')}
           className="bg-white border border-slate-200 hover:border-slate-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
         >
           <div className="flex items-center justify-between">
@@ -229,7 +229,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             GP Farm-Wise Operational Strength
           </h2>
           <button
-            onClick={() => onNavigate('Reports')}
+            onClick={() => onNavigate('Leave Reports')}
             className="text-xs text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1"
           >
             Detailed Quantity Report <ArrowRight className="w-3 h-3" />
@@ -322,7 +322,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               Recently Returned Overview
             </h2>
             <button
-              onClick={() => onNavigate('Reports')}
+              onClick={() => onNavigate('Leave Reports')}
               className="text-xs text-blue-600 hover:text-blue-700 font-semibold"
             >
               View Reports

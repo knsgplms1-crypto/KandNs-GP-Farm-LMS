@@ -1,19 +1,11 @@
 import * as XLSX from 'xlsx';
 import { FinancialYear, EmployeeQuota, LeaveRecord, LeaveType, Employee } from '../../types';
+import {
+  getFinancialYearFromDate as baseGetFY,
+  calculateAuthoritativeLeaveUsage,
+} from '../../utils/leaveCalculations';
 
-export const getFinancialYearFromDate = (dateStr: string): string => {
-  if (!dateStr) return 'FY-2026-27';
-  const d = new Date(dateStr);
-  const year = d.getFullYear();
-  const month = d.getMonth() + 1; // 1-12
-  if (month >= 7) {
-    const nextYearShort = String(year + 1).slice(-2);
-    return `FY-${year}-${nextYearShort}`;
-  } else {
-    const yearShort = String(year).slice(-2);
-    return `FY-${year - 1}-${yearShort}`;
-  }
-};
+export const getFinancialYearFromDate = baseGetFY;
 
 export const INITIAL_DEFAULT_FINANCIAL_YEARS: FinancialYear[] = [
   {
@@ -56,31 +48,20 @@ export const calculateUsedLeaveInYear = (
   leaveTypeId: string,
   fyStartDate: string,
   fyEndDate: string,
-  leaveRecords: LeaveRecord[]
+  leaveRecords: LeaveRecord[],
+  extensions: any[] = [],
+  closures: any[] = []
 ): number => {
-  let usedDays = 0;
-  const start = fyStartDate || '2026-07-01';
-  const end = fyEndDate || '2027-06-30';
-
-  for (const rec of leaveRecords) {
-    if (rec.employeeId !== employeeId) continue;
-    // Exclude cancelled/deleted records
-    const status = rec.status as string;
-    if (status === 'Cancelled' || status === 'Rejected') continue;
-
-    // Check if leave starts in this FY
-    if (rec.leaveStartDate >= start && rec.leaveStartDate <= end) {
-      if (rec.selectedLeaveTypes) {
-        for (const slt of rec.selectedLeaveTypes) {
-          if (slt.leaveTypeId === leaveTypeId && slt.days > 0) {
-            usedDays += Number(slt.days || 0);
-          }
-        }
-      }
-    }
-  }
-
-  return usedDays;
+  const usage = calculateAuthoritativeLeaveUsage({
+    employeeId,
+    leaveTypeId,
+    fyStartDate,
+    fyEndDate,
+    leaveRecords,
+    extensions,
+    closures,
+  });
+  return usage.netUsedDays;
 };
 
 export const exportToExcel = (data: Record<string, any>[], sheetName: string, fileName: string) => {
