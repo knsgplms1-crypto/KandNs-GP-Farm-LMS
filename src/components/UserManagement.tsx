@@ -15,6 +15,7 @@ import {
   canDeactivateOrDeleteUser,
   SystemModuleDescriptor,
 } from '../utils/permissionUtils';
+import { sendPasswordResetLink } from '../services/authService';
 import {
   UserCog,
   UserPlus,
@@ -557,6 +558,31 @@ export const UserManagement: React.FC = () => {
       setNotification({
         type: 'error',
         text: 'Failed to change password: ' + (err.message || String(err)),
+      });
+    } finally {
+      setSubmittingPassword(false);
+    }
+  };
+
+  // Dispatch Password Reset Email directly
+  const handleSendResetEmail = async () => {
+    if (!passwordTargetUser || !isPM) return;
+    setSubmittingPassword(true);
+    try {
+      const email = passwordTargetUser.email || passwordTargetUser.loginId || '';
+      const result = await sendPasswordResetLink(email);
+      setNotification({
+        type: 'success',
+        text: `Password reset email sent to ${result.targetEmail}. The user can follow the link in the email to set a new password.`,
+      });
+      setPasswordTargetUser(null);
+      setTargetNewPassword('');
+      setTargetConfirmPassword('');
+    } catch (err: any) {
+      console.error('Error sending password reset email:', err);
+      setNotification({
+        type: 'error',
+        text: 'Failed to send password reset email: ' + (err.message || String(err)),
       });
     } finally {
       setSubmittingPassword(false);
@@ -1773,22 +1799,32 @@ export const UserManagement: React.FC = () => {
                 />
               </div>
 
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
+              <div className="pt-3 border-t border-slate-200 space-y-3">
                 <button
                   type="button"
-                  onClick={() => setPasswordTargetUser(null)}
-                  className="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
                   disabled={submittingPassword}
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl shadow-sm cursor-pointer flex items-center gap-1.5"
+                  onClick={handleSendResetEmail}
+                  className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl cursor-pointer transition-colors text-center"
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>{submittingPassword ? 'Updating Password...' : 'Update Password'}</span>
+                  Send Password Reset Email Instead
                 </button>
+                <div className="flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setPasswordTargetUser(null)}
+                    className="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingPassword}
+                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl shadow-sm cursor-pointer flex items-center gap-1.5"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{submittingPassword ? 'Updating Password...' : 'Update Password'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

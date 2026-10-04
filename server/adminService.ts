@@ -340,6 +340,7 @@ export async function handleDeleteUser(caller: AdminCaller, targetUid: string) {
 
 /**
  * Changes a user's password in Firebase Authentication.
+ * Requires Firebase Admin SDK (adminAuth) for administrative forced password updates.
  */
 export async function handleChangePassword(caller: AdminCaller, targetUid: string, newPassword: string) {
   if (!targetUid || typeof targetUid !== 'string') {
@@ -350,97 +351,34 @@ export async function handleChangePassword(caller: AdminCaller, targetUid: strin
   }
 
   const { auth: adminAuth } = getAdminInstances();
-  let updatedInAuth = false;
-  let statusMessage = 'Password changed successfully.';
-
-  // 1. Try updating password via Admin SDK if available
-  if (adminAuth) {
-    try {
-      await adminAuth.updateUser(targetUid, { password: newPassword });
-      updatedInAuth = true;
-    } catch (authErr: any) {
-      console.warn('[ADMIN PASSWORD] Admin SDK update notice, trying REST fallback:', authErr?.message || authErr);
-    }
+  if (!adminAuth) {
+    throw {
+      status: 503,
+      message: 'Direct administrative password change is currently unavailable because Firebase Admin SDK credentials are not configured on the server. Please use Password Reset Email instead.',
+      code: 'ADMIN_CREDENTIALS_REQUIRED',
+    };
   }
 
-  // 2. Fallback if Admin SDK is not active or failed
-  if (!updatedInAuth) {
-    const isSelf = targetUid === caller.uid;
-
-    if (isSelf) {
-      // Self-update via Identity Toolkit accounts:update with caller's ID token
-      try {
-        const restRes = await fetch(
-          `https://identitytoolkit.googleapis.com/v1/accounts:update?key=${firebaseConfig.apiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              idToken: caller.token,
-              password: newPassword,
-              returnSecureToken: true,
-            }),
-          }
-        );
-        const restData = await restRes.json();
-        if (!restRes.ok || restData.error) {
-          const errMsg = restData.error?.message || 'Failed to update password in Firebase Authentication';
-          throw {
-            status: restRes.status || 500,
-            message: `Failed to update password in Firebase Authentication: ${errMsg}`,
-          };
-        }
-        updatedInAuth = true;
-      } catch (restErr: any) {
-        if (restErr.status) throw restErr;
-        throw {
-          status: 500,
-          message: `Failed to update password in Firebase Authentication: ${restErr.message || String(restErr)}`,
-        };
-      }
-    } else {
-      // Updating another user's password without Admin SDK:
-      // Send a password reset email to target user's registered address via accounts:sendOobCode
-      const targetDoc = await getFirestoreUserDoc(targetUid, caller.token);
-      const targetEmail = targetDoc?.email ? String(targetDoc.email).trim().toLowerCase() : '';
-
-      if (!targetEmail) {
-        throw {
-          status: 404,
-          message: 'Target user profile or email address not found in system.',
-        };
-      }
-
-      try {
-        const restRes = await fetch(
-          `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${firebaseConfig.apiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              requestType: 'PASSWORD_RESET',
-              email: targetEmail,
-            }),
-          }
-        );
-        const restData = await restRes.json();
-        if (!restRes.ok || restData.error) {
-          const errMsg = restData.error?.message || 'Failed to send password reset email';
-          throw {
-            status: restRes.status || 500,
-            message: `Failed to send password reset email to target user: ${errMsg}`,
-          };
-        }
-        updatedInAuth = true;
-        statusMessage = `A password reset email was sent to ${targetEmail}. (Note: Direct password overwrite requires Firebase Admin SDK credentials).`;
-      } catch (restErr: any) {
-        if (restErr.status) throw restErr;
-        throw {
-          status: 500,
-          message: `Failed to send password reset email to target user: ${restErr.message || String(restErr)}`,
-        };
-      }
+  // 1. Verify target user exists in Auth
+  try {
+    await adminAuth.getUser(targetUid);
+  } catch (err: any) {
+    if (err?.code === 'auth/user-not-found') {
+      throw { status: 404, message: 'Target user does not exist in Firebase Authentication.' };
     }
+    throw { status: 500, message: 'Failed to verify target user in Firebase Auth: ' + (err.message || String(err)) };
+  }
+
+  // 2. Direct password update in Firebase Auth via Admin SDK
+  try {
+    await adminAuth.updateUser(targetUid, { password: newPassword });
+  } catch (authErr: any) {
+    console.error('[ADMIN PASSWORD] Error updating password in Firebase Auth:', authErr);
+    throw {
+      status: 500,
+      message: `Failed to update password in Firebase Authentication: ${authErr.message || authErr.code || String(authErr)}`,
+      code: authErr.code,
+    };
   }
 
   // 3. Record lastPasswordChange timestamp in Firestore (NEVER store password!)
@@ -460,7 +398,7 @@ export async function handleChangePassword(caller: AdminCaller, targetUid: strin
 
   return {
     success: true,
-    message: statusMessage,
+    message: 'Password changed successfully in Firebase Authentication.',
     targetUid,
     verifiedInAuth: true,
   };
