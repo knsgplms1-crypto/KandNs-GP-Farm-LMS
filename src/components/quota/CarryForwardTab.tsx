@@ -29,6 +29,7 @@ import {
   Users,
   ShieldAlert,
 } from 'lucide-react';
+import { getFinancialYearDateRange } from '../../utils/leaveCalculations';
 
 interface CarryForwardTabProps {
   employees: Employee[];
@@ -76,6 +77,11 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
 
   const [selectedEmpId, setSelectedEmpId] = useState<string>('');
+
+  // Confirmation Modal States
+  const [confirmSingleState, setConfirmSingleState] = useState<any | null>(null);
+  const [confirmEmployeeState, setConfirmEmployeeState] = useState<boolean>(false);
+  const [confirmBulkState, setConfirmBulkState] = useState<boolean>(false);
 
   useEffect(() => {
     setSelectedEmpId('');
@@ -144,7 +150,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     return true;
   });
 
-  // Group eligibleItems by employee for Employee-First selection based on source FY quota assignment
+  // Group eligibleItems by employee for Employee-First selection
   const eligibleEmployees = useMemo(() => {
     const map = new Map<string, { 
       employee: Employee; 
@@ -161,27 +167,24 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
           (q) => q.employeeId === emp.employeeId && q.financialYearId === sourceFYId
         );
 
-        // Load employee ONLY if they have an actual quota assigned in sourceFYId
-        if (sourceQuotas.length > 0) {
-          const empItems = eligibleItems.filter((item) => item.employee.employeeId === emp.employeeId);
+        const empItems = eligibleItems.filter((item) => item.employee.employeeId === emp.employeeId);
 
-          const alreadyCarried = empItems.some((item) => item.existingRecord?.status === 'Completed');
-          const hasEligible = empItems.some((item) => item.status === 'Pending' && item.eligibleCarryForward > 0);
+        const alreadyCarried = empItems.some((item) => item.existingRecord?.status === 'Completed');
+        const hasEligible = empItems.some((item) => item.status === 'Pending' && item.eligibleCarryForward > 0);
 
-          let finalStatus: 'Eligible' | 'Non-Eligible' | 'Already Carried Forward' = 'Non-Eligible';
-          if (alreadyCarried) {
-            finalStatus = 'Already Carried Forward';
-          } else if (hasEligible) {
-            finalStatus = 'Eligible';
-          }
-
-          map.set(emp.employeeId, {
-            employee: emp,
-            items: empItems,
-            status: finalStatus,
-            assignedQuotasCount: sourceQuotas.length,
-          });
+        let finalStatus: 'Eligible' | 'Non-Eligible' | 'Already Carried Forward' = 'Non-Eligible';
+        if (alreadyCarried) {
+          finalStatus = 'Already Carried Forward';
+        } else if (hasEligible) {
+          finalStatus = 'Eligible';
         }
+
+        map.set(emp.employeeId, {
+          employee: emp,
+          items: empItems,
+          status: finalStatus,
+          assignedQuotasCount: sourceQuotas.length,
+        });
       });
 
     return Array.from(map.values());
@@ -211,10 +214,114 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     return eligibleItems.filter((item) => item.employee.employeeId === selectedEmpId);
   }, [eligibleItems, selectedEmpId]);
 
+  // Date and Time verification for Financial Year restriction
+  const sourceFY = financialYears.find((f) => f.id === sourceFYId);
+  const sourceFYEndDate = sourceFY?.endDate || getFinancialYearDateRange(sourceFYId).endDate;
+
+  const getPakistanDateString = (): string => {
+    const now = new Date();
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Karachi',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    return formatter.format(now);
+  };
+
+  const hasSourceFYEnded = useMemo(() => {
+    if (!sourceFYEndDate) return false;
+    const todayStr = getPakistanDateString();
+    return todayStr > sourceFYEndDate;
+  }, [sourceFYEndDate]);
+
+  // Handler triggers with validation
+  const triggerSingleCF = (item: typeof eligibleItems[0]) => {
+    if (isGuest) {
+      setNotification({ type: 'error', text: 'Guest accounts have view-only permissions.' });
+      return;
+    }
+    if (!sourceFYEndDate || !/^\d{4}-\d{2}-\d{2}$/.test(sourceFYEndDate)) {
+      setNotification({
+        type: 'error',
+        text: "Carry Forward cannot be processed because the selected Financial Year's end date could not be verified.",
+      });
+      return;
+    }
+    if (!hasSourceFYEnded) {
+      setNotification({
+        type: 'error',
+        text: 'Carry Forward is not available yet. The selected Financial Year has not ended. Final Carry Forward can only be processed after the Financial Year ends. No changes have been made.',
+      });
+      return;
+    }
+    setConfirmSingleState(item);
+  };
+
+  const triggerEmployeeCF = () => {
+    if (isGuest) {
+      setNotification({ type: 'error', text: 'Guest accounts have view-only permissions.' });
+      return;
+    }
+    if (!sourceFYEndDate || !/^\d{4}-\d{2}-\d{2}$/.test(sourceFYEndDate)) {
+      setNotification({
+        type: 'error',
+        text: "Carry Forward cannot be processed because the selected Financial Year's end date could not be verified.",
+      });
+      return;
+    }
+    if (!hasSourceFYEnded) {
+      setNotification({
+        type: 'error',
+        text: 'Carry Forward is not available yet. The selected Financial Year has not ended. Final Carry Forward can only be processed after the Financial Year ends. No changes have been made.',
+      });
+      return;
+    }
+    setConfirmEmployeeState(true);
+  };
+
+  const triggerBulkCF = () => {
+    if (isGuest) {
+      setNotification({ type: 'error', text: 'Guest accounts have view-only permissions.' });
+      return;
+    }
+    if (!sourceFYEndDate || !/^\d{4}-\d{2}-\d{2}$/.test(sourceFYEndDate)) {
+      setNotification({
+        type: 'error',
+        text: "Carry Forward cannot be processed because the selected Financial Year's end date could not be verified.",
+      });
+      return;
+    }
+    if (!hasSourceFYEnded) {
+      setNotification({
+        type: 'error',
+        text: 'Carry Forward is not available yet. The selected Financial Year has not ended. Final Carry Forward can only be processed after the Financial Year ends. No changes have been made.',
+      });
+      return;
+    }
+    setConfirmBulkState(true);
+  };
+
   // Confirm single carry forward transfer
   const handleConfirmSingleCF = async (item: typeof eligibleItems[0], customAmount?: number) => {
     if (isGuest) {
       setNotification({ type: 'error', text: 'Guest accounts have view-only permissions.' });
+      return;
+    }
+
+    if (!sourceFYEndDate || !/^\d{4}-\d{2}-\d{2}$/.test(sourceFYEndDate)) {
+      setNotification({
+        type: 'error',
+        text: "Carry Forward cannot be processed because the selected Financial Year's end date could not be verified.",
+      });
+      return;
+    }
+
+    if (!hasSourceFYEnded) {
+      setNotification({
+        type: 'error',
+        text: 'Carry Forward is not available yet. The selected Financial Year has not ended. Final Carry Forward can only be processed after the Financial Year ends. No changes have been made.',
+      });
       return;
     }
 
@@ -338,9 +445,161 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     }
   };
 
+  // Process all eligible items for the currently selected employee
+  const handleProcessAllForSelectedEmployee = async () => {
+    if (isGuest) {
+      setNotification({ type: 'error', text: 'Guest accounts have view-only permissions.' });
+      return;
+    }
+
+    if (!sourceFYEndDate || !/^\d{4}-\d{2}-\d{2}$/.test(sourceFYEndDate)) {
+      setNotification({
+        type: 'error',
+        text: "Carry Forward cannot be processed because the selected Financial Year's end date could not be verified.",
+      });
+      return;
+    }
+
+    if (!hasSourceFYEnded) {
+      setNotification({
+        type: 'error',
+        text: 'Carry Forward is not available yet. The selected Financial Year has not ended. Final Carry Forward can only be processed after the Financial Year ends. No changes have been made.',
+      });
+      return;
+    }
+
+    const pendingItems = selectedEmpItems.filter(item => item.status === 'Pending' && item.eligibleCarryForward > 0);
+    if (pendingItems.length === 0) return;
+
+    setSaving(true);
+    setNotification(null);
+    try {
+      const now = new Date().toISOString();
+      const targetFYObj = financialYears.find((f) => f.id === targetFYIdState);
+      const batch = writeBatch(db);
+
+      for (const item of pendingItems) {
+        const cfRef = doc(db, 'CarryForwardRecords', item.id);
+        const cfData: CarryForwardRecord = {
+          id: item.id,
+          employeeId: item.employee.employeeId,
+          employeeName: item.employee.employeeName,
+          farmId: item.employee.farm,
+          designation: item.employee.designation,
+          leaveTypeId: item.leaveType.leaveTypeId,
+          leaveTypeName: item.leaveType.leaveTypeName,
+          previousFinancialYearId: sourceFYId,
+          newFinancialYearId: targetFYIdState,
+          closingBalance: item.closingBalance,
+          carryForwardAllowed: true,
+          maximumCarryForward: item.maximumCarryForward,
+          eligibleCarryForward: item.eligibleCarryForward,
+          actualCarryForward: item.eligibleCarryForward,
+          nonCarriedExpired: item.nonCarriedExpired,
+          processingDate: now,
+          processedBy: userName,
+          status: 'Completed',
+        };
+        batch.set(cfRef, cfData, { merge: true });
+
+        const targetQuotaDocId = `${item.employee.employeeId}_${targetFYIdState}_${item.leaveType.leaveTypeId}`;
+        const targetQuotaRef = doc(db, 'EmployeeQuotas', targetQuotaDocId);
+
+        const targetQ = quotas.find(
+          (q) => q.employeeId === item.employee.employeeId && q.financialYearId === targetFYIdState && q.leaveTypeId === item.leaveType.leaveTypeId
+        );
+
+        const targetOriginal = targetQ ? targetQ.originalQuota : 0;
+        const targetAdjustments = targetQ ? targetQ.adjustments : 0;
+        let targetRevised = targetOriginal + targetAdjustments;
+
+        if (item.leaveType.leaveTypeName === 'AL') {
+          const maxAllowedRevised = Math.max(0, 37 - item.eligibleCarryForward);
+          if (targetRevised > maxAllowedRevised) {
+            targetRevised = maxAllowedRevised;
+          }
+        }
+
+        const targetUsed = targetQ ? targetQ.used : 0;
+        const targetRemaining = targetRevised + item.eligibleCarryForward - targetUsed;
+
+        batch.set(
+          targetQuotaRef,
+          {
+            id: targetQuotaDocId,
+            employeeId: item.employee.employeeId,
+            employeeName: item.employee.employeeName,
+            farmId: item.employee.farm,
+            designation: item.employee.designation,
+            financialYearId: targetFYIdState,
+            financialYearName: targetFYObj?.yearName || targetFYIdState,
+            leaveTypeId: item.leaveType.leaveTypeId,
+            leaveTypeName: item.leaveType.leaveTypeName,
+            category: item.leaveType.category,
+            quotaType: item.leaveType.quotaType,
+            originalQuota: targetOriginal,
+            adjustments: targetAdjustments,
+            revisedQuota: targetRevised,
+            carryForward: item.eligibleCarryForward,
+            used: targetUsed,
+            remaining: targetRemaining,
+            createdDate: targetQ ? targetQ.createdDate : now,
+            createdBy: targetQ ? targetQ.createdBy : userName,
+            lastUpdated: now,
+            lastUpdatedBy: userName,
+          },
+          { merge: true }
+        );
+
+        if (targetFYObj?.status === 'Current') {
+          const balRef = doc(db, 'LeaveBalances', `${item.employee.employeeId}_${item.leaveType.leaveTypeId}`);
+          batch.set(
+            balRef,
+            {
+              employeeId: item.employee.employeeId,
+              leaveTypeId: item.leaveType.leaveTypeId,
+              totalQuota: targetRevised + item.eligibleCarryForward,
+              used: targetUsed,
+              remaining: targetRemaining,
+            },
+            { merge: true }
+          );
+        }
+      }
+
+      await batch.commit();
+      setNotification({
+        type: 'success',
+        text: `Successfully processed all eligible carry forwards for ${selectedEmpItems[0].employee.employeeName}.`,
+      });
+      await onRefreshData();
+    } catch (err: any) {
+      setNotification({ type: 'error', text: 'Action failed: ' + (err.message || '') });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // Bulk process all pending carry forwards
   const handleBulkProcessAllPending = async () => {
     if (isGuest) return;
+
+    if (!sourceFYEndDate || !/^\d{4}-\d{2}-\d{2}$/.test(sourceFYEndDate)) {
+      setNotification({
+        type: 'error',
+        text: "Carry Forward cannot be processed because the selected Financial Year's end date could not be verified.",
+      });
+      return;
+    }
+
+    if (!hasSourceFYEnded) {
+      setNotification({
+        type: 'error',
+        text: 'Carry Forward is not available yet. The selected Financial Year has not ended. Final Carry Forward can only be processed after the Financial Year ends. No changes have been made.',
+      });
+      return;
+    }
+
     const pendingList = eligibleItems.filter((i) => i.status === 'Pending' && i.eligibleCarryForward > 0);
 
     if (pendingList.length === 0) {
@@ -485,9 +744,9 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
             {!isGuest && pendingTotalCount > 0 && (
               <button
                 type="button"
-                disabled={saving}
-                onClick={handleBulkProcessAllPending}
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-60"
+                disabled={saving || !hasSourceFYEnded}
+                onClick={triggerBulkCF}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Process All Pending ({pendingTotalCount})</span>
@@ -565,6 +824,21 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* FY Restriction Warning Banner */}
+      {!hasSourceFYEnded && (
+        <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-3 text-amber-900 animate-fadeIn">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="text-xs space-y-1">
+            <p className="font-bold">Final Carry Forward is not available yet.</p>
+            <p className="text-amber-800">
+              The selected Source Financial Year ({sourceFY?.yearName || sourceFYId}) ends on{' '}
+              <strong className="font-semibold">{sourceFYEndDate}</strong>.
+              Carry Forward can only be processed after the Financial Year has ended.
+            </p>
+          </div>
+        </div>
+      )}
 
       {notification && (
         <div
@@ -697,120 +971,9 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                 {selectedEmpItems.some(item => item.status === 'Pending' && item.eligibleCarryForward > 0) && (
                   <button
                     type="button"
-                    disabled={saving || isGuest}
-                    onClick={async () => {
-                      if (isGuest) return;
-                      setSaving(true);
-                      setNotification(null);
-                      try {
-                        const now = new Date().toISOString();
-                        const targetFYObj = financialYears.find((f) => f.id === targetFYIdState);
-                        const batch = writeBatch(db);
-
-                        for (const item of selectedEmpItems) {
-                          if (item.status !== 'Pending' || item.eligibleCarryForward <= 0) continue;
-
-                          const cfRef = doc(db, 'CarryForwardRecords', item.id);
-                          const cfData: CarryForwardRecord = {
-                            id: item.id,
-                            employeeId: item.employee.employeeId,
-                            employeeName: item.employee.employeeName,
-                            farmId: item.employee.farm,
-                            designation: item.employee.designation,
-                            leaveTypeId: item.leaveType.leaveTypeId,
-                            leaveTypeName: item.leaveType.leaveTypeName,
-                            previousFinancialYearId: sourceFYId,
-                            newFinancialYearId: targetFYIdState,
-                            closingBalance: item.closingBalance,
-                            carryForwardAllowed: true,
-                            maximumCarryForward: item.maximumCarryForward,
-                            eligibleCarryForward: item.eligibleCarryForward,
-                            actualCarryForward: item.eligibleCarryForward,
-                            nonCarriedExpired: item.nonCarriedExpired,
-                            processingDate: now,
-                            processedBy: userName,
-                            status: 'Completed',
-                          };
-                          batch.set(cfRef, cfData, { merge: true });
-
-                          const targetQuotaDocId = `${item.employee.employeeId}_${targetFYIdState}_${item.leaveType.leaveTypeId}`;
-                          const targetQuotaRef = doc(db, 'EmployeeQuotas', targetQuotaDocId);
-
-                          const targetQ = quotas.find(
-                            (q) => q.employeeId === item.employee.employeeId && q.financialYearId === targetFYIdState && q.leaveTypeId === item.leaveType.leaveTypeId
-                          );
-
-                          const targetOriginal = targetQ ? targetQ.originalQuota : 0;
-                          const targetAdjustments = targetQ ? targetQ.adjustments : 0;
-                          let targetRevised = targetOriginal + targetAdjustments;
-
-                          if (item.leaveType.leaveTypeName === 'AL') {
-                            const maxAllowedRevised = Math.max(0, 37 - item.eligibleCarryForward);
-                            if (targetRevised > maxAllowedRevised) {
-                              targetRevised = maxAllowedRevised;
-                            }
-                          }
-
-                          const targetUsed = targetQ ? targetQ.used : 0;
-                          const targetRemaining = targetRevised + item.eligibleCarryForward - targetUsed;
-
-                          batch.set(
-                            targetQuotaRef,
-                            {
-                              id: targetQuotaDocId,
-                              employeeId: item.employee.employeeId,
-                              employeeName: item.employee.employeeName,
-                              farmId: item.employee.farm,
-                              designation: item.employee.designation,
-                              financialYearId: targetFYIdState,
-                              financialYearName: targetFYObj?.yearName || targetFYIdState,
-                              leaveTypeId: item.leaveType.leaveTypeId,
-                              leaveTypeName: item.leaveType.leaveTypeName,
-                              category: item.leaveType.category,
-                              quotaType: item.leaveType.quotaType,
-                              originalQuota: targetOriginal,
-                              adjustments: targetAdjustments,
-                              revisedQuota: targetRevised,
-                              carryForward: item.eligibleCarryForward,
-                              used: targetUsed,
-                              remaining: targetRemaining,
-                              createdDate: targetQ ? targetQ.createdDate : now,
-                              createdBy: targetQ ? targetQ.createdBy : userName,
-                              lastUpdated: now,
-                              lastUpdatedBy: userName,
-                            },
-                            { merge: true }
-                          );
-
-                          if (targetFYObj?.status === 'Current') {
-                            const balRef = doc(db, 'LeaveBalances', `${item.employee.employeeId}_${item.leaveType.leaveTypeId}`);
-                            batch.set(
-                              balRef,
-                              {
-                                employeeId: item.employee.employeeId,
-                                leaveTypeId: item.leaveType.leaveTypeId,
-                                totalQuota: targetRevised + item.eligibleCarryForward,
-                                used: targetUsed,
-                                remaining: targetRemaining,
-                              },
-                              { merge: true }
-                            );
-                          }
-                        }
-
-                        await batch.commit();
-                        setNotification({
-                          type: 'success',
-                          text: `Successfully processed all eligible carry forwards for ${selectedEmpItems[0].employee.employeeName}.`,
-                        });
-                        await onRefreshData();
-                      } catch (err: any) {
-                        setNotification({ type: 'error', text: 'Action failed: ' + (err.message || '') });
-                      } finally {
-                        setSaving(false);
-                      }
-                    }}
-                    className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-50"
+                    disabled={saving || isGuest || !hasSourceFYEnded}
+                    onClick={triggerEmployeeCF}
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed font-semibold"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Confirm Carry Forward</span>
@@ -880,9 +1043,9 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                             ) : (
                               <button
                                 type="button"
-                                disabled={saving || isGuest || item.eligibleCarryForward <= 0}
-                                onClick={() => handleConfirmSingleCF(item)}
-                                className="px-3 py-1 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-40"
+                                disabled={saving || isGuest || item.eligibleCarryForward <= 0 || !hasSourceFYEnded}
+                                onClick={() => triggerSingleCF(item)}
+                                className="px-3 py-1 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 Transfer ({item.eligibleCarryForward}d)
                               </button>
@@ -955,6 +1118,197 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
           )}
         </div>
       </div>
+
+      {/* 1. Single Carry Forward Confirmation Modal */}
+      {confirmSingleState && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
+            <div className="bg-teal-600 p-5 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Clock className="w-5 h-5" />
+                <h3 className="text-sm font-bold">Confirm Carry Forward</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmSingleState(null)}
+                className="text-white/80 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <p className="text-slate-600 leading-relaxed">
+                You are about to carry forward{' '}
+                <strong className="text-teal-700 font-bold">
+                  {confirmSingleState.eligibleCarryForward} day(s)
+                </strong>{' '}
+                of <strong className="text-slate-950 font-bold">{confirmSingleState.leaveType.leaveTypeName}</strong> for{' '}
+                <strong className="text-slate-950 font-bold">
+                  {confirmSingleState.employee.employeeName} ({confirmSingleState.employee.employeeId})
+                </strong>{' '}
+                from <strong className="text-slate-950 font-bold">{sourceFY?.yearName || sourceFYId}</strong> to{' '}
+                <strong className="text-slate-950 font-bold">
+                  {financialYears.find((f) => f.id === targetFYIdState)?.yearName || targetFYIdState}
+                </strong>.
+              </p>
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800">
+                <strong>Warning:</strong> This will update the target Financial Year quota/balance records. This action cannot be easily undone.
+              </div>
+              <p className="text-slate-500 font-medium text-[11px]">Do you want to continue?</p>
+            </div>
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmSingleState(null)}
+                className="px-4 py-2 text-slate-600 hover:text-slate-900 font-semibold cursor-pointer text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const item = confirmSingleState;
+                  setConfirmSingleState(null);
+                  await handleConfirmSingleCF(item);
+                }}
+                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+              >
+                Confirm Carry Forward
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Employee Carry Forward Confirmation Modal */}
+      {confirmEmployeeState && selectedEmpId && selectedEmpItems.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
+            <div className="bg-teal-600 p-5 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5" />
+                <h3 className="text-sm font-bold">Confirm Carry Forward</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmEmployeeState(false)}
+                className="text-white/80 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <p className="text-slate-600 leading-relaxed">
+                You are about to process all eligible carry forwards for{' '}
+                <strong className="text-slate-950 font-bold">
+                  {selectedEmpItems[0].employee.employeeName} ({selectedEmpItems[0].employee.employeeId})
+                </strong>{' '}
+                from <strong className="text-slate-950 font-bold">{sourceFY?.yearName || sourceFYId}</strong> to{' '}
+                <strong className="text-slate-950 font-bold">
+                  {financialYears.find((f) => f.id === targetFYIdState)?.yearName || targetFYIdState}
+                </strong>.
+              </p>
+              <div className="border border-slate-200 rounded-xl overflow-hidden text-slate-700">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="bg-slate-50 border-b border-slate-200">
+                    <tr>
+                      <th className="px-3 py-1.5 font-bold">Leave Type</th>
+                      <th className="px-3 py-1.5 font-bold text-right">Eligible</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedEmpItems
+                      .filter((item) => item.status === 'Pending' && item.eligibleCarryForward > 0)
+                      .map((item) => (
+                        <tr key={item.id} className="border-b border-slate-100 last:border-0">
+                          <td className="px-3 py-1.5 font-semibold text-slate-800">{item.leaveType.leaveTypeName}</td>
+                          <td className="px-3 py-1.5 text-right font-bold text-teal-700">{item.eligibleCarryForward} day(s)</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800">
+                <strong>Warning:</strong> This will update the target Financial Year quota/balance records. This action cannot be easily undone.
+              </div>
+              <p className="text-slate-500 font-medium text-[11px]">Do you want to continue?</p>
+            </div>
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmEmployeeState(false)}
+                className="px-4 py-2 text-slate-600 hover:text-slate-900 font-semibold cursor-pointer text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setConfirmEmployeeState(false);
+                  await handleProcessAllForSelectedEmployee();
+                }}
+                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+              >
+                Confirm Carry Forward
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Bulk Carry Forward Confirmation Modal */}
+      {confirmBulkState && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
+            <div className="bg-teal-600 p-5 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5" />
+                <h3 className="text-sm font-bold">Confirm Bulk Process</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmBulkState(false)}
+                className="text-white/80 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <p className="text-slate-600 leading-relaxed">
+                You are about to process all pending carry forwards for{' '}
+                <strong className="text-teal-700 font-bold">{pendingTotalCount} eligible items</strong> from{' '}
+                <strong className="text-slate-950 font-bold">{sourceFY?.yearName || sourceFYId}</strong> to{' '}
+                <strong className="text-slate-950 font-bold">
+                  {financialYears.find((f) => f.id === targetFYIdState)?.yearName || targetFYIdState}
+                </strong>.
+              </p>
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800">
+                <strong>Warning:</strong> This action will update multiple employee records, quota entries, and leave balances in the target financial year. This is a batch action.
+              </div>
+              <p className="text-slate-500 font-medium text-[11px]">Do you want to continue?</p>
+            </div>
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmBulkState(false)}
+                className="px-4 py-2 text-slate-600 hover:text-slate-900 font-semibold cursor-pointer text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setConfirmBulkState(false);
+                  await handleBulkProcessAllPending();
+                }}
+                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+              >
+                Confirm Process All
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
