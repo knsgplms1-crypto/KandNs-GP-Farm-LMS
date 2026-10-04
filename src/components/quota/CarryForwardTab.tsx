@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   collection,
   doc,
@@ -26,6 +26,8 @@ import {
   Clock,
   Layers,
   Check,
+  Users,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface CarryForwardTabProps {
@@ -69,9 +71,15 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   const [sourceFYId, setSourceFYId] = useState<string>(defaultPrevFY?.id || 'FY-2025-26');
   const [targetFYIdState, setTargetFYIdState] = useState<string>(targetFY?.id || 'FY-2026-27');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Pending' | 'Completed'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Eligible' | 'Non-Eligible' | 'Already Carried Forward'>('ALL');
   const [saving, setSaving] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
+
+  const [selectedEmpId, setSelectedEmpId] = useState<string>('');
+
+  useEffect(() => {
+    setSelectedEmpId('');
+  }, [sourceFYId, targetFYIdState, statusFilter]);
 
   // Leave types eligible for carry forward (e.g. AL where allowCarryForward === true)
   const cfEligibleLeaveTypes = leaveTypes.filter((lt) => lt.status === 'Active' && lt.allowCarryForward);
@@ -115,13 +123,18 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
           nonCarriedExpired,
           status,
           existingRecord,
+          assignedQuota: prevQuota ? (prevQuota.originalQuota || 0) : 0,
+          revisedQuota: prevRevised,
+          used: prevUsed,
+          prevCF: prevCF,
         };
       });
     });
 
   // Filtered items
   const filteredItems = eligibleItems.filter((item) => {
-    if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
+    if (statusFilter === 'Eligible' && (item.status !== 'Pending' || item.eligibleCarryForward <= 0)) return false;
+    if (statusFilter === 'Already Carried Forward' && item.status !== 'Completed') return false;
     if (searchQuery.trim()) {
       const term = searchQuery.toLowerCase().trim();
       const matchId = item.employee.employeeId.toLowerCase().includes(term);
@@ -130,6 +143,73 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     }
     return true;
   });
+
+  // Group eligibleItems by employee for Employee-First selection based on source FY quota assignment
+  const eligibleEmployees = useMemo(() => {
+    const map = new Map<string, { 
+      employee: Employee; 
+      items: typeof eligibleItems; 
+      status: 'Eligible' | 'Non-Eligible' | 'Already Carried Forward';
+      assignedQuotasCount: number;
+    }>();
+
+    employees
+      .filter((emp) => isPM || !userFarmId || emp.farm === userFarmId)
+      .forEach((emp) => {
+        // Count actual previous year quotas assigned for this employee in selected sourceFYId
+        const sourceQuotas = quotas.filter(
+          (q) => q.employeeId === emp.employeeId && q.financialYearId === sourceFYId
+        );
+
+        // Load employee ONLY if they have an actual quota assigned in sourceFYId
+        if (sourceQuotas.length > 0) {
+          const empItems = eligibleItems.filter((item) => item.employee.employeeId === emp.employeeId);
+
+          const alreadyCarried = empItems.some((item) => item.existingRecord?.status === 'Completed');
+          const hasEligible = empItems.some((item) => item.status === 'Pending' && item.eligibleCarryForward > 0);
+
+          let finalStatus: 'Eligible' | 'Non-Eligible' | 'Already Carried Forward' = 'Non-Eligible';
+          if (alreadyCarried) {
+            finalStatus = 'Already Carried Forward';
+          } else if (hasEligible) {
+            finalStatus = 'Eligible';
+          }
+
+          map.set(emp.employeeId, {
+            employee: emp,
+            items: empItems,
+            status: finalStatus,
+            assignedQuotasCount: sourceQuotas.length,
+          });
+        }
+      });
+
+    return Array.from(map.values());
+  }, [employees, quotas, sourceFYId, eligibleItems, isPM, userFarmId]);
+
+  const filteredEmployees = useMemo(() => {
+    return eligibleEmployees.filter((item) => {
+      // 1. Search Query
+      if (searchQuery.trim()) {
+        const query = searchQuery.toLowerCase().trim();
+        const matchId = item.employee.employeeId.toLowerCase().includes(query);
+        const matchName = item.employee.employeeName.toLowerCase().includes(query);
+        if (!matchId && !matchName) return false;
+      }
+
+      // 2. Status Filter
+      if (statusFilter !== 'ALL') {
+        if (item.status !== statusFilter) return false;
+      }
+
+      return true;
+    });
+  }, [eligibleEmployees, searchQuery, statusFilter]);
+
+  const selectedEmpItems = useMemo(() => {
+    if (!selectedEmpId) return [];
+    return eligibleItems.filter((item) => item.employee.employeeId === selectedEmpId);
+  }, [eligibleItems, selectedEmpId]);
 
   // Confirm single carry forward transfer
   const handleConfirmSingleCF = async (item: typeof eligibleItems[0], customAmount?: number) => {
@@ -189,7 +269,15 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
 
       const targetOriginal = targetQ ? targetQ.originalQuota : 0;
       const targetAdjustments = targetQ ? targetQ.adjustments : 0;
-      const targetRevised = targetOriginal + targetAdjustments;
+      let targetRevised = targetOriginal + targetAdjustments;
+
+      if (item.leaveType.leaveTypeName === 'AL') {
+        const maxAllowedRevised = Math.max(0, 37 - amountToTransfer);
+        if (targetRevised > maxAllowedRevised) {
+          targetRevised = maxAllowedRevised;
+        }
+      }
+
       const targetUsed = targetQ ? targetQ.used : 0;
       const targetRemaining = targetRevised + amountToTransfer - targetUsed;
 
@@ -454,8 +542,9 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
               className="w-full py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 cursor-pointer"
             >
               <option value="ALL">All Statuses</option>
-              <option value="Pending">Pending Confirmation</option>
-              <option value="Completed">Completed / Processed</option>
+              <option value="Eligible">Eligible</option>
+              <option value="Non-Eligible">Non-Eligible</option>
+              <option value="Already Carried Forward">Already Carried Forward</option>
             </select>
           </div>
 
@@ -515,99 +604,355 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         </p>
       </div>
 
-      {/* Carry Forward Data Table */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-        <div className="bg-slate-50 px-5 py-3 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wider">
-          <span>Carry Forward Records ({filteredItems.length})</span>
-          <span className="text-[11px] font-normal text-slate-500 lowercase">
-            transfer from {sourceFYId} to {targetFYIdState}
-          </span>
+      {/* Grouped Searchable Employee-First Section */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left Panel: Eligible Employees List */}
+        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl flex flex-col shadow-sm h-[550px] overflow-hidden">
+          <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Employees ({filteredEmployees.length})
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+            {filteredEmployees.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400">
+                No employees found for selected filters.
+              </div>
+            ) : (
+              filteredEmployees.map((item) => {
+                const isSelected = selectedEmpId === item.employee.employeeId;
+                return (
+                  <button
+                    key={item.employee.employeeId}
+                    type="button"
+                    onClick={() => setSelectedEmpId(item.employee.employeeId)}
+                    className={`w-full text-left p-4 transition flex items-center justify-between border-l-4 ${
+                      isSelected
+                        ? 'bg-teal-50/50 border-teal-600'
+                        : 'border-transparent hover:bg-slate-50/50'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-blue-600 text-xs">
+                          {item.employee.employeeId}
+                        </span>
+                        <span className="font-semibold text-slate-900 text-xs">
+                          {item.employee.employeeName}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        Farm {item.employee.farm} · {item.employee.designation}
+                      </div>
+                    </div>
+
+                    <div>
+                      {item.status === 'Already Carried Forward' && (
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Already Carried Forward
+                        </span>
+                      )}
+                      {item.status === 'Eligible' && (
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
+                          Eligible
+                        </span>
+                      )}
+                      {item.status === 'Non-Eligible' && (
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                          Non-Eligible
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50/50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-100">
-              <tr>
-                <th className="px-4 py-3 font-bold">Employee</th>
-                <th className="px-3 py-3 font-bold">Farm</th>
-                <th className="px-3 py-3 font-bold">Leave Type</th>
-                <th className="px-3 py-3 text-right font-bold">Closing Balance</th>
-                <th className="px-3 py-3 text-right font-bold">Max Allowed</th>
-                <th className="px-3 py-3 text-right font-bold">Eligible Carry Fwd</th>
-                <th className="px-3 py-3 text-right font-bold">Non-Carried / Expired</th>
-                <th className="px-3 py-3 font-bold text-center">Status</th>
-                <th className="px-4 py-3 text-right font-bold">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredItems.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="p-8 text-center text-xs text-slate-400">
-                    No eligible carry forward records found for this criteria.
-                  </td>
-                </tr>
-              ) : (
-                filteredItems.map((item) => {
-                  const isCompleted = item.status === 'Completed';
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50/60 transition">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-bold text-blue-600">{item.employee.employeeId}</span>
-                          <span className="font-semibold text-slate-900">{item.employee.employeeName}</span>
-                        </div>
-                        <span className="text-[10px] text-slate-400">{item.employee.designation}</span>
-                      </td>
-                      <td className="px-3 py-3 text-slate-600">Farm {item.employee.farm}</td>
-                      <td className="px-3 py-3">
-                        <span className="font-bold text-slate-900">{item.leaveType.leaveTypeName}</span>
-                      </td>
-                      <td className="px-3 py-3 text-right font-mono font-bold text-slate-800">
-                        {item.closingBalance}d
-                      </td>
-                      <td className="px-3 py-3 text-right font-mono text-slate-500">
-                        {item.maximumCarryForward}d
-                      </td>
-                      <td className="px-3 py-3 text-right font-mono font-black text-teal-700">
-                        {item.eligibleCarryForward}d
-                      </td>
-                      <td className="px-3 py-3 text-right font-mono text-slate-400">
-                        {item.nonCarriedExpired}d
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            isCompleted
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200'
-                          }`}
-                        >
-                          {item.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {isCompleted ? (
-                          <span className="text-[11px] text-emerald-600 font-semibold flex items-center justify-end gap-1">
-                            <Check className="w-3.5 h-3.5" />
-                            Transferred (+{item.actualCarryForward}d)
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={saving || isGuest || item.eligibleCarryForward <= 0}
-                            onClick={() => handleConfirmSingleCF(item)}
-                            className="px-3 py-1 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-40"
-                          >
-                            Transfer ({item.eligibleCarryForward}d)
-                          </button>
-                        )}
-                      </td>
+        {/* Right Panel: Selected Employee Detailed Eligibility Report */}
+        <div className="lg:col-span-8 flex flex-col">
+          {selectedEmpId && selectedEmpItems.length > 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col h-full min-h-[550px]">
+              <div className="bg-slate-50 px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-teal-600">
+                    Selected Employee Carry Forward Report
+                  </span>
+                  <div className="flex items-center gap-2 mt-0.5">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {selectedEmpItems[0].employee.employeeName}
+                    </h3>
+                    <span className="font-mono text-xs text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-100">
+                      {selectedEmpItems[0].employee.employeeId}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    Farm {selectedEmpItems[0].employee.farm} · {selectedEmpItems[0].employee.designation}
+                  </div>
+                </div>
+
+                {/* Confirm all eligible for this employee */}
+                {selectedEmpItems.some(item => item.status === 'Pending' && item.eligibleCarryForward > 0) && (
+                  <button
+                    type="button"
+                    disabled={saving || isGuest}
+                    onClick={async () => {
+                      if (isGuest) return;
+                      setSaving(true);
+                      setNotification(null);
+                      try {
+                        const now = new Date().toISOString();
+                        const targetFYObj = financialYears.find((f) => f.id === targetFYIdState);
+                        const batch = writeBatch(db);
+
+                        for (const item of selectedEmpItems) {
+                          if (item.status !== 'Pending' || item.eligibleCarryForward <= 0) continue;
+
+                          const cfRef = doc(db, 'CarryForwardRecords', item.id);
+                          const cfData: CarryForwardRecord = {
+                            id: item.id,
+                            employeeId: item.employee.employeeId,
+                            employeeName: item.employee.employeeName,
+                            farmId: item.employee.farm,
+                            designation: item.employee.designation,
+                            leaveTypeId: item.leaveType.leaveTypeId,
+                            leaveTypeName: item.leaveType.leaveTypeName,
+                            previousFinancialYearId: sourceFYId,
+                            newFinancialYearId: targetFYIdState,
+                            closingBalance: item.closingBalance,
+                            carryForwardAllowed: true,
+                            maximumCarryForward: item.maximumCarryForward,
+                            eligibleCarryForward: item.eligibleCarryForward,
+                            actualCarryForward: item.eligibleCarryForward,
+                            nonCarriedExpired: item.nonCarriedExpired,
+                            processingDate: now,
+                            processedBy: userName,
+                            status: 'Completed',
+                          };
+                          batch.set(cfRef, cfData, { merge: true });
+
+                          const targetQuotaDocId = `${item.employee.employeeId}_${targetFYIdState}_${item.leaveType.leaveTypeId}`;
+                          const targetQuotaRef = doc(db, 'EmployeeQuotas', targetQuotaDocId);
+
+                          const targetQ = quotas.find(
+                            (q) => q.employeeId === item.employee.employeeId && q.financialYearId === targetFYIdState && q.leaveTypeId === item.leaveType.leaveTypeId
+                          );
+
+                          const targetOriginal = targetQ ? targetQ.originalQuota : 0;
+                          const targetAdjustments = targetQ ? targetQ.adjustments : 0;
+                          let targetRevised = targetOriginal + targetAdjustments;
+
+                          if (item.leaveType.leaveTypeName === 'AL') {
+                            const maxAllowedRevised = Math.max(0, 37 - item.eligibleCarryForward);
+                            if (targetRevised > maxAllowedRevised) {
+                              targetRevised = maxAllowedRevised;
+                            }
+                          }
+
+                          const targetUsed = targetQ ? targetQ.used : 0;
+                          const targetRemaining = targetRevised + item.eligibleCarryForward - targetUsed;
+
+                          batch.set(
+                            targetQuotaRef,
+                            {
+                              id: targetQuotaDocId,
+                              employeeId: item.employee.employeeId,
+                              employeeName: item.employee.employeeName,
+                              farmId: item.employee.farm,
+                              designation: item.employee.designation,
+                              financialYearId: targetFYIdState,
+                              financialYearName: targetFYObj?.yearName || targetFYIdState,
+                              leaveTypeId: item.leaveType.leaveTypeId,
+                              leaveTypeName: item.leaveType.leaveTypeName,
+                              category: item.leaveType.category,
+                              quotaType: item.leaveType.quotaType,
+                              originalQuota: targetOriginal,
+                              adjustments: targetAdjustments,
+                              revisedQuota: targetRevised,
+                              carryForward: item.eligibleCarryForward,
+                              used: targetUsed,
+                              remaining: targetRemaining,
+                              createdDate: targetQ ? targetQ.createdDate : now,
+                              createdBy: targetQ ? targetQ.createdBy : userName,
+                              lastUpdated: now,
+                              lastUpdatedBy: userName,
+                            },
+                            { merge: true }
+                          );
+
+                          if (targetFYObj?.status === 'Current') {
+                            const balRef = doc(db, 'LeaveBalances', `${item.employee.employeeId}_${item.leaveType.leaveTypeId}`);
+                            batch.set(
+                              balRef,
+                              {
+                                employeeId: item.employee.employeeId,
+                                leaveTypeId: item.leaveType.leaveTypeId,
+                                totalQuota: targetRevised + item.eligibleCarryForward,
+                                used: targetUsed,
+                                remaining: targetRemaining,
+                              },
+                              { merge: true }
+                            );
+                          }
+                        }
+
+                        await batch.commit();
+                        setNotification({
+                          type: 'success',
+                          text: `Successfully processed all eligible carry forwards for ${selectedEmpItems[0].employee.employeeName}.`,
+                        });
+                        await onRefreshData();
+                      } catch (err: any) {
+                        setNotification({ type: 'error', text: 'Action failed: ' + (err.message || '') });
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Confirm Carry Forward</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50/50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-100">
+                    <tr>
+                      <th className="px-4 py-3 font-bold">Leave Type</th>
+                      <th className="px-3 py-3 text-right font-bold">Assigned Quota</th>
+                      <th className="px-3 py-3 text-right font-bold">Used</th>
+                      <th className="px-3 py-3 text-right font-bold">Closing Balance</th>
+                      <th className="px-3 py-3 text-right font-bold">CF Limit</th>
+                      <th className="px-3 py-3 text-right font-bold text-teal-700">Eligible Carry Fwd</th>
+                      <th className="px-3 py-3 text-right font-bold text-slate-400">Non-Carried / Expired</th>
+                      <th className="px-3 py-3 font-bold text-center">Status</th>
+                      <th className="px-4 py-3 text-right font-bold">Action</th>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {selectedEmpItems.map((item) => {
+                      const isCompleted = item.status === 'Completed';
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/60 transition">
+                          <td className="px-4 py-3">
+                            <span className="font-bold text-slate-900">{item.leaveType.leaveTypeName}</span>
+                            <span className="text-[10px] text-slate-400 block">{item.leaveType.category}</span>
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-slate-600">
+                            {item.assignedQuota}d {item.prevCF > 0 && `(+${item.prevCF} CF)`}
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-slate-600">
+                            {item.used}d
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono font-bold text-slate-800">
+                            {item.closingBalance}d
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-slate-500">
+                            {item.maximumCarryForward}d
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono font-black text-teal-700">
+                            {item.eligibleCarryForward}d
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-slate-400">
+                            {item.nonCarriedExpired}d
+                          </td>
+                          <td className="px-3 py-3 text-center">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                isCompleted
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-amber-50 text-amber-700 border border-amber-200'
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {isCompleted ? (
+                              <span className="text-[11px] text-emerald-600 font-semibold flex items-center justify-end gap-1">
+                                <Check className="w-3.5 h-3.5" />
+                                Transferred (+{item.actualCarryForward}d)
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={saving || isGuest || item.eligibleCarryForward <= 0}
+                                onClick={() => handleConfirmSingleCF(item)}
+                                className="px-3 py-1 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-40"
+                              >
+                                Transfer ({item.eligibleCarryForward}d)
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* AL 37-Limit Information Panel */}
+              {selectedEmpItems.some(item => item.leaveType.leaveTypeName === 'AL') && (() => {
+                const alItem = selectedEmpItems.find(item => item.leaveType.leaveTypeName === 'AL');
+                if (!alItem) return null;
+
+                const targetQ = quotas.find(
+                  (q) => q.employeeId === alItem.employee.employeeId && q.financialYearId === targetFYIdState && q.leaveTypeId === alItem.leaveType.leaveTypeId
+                );
+
+                const carryForwardAL = alItem.eligibleCarryForward;
+                const alMaxQuota = 37;
+                const maxNewAllowed = Math.max(0, alMaxQuota - carryForwardAL);
+                const targetOriginal = targetQ ? targetQ.originalQuota : 0;
+                const targetAdjustments = targetQ ? targetQ.adjustments : 0;
+                const newAssigned = targetOriginal + targetAdjustments;
+                const totalEffective = Math.min(37, newAssigned + carryForwardAL);
+
+                return (
+                  <div className="mx-5 my-4 p-4 bg-blue-50/70 border border-blue-100 rounded-xl text-xs space-y-2">
+                    <div className="font-bold text-blue-900 flex items-center gap-1.5">
+                      <ShieldAlert className="w-4 h-4 text-blue-600" />
+                      <span>Annual Leave (AL) 37-Day Entitlement Breakdown</span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-slate-700 text-[11px] font-semibold mt-1">
+                      <div className="bg-white p-2 rounded-lg border border-slate-100">
+                        <span className="text-slate-400 block text-[9px] uppercase">AL Maximum Quota</span>
+                        <span className="font-mono text-xs font-bold text-slate-900">{alMaxQuota} days</span>
+                      </div>
+                      <div className="bg-white p-2 rounded-lg border border-slate-100">
+                        <span className="text-slate-400 block text-[9px] uppercase">Carry Forward AL</span>
+                        <span className="font-mono text-xs font-bold text-teal-700">+{carryForwardAL} days</span>
+                      </div>
+                      <div className="bg-white p-2 rounded-lg border border-slate-100">
+                        <span className="text-slate-400 block text-[9px] uppercase">Max New AL Allowed</span>
+                        <span className="font-mono text-xs font-bold text-blue-700">{maxNewAllowed} days</span>
+                      </div>
+                      <div className="bg-white p-2 rounded-lg border border-slate-100">
+                        <span className="text-slate-400 block text-[9px] uppercase">New Assigned AL Quota</span>
+                        <span className="font-mono text-xs font-bold text-slate-800">{newAssigned} days</span>
+                      </div>
+                      <div className="bg-white p-2 rounded-lg border border-blue-200 bg-blue-50">
+                        <span className="text-blue-600 block text-[9px] uppercase">Total Effective AL</span>
+                        <span className="font-mono text-xs font-black text-blue-900">{totalEffective} / 37 days</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-slate-400 space-y-2 flex-1 flex flex-col justify-center items-center min-h-[550px] shadow-sm">
+              <Users className="w-10 h-10 text-slate-300" />
+              <h4 className="text-sm font-semibold text-slate-600">Select an Employee</h4>
+              <p className="text-xs max-w-sm">
+                Choose an employee from the left panel to review their complete Carry Forward Eligibility Report and confirm transfers.
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>

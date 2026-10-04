@@ -143,6 +143,24 @@ export const QuotaAdjustmentTab: React.FC<QuotaAdjustmentTabProps> = ({
       return;
     }
 
+    if (selectedLt.leaveTypeName === 'AL') {
+      const maxAllowedNewAL = Math.max(0, 37 - currentCarryForward);
+      if (newRevisedQuota > maxAllowedNewAL) {
+        setNotification({
+          type: 'error',
+          text: `AL quota cannot exceed 37 days in total. This employee already has ${currentCarryForward} Carry Forward days, so only ${maxAllowedNewAL} additional AL days can be assigned.`,
+        });
+        return;
+      }
+      if (newRevisedQuota + currentCarryForward > 37) {
+        setNotification({
+          type: 'error',
+          text: `AL: Total effective AL quota (New Assigned Quota: ${newRevisedQuota} + Carry Forward AL: ${currentCarryForward}) cannot exceed 37 days.`,
+        });
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const now = new Date().toISOString();

@@ -198,6 +198,17 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       const existing = quotas.find(
         (q) => q.employeeId === activeEmp.employeeId && q.financialYearId === selectedFYId && q.leaveTypeId === lt.leaveTypeId
       );
+
+      if (lt.leaveTypeName === 'AL') {
+        const carryForward = existing ? (existing.carryForward || 0) : 0;
+        const maxAllowedNewAL = Math.max(0, 37 - carryForward);
+        if (valNum > maxAllowedNewAL) {
+          errors.push(`AL quota cannot exceed 37 days in total. This employee already has ${carryForward} Carry Forward days, so only ${maxAllowedNewAL} additional AL days can be assigned.`);
+        } else if (valNum + carryForward > 37) {
+          errors.push(`AL: Total effective AL quota (New Assigned Quota: ${valNum} + Carry Forward AL: ${carryForward}) cannot exceed 37 days.`);
+        }
+      }
+
       if (existing && valNum < existing.used) {
         errors.push(`${lt.leaveTypeName}: Assigned quota (${valNum}) cannot be less than already used leave days (${existing.used}).`);
       }
@@ -325,7 +336,10 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       for (const emp of applicableEmployees) {
         for (const lt of activeLeaveTypes) {
           const isUnlimited = lt.quotaType === 'Unlimited';
-          const defaultQ = isUnlimited ? 0 : (lt.maximumQuota ?? lt.totalQuota ?? 0);
+          let defaultQ = isUnlimited ? 0 : (lt.maximumQuota ?? lt.totalQuota ?? 0);
+          if (lt.leaveTypeName === 'AL') {
+            defaultQ = Math.max(0, Math.min(defaultQ, 37));
+          }
           const quotaDocId = `${emp.employeeId}_${selectedFYId}_${lt.leaveTypeId}`;
           const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
 
