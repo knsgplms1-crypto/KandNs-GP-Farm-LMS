@@ -924,20 +924,6 @@ export const EmployeeManagement: React.FC = () => {
         count++;
         await commitBatchIfNeeded();
 
-        // Initialize all applicable leave type balances to 0 for imported employee
-        for (const lt of leaveTypes) {
-          const balRef = doc(db, 'LeaveBalances', `${empId}_${lt.leaveTypeId}`);
-          batch.set(balRef, {
-            employeeId: empId,
-            leaveTypeId: lt.leaveTypeId,
-            totalQuota: 0,
-            used: 0,
-            remaining: 0,
-          });
-          count++;
-          await commitBatchIfNeeded();
-        }
-
         successCount++;
       }
 

@@ -111,12 +111,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       if (existingQ) {
         inputs[lt.leaveTypeId] = lt.quotaType === 'Unlimited' ? 'Unlimited' : existingQ.originalQuota;
       } else {
-        // Default rule values: AL max 37, CL max 10, SL max 8, Monthly/Gazetted/Eid 1, LWP Unlimited
         if (lt.quotaType === 'Unlimited') {
           inputs[lt.leaveTypeId] = 'Unlimited';
         } else {
-          // If no existing quota, suggest standard rule maximum or 0
-          inputs[lt.leaveTypeId] = lt.maximumQuota ?? lt.totalQuota ?? 0;
+          // Unassigned standard leave types must default to 0. maximumQuota is only the validation ceiling.
+          inputs[lt.leaveTypeId] = 0;
         }
       }
     });

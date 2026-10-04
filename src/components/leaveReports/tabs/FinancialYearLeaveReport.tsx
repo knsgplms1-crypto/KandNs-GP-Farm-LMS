@@ -199,7 +199,7 @@ export const FinancialYearLeaveReport: React.FC<FinancialYearLeaveReportProps> =
       );
 
       const isUnlimited = lt.quotaType === 'Unlimited' || storedQ?.quotaType === 'Unlimited';
-      const originalQuota = isUnlimited ? 0 : (storedQ?.originalQuota ?? lt.defaultQuota ?? lt.maximumQuota ?? 0);
+      const originalQuota = isUnlimited ? 0 : (storedQ?.originalQuota ?? 0);
       const carryForward = isUnlimited ? 0 : (storedQ?.carryForward ?? 0);
       const adjustments = isUnlimited ? 0 : (storedQ?.adjustments ?? 0);
       const totalEffectiveQuota = isUnlimited ? 999999 : originalQuota + carryForward + adjustments;

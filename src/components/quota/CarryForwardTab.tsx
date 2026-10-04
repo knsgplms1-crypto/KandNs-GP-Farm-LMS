@@ -91,7 +91,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         );
 
         // Closing Balance = Previous Revised Quota + Previous Carry Forward - Previous Used
-        const prevRevised = prevQuota ? prevQuota.revisedQuota : (lt.maximumQuota ?? lt.totalQuota ?? 37);
+        const prevRevised = prevQuota ? prevQuota.revisedQuota : 0;
         const prevCF = prevQuota ? prevQuota.carryForward : 0;
         const prevUsed = prevQuota ? prevQuota.used : 0;
         const closingBalance = Math.max(0, prevRevised + prevCF - prevUsed);
@@ -187,8 +187,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         (q) => q.employeeId === item.employee.employeeId && q.financialYearId === targetFYIdState && q.leaveTypeId === item.leaveType.leaveTypeId
       );
 
-      const standardNewQuota = item.leaveType.maximumQuota ?? item.leaveType.totalQuota ?? 37;
-      const targetOriginal = targetQ ? targetQ.originalQuota : standardNewQuota;
+      const targetOriginal = targetQ ? targetQ.originalQuota : 0;
       const targetAdjustments = targetQ ? targetQ.adjustments : 0;
       const targetRevised = targetOriginal + targetAdjustments;
       const targetUsed = targetQ ? targetQ.used : 0;
@@ -303,8 +302,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
           (q) => q.employeeId === item.employee.employeeId && q.financialYearId === targetFYIdState && q.leaveTypeId === item.leaveType.leaveTypeId
         );
 
-        const standardNewQuota = item.leaveType.maximumQuota ?? item.leaveType.totalQuota ?? 37;
-        const targetOriginal = targetQ ? targetQ.originalQuota : standardNewQuota;
+        const targetOriginal = targetQ ? targetQ.originalQuota : 0;
         const targetAdjustments = targetQ ? targetQ.adjustments : 0;
         const targetRevised = targetOriginal + targetAdjustments;
         const targetUsed = targetQ ? targetQ.used : 0;
