@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
+import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
 import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory, EmployeeRegistrationType } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
 import { calculateTotalService } from '../utils/serviceCalculator';
@@ -43,7 +44,13 @@ import {
 export const EmployeeManagement: React.FC = () => {
   const { userProfile, assignedFarm } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
-  const isGuest = userProfile?.role === 'Guest';
+  const isGuest = false;
+  const canAddEmployee = hasPermission(userProfile, 'employees', 'add');
+  const canEditEmployee = hasPermission(userProfile, 'employees', 'edit');
+  const canDeleteEmployee = hasPermission(userProfile, 'employees', 'delete');
+  const canTransferEmployee = hasPermission(userProfile, 'employees', 'transfer');
+  const canExportEmployees = hasPermission(userProfile, 'employees', 'export');
+  const canImportEmployees = hasPermission(userProfile, 'employees', 'import');
   const userFarmId = userProfile?.assignedFarmId || '';
 
   // Tabs / Views
@@ -214,7 +221,7 @@ export const EmployeeManagement: React.FC = () => {
 
       // Enforce farm-based access strictly
       if (!isPM) {
-        empList = empList.filter((e) => e.farm === userFarmId);
+        empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
       }
       setEmployees(empList);
 

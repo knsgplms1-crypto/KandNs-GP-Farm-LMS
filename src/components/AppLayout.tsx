@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
 import { MainNavModule } from '../types';
+import { hasPermission } from '../utils/permissionUtils';
 import {
   LayoutDashboard,
   Users,
@@ -31,28 +32,27 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
   const { userProfile, assignedFarm, logout, systemSettings } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
-  // Main navigation items:
-  // Operational modules + Dedicated Admin modules + Settings
-  const navItems: { label: MainNavModule; icon: React.FC<{ className?: string }>; roles: string[] }[] = [
-    { label: 'Dashboard', icon: LayoutDashboard, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'Employee Management', icon: Users, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'Leave Management', icon: CalendarCheck, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'Quota Management', icon: Coins, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'Leave Types', icon: Layers, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'Calculators', icon: Calculator, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'Farm Management', icon: Building2, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'Leave Reports', icon: FileSpreadsheet, roles: ['Production Manager', 'Farm Manager', 'Office Clerk', 'Guest'] },
-    { label: 'User Management', icon: UserCog, roles: ['Production Manager'] }, // PM only
-    { label: 'Backup & Restore', icon: Database, roles: ['Production Manager'] }, // PM only
-    { label: 'Designations', icon: Layers, roles: ['Production Manager'] }, // PM only
-    { label: 'Website Settings', icon: Globe, roles: ['Production Manager'] }, // PM only
-    { label: 'User Settings', icon: Settings, roles: ['Production Manager', 'Farm Manager', 'Office Clerk'] }, // Guest no settings
+  // Main navigation items mapped to canonical module ID and required action
+  const navItems: { label: MainNavModule; icon: React.FC<{ className?: string }>; moduleId: string; action: string }[] = [
+    { label: 'Dashboard', icon: LayoutDashboard, moduleId: 'dashboard', action: 'view' },
+    { label: 'Employee Management', icon: Users, moduleId: 'employees', action: 'view' },
+    { label: 'Leave Management', icon: CalendarCheck, moduleId: 'leaves', action: 'view' },
+    { label: 'Quota Management', icon: Coins, moduleId: 'quotas', action: 'view' },
+    { label: 'Leave Types', icon: Layers, moduleId: 'leave_types', action: 'view' },
+    { label: 'Calculators', icon: Calculator, moduleId: 'calculators', action: 'view' },
+    { label: 'Farm Management', icon: Building2, moduleId: 'farms', action: 'view' },
+    { label: 'Leave Reports', icon: FileSpreadsheet, moduleId: 'reports', action: 'view' },
+    { label: 'User Management', icon: UserCog, moduleId: 'user_management', action: 'view' },
+    { label: 'Backup & Restore', icon: Database, moduleId: 'backup_restore', action: 'export' },
+    { label: 'Designations', icon: Layers, moduleId: 'designations', action: 'view' },
+    { label: 'Website Settings', icon: Globe, moduleId: 'website_settings', action: 'manage' },
+    { label: 'User Settings', icon: Settings, moduleId: 'user_settings', action: 'view' },
   ];
 
-  const userRole = userProfile?.role || 'Guest';
+  const userRole = userProfile?.role || 'Office Clerk';
 
-  const isNavVisible = (roles: string[]) => {
-    return roles.includes(userRole);
+  const isNavVisible = (moduleId: string, action: string) => {
+    return hasPermission(userProfile, moduleId, action);
   };
 
   return (
@@ -124,7 +124,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
           {/* Navigation Links */}
           <nav className="px-3 py-2 space-y-1">
             {navItems.map((item) => {
-              if (!isNavVisible(item.roles)) return null;
+              if (!isNavVisible(item.moduleId, item.action)) return null;
               const Icon = item.icon;
               const isActive = currentModule === item.label;
 

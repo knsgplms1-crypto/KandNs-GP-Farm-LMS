@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { collection, getDocs, doc, updateDoc } from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
+import { changeOwnPassword, mapAuthErrorMessage } from '../services/authService';
 import {
   Settings as SettingsIcon,
   Shield,
@@ -19,8 +20,7 @@ import {
 export const SettingsModule: React.FC = () => {
   const { userProfile, refreshAuth } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
-  const isGuest = userProfile?.role === 'Guest';
-  const canChangePassword = !!userProfile && !isGuest;
+  const canChangePassword = !!userProfile;
 
   const [activeTab, setActiveTab] = useState<'changePassword' | 'changeLoginId'>('changePassword');
 
@@ -109,12 +109,7 @@ export const SettingsModule: React.FC = () => {
 
     setSubmittingPassword(true);
     try {
-      // Step 1: Re-authenticate user using current password
-      const credential = EmailAuthProvider.credential(user.email, currentPassword);
-      await reauthenticateWithCredential(user, credential);
-
-      // Step 2: Update password in Firebase Authentication
-      await updatePassword(user, newPassword);
+      await changeOwnPassword(currentPassword, newPassword);
 
       setPasswordMessage({
         type: 'success',
@@ -126,32 +121,8 @@ export const SettingsModule: React.FC = () => {
       setNewPassword('');
       setConfirmPassword('');
     } catch (err: any) {
-      console.warn('Password change attempt failed:', err?.code || err?.message || err);
-      const errCode = String(err?.code || '').toLowerCase();
-      const errStr = String(err?.message || err || '').toLowerCase();
-
-      let msg = 'Current password is incorrect. Please try again.';
-
-      if (
-        errCode.includes('wrong-password') ||
-        errCode.includes('invalid-credential') ||
-        errStr.includes('wrong-password') ||
-        errStr.includes('invalid-credential') ||
-        errStr.includes('invalid credential')
-      ) {
-        msg = 'Current password is incorrect. Please try again.';
-      } else if (
-        errCode.includes('weak-password') ||
-        errStr.includes('weak-password')
-      ) {
-        msg = 'New password is too weak. Please use at least 6 characters.';
-      } else if (
-        errCode.includes('requires-recent-login') ||
-        errStr.includes('requires-recent-login')
-      ) {
-        msg = 'For security reasons, please log out and log in again before changing your password.';
-      }
-
+      console.warn('Password change attempt failed:', err?.message || err);
+      const msg = mapAuthErrorMessage(err);
       setPasswordMessage({ type: 'error', text: msg });
     } finally {
       setSubmittingPassword(false);
@@ -236,19 +207,56 @@ export const SettingsModule: React.FC = () => {
         return;
       }
 
-      // 2. Re-authenticate user via credential
+      // 2. Re-authenticate user via credential using current password
       const credential = EmailAuthProvider.credential(user.email, loginIdPassword);
       await reauthenticateWithCredential(user, credential);
 
-      // 3. Update the Firestore user document with the new loginId
-      await updateDoc(doc(db, 'Users', user.uid), {
-        loginId: cleanNew,
-        lastUpdated: new Date().toISOString(),
+      // 3. Obtain fresh Firebase Authentication ID token for server-side authorization
+      const token = await user.getIdToken(true);
+
+      // 4. Call secure server-side Firebase Admin SDK endpoint
+      const isEmailFormat = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanNew);
+      const res = await fetch('/api/admin/change-login-id', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          targetUid: user.uid,
+          newLoginId: cleanNew,
+          newEmail: isEmailFormat ? cleanNew.toLowerCase() : undefined,
+        }),
       });
 
+      const apiData = await res.json().catch(() => ({}));
+      if (!res.ok || !apiData.success) {
+        const errorMsg = apiData.error || `Failed to change Login ID (Server Status ${res.status})`;
+        if (
+          errorMsg.toLowerCase().includes('already registered') ||
+          errorMsg.toLowerCase().includes('already in use') ||
+          apiData.code === 'auth/email-already-in-use' ||
+          apiData.code === 'auth/email-already-exists'
+        ) {
+          setLoginIdMessage({
+            type: 'error',
+            text: `The Login ID / Email "${cleanNew}" is already registered to another account.`,
+          });
+          setSubmittingLoginId(false);
+          return;
+        }
+        throw new Error(errorMsg);
+      }
+
+      // 5. Handle session refresh to ensure active token reflects the updated credentials
+      await user.getIdToken(true);
+      await user.reload();
+      await refreshAuth();
+
+      // 6. Only after Firebase Authentication and required Firestore synchronization succeed show success
       setLoginIdMessage({
         type: 'success',
-        text: 'Login ID changed successfully. Your new Login ID will be required the next time you log in.',
+        text: 'Login ID changed successfully.',
       });
 
       // Clear fields
@@ -256,8 +264,6 @@ export const SettingsModule: React.FC = () => {
       setNewLoginId('');
       setConfirmNewLoginId('');
       setLoginIdPassword('');
-
-      await refreshAuth();
     } catch (err: any) {
       console.warn('Login ID change attempt failed:', err?.code || err?.message || err);
       const errCode = String(err?.code || '').toLowerCase();

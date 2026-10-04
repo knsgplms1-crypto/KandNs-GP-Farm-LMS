@@ -4,11 +4,16 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Farm } from '../types';
+import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
 import { Building2, Plus, Edit2, ShieldAlert, CheckCircle2, AlertTriangle, X, MapPin, Upload, Image as ImageIcon, Loader2, Trash2, RefreshCw } from 'lucide-react';
 
 export const FarmManagement: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
+  const canAddFarm = hasPermission(userProfile, 'farms', 'add');
+  const canEditFarm = hasPermission(userProfile, 'farms', 'edit');
+  const canToggleFarmStatus = hasPermission(userProfile, 'farms', 'toggle_status');
+  const canDeleteFarm = hasPermission(userProfile, 'farms', 'delete');
 
   // Delete Farm State
   const [deleteTargetFarm, setDeleteTargetFarm] = useState<Farm | null>(null);
@@ -65,8 +70,8 @@ export const FarmManagement: React.FC = () => {
       const snap = await getDocs(collection(db, 'Farms'));
       const list = snap.docs.map((d) => d.data() as Farm);
       // Filter if non-PM
-      if (!isPM && userProfile?.assignedFarmId) {
-        setFarms(list.filter((f) => f.farmId === userProfile.assignedFarmId));
+      if (!isPM) {
+        setFarms(list.filter((f) => canAccessFarm(userProfile, f.farmId)));
       } else {
         setFarms(list);
       }

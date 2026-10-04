@@ -12,6 +12,8 @@ import {
 import { doc, setDoc, getDocs, collection, query, where, limit } from 'firebase/firestore';
 import { auth, db, firebaseAppConfig } from '../firebase';
 import { useAuth } from '../context/AuthContext';
+import { getDefaultRolePermissions } from '../utils/permissionUtils';
+import { signInWithLoginIdOrEmail, sendPasswordResetLink, mapAuthErrorMessage } from '../services/authService';
 import {
   ShieldAlert,
   LogIn,
@@ -116,58 +118,10 @@ export const LoginPage: React.FC = () => {
 
     setLoading(true);
     try {
-      let loginEmail = userInput.toLowerCase();
-
-      // If it doesn't look like an email (no '@'), treat it as a Login ID and resolve the email
-      if (!userInput.includes('@')) {
-        const usersRef = collection(db, 'Users');
-        const q = query(usersRef, where('loginId', '==', userInput), limit(1));
-        const snapshot = await getDocs(q);
-
-        if (snapshot.empty) {
-          setFormMessage({
-            type: 'error',
-            text: `The Login ID "${userInput}" does not exist. Please check your credentials or log in with your email address.`,
-          });
-          setLoading(false);
-          return;
-        }
-
-        const mappedUser = snapshot.docs[0].data();
-        if (mappedUser && mappedUser.email) {
-          loginEmail = mappedUser.email;
-        } else {
-          setFormMessage({
-            type: 'error',
-            text: 'Profile error: Linked email not found for this Login ID.',
-          });
-          setLoading(false);
-          return;
-        }
-      }
-
-      await signInWithEmailAndPassword(auth, loginEmail, password);
+      await signInWithLoginIdOrEmail(userInput, password);
     } catch (err: any) {
       console.warn('Login authentication notice:', err?.code || err?.message || err);
-      const errCode = String(err?.code || '').toLowerCase();
-      const errStr = String(err?.message || err || '').toLowerCase();
-
-      let msg = 'Incorrect Email/Login ID or Password. Please check your credentials and try again.';
-
-      if (
-        errCode.includes('operation-not-allowed') ||
-        errStr.includes('operation-not-allowed')
-      ) {
-        msg =
-          'Email/Password sign-in provider is not enabled in Firebase Console. Please enable "Email/Password" in Firebase Console > Authentication > Sign-in method.';
-      } else if (
-        errCode.includes('too-many-requests') ||
-        errStr.includes('too-many-requests')
-      ) {
-        msg =
-          'Access temporarily disabled due to multiple failed login attempts. Please wait a few moments and try again.';
-      }
-
+      const msg = mapAuthErrorMessage(err);
       setFormMessage({ type: 'error', text: msg });
     } finally {
       setLoading(false);
@@ -473,7 +427,7 @@ export const LoginPage: React.FC = () => {
         }
       }
 
-      // Create Users document strictly in Firestore with recoveryEmail
+      // Create Users document strictly in Firestore with recoveryEmail and default permissions matrix
       const now = new Date().toISOString();
       await setDoc(doc(db, 'Users', uid), {
         userId: uid,
@@ -481,6 +435,7 @@ export const LoginPage: React.FC = () => {
         fullName: fullName.trim(),
         name: fullName.trim(),
         email: cleanEmail,
+        loginId: cleanEmail,
         recoveryEmail: cleanRecovery, // Securely stored recovery email
         role: 'Production Manager',
         assignedFarmId: '', // PM has company-wide access
@@ -489,11 +444,19 @@ export const LoginPage: React.FC = () => {
         designation: 'Production Manager',
         accountStatus: 'Active',
         status: 'Active',
+        permissions: getDefaultRolePermissions('Production Manager'),
         createdBy: 'First Admin Self-Registration',
         createdDate: now,
         createdAt: now,
         lastUpdated: now,
       });
+
+      // Mark system permanently initialized in WebsiteSystemSettings/main
+      await setDoc(
+        doc(db, 'WebsiteSystemSettings', 'main'),
+        { isInitialized: true, initializedAt: now },
+        { merge: true }
+      );
 
       // Bootstrap initial authoritative master data
       await bootstrapMasterDataIfMissing();

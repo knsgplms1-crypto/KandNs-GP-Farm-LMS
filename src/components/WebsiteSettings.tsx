@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
+import { hasPermission } from '../utils/permissionUtils';
 import { WebsiteSystemSettings as IWebsiteSettings } from '../types';
 import { Globe, Shield, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
 
 export const WebsiteSettings: React.FC = () => {
   const { userProfile, systemSettings, refreshAuth } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
+  const canManageSettings = hasPermission(userProfile, 'website_settings', 'manage');
 
   const [webForm, setWebForm] = useState<IWebsiteSettings>({
     companyName: systemSettings?.companyName || "K&N's GP Poultry Farm",

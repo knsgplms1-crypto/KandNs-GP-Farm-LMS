@@ -5,6 +5,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
+import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
@@ -36,7 +37,12 @@ import {
 export const LeaveManagement: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
-  const isGuest = userProfile?.role === 'Guest';
+  const isGuest = false;
+  const canAssignLeave = hasPermission(userProfile, 'leaves', 'assign');
+  const canEditLeave = hasPermission(userProfile, 'leaves', 'edit');
+  const canExtendLeave = hasPermission(userProfile, 'leaves', 'extend');
+  const canCloseLeave = hasPermission(userProfile, 'leaves', 'close');
+  const canDeleteLeave = hasPermission(userProfile, 'leaves', 'delete');
   const userFarmId = userProfile?.assignedFarmId || '';
 
   // 4 Primary Operational Sub-Modules
@@ -79,16 +85,16 @@ export const LeaveManagement: React.FC = () => {
       // 3. Employees
       const empSnap = await getDocs(collection(db, 'Employees'));
       let empList = empSnap.docs.map((d) => d.data() as Employee);
-      if (!isPM && userFarmId) {
-        empList = empList.filter((e) => e.farm === userFarmId);
+      if (!isPM) {
+        empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
       }
       setEmployees(empList);
 
       // 4. Leave Records
       const recSnap = await getDocs(collection(db, 'LeaveRecords'));
       let recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-      if (!isPM && userFarmId) {
-        recList = recList.filter((r) => r.farmId === userFarmId);
+      if (!isPM) {
+        recList = recList.filter((r) => canAccessFarm(userProfile, r.farmId));
       }
       recList.sort((a, b) => (b.createdDate || '').localeCompare(a.createdDate || ''));
       setLeaveRecords(recList);

@@ -1,4 +1,4 @@
-export type SystemRole = 'Production Manager' | 'Farm Manager' | 'Office Clerk' | 'Guest';
+export type SystemRole = 'Production Manager' | 'Farm Manager' | 'Office Clerk';
 
 export type EmployeeStatus = 'Present/Active' | 'On Leave' | 'Overdue' | 'Inactive';
 
@@ -6,25 +6,66 @@ export type LeaveRecordStatus = 'Scheduled' | 'Active' | 'Overdue' | 'Returned';
 
 export type ReturnStatus = 'On Time' | 'Early' | 'Late';
 
+/**
+ * Granular Action types supported by the permission architecture.
+ * Extensible for current and future modules.
+ */
+export type StandardPermissionAction =
+  | 'view'
+  | 'add'
+  | 'create'
+  | 'edit'
+  | 'delete'
+  | 'export'
+  | 'import'
+  | 'approve'
+  | 'manage'
+  | 'transfer'
+  | 'close'
+  | 'extend'
+  | 'adjust'
+  | 'setup'
+  | 'reset_password'
+  | 'toggle_status';
+
+/**
+ * Granular permissions per module / sub-module.
+ * Supports boolean action flags and optional farm-scope controls.
+ */
+export interface GranularModulePermission {
+  actions: Record<string, boolean>;
+  subModules?: Record<string, Record<string, boolean>>;
+  farmScope?: 'ALL' | 'ASSIGNED_FARMS' | 'NONE';
+  allowedFarmIds?: string[];
+}
+
+export type UserPermissionsMap = Record<
+  string,
+  GranularModulePermission | Record<string, boolean>
+>;
+
 export interface UserProfile {
-  userId: string; // Firebase Auth UID
-  uid?: string;
+  userId: string; // Immutable technical primary key: Firebase Auth UID
+  uid?: string; // Backward compatibility alias
   fullName: string;
-  name?: string;
+  name?: string; // Backward compatibility alias
   email: string;
   loginId?: string;
   recoveryEmail?: string; // Secure Account Recovery Email for Production Manager
   role: SystemRole;
-  assignedFarmId: string;
-  farmId?: string;
+  assignedFarmId: string; // Primary farm ID or '' for company-wide
+  assignedFarmIds?: string[]; // Multi-farm access support
+  farmId?: string; // Backward compatibility alias
   farmName?: string;
   designation?: string;
   accountStatus: 'Active' | 'Inactive';
-  status?: 'Active' | 'Inactive';
+  status?: 'Active' | 'Inactive'; // Backward compatibility alias
+  permissions?: UserPermissionsMap; // User-specific permission overrides
   createdBy?: string;
   createdDate: string;
-  createdAt?: string;
+  createdAt?: string; // Backward compatibility alias
   lastUpdated?: string;
+  lastLogin?: string;
 }
 
 export interface Farm {

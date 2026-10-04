@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
+import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
@@ -46,7 +47,11 @@ import { QuotaReportsTab } from './quota/QuotaReportsTab';
 export const QuotaManagement: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
-  const isGuest = userProfile?.role === 'Guest';
+  const isGuest = false;
+  const canSetupQuotas = hasPermission(userProfile, 'quotas', 'setup');
+  const canAdjustQuotas = hasPermission(userProfile, 'quotas', 'adjust');
+  const canProcessCarryForward = hasPermission(userProfile, 'quotas', 'carry_forward');
+  const canManageFinancialYears = hasPermission(userProfile, 'quotas', 'manage_fy');
   const userFarmId = userProfile?.assignedFarmId || '';
   const userName = userProfile?.fullName || 'System User';
 
@@ -92,8 +97,10 @@ export const QuotaManagement: React.FC = () => {
       // 4. Employees
       const empSnap = await getDocs(collection(db, 'Employees'));
       let empList = empSnap.docs.map((d) => d.data() as Employee);
-      // Filter out deleted or inactive if needed, but keep all active employees
       empList = empList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
+      if (!isPM) {
+        empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
+      }
       setEmployees(empList);
 
       // 5. Financial Years (Seed defaults if none exist)

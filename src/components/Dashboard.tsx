@@ -22,7 +22,6 @@ interface DashboardProps {
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const { userProfile, assignedFarm } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
-  const isGuest = userProfile?.role === 'Guest';
   const userFarmId = userProfile?.assignedFarmId || '';
 
   const [farms, setFarms] = useState<Farm[]>([]);

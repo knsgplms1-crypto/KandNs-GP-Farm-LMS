@@ -2,8 +2,10 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, onAuthStateChanged, signOut as firebaseSignOut, deleteUser } from 'firebase/auth';
 import { doc, getDoc, collection, getDocs, limit, query, where, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { UserProfile, WebsiteSystemSettings, Farm } from '../types';
+import { UserProfile, WebsiteSystemSettings, Farm, SystemRole } from '../types';
 import { AUTHORITATIVE_DESIGNATIONS, AUTHORITATIVE_LEAVE_TYPES, INITIAL_SYSTEM_SETTINGS } from '../constants';
+
+import { isSystemInitialized } from '../services/authService';
 
 interface AuthContextType {
   currentUser: User | null;
@@ -33,20 +35,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [assignedFarm, setAssignedFarm] = useState<Farm | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Check if first production manager exists
+  // Check if first production manager registration is needed
   const checkFirstAdminNeeded = async () => {
     try {
-      const usersRef = collection(db, 'Users');
-      const q = query(usersRef, where('role', '==', 'Production Manager'), limit(1));
-      const snapshot = await getDocs(q);
-      const needed = snapshot.empty;
+      const initialized = await isSystemInitialized();
+      const needed = !initialized;
       setFirstAdminNeeded(needed);
       return needed;
     } catch (err: any) {
-      console.warn('Notice checking first admin status:', err);
-      // If error occurs, allow showing first admin option so initial setup is accessible
-      setFirstAdminNeeded(true);
-      return true;
+      console.warn('Notice checking initial admin setup status:', err);
+      setFirstAdminNeeded(false);
+      return false;
     }
   };
 
@@ -240,7 +239,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             name: oldData.name || oldData.fullName || 'Sajjad Ahmad',
             email: oldData.email || userEmail,
             recoveryEmail: oldData.recoveryEmail || userEmail,
-            role: isPmRole ? 'Production Manager' : (oldData.role || 'Guest'),
+            role: isPmRole ? 'Production Manager' : (oldData.role || 'Office Clerk'),
             assignedFarmId: isPmRole ? '' : (oldData.assignedFarmId || oldData.farmId || ''),
             farmId: isPmRole ? '' : (oldData.farmId || oldData.assignedFarmId || ''),
             farmName: isPmRole ? 'Company-wide (All Farms)' : (oldData.farmName || ''),
@@ -336,7 +335,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const userStatus = profile.accountStatus || profile.status || 'Active';
-      const userRole = profile.role || 'Guest';
+      const userRole = (profile.role || 'Office Clerk') as SystemRole;
       const userFarmId = profile.assignedFarmId || profile.farmId || '';
 
       console.log(`[AUTH DEBUG] AUTH UID: ${uid}`);

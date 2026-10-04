@@ -3,6 +3,7 @@ import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc } from 'firebase
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { LeaveType, LeaveCategory } from '../types';
+import { hasPermission } from '../utils/permissionUtils';
 import { selectOnFocus } from '../utils/formUtils';
 import { validateLeaveQuota, validateField } from '../utils/validation';
 import {
@@ -22,6 +23,7 @@ import {
 export const LeaveTypesModule: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
+  const canManageLeaveTypes = hasPermission(userProfile, 'leave_types', 'manage');
 
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   const [loading, setLoading] = useState(true);

@@ -12,6 +12,7 @@ import {
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Designation, Employee } from '../types';
+import { hasPermission } from '../utils/permissionUtils';
 import {
   Layers,
   Shield,
@@ -32,6 +33,7 @@ import {
 export const DesignationsMaster: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
+  const canManageDesignations = hasPermission(userProfile, 'designations', 'manage');
 
   const [designations, setDesignations] = useState<Designation[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);

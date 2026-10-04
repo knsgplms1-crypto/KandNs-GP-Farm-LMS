@@ -1,0 +1,1026 @@
+import { getAdminInstances, getAdminConfigSummary } from './firebaseAdmin';
+import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
+
+export interface AdminCaller {
+  uid: string;
+  email: string;
+  fullName: string;
+  role: string;
+  token: string;
+}
+
+export function parseFirestoreFields(fields: any) {
+  if (!fields) return {};
+  const obj: any = {};
+  for (const [key, val] of Object.entries(fields)) {
+    const v: any = val;
+    if (v.stringValue !== undefined) obj[key] = v.stringValue;
+    else if (v.booleanValue !== undefined) obj[key] = v.booleanValue;
+    else if (v.integerValue !== undefined) obj[key] = parseInt(v.integerValue, 10);
+    else if (v.doubleValue !== undefined) obj[key] = parseFloat(v.doubleValue);
+    else if (v.mapValue !== undefined) obj[key] = parseFirestoreFields(v.mapValue.fields);
+    else obj[key] = v;
+  }
+  return obj;
+}
+
+export function buildFirestoreFields(obj: Record<string, any>) {
+  const fields: Record<string, any> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val === undefined || val === null) continue;
+    if (typeof val === 'string') fields[key] = { stringValue: val };
+    else if (typeof val === 'boolean') fields[key] = { booleanValue: val };
+    else if (typeof val === 'number') {
+      if (Number.isInteger(val)) fields[key] = { integerValue: val.toString() };
+      else fields[key] = { doubleValue: val };
+    }
+  }
+  return fields;
+}
+
+export async function getFirestoreUserDoc(uid: string, token: string) {
+  const { db } = getAdminInstances();
+  if (db) {
+    try {
+      const snap = await db.collection('Users').doc(uid).get();
+      if (snap.exists) {
+        return snap.data();
+      }
+      return null;
+    } catch (e) {
+      console.warn('[FIRESTORE ADMIN GET] Fallback to REST API:', e);
+    }
+  }
+
+  // Fallback to Firestore REST API with token
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Users/${uid}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error?.message || `Firestore REST read error: ${res.status}`);
+  }
+  const data = await res.json();
+  return parseFirestoreFields(data.fields);
+}
+
+export async function patchFirestoreUserDoc(uid: string, data: Record<string, any>, token: string) {
+  const { db } = getAdminInstances();
+  if (db) {
+    try {
+      await db.collection('Users').doc(uid).set(data, { merge: true });
+      return { success: true };
+    } catch (e) {
+      console.warn('[FIRESTORE ADMIN PATCH] Fallback to REST API:', e);
+    }
+  }
+
+  const updateMask = Object.keys(data).map(k => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Users/${uid}?${updateMask}`;
+  const fields = buildFirestoreFields(data);
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fields }),
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error?.message || `Firestore REST update error: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function deleteFirestoreUserDoc(uid: string, token: string) {
+  const { db } = getAdminInstances();
+  if (db) {
+    try {
+      await db.collection('Users').doc(uid).delete();
+      return true;
+    } catch (e) {
+      console.warn('[FIRESTORE ADMIN DELETE] Fallback to REST API:', e);
+    }
+  }
+
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Users/${uid}`;
+  const res = await fetch(url, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.status === 200 || res.status === 404;
+}
+
+/**
+ * Validates requester token and verifies they hold the 'Production Manager' role.
+ */
+export async function verifyAdminCaller(authHeader: string | undefined): Promise<AdminCaller> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    throw { status: 401, message: 'Unauthorized: Missing or invalid Authorization header.' };
+  }
+  const token = authHeader.split('Bearer ')[1]?.trim();
+  if (!token) {
+    throw { status: 401, message: 'Unauthorized: Empty bearer token provided.' };
+  }
+
+  let uid = '';
+  let email = '';
+
+  const { auth: adminAuth } = getAdminInstances();
+
+  // Try verifying with Firebase Admin SDK if active
+  if (adminAuth) {
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      uid = decoded.uid;
+      email = decoded.email || '';
+    } catch {
+      // Fall through to Identity Toolkit REST verification
+    }
+  }
+
+  // If not resolved, verify via Google Identity Toolkit REST API
+  if (!uid) {
+    try {
+      const restRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseConfig.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token }),
+        }
+      );
+      const restData = await restRes.json();
+      if (restData.users && restData.users[0]) {
+        uid = restData.users[0].localId;
+        email = restData.users[0].email || '';
+      }
+    } catch (err: any) {
+      console.warn('Identity Toolkit verification error:', err);
+    }
+  }
+
+  if (!uid) {
+    throw { status: 401, message: 'Unauthorized: Invalid or expired authentication token. Please re-login.' };
+  }
+
+  // Verify requester's role in Firestore Users collection
+  const userData = await getFirestoreUserDoc(uid, token);
+  if (!userData) {
+    throw { status: 403, message: 'Forbidden: No authorized user profile found for this account.' };
+  }
+
+  const role = userData.role || userData.designation;
+  const isPM =
+    role === 'Production Manager' ||
+    String(role || '').toLowerCase().trim() === 'production manager' ||
+    userData.createdBy === 'First Admin Self-Registration';
+
+  if (!isPM) {
+    throw {
+      status: 403,
+      message: `Forbidden: Administrative operations require Production Manager privileges. Current role is "${role || 'Undefined'}".`,
+    };
+  }
+
+  return {
+    uid,
+    email: email || userData.email || '',
+    fullName: userData.fullName || userData.name || 'Production Manager',
+    role: 'Production Manager',
+    token,
+  };
+}
+
+export async function getActiveProductionManagersCountServer(token: string): Promise<number> {
+  const { db } = getAdminInstances();
+  if (db) {
+    try {
+      const snap = await db.collection('Users').get();
+      let count = 0;
+      snap.forEach((docSnap) => {
+        const u = docSnap.data();
+        const isPm = u.role === 'Production Manager' || u.designation === 'Production Manager';
+        const isActive = (u.accountStatus || u.status || 'Active') === 'Active';
+        if (isPm && isActive) count++;
+      });
+      return count;
+    } catch (e) {
+      console.warn('[ADMIN PM COUNT] Fallback to REST API:', e);
+    }
+  }
+
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Users`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return 1;
+    const data = await res.json();
+    const docs = data.documents || [];
+    let count = 0;
+    for (const d of docs) {
+      const u = parseFirestoreFields(d.fields);
+      const isPm = u.role === 'Production Manager' || u.designation === 'Production Manager';
+      const isActive = (u.accountStatus || u.status || 'Active') === 'Active';
+      if (isPm && isActive) count++;
+    }
+    return count;
+  } catch {
+    return 1;
+  }
+}
+
+/**
+ * Permanently deletes a user from Firebase Authentication AND Firestore.
+ */
+export async function handleDeleteUser(caller: AdminCaller, targetUid: string) {
+  if (!targetUid || typeof targetUid !== 'string') {
+    throw { status: 400, message: 'Missing or invalid targetUid parameter.' };
+  }
+
+  // Self-protection: Prevent PM from deleting their own active session
+  if (targetUid === caller.uid) {
+    throw { status: 400, message: 'Forbidden: You cannot delete your own active Production Manager account.' };
+  }
+
+  // Last Active Production Manager Protection Safeguard
+  const targetDoc = await getFirestoreUserDoc(targetUid, caller.token);
+  if (targetDoc) {
+    const isTargetPm =
+      targetDoc.role === 'Production Manager' ||
+      targetDoc.designation === 'Production Manager' ||
+      String(targetDoc.role || '').toLowerCase().trim() === 'production manager';
+
+    const isTargetActive = (targetDoc.accountStatus || targetDoc.status || 'Active') === 'Active';
+
+    if (isTargetPm && isTargetActive) {
+      const activePmCount = await getActiveProductionManagersCountServer(caller.token);
+      if (activePmCount <= 1) {
+        throw {
+          status: 400,
+          message:
+            'Security Safeguard: Cannot delete the last remaining active Production Manager account. The system must always retain at least one active Production Manager.',
+        };
+      }
+    }
+  }
+
+  const { auth: adminAuth } = getAdminInstances();
+  if (!adminAuth) {
+    throw {
+      status: 503,
+      message: 'Firebase Administrative service is required to delete accounts from Firebase Authentication. Deletion cancelled to prevent orphan records.',
+      code: 'ADMIN_CREDENTIALS_REQUIRED',
+    };
+  }
+
+  // 1. Delete account from Firebase Authentication first
+  let authDeleted = false;
+  try {
+    await adminAuth.deleteUser(targetUid);
+    authDeleted = true;
+  } catch (authErr: any) {
+    if (authErr?.code === 'auth/user-not-found') {
+      // User was already deleted or never existed in Auth
+      authDeleted = true;
+    } else {
+      console.error('[ADMIN DELETE] Firebase Auth deletion error:', authErr);
+      throw {
+        status: 500,
+        message: `Failed to delete Firebase Authentication account: ${authErr.message || authErr.code}`,
+        code: authErr.code,
+      };
+    }
+  }
+
+  // 2. Verify deletion in Firebase Authentication
+  try {
+    await adminAuth.getUser(targetUid);
+    // If it did not throw, user still exists in Firebase Auth!
+    throw {
+      status: 500,
+      message: 'Verification failed: Firebase Authentication account still exists after deletion attempt.',
+    };
+  } catch (verifyErr: any) {
+    if (verifyErr?.code !== 'auth/user-not-found') {
+      throw verifyErr;
+    }
+  }
+
+  // 3. Delete Firestore Users document ONLY AFTER Authentication confirms deletion
+  try {
+    await deleteFirestoreUserDoc(targetUid, caller.token);
+  } catch (fsErr: any) {
+    console.error('[ADMIN DELETE] Firestore deletion error:', fsErr);
+    throw {
+      status: 500,
+      message: `Firebase Auth deleted, but failed to delete Firestore profile: ${fsErr.message}`,
+    };
+  }
+
+  // 4. Verify deletion in Firestore
+  const checkDoc = await getFirestoreUserDoc(targetUid, caller.token);
+  if (checkDoc) {
+    throw {
+      status: 500,
+      message: 'Verification failed: Firestore Users profile still exists after deletion attempt.',
+    };
+  }
+
+  return {
+    success: true,
+    message: 'User account deleted successfully.',
+    targetUid,
+    authDeleted: true,
+    firestoreDeleted: true,
+  };
+}
+
+/**
+ * Changes a user's password in Firebase Authentication.
+ */
+export async function handleChangePassword(caller: AdminCaller, targetUid: string, newPassword: string) {
+  if (!targetUid || typeof targetUid !== 'string') {
+    throw { status: 400, message: 'Missing targetUid parameter.' };
+  }
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
+    throw { status: 400, message: 'New password must be at least 6 characters long.' };
+  }
+
+  const { auth: adminAuth } = getAdminInstances();
+  let updatedInAuth = false;
+  let statusMessage = 'Password changed successfully.';
+
+  // 1. Try updating password via Admin SDK if available
+  if (adminAuth) {
+    try {
+      await adminAuth.updateUser(targetUid, { password: newPassword });
+      updatedInAuth = true;
+    } catch (authErr: any) {
+      console.warn('[ADMIN PASSWORD] Admin SDK update notice, trying REST fallback:', authErr?.message || authErr);
+    }
+  }
+
+  // 2. Fallback if Admin SDK is not active or failed
+  if (!updatedInAuth) {
+    const isSelf = targetUid === caller.uid;
+
+    if (isSelf) {
+      // Self-update via Identity Toolkit accounts:update with caller's ID token
+      try {
+        const restRes = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:update?key=${firebaseConfig.apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              idToken: caller.token,
+              password: newPassword,
+              returnSecureToken: true,
+            }),
+          }
+        );
+        const restData = await restRes.json();
+        if (!restRes.ok || restData.error) {
+          const errMsg = restData.error?.message || 'Failed to update password in Firebase Authentication';
+          throw {
+            status: restRes.status || 500,
+            message: `Failed to update password in Firebase Authentication: ${errMsg}`,
+          };
+        }
+        updatedInAuth = true;
+      } catch (restErr: any) {
+        if (restErr.status) throw restErr;
+        throw {
+          status: 500,
+          message: `Failed to update password in Firebase Authentication: ${restErr.message || String(restErr)}`,
+        };
+      }
+    } else {
+      // Updating another user's password without Admin SDK:
+      // Send a password reset email to target user's registered address via accounts:sendOobCode
+      const targetDoc = await getFirestoreUserDoc(targetUid, caller.token);
+      const targetEmail = targetDoc?.email ? String(targetDoc.email).trim().toLowerCase() : '';
+
+      if (!targetEmail) {
+        throw {
+          status: 404,
+          message: 'Target user profile or email address not found in system.',
+        };
+      }
+
+      try {
+        const restRes = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${firebaseConfig.apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              requestType: 'PASSWORD_RESET',
+              email: targetEmail,
+            }),
+          }
+        );
+        const restData = await restRes.json();
+        if (!restRes.ok || restData.error) {
+          const errMsg = restData.error?.message || 'Failed to send password reset email';
+          throw {
+            status: restRes.status || 500,
+            message: `Failed to send password reset email to target user: ${errMsg}`,
+          };
+        }
+        updatedInAuth = true;
+        statusMessage = `A password reset email was sent to ${targetEmail}. (Note: Direct password overwrite requires Firebase Admin SDK credentials).`;
+      } catch (restErr: any) {
+        if (restErr.status) throw restErr;
+        throw {
+          status: 500,
+          message: `Failed to send password reset email to target user: ${restErr.message || String(restErr)}`,
+        };
+      }
+    }
+  }
+
+  // 3. Record lastPasswordChange timestamp in Firestore (NEVER store password!)
+  try {
+    await patchFirestoreUserDoc(
+      targetUid,
+      {
+        lastPasswordChange: new Date().toISOString(),
+        passwordChangedBy: caller.fullName,
+        lastUpdated: new Date().toISOString(),
+      },
+      caller.token
+    );
+  } catch (fsErr: any) {
+    console.warn('[ADMIN PASSWORD] Notice: failed to stamp lastPasswordChange in Firestore:', fsErr);
+  }
+
+  return {
+    success: true,
+    message: statusMessage,
+    targetUid,
+    verifiedInAuth: true,
+  };
+}
+
+/**
+ * Changes a user's Login ID and email in Firebase Authentication and Firestore.
+ */
+export async function handleChangeLoginId(
+  caller: AdminCaller,
+  targetUid: string | undefined,
+  newLoginId: string,
+  newEmail?: string
+) {
+  // 1. Authorization check: Only Production Manager can change Login ID
+  if (caller.role !== 'Production Manager') {
+    throw {
+      status: 403,
+      message: `Forbidden: Only the Production Manager is authorized to change Login ID. Current role is "${caller.role}".`,
+    };
+  }
+
+  const finalUid = targetUid || caller.uid;
+  if (!finalUid || typeof finalUid !== 'string') {
+    throw { status: 400, message: 'Missing target user ID.' };
+  }
+
+  // 2. Validate input format
+  const rawLoginId = (newLoginId || newEmail || '').trim();
+  const rawEmail = (newEmail || (rawLoginId.includes('@') ? rawLoginId : '')).trim().toLowerCase();
+
+  if (!rawLoginId) {
+    throw { status: 400, message: 'New Login ID cannot be empty.' };
+  }
+
+  if (rawLoginId.length < 3) {
+    throw { status: 400, message: 'New Login ID must be at least 3 characters long.' };
+  }
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  let cleanEmail = '';
+
+  if (emailRegex.test(rawLoginId)) {
+    cleanEmail = rawLoginId.toLowerCase();
+  } else if (rawEmail && emailRegex.test(rawEmail)) {
+    cleanEmail = rawEmail.toLowerCase();
+  } else {
+    // If rawLoginId is a username, retain existing email or map to domain email
+    const currentDoc = await getFirestoreUserDoc(finalUid, caller.token);
+    if (currentDoc?.email && emailRegex.test(currentDoc.email)) {
+      cleanEmail = currentDoc.email.toLowerCase();
+    } else {
+      cleanEmail = `${rawLoginId.toLowerCase().replace(/[^a-z0-9._-]/g, '')}@knsgp.com`;
+    }
+  }
+
+  const cleanLoginId = rawLoginId;
+
+  const { auth: adminAuth } = getAdminInstances();
+
+  // 3. Uniqueness check against other accounts in Firebase Authentication and Firestore
+  if (adminAuth) {
+    try {
+      const existingAuth = await adminAuth.getUserByEmail(cleanEmail);
+      if (existingAuth && existingAuth.uid !== finalUid) {
+        throw {
+          status: 400,
+          message: `The email address "${cleanEmail}" is already registered to another account (UID: ${existingAuth.uid}).`,
+          code: 'auth/email-already-in-use',
+        };
+      }
+    } catch (err: any) {
+      if (err.status === 400) throw err;
+      if (err?.code !== 'auth/user-not-found') {
+        console.warn('[ADMIN LOGIN ID] Notice checking email uniqueness in Auth:', err);
+      }
+    }
+  }
+
+  // 4. Update email in Firebase Authentication
+  if (adminAuth) {
+    try {
+      await adminAuth.updateUser(finalUid, {
+        email: cleanEmail,
+      });
+    } catch (authErr: any) {
+      console.error('[ADMIN LOGIN ID] Firebase Auth email update error:', authErr);
+      if (authErr?.code === 'auth/email-already-exists') {
+        throw {
+          status: 400,
+          message: `The email address "${cleanEmail}" is already registered in Firebase Authentication.`,
+          code: authErr.code,
+        };
+      }
+      throw {
+        status: 500,
+        message: `Failed to update Firebase Authentication email: ${authErr.message || authErr.code}`,
+        code: authErr.code,
+      };
+    }
+
+    // Verify in Firebase Authentication
+    const verifyAuth = await adminAuth.getUser(finalUid);
+    if (verifyAuth.email?.toLowerCase() !== cleanEmail.toLowerCase()) {
+      throw {
+        status: 500,
+        message: 'Verification failed: Firebase Authentication email does not match updated value.',
+      };
+    }
+  } else {
+    // Fallback: Google Identity Toolkit REST API
+    try {
+      const restRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:update?key=${firebaseConfig.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idToken: caller.token,
+            email: cleanEmail,
+            returnSecureToken: true,
+          }),
+        }
+      );
+      const restData = await restRes.json();
+      if (!restRes.ok || restData.error) {
+        const errMsg = restData.error?.message || 'Failed to update email in Firebase Authentication';
+        if (errMsg.includes('EMAIL_EXISTS')) {
+          throw {
+            status: 400,
+            message: `The email address "${cleanEmail}" is already registered in Firebase Authentication.`,
+            code: 'auth/email-already-in-use',
+          };
+        }
+        throw {
+          status: 500,
+          message: `Failed to update Firebase Authentication email: ${errMsg}`,
+        };
+      }
+    } catch (restErr: any) {
+      if (restErr.status) throw restErr;
+      throw {
+        status: 500,
+        message: `Failed to update Firebase Authentication email: ${restErr.message || String(restErr)}`,
+      };
+    }
+  }
+
+  // 5. Update Firestore Users document ONLY AFTER Authentication confirms change
+  try {
+    await patchFirestoreUserDoc(
+      finalUid,
+      {
+        email: cleanEmail,
+        loginId: cleanLoginId,
+        lastUpdated: new Date().toISOString(),
+      },
+      caller.token
+    );
+  } catch (fsErr: any) {
+    console.error('[ADMIN LOGIN ID] Firestore update error:', fsErr);
+    throw {
+      status: 500,
+      message: `Auth email updated, but failed to update Firestore profile: ${fsErr.message}`,
+    };
+  }
+
+  // 6. Verify Firestore update
+  const verifyDoc = await getFirestoreUserDoc(finalUid, caller.token);
+  if (!verifyDoc || verifyDoc.email?.toLowerCase() !== cleanEmail.toLowerCase()) {
+    throw {
+      status: 500,
+      message: 'Verification failed: Firestore Users document does not reflect the new email.',
+    };
+  }
+
+  return {
+    success: true,
+    message: 'Login ID changed successfully.',
+    targetUid: finalUid,
+    email: cleanEmail,
+    loginId: cleanLoginId,
+    verifiedInAuth: true,
+    verifiedInFirestore: true,
+  };
+}
+
+/**
+ * Updates full user profile in Firestore and synchronizes with Firebase Auth.
+ */
+export async function handleUpdateUser(caller: AdminCaller, targetUid: string, data: any) {
+  if (!targetUid || typeof targetUid !== 'string') {
+    throw { status: 400, message: 'Missing targetUid parameter.' };
+  }
+
+  // Self-protection: Prevent demoting or deactivating own PM account
+  if (targetUid === caller.uid) {
+    if (data.role && data.role !== 'Production Manager') {
+      throw { status: 400, message: 'Forbidden: You cannot change your own Production Manager role.' };
+    }
+    if (data.accountStatus === 'Inactive') {
+      throw { status: 400, message: 'Forbidden: You cannot deactivate your own active Production Manager account.' };
+    }
+  }
+
+  // Last Active Production Manager Protection Safeguard for deactivation / demotion
+  const currentDoc = await getFirestoreUserDoc(targetUid, caller.token);
+  if (currentDoc) {
+    const isTargetPm =
+      currentDoc.role === 'Production Manager' ||
+      currentDoc.designation === 'Production Manager' ||
+      String(currentDoc.role || '').toLowerCase().trim() === 'production manager';
+
+    const isTargetActive = (currentDoc.accountStatus || currentDoc.status || 'Active') === 'Active';
+
+    const isDeactivating = data.accountStatus === 'Inactive';
+    const isDemoting = data.role && data.role !== 'Production Manager';
+
+    if (isTargetPm && isTargetActive && (isDeactivating || isDemoting)) {
+      const activePmCount = await getActiveProductionManagersCountServer(caller.token);
+      if (activePmCount <= 1) {
+        throw {
+          status: 400,
+          message:
+            'Security Safeguard: Cannot deactivate or demote the last remaining active Production Manager account. The system must always retain at least one active Production Manager.',
+        };
+      }
+    }
+  }
+  const { fullName, email, recoveryEmail, role, accountStatus, loginId, assignedFarmId } = data;
+  const cleanEmail = email ? String(email).trim().toLowerCase() : '';
+  const cleanRecovery = recoveryEmail ? String(recoveryEmail).trim().toLowerCase() : '';
+
+  const currentEmail = currentDoc?.email ? String(currentDoc.email).trim().toLowerCase() : '';
+  const emailChanged = Boolean(cleanEmail && currentEmail && cleanEmail !== currentEmail);
+
+  const { auth: adminAuth } = getAdminInstances();
+
+  // If email changed, updating Firebase Authentication is MANDATORY!
+  if (emailChanged) {
+    if (!adminAuth) {
+      throw {
+        status: 503,
+        message: 'Firebase Administrative service is required to update Login ID / Email in Firebase Authentication.',
+        code: 'ADMIN_CREDENTIALS_REQUIRED',
+      };
+    }
+
+    // Check if new email is in use
+    try {
+      const existing = await adminAuth.getUserByEmail(cleanEmail);
+      if (existing.uid !== targetUid) {
+        throw {
+          status: 400,
+          message: `The email address "${cleanEmail}" is already registered to another account (UID: ${existing.uid}).`,
+        };
+      }
+    } catch (err: any) {
+      if (err.status === 400) throw err;
+    }
+
+    // Update email and displayName in Auth
+    try {
+      await adminAuth.updateUser(targetUid, {
+        email: cleanEmail,
+        displayName: fullName ? fullName.trim() : undefined,
+        disabled: accountStatus ? accountStatus === 'Inactive' : undefined,
+      });
+    } catch (authErr: any) {
+      throw {
+        status: 500,
+        message: `Failed to update Firebase Authentication account: ${authErr.message || authErr.code}`,
+        code: authErr.code,
+      };
+    }
+
+    // Verify in Auth
+    const verifyAuth = await adminAuth.getUser(targetUid);
+    if (verifyAuth.email?.toLowerCase() !== cleanEmail) {
+      throw {
+        status: 500,
+        message: 'Verification failed: Firebase Authentication email does not match updated value.',
+      };
+    }
+  } else if (adminAuth && (fullName || accountStatus)) {
+    // Sync displayName and disabled status to Auth if adminAuth is available
+    try {
+      const authUpdates: any = {};
+      if (fullName) authUpdates.displayName = fullName.trim();
+      if (accountStatus) authUpdates.disabled = accountStatus === 'Inactive';
+      await adminAuth.updateUser(targetUid, authUpdates);
+    } catch (authErr: any) {
+      console.warn('[ADMIN UPDATE] Notice updating Auth displayName/status:', authErr);
+    }
+  }
+
+  // Update Firestore document
+  const now = new Date().toISOString();
+  const updateData: Record<string, any> = {
+    lastUpdated: now,
+  };
+  if (fullName) updateData.fullName = fullName.trim();
+  if (cleanEmail) updateData.email = cleanEmail;
+  if (cleanRecovery !== undefined) updateData.recoveryEmail = cleanRecovery;
+  if (role) updateData.role = role;
+  if (accountStatus) updateData.accountStatus = accountStatus;
+  if (loginId || cleanEmail) updateData.loginId = loginId ? loginId.trim() : cleanEmail;
+  if (assignedFarmId !== undefined) updateData.assignedFarmId = assignedFarmId;
+
+  await patchFirestoreUserDoc(targetUid, updateData, caller.token);
+
+  // Verify update
+  const verifyDoc = await getFirestoreUserDoc(targetUid, caller.token);
+
+  return {
+    success: true,
+    message: emailChanged ? 'Login ID changed successfully.' : 'User updated successfully.',
+    user: verifyDoc,
+    emailChanged,
+  };
+}
+
+/**
+ * Enrolls a new user with Firebase Authentication and Firestore profile.
+ */
+export async function handleCreateUser(caller: AdminCaller, data: any) {
+  const { fullName, email, password, role, assignedFarmId, recoveryEmail, accountStatus } = data;
+
+  if (!fullName || typeof fullName !== 'string' || !fullName.trim()) {
+    throw { status: 400, message: 'Full name is required.' };
+  }
+  const cleanEmail = (email || '').trim().toLowerCase();
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+    throw { status: 400, message: 'A valid email address is required.' };
+  }
+  if (!password || typeof password !== 'string' || password.length < 6) {
+    throw { status: 400, message: 'Password must be at least 6 characters long.' };
+  }
+
+  const { auth: adminAuth } = getAdminInstances();
+  if (!adminAuth) {
+    throw {
+      status: 503,
+      message: 'Firebase Administrative service is required to enroll users in Firebase Authentication.',
+      code: 'ADMIN_CREDENTIALS_REQUIRED',
+    };
+  }
+
+  // 1. Check if email already in use in Auth
+  try {
+    const existing = await adminAuth.getUserByEmail(cleanEmail);
+    if (existing) {
+      throw { status: 400, message: 'This email is already in use in Firebase Authentication.' };
+    }
+  } catch (err: any) {
+    if (err.status === 400) throw err;
+  }
+
+  // 2. Create user in Firebase Authentication
+  let authUser: any;
+  try {
+    authUser = await adminAuth.createUser({
+      email: cleanEmail,
+      password,
+      displayName: fullName.trim(),
+      disabled: accountStatus === 'Inactive',
+    });
+  } catch (err: any) {
+    throw {
+      status: 500,
+      message: 'Failed to create user in Firebase Authentication: ' + err.message,
+      code: err.code,
+    };
+  }
+
+  const uid = authUser.uid;
+
+  // 3. Create Firestore Users record with exact UID
+  const now = new Date().toISOString();
+  const isEnrollingPm = role === 'Production Manager';
+  const cleanRecovery = (recoveryEmail || '').trim().toLowerCase();
+
+  const newUserDoc: Record<string, any> = {
+    userId: uid,
+    uid: uid,
+    fullName: fullName.trim(),
+    name: fullName.trim(),
+    email: cleanEmail,
+    loginId: cleanEmail,
+    recoveryEmail: isEnrollingPm ? cleanRecovery : (cleanRecovery || ''),
+    role: isEnrollingPm ? 'Production Manager' : (role || 'Farm Manager'),
+    designation: isEnrollingPm ? 'Production Manager' : (role || 'Farm Manager'),
+    assignedFarmId: isEnrollingPm ? '' : (assignedFarmId || ''),
+    farmId: isEnrollingPm ? '' : (assignedFarmId || ''),
+    accountStatus: accountStatus || 'Active',
+    status: accountStatus || 'Active',
+    createdBy: caller.fullName || 'Production Manager',
+    createdDate: now,
+    createdAt: now,
+    lastUpdated: now,
+  };
+
+  try {
+    await patchFirestoreUserDoc(uid, newUserDoc, caller.token);
+  } catch (fsErr: any) {
+    // Rollback Auth user if Firestore fails
+    try { await adminAuth.deleteUser(uid); } catch {}
+    throw { status: 500, message: 'Failed to create Firestore profile: ' + fsErr.message };
+  }
+
+  // 4. Verify Firestore document exists
+  const verifyDoc = await getFirestoreUserDoc(uid, caller.token);
+  if (!verifyDoc) {
+    try { await adminAuth.deleteUser(uid); } catch {}
+    throw { status: 500, message: 'Verification failed: Firestore Users profile could not be verified after creation.' };
+  }
+
+  return {
+    success: true,
+    message: 'User created successfully.',
+    user: verifyDoc,
+    uid,
+  };
+}
+
+/**
+ * Reconciles Firebase Authentication users with Firestore Users collection.
+ */
+export async function handleReconcileUsers(caller: AdminCaller, action: 'check' | 'fix' = 'check') {
+  const { auth: adminAuth } = getAdminInstances();
+  if (!adminAuth) {
+    throw {
+      status: 503,
+      message: 'Firebase Administrative service is temporarily unavailable.',
+      code: 'ADMIN_UNAVAILABLE',
+    };
+  }
+
+  // 1. Fetch all Firebase Auth users
+  const listUsersResult = await adminAuth.listUsers(1000);
+  const authUsers = listUsersResult.users;
+
+  // 2. Fetch all Firestore Users
+  const fsUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Users`;
+  const fsRes = await fetch(fsUrl, {
+    headers: { Authorization: `Bearer ${caller.token}` },
+  });
+  const fsData = await fsRes.json();
+  const docs = fsData.documents || [];
+  const firestoreUsers = docs.map((d: any) => {
+    const parts = d.name.split('/');
+    const uid = parts[parts.length - 1];
+    return { uid, ...parseFirestoreFields(d.fields) };
+  });
+
+  const authMap = new Map<string, any>(authUsers.map(u => [u.uid, u]));
+  const fsMap = new Map<string, any>(firestoreUsers.map((u: any) => [u.uid, u]));
+
+  const orphanedAuthUsers: any[] = [];
+  const orphanedFsDocs: any[] = [];
+  const emailMismatches: any[] = [];
+  const matchedUsers: any[] = [];
+
+  for (const authUser of authUsers) {
+    const fsUser = fsMap.get(authUser.uid);
+    if (!fsUser) {
+      orphanedAuthUsers.push({
+        uid: authUser.uid,
+        email: authUser.email,
+        displayName: authUser.displayName,
+      });
+    } else {
+      const authEmail = (authUser.email || '').toLowerCase().trim();
+      const fsEmail = (fsUser.email || '').toLowerCase().trim();
+      if (authEmail && fsEmail && authEmail !== fsEmail) {
+        emailMismatches.push({
+          uid: authUser.uid,
+          authEmail,
+          fsEmail,
+          fullName: fsUser.fullName,
+        });
+      } else {
+        matchedUsers.push({
+          uid: authUser.uid,
+          email: authEmail,
+          fullName: fsUser.fullName,
+          role: fsUser.role,
+        });
+      }
+    }
+  }
+
+  for (const fsUser of firestoreUsers) {
+    if (!authMap.has(fsUser.uid)) {
+      orphanedFsDocs.push(fsUser);
+    }
+  }
+
+  let fixesApplied = 0;
+  if (action === 'fix') {
+    // Synchronize email mismatches by updating Firestore with authoritative Auth email
+    for (const mismatch of emailMismatches) {
+      try {
+        await patchFirestoreUserDoc(
+          mismatch.uid,
+          {
+            email: mismatch.authEmail,
+            lastUpdated: new Date().toISOString(),
+          },
+          caller.token
+        );
+        fixesApplied++;
+      } catch (e) {
+        console.warn('Error fixing email mismatch for', mismatch.uid, e);
+      }
+    }
+  }
+
+  return {
+    success: true,
+    action,
+    fixesApplied,
+    summary: {
+      totalAuthUsers: authUsers.length,
+      totalFirestoreDocs: firestoreUsers.length,
+      perfectMatchesCount: matchedUsers.length,
+      orphanedAuthUsersCount: orphanedAuthUsers.length,
+      orphanedFsDocsCount: orphanedFsDocs.length,
+      mismatchedEmailsCount: emailMismatches.length,
+    },
+    details: {
+      orphanedAuthUsers,
+      orphanedFsDocs,
+      emailMismatches,
+    },
+  };
+}
+
+/**
+ * Returns diagnostic status of the backend server and Firebase Admin configuration.
+ */
+export function getAdminStatus() {
+  const config = getAdminConfigSummary();
+  return {
+    success: true,
+    environment: process.env.NETLIFY ? 'Netlify Functions (AWS Lambda)' : 'Express Server',
+    backendOnline: true,
+    firebaseConfig: {
+      projectId: config.projectId,
+      firestoreDatabaseId: config.firestoreDatabaseId,
+    },
+    firebaseAdmin: {
+      isConfigured: config.isConfigured,
+      status: config.status,
+      hasServiceAccountJson: config.hasServiceAccountJson,
+      hasIndividualKeys: config.hasIndividualKeys,
+    },
+    message: config.isConfigured
+      ? 'Firebase Administrative services are active.'
+      : 'Firebase Administrative services are in standard mode.',
+  };
+}

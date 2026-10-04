@@ -2,11 +2,14 @@ import React, { useState } from 'react';
 import { collection, getDocs, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
+import { hasPermission } from '../utils/permissionUtils';
 import { Database, Download, Upload, AlertTriangle, Shield, CheckCircle2 } from 'lucide-react';
 
 export const BackupRestore: React.FC = () => {
   const { userProfile, refreshAuth } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
+  const canExportBackup = hasPermission(userProfile, 'backup_restore', 'export');
+  const canRestoreBackup = hasPermission(userProfile, 'backup_restore', 'restore');
 
   const [backupJson, setBackupJson] = useState<string>('');
   const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false);
