@@ -32,21 +32,36 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
   const { userProfile, assignedFarm, logout, systemSettings } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
-  // Main navigation items mapped to canonical module ID and required action
-  const navItems: { label: MainNavModule; icon: React.FC<{ className?: string }>; moduleId: string; action: string }[] = [
-    { label: 'Dashboard', icon: LayoutDashboard, moduleId: 'dashboard', action: 'view' },
-    { label: 'Employee Management', icon: Users, moduleId: 'employees', action: 'view' },
-    { label: 'Leave Management', icon: CalendarCheck, moduleId: 'leaves', action: 'view' },
-    { label: 'Quota Management', icon: Coins, moduleId: 'quotas', action: 'view' },
-    { label: 'Leave Types', icon: Layers, moduleId: 'leave_types', action: 'view' },
-    { label: 'Calculators', icon: Calculator, moduleId: 'calculators', action: 'view' },
-    { label: 'Farm Management', icon: Building2, moduleId: 'farms', action: 'view' },
-    { label: 'Leave Reports', icon: FileSpreadsheet, moduleId: 'reports', action: 'view' },
-    { label: 'User Management', icon: UserCog, moduleId: 'user_management', action: 'view' },
-    { label: 'Backup & Restore', icon: Database, moduleId: 'backup_restore', action: 'export' },
-    { label: 'Designations', icon: Layers, moduleId: 'designations', action: 'view' },
-    { label: 'Website Settings', icon: Globe, moduleId: 'website_settings', action: 'manage' },
-    { label: 'User Settings', icon: Settings, moduleId: 'user_settings', action: 'view' },
+  // Main navigation items grouped according to required order with 4 separators
+  const navGroups: { label: MainNavModule; icon: React.FC<{ className?: string }>; moduleId: string; action: string }[][] = [
+    // Group 1: Primary Overview
+    [
+      { label: 'Dashboard', icon: LayoutDashboard, moduleId: 'dashboard', action: 'view' },
+    ],
+    // Group 2: Leave & Quota Operations
+    [
+      { label: 'Leave Management', icon: CalendarCheck, moduleId: 'leaves', action: 'view' },
+      { label: 'Quota Management', icon: Coins, moduleId: 'quotas', action: 'view' },
+      { label: 'Leave Reports', icon: FileSpreadsheet, moduleId: 'reports', action: 'view' },
+      { label: 'Leave Types', icon: Layers, moduleId: 'leave_types', action: 'view' },
+    ],
+    // Group 3: Workforce & Organization
+    [
+      { label: 'Employee Management', icon: Users, moduleId: 'employees', action: 'view' },
+      { label: 'Designations', icon: Layers, moduleId: 'designations', action: 'view' },
+    ],
+    // Group 4: Infrastructure & Access Control
+    [
+      { label: 'Farm Management', icon: Building2, moduleId: 'farms', action: 'view' },
+      { label: 'User Management', icon: UserCog, moduleId: 'user_management', action: 'view' },
+      { label: 'User Settings', icon: Settings, moduleId: 'user_settings', action: 'view' },
+    ],
+    // Group 5: Tools & System Administration
+    [
+      { label: 'Calculators', icon: Calculator, moduleId: 'calculators', action: 'view' },
+      { label: 'Website Settings', icon: Globe, moduleId: 'website_settings', action: 'manage' },
+      { label: 'Backup & Restore', icon: Database, moduleId: 'backup_restore', action: 'export' },
+    ],
   ];
 
   const userRole = userProfile?.role || 'Office Clerk';
@@ -121,29 +136,42 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
             </div>
           </div>
 
-          {/* Navigation Links */}
-          <nav className="px-3 py-2 space-y-1">
-            {navItems.map((item) => {
-              if (!isNavVisible(item.moduleId, item.action)) return null;
-              const Icon = item.icon;
-              const isActive = currentModule === item.label;
+          {/* Navigation Links with Group Separators */}
+          <nav className="px-3 py-2">
+            {navGroups.map((group, groupIdx) => {
+              const visibleGroupItems = group.filter((item) => isNavVisible(item.moduleId, item.action));
+              if (visibleGroupItems.length === 0) return null;
 
               return (
-                <button
-                  key={item.label}
-                  onClick={() => {
-                    onNavigate(item.label);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium tracking-wide transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-600 text-white shadow-sm font-semibold'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                  <span>{item.label}</span>
-                </button>
+                <React.Fragment key={groupIdx}>
+                  {groupIdx > 0 && (
+                    <div className="my-2.5 mx-2 border-t border-slate-800/80" role="separator" />
+                  )}
+                  <div className="space-y-1">
+                    {visibleGroupItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = currentModule === item.label;
+
+                      return (
+                        <button
+                          key={item.label}
+                          onClick={() => {
+                            onNavigate(item.label);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium tracking-wide transition-all cursor-pointer ${
+                            isActive
+                              ? 'bg-blue-600 text-white shadow-sm font-semibold'
+                              : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </React.Fragment>
               );
             })}
           </nav>
