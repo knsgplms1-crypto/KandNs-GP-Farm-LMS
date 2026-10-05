@@ -945,7 +945,7 @@ export function getAdminStatus() {
   const config = getAdminConfigSummary();
   return {
     success: true,
-    environment: process.env.NETLIFY ? 'Netlify Functions (AWS Lambda)' : 'Express Server',
+    environment: 'Express Server',
     backendOnline: true,
     firebaseConfig: {
       projectId: config.projectId,
