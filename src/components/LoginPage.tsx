@@ -20,7 +20,6 @@ import {
   UserPlus,
   CheckCircle2,
   AlertCircle,
-  Building2,
   KeyRound,
   Mail,
   User,
@@ -499,26 +498,29 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between text-slate-800 selection:bg-blue-600 selection:text-white relative">
-      {/* Top Bismillah Header */}
-      <header className="pt-8 pb-4 text-center px-4 relative z-10">
-        <div className="inline-block py-2 px-6 rounded-full bg-white border border-slate-200 shadow-sm">
-          <p className="text-2xl sm:text-3xl font-serif tracking-widest text-slate-800 select-none">
-            بسم الله الرحمن الرحيم
-          </p>
-        </div>
-      </header>
+    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4 py-8 sm:py-12 text-slate-800 selection:bg-blue-600 selection:text-white relative">
+      {/* Centered Group: Bismillah -> 40-50px -> Login Card -> 40-50px -> Developed by Sajjad Ahmed */}
+      <div className="w-full max-w-md flex flex-col items-center relative z-10">
+        {/* 1. Bismillah (Standalone Text, no container/box/border/background) */}
+        <p className="text-center text-[24px] sm:text-[28px] md:text-[30px] lg:text-[32px] font-serif tracking-widest text-slate-800 select-none [text-shadow:_0_1px_2px_rgba(0,0,0,0.12)] leading-normal">
+          بسم الله الرحمن الرحيم
+        </p>
 
-      {/* Main Content Area */}
-      <main className="flex-1 flex items-center justify-center p-4 relative z-10">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden">
+        {/* 40–50px Responsive Vertical Spacing */}
+        <div className="h-[40px] sm:h-[48px] w-full" aria-hidden="true" />
+
+        {/* 2. Login Card (The ONLY Card/Container) */}
+        <div className="w-full bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden">
           {/* Header Banner */}
-          <div className="bg-slate-900 px-6 py-6 border-b border-slate-800 text-center">
-            <div className="w-12 h-12 bg-blue-600 rounded-xl mx-auto flex items-center justify-center shadow-sm mb-3 text-white">
-              <Building2 className="w-6 h-6 text-white" />
-            </div>
+          <div className="bg-[#E31E24] px-6 py-6 border-b border-[#c8191e] text-center">
+            <img
+              src="/images/Icon01.jpg"
+              alt="K&N's GP Poultry Farms"
+              className="w-auto mx-auto mb-3 object-contain block max-h-[100px] min-h-[75px]"
+              style={{ height: 'clamp(75px, 10vw, 100px)', width: 'auto' }}
+            />
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white uppercase">
-              K&N's GP Poultry Farm
+              K&N's GP Poultry Farms
             </h1>
             <p className="text-xs text-blue-200 tracking-wider font-medium mt-1 uppercase">
               Leave Management System
@@ -754,7 +756,7 @@ export const LoginPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full mt-2 py-3 px-4 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-sm rounded-xl shadow-sm flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+                  className="w-full mt-2 py-3 px-4 bg-[#E31E24] hover:bg-[#c8191e] active:bg-[#b01419] text-white font-semibold text-sm rounded-xl shadow-sm flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
                 >
                   <LogIn className="w-4 h-4" />
                   {loading ? 'Authenticating...' : 'Sign In to Portal'}
@@ -786,14 +788,15 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
         </div>
-      </main>
 
-      {/* Footer */}
-      <footer className="py-4 text-center px-4 relative z-10">
-        <p className="text-xs text-slate-500 tracking-wide">
-          Developed by: <span className="font-semibold text-slate-700">Sajjad Ahmad</span>
+        {/* 40–50px Responsive Vertical Spacing */}
+        <div className="h-[40px] sm:h-[48px] w-full" aria-hidden="true" />
+
+        {/* 3. Developed by: Sajjad Ahmad (Standalone Text, no container/card) */}
+        <p className="text-center text-[14px] sm:text-[15px] md:text-[16px] text-slate-600 tracking-wide font-medium [text-shadow:_0_1px_2px_rgba(0,0,0,0.10)] select-none">
+          Developed by: Sajjad Ahmad
         </p>
-      </footer>
+      </div>
 
       {/* ========================================================================= */}
       {/* RECOVERY MODALS: FORGOT PASSWORD / FORGOT LOGIN ID / RESET PASSWORD       */}
