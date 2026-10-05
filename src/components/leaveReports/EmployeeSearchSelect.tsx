@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Employee, Farm } from '../../types';
-import { Search, User, X, Check, Building2, Briefcase, Calendar, RotateCcw, AlertCircle } from 'lucide-react';
+import { User, X, Check, Building2, Briefcase, Calendar, RotateCcw, AlertCircle } from 'lucide-react';
 import { calculateTotalService } from '../../utils/serviceCalculator';
 
 interface EmployeeSearchSelectProps {
@@ -194,7 +194,6 @@ export const EmployeeSearchSelect: React.FC<EmployeeSearchSelectProps> = ({
 
           <div className="relative">
             <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10 shrink-0" />
               <input
                 ref={inputRef}
                 type="text"
@@ -206,7 +205,7 @@ export const EmployeeSearchSelect: React.FC<EmployeeSearchSelectProps> = ({
                 onFocus={() => setIsOpen(true)}
                 onKeyDown={handleKeyDown}
                 placeholder={placeholder}
-                className="w-full pl-10 pr-10 py-2.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-300 focus:border-blue-500 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 shadow-inner transition focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full px-3.5 pr-10 py-2 bg-slate-50 hover:bg-white focus:bg-white border border-slate-300 focus:border-blue-500 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 shadow-inner transition focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
               {searchTerm && (
                 <button

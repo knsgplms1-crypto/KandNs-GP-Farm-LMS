@@ -236,7 +236,6 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
         {/* Search / Select Bar */}
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchId}
@@ -245,7 +244,7 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
                 if (e.key === 'Enter') handleSearch();
               }}
               placeholder="Enter Leave ID (e.g. LV-2026-000001)..."
-              className="w-full pl-8 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
             />
           </div>
           <button

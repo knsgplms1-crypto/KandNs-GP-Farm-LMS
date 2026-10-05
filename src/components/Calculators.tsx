@@ -277,7 +277,6 @@ export const Calculators: React.FC = () => {
                   {/* Real-time Search Input inside Dropdown */}
                   <div className="p-2 border-b border-slate-100 bg-slate-50/80">
                     <div className="relative flex items-center">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
                       <input
                         ref={searchInputRef}
                         type="text"
@@ -285,7 +284,7 @@ export const Calculators: React.FC = () => {
                         onChange={(e) => setEmployeeSearchTerm(e.target.value)}
                         onKeyDown={handleSearchKeyDown}
                         placeholder="Search employee name or ID (e.g. Muh)..."
-                        className="w-full pl-8 pr-7 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                        className="w-full px-3 pr-7 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                       />
                       {employeeSearchTerm && (
                         <button

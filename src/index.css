@@ -191,57 +191,117 @@ button[class*="border-slate-300"]:hover {
   color: #0f172a !important;
 }
 
-/* 5. Forms, Inputs, Selects & Textareas */
+/* 5. UNIFIED SYSTEM-WIDE FORM CONTROLS STANDARD */
+/* Enforces ONE consistent standard for control height (38px), vertical alignment, */
+/* internal padding, font size (13px), border radius (10px), and focus glow across */
+/* all modules: Employee Management, Leave, Quota, Reports, Farms, Users, Calculators. */
+
 input[type="text"],
 input[type="email"],
 input[type="password"],
 input[type="date"],
 input[type="number"],
 input[type="search"],
-select,
-textarea {
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="color"]):not([type="range"]),
+select {
+  height: 38px !important;
+  min-height: 38px !important;
+  max-height: 38px !important;
+  padding: 0 12px !important;
   background-color: #ffffff !important;
   color: #0f172a !important;
   border: 1px solid #cbd5e1 !important;
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 13px;
-  line-height: 1.4;
-  box-sizing: border-box;
+  border-radius: 10px !important;
+  font-size: 13px !important;
+  font-weight: 500;
+  line-height: normal !important;
+  box-sizing: border-box !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* Consistent Dropdown Select with custom down-chevron indicator */
+select {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%2364748b' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e") !important;
+  background-position: right 10px center !important;
+  background-repeat: no-repeat !important;
+  background-size: 16px 16px !important;
+  padding-right: 32px !important;
+  cursor: pointer;
+}
+
+/* Consistent Textarea Standard */
+textarea {
+  min-height: 84px !important;
+  padding: 10px 12px !important;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 10px !important;
+  font-size: 13px !important;
+  font-weight: 500;
+  line-height: 1.4 !important;
+  box-sizing: border-box !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  resize: vertical;
+}
+
+/* Unified Focus Ring & State */
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none !important;
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15) !important;
+}
+
+/* Unified Disabled State */
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background-color: #f8fafc !important;
+  color: #64748b !important;
+  border-color: #e2e8f0 !important;
+  cursor: not-allowed !important;
+  opacity: 0.75;
+}
+
+/* Unified Placeholder Standard */
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8 !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  opacity: 1 !important;
 }
 
 /* ========================================================================= */
-/* SHARED SEARCH & LEFT-ICON INPUT POSITIONING (ALL SCREENS & VIEWPORTS)     */
-/* Resolves the magnifying-glass SVG icon overlap across all search inputs.  */
-/* Ensures the search icon is visually positioned inside the input,          */
-/* vertically centered, and the placeholder/typed text starts strictly       */
-/* AFTER the icon with at least 40px left padding.                           */
+/* SHARED LEFT-ICON INPUT POSITIONING FOR AUTH / SECURITY INPUTS             */
 /* ========================================================================= */
 
-/* Magnifying-glass SVG icon positioning inside search input containers */
-.relative > svg.lucide-search,
-.relative:has(> input) > svg.lucide-search,
-div:has(> input) > svg.lucide-search,
-.relative > svg.lucide-search.absolute,
-.relative:has(> input) > svg.absolute[class*="left-"] {
+/* Left icon positioning inside form control containers (Key, Lock, Mail, etc.) */
+.relative:has(> input) > svg.absolute[class*="left-"],
+.relative:has(> input) > svg[class*="absolute"][class*="left-"],
+div:has(> input) > svg.absolute[class*="left-"] {
   position: absolute !important;
   left: 12px !important;
   top: 50% !important;
   transform: translateY(-50%) !important;
+  width: 14px !important;
+  height: 14px !important;
+  max-width: 14px !important;
+  max-height: 14px !important;
   pointer-events: none !important;
-  z-index: 2 !important;
+  z-index: 10 !important;
   flex-shrink: 0 !important;
+  color: #94a3b8;
 }
 
-/* Enforce sufficient left padding on ALL search inputs and left-icon inputs
-   so text/placeholder always starts clearly after the icon without touching or overlapping */
-.relative:has(> svg.lucide-search) input,
-.relative:has(svg.lucide-search) input,
-div:has(> svg.lucide-search) > input,
-div:has(> svg[class*="absolute"][class*="left-"]) > input,
-.relative:has(> svg.absolute[class*="left-"]) input,
+/* Left Padding for controls with left decorative icons (Key, Lock, Mail, etc.) */
 .relative:has(> svg[class*="absolute"][class*="left-"]) input,
-input[type="search"],
+.relative:has(> svg.absolute[class*="left-"]) input,
+div:has(> svg[class*="absolute"][class*="left-"]) > input,
 input.pl-8,
 input.pl-9,
 input.pl-10,
@@ -258,17 +318,17 @@ input[class*="pl-14"] {
   box-sizing: border-box !important;
 }
 
-input:focus, select:focus, textarea:focus {
-  outline: 2px solid #2563eb !important;
-  outline-offset: 1px;
-  border-color: #2563eb !important;
-  box-shadow: none !important;
-}
-
-/* Placeholder readability fallback */
-input::placeholder, textarea::placeholder {
-  color: #94a3b8 !important;
-  opacity: 1;
+/* Right-side button positioning (Password eye toggle, clear X button) */
+.relative > button.absolute[class*="right-"],
+div:has(> input) > button.absolute[class*="right-"] {
+  position: absolute !important;
+  right: 10px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  z-index: 10 !important;
 }
 
 /* 6. Tables - High Contrast, Solid Borders, Alternating Rows */
