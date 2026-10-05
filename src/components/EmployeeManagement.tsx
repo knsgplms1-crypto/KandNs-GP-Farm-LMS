@@ -28,6 +28,7 @@ import {
   Edit2,
   Trash2,
   ArrowRightLeft,
+  ArrowLeft,
   Calendar,
   CheckCircle2,
   AlertTriangle,
@@ -1190,9 +1191,12 @@ export const EmployeeManagement: React.FC = () => {
         {!isGuest && (
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setActiveSubTab('list')}
+              onClick={() => {
+                setActiveSubTab('list');
+                setEditingEmployee(null);
+              }}
               className={`px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                activeSubTab === 'list'
+                activeSubTab === 'list' && !editingEmployee
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-50'
               }`}
@@ -1203,6 +1207,7 @@ export const EmployeeManagement: React.FC = () => {
               onClick={() => {
                 setActiveSubTab('add');
                 setAddStep('info');
+                setEditingEmployee(null);
               }}
               className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
                 activeSubTab === 'add'
@@ -1214,7 +1219,10 @@ export const EmployeeManagement: React.FC = () => {
               Add New Employee
             </button>
             <button
-              onClick={() => setActiveSubTab('bulk')}
+              onClick={() => {
+                setActiveSubTab('bulk');
+                setEditingEmployee(null);
+              }}
               className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
                 activeSubTab === 'bulk'
                   ? 'bg-blue-600 text-white shadow-sm'
@@ -1256,7 +1264,7 @@ export const EmployeeManagement: React.FC = () => {
       )}
 
       {/* SUB-VIEW 1: EMPLOYEE LIST */}
-      {activeSubTab === 'list' && (
+      {activeSubTab === 'list' && !editingEmployee && (
         <div className="space-y-4">
           {/* Comprehensive Filter Panel */}
           <div className="bg-white border border-slate-200 p-4 rounded-2xl space-y-4 shadow-sm">
@@ -1650,6 +1658,273 @@ export const EmployeeManagement: React.FC = () => {
             <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500 flex items-center justify-between">
               <span>Showing {filteredEmployees.length} of {employees.length} employees</span>
               <span>K&N's GP Poultry Farm Record System</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-VIEW: EDIT EMPLOYEE PROFILE (Page-level Dedicated Scrollable Form) */}
+      {activeSubTab === 'list' && editingEmployee && (
+        <div className="max-w-4xl mx-auto space-y-6">
+          {/* Header Card / Navigation */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingEmployee(null)}
+                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+                  title="Back to All Employees"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-blue-600 uppercase tracking-wider">Employee Management</span>
+                    <span className="text-slate-300">/</span>
+                    <span className="text-xs text-slate-500 font-medium">All Employees</span>
+                    <span className="text-slate-300">/</span>
+                    <span className="text-xs font-bold text-slate-900">Edit Profile</span>
+                  </div>
+                  <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2 mt-0.5">
+                    <Edit2 className="w-5 h-5 text-blue-600" />
+                    Edit Employee Profile
+                  </h2>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEmployee(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEditProfile}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </div>
+
+            {/* Employee Identity Summary strip */}
+            <div className="mt-4 p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-semibold">Editing Employee</span>
+                  <span className="text-slate-900 font-bold text-sm">{editingEmployee.employeeName}</span>
+                </div>
+                <div className="hidden sm:block h-6 w-px bg-slate-200" />
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-semibold">Employee ID</span>
+                  <span className="font-mono font-bold text-blue-600">{editingEmployee.employeeId}</span>
+                </div>
+                <div className="hidden sm:block h-6 w-px bg-slate-200" />
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-semibold">Current Farm</span>
+                  <span className="text-slate-800 font-medium">{getFarmDisplayName(editingEmployee.farm)} ({editingEmployee.farm})</span>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">
+                Only Name, Designation, Joining Date, Date of Birth, Transfer Date, Region, and Employment Status are editable here per Master Blueprint.
+              </p>
+            </div>
+          </div>
+
+          {/* Form Card */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {/* 1. Employee ID (Read-only) */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">
+                  Employee ID (Read-only)
+                </label>
+                <input
+                  type="text"
+                  disabled
+                  value={editingEmployee.employeeId}
+                  className="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-500 cursor-not-allowed font-mono"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Immutable employee identifier.</p>
+              </div>
+
+              {/* 2. Employee Name */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Employee Name <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={editForm.employeeName}
+                  onChange={(e) => setEditForm({ ...editForm, employeeName: e.target.value })}
+                  placeholder="e.g. Muhammad Ali"
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Full official name of the employee.</p>
+              </div>
+
+              {/* 3. Designation */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Designation <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  value={editForm.designation}
+                  onChange={(e) => setEditForm({ ...editForm, designation: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                >
+                  {/* If employee's current designation is inactive, preserve it in options */}
+                  {editForm.designation && !designations.some((d) => d.designationName === editForm.designation) && (
+                    <option value={editForm.designation}>{editForm.designation} (Current - Inactive)</option>
+                  )}
+                  {designations.map((d) => (
+                    <option key={d.designationId} value={d.designationName}>
+                      {d.designationName}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-slate-400 mt-1">Role or designation assigned to employee.</p>
+              </div>
+
+              {/* 4. Joining Date */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Joining Date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={editForm.joiningDate}
+                  onChange={(e) => setEditForm({ ...editForm, joiningDate: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Date employee joined K&N's GP Farm.</p>
+              </div>
+
+              {/* 5. Date of Birth */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                </label>
+                <input
+                  type="date"
+                  value={editForm.dateOfBirth}
+                  onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Official date of birth.</p>
+              </div>
+
+              {/* 6. Transfer Date */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                </label>
+                <input
+                  type="date"
+                  value={editForm.transferDate}
+                  onChange={(e) => setEditForm({ ...editForm, transferDate: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Date of last farm transfer (if applicable).</p>
+              </div>
+
+              {/* 7. Province/Region */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Province/Region <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={editForm.provinceRegion}
+                  onChange={(e) => setEditForm({ ...editForm, provinceRegion: e.target.value })}
+                  placeholder="e.g. Punjab, Sindh, KPK, Balochistan"
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Province or region of residence.</p>
+              </div>
+
+              {/* 8. District */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  District <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={editForm.district}
+                  onChange={(e) => setEditForm({ ...editForm, district: e.target.value })}
+                  placeholder="e.g. Rawalpindi, Lahore, Abbottabad"
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">District of residence.</p>
+              </div>
+
+              {/* 9. City/Area */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  City/Area <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={editForm.cityArea}
+                  onChange={(e) => setEditForm({ ...editForm, cityArea: e.target.value })}
+                  placeholder="e.g. Gujar Khan, Taxila, Chakwal"
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Town, city, or local area.</p>
+              </div>
+
+              {/* 10. Employment Status */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Employment Status <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  value={editForm.employmentStatus || 'Active'}
+                  onChange={(e) => setEditForm({ ...editForm, employmentStatus: e.target.value as 'Active' | 'Inactive' })}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
+                >
+                  <option value="Active">Active (Company Employee Record Active)</option>
+                  <option value="Inactive">Inactive (Company Employee Record Retained / Discontinued)</option>
+                </select>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Note: Employment Status controls company record retention and is completely separate from Leave Status.
+                </p>
+              </div>
+            </div>
+
+            {/* Form Footer Controls */}
+            <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3 pt-6 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setEditingEmployee(null)}
+                className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Cancel & Back to All Employees</span>
+              </button>
+
+              <div className="w-full sm:w-auto flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingEmployee(null)}
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEditProfile}
+                  className="flex items-center justify-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Save Changes</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2520,167 +2795,7 @@ export const EmployeeManagement: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL 2: EDIT EMPLOYEE PROFILE */}
-      {editingEmployee && (
-        <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Edit2 className="w-4 h-4 text-blue-600" />
-              Edit Employee Profile
-            </h3>
-            <p className="text-xs text-slate-500">
-              Only Name, Designation, and Joining Date are editable here per Master Blueprint.
-            </p>
 
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Employee ID (Read-only)</label>
-              <input
-                type="text"
-                disabled
-                value={editingEmployee.employeeId}
-                className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-500 cursor-not-allowed font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Employee Name</label>
-              <input
-                type="text"
-                value={editForm.employeeName}
-                onChange={(e) => setEditForm({ ...editForm, employeeName: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Designation</label>
-              <select
-                value={editForm.designation}
-                onChange={(e) => setEditForm({ ...editForm, designation: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              >
-                {/* If employee's current designation is inactive, preserve it in options */}
-                {editForm.designation && !designations.some((d) => d.designationName === editForm.designation) && (
-                  <option value={editForm.designation}>{editForm.designation} (Current - Inactive)</option>
-                )}
-                {designations.map((d) => (
-                  <option key={d.designationId} value={d.designationName}>
-                    {d.designationName}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Joining Date <span className="text-rose-500">*</span></label>
-              <input
-                type="date"
-                required
-                value={editForm.joiningDate}
-                onChange={(e) => setEditForm({ ...editForm, joiningDate: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
-              </label>
-              <input
-                type="date"
-                value={editForm.dateOfBirth}
-                onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
-              </label>
-              <input
-                type="date"
-                value={editForm.transferDate}
-                onChange={(e) => setEditForm({ ...editForm, transferDate: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Province/Region <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
-              </label>
-              <input
-                type="text"
-                value={editForm.provinceRegion}
-                onChange={(e) => setEditForm({ ...editForm, provinceRegion: e.target.value })}
-                placeholder="e.g. Punjab, Sindh, KPK, Balochistan"
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                District <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
-              </label>
-              <input
-                type="text"
-                value={editForm.district}
-                onChange={(e) => setEditForm({ ...editForm, district: e.target.value })}
-                placeholder="e.g. Rawalpindi, Lahore, Abbottabad"
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                City/Area <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
-              </label>
-              <input
-                type="text"
-                value={editForm.cityArea}
-                onChange={(e) => setEditForm({ ...editForm, cityArea: e.target.value })}
-                placeholder="e.g. Gujar Khan, Taxila, Chakwal"
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Employment Status <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={editForm.employmentStatus || 'Active'}
-                onChange={(e) => setEditForm({ ...editForm, employmentStatus: e.target.value as 'Active' | 'Inactive' })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
-              >
-                <option value="Active">Active (Company Employee Record Active)</option>
-                <option value="Inactive">Inactive (Company Employee Record Retained / Discontinued)</option>
-              </select>
-              <p className="text-[10px] text-slate-500 mt-1">
-                Note: Employment Status controls company record retention and is completely separate from Leave Status.
-              </p>
-            </div>
-
-            <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setEditingEmployee(null)}
-                className="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveEditProfile}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
-              >
-                Save Changes
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* MODAL 3: FARM TRANSFER (Production Manager Only, Requirement 35) */}
       {transferringEmployee && isPM && (
