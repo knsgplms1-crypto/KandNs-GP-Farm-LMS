@@ -54,6 +54,7 @@ export const LeaveTypesModule: React.FC = () => {
     allowCombinedLeave: boolean;
     allowCarryForward: boolean;
     maximumCarryForward: number | string;
+    minimumServiceDays: number | string;
     expiryRule: string;
     displayOrder: number | string;
     status: 'Active' | 'Inactive';
@@ -70,6 +71,7 @@ export const LeaveTypesModule: React.FC = () => {
     allowCombinedLeave: true,
     allowCarryForward: false,
     maximumCarryForward: '0',
+    minimumServiceDays: '1',
     expiryRule: 'None',
     displayOrder: '1',
     status: 'Active',
@@ -85,11 +87,9 @@ export const LeaveTypesModule: React.FC = () => {
         data: d.data() as LeaveType,
       }));
 
-      // In-line safe migration for CHANGE 3:
-      // If any existing Eid leave type in Firestore has category 'Eid Leaves' or 'Eid Leave',
-      // or is an Eid Day leave type still under the old category,
-      // migrate its category to 'Islamic Holidays' in Firestore (if user is PM),
-      // and immediately display it under 'Islamic Holidays'.
+      // In-line safe migration:
+      // 1. Migrate Eid category to 'Islamic Holidays' if needed.
+      // 2. Backfill missing minimumServiceDays: AL = 365, all others = 1.
       const migratedList: LeaveType[] = [];
       const pendingUpdates: Promise<any>[] = [];
 
@@ -101,24 +101,37 @@ export const LeaveTypesModule: React.FC = () => {
           rawCat === 'Eid Leave' ||
           (lt.leaveTypeName && lt.leaveTypeName.toLowerCase().includes('eid'));
 
-        if (rawCat === 'Eid Leaves' || rawCat === 'Eid Leave' || (isEidRelated && rawCat !== 'Islamic Holidays')) {
-          const updatedLt: LeaveType = {
-            ...lt,
-            category: 'Islamic Holidays' as LeaveCategory,
-          };
-          migratedList.push(updatedLt);
+        const needsCatMigration = rawCat === 'Eid Leaves' || rawCat === 'Eid Leave' || (isEidRelated && rawCat !== 'Islamic Holidays');
+        const needsMinServiceBackfill = lt.minimumServiceDays === undefined || lt.minimumServiceDays === null || isNaN(lt.minimumServiceDays);
 
-          if (isPM) {
-            pendingUpdates.push(
-              updateDoc(item.ref, {
-                category: 'Islamic Holidays',
-                lastUpdated: new Date().toISOString(),
-                lastUpdatedBy: userProfile?.fullName || 'Production Manager',
-              }).catch((e) => console.warn('Non-blocking category update notice:', e))
-            );
+        const targetCat = needsCatMigration ? ('Islamic Holidays' as LeaveCategory) : lt.category;
+        const targetMinService = needsMinServiceBackfill
+          ? (lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001' ? 365 : 1)
+          : lt.minimumServiceDays!;
+
+        const updatedLt: LeaveType = {
+          ...lt,
+          category: targetCat,
+          minimumServiceDays: targetMinService,
+        };
+        migratedList.push(updatedLt);
+
+        if (isPM && (needsCatMigration || needsMinServiceBackfill)) {
+          const updatePayload: Record<string, any> = {
+            lastUpdated: new Date().toISOString(),
+            lastUpdatedBy: userProfile?.fullName || 'Production Manager',
+          };
+          if (needsCatMigration) {
+            updatePayload.category = 'Islamic Holidays';
           }
-        } else {
-          migratedList.push(lt);
+          if (needsMinServiceBackfill) {
+            updatePayload.minimumServiceDays = targetMinService;
+          }
+          pendingUpdates.push(
+            updateDoc(item.ref, updatePayload).catch((e) =>
+              console.warn('Non-blocking LeaveType backfill notice:', e)
+            )
+          );
         }
       }
 
@@ -167,6 +180,7 @@ export const LeaveTypesModule: React.FC = () => {
       allowCombinedLeave: true,
       allowCarryForward: false,
       maximumCarryForward: 0,
+      minimumServiceDays: 1,
       expiryRule: 'None',
       displayOrder: leaveTypes.length + 1,
       status: 'Active',
@@ -193,6 +207,7 @@ export const LeaveTypesModule: React.FC = () => {
       allowCombinedLeave: lt.allowCombinedLeave !== false,
       allowCarryForward: !!lt.allowCarryForward,
       maximumCarryForward: lt.maximumCarryForward ?? (lt.leaveTypeName === 'AL' ? 10 : 0),
+      minimumServiceDays: lt.minimumServiceDays ?? (lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001' ? 365 : 1),
       expiryRule: lt.expiryRule || (lt.leaveTypeName === 'AL' ? 'Fiscal Year End' : 'None'),
       displayOrder: lt.displayOrder || 0,
       status: lt.status,
@@ -268,6 +283,17 @@ export const LeaveTypesModule: React.FC = () => {
       return;
     }
 
+    const minServiceRes = validateField(ltForm.minimumServiceDays, {
+      required: true,
+      type: 'integer',
+      min: 0,
+      label: 'Minimum Service Days',
+    });
+    if (!minServiceRes.valid) {
+      setModalError(minServiceRes.error!);
+      return;
+    }
+
     const dispOrderRes = validateField(ltForm.displayOrder, {
       required: true,
       type: 'integer',
@@ -296,6 +322,7 @@ export const LeaveTypesModule: React.FC = () => {
         allowCombinedLeave: ltForm.allowCombinedLeave,
         allowCarryForward: ltForm.allowCarryForward,
         maximumCarryForward: ltForm.allowCarryForward ? Number(ltForm.maximumCarryForward || 0) : 0,
+        minimumServiceDays: Math.max(0, parseInt(String(ltForm.minimumServiceDays), 10) || 0),
         expiryRule: ltForm.expiryRule || 'None',
         displayOrder: Number(ltForm.displayOrder) || (leaveTypes.length + 1),
         status: ltForm.status,
@@ -472,6 +499,7 @@ export const LeaveTypesModule: React.FC = () => {
                 <th className="py-3 px-4">Category</th>
                 <th className="py-3 px-4">Maximum Quota</th>
                 <th className="py-3 px-4">Max / Request</th>
+                <th className="py-3 px-4">Min Service Days</th>
                 <th className="py-3 px-4 text-center">Combined Leave</th>
                 <th className="py-3 px-4 text-center">Carry Forward</th>
                 <th className="py-3 px-4">Status</th>
@@ -547,6 +575,12 @@ export const LeaveTypesModule: React.FC = () => {
                         {lt.quotaType === 'Unlimited'
                           ? 'Unlimited'
                           : `${lt.maxAllowedPerRequest ?? maxQ} Days`}
+                      </td>
+                      <td className="py-3 px-4 text-slate-700 font-medium">
+                        <span className="font-mono font-semibold text-slate-800">
+                          {lt.minimumServiceDays ?? (lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001' ? 365 : 1)}
+                        </span>{' '}
+                        <span className="text-[10px] text-slate-400">Days</span>
                       </td>
                       <td className="py-3 px-4 text-center">
                         {lt.allowCombinedLeave !== false ? (
@@ -809,6 +843,29 @@ export const LeaveTypesModule: React.FC = () => {
                     placeholder="e.g. 5"
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
+                </div>
+
+                {/* Minimum Service Days */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
+                      Minimum Service Days <span className="text-rose-500">*</span>
+                    </label>
+                    <span className="text-[10px] text-blue-600 font-medium">Default: 1</span>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={ltForm.minimumServiceDays}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setLtForm({ ...ltForm, minimumServiceDays: e.target.value })}
+                    placeholder="e.g. 365 for AL, 1 for other types"
+                    className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Employee service required (Joining Date → Current Date) before this leave can be assigned.
+                  </p>
                 </div>
 
                 {/* Expiry Rule */}

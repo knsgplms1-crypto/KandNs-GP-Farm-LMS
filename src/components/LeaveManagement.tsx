@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   collection,
   getDocs,
+  updateDoc,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
@@ -75,11 +76,44 @@ export const LeaveManagement: React.FC = () => {
       const fSnap = await getDocs(collection(db, 'Farms'));
       setFarms(fSnap.docs.map((d) => d.data() as Farm));
 
-      // 2. Leave Types
+      // 2. Leave Types with guaranteed minimumServiceDays backfill
       const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
-      const ltList = ltSnap.docs
-        .map((d) => d.data() as LeaveType)
-        .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+      const rawLtDocs = ltSnap.docs.map((d) => ({ ref: d.ref, data: d.data() as LeaveType }));
+      const ltList: LeaveType[] = [];
+      const pendingUpdates: Promise<any>[] = [];
+
+      for (const item of rawLtDocs) {
+        const lt = item.data;
+        const needsMinBackfill =
+          lt.minimumServiceDays === undefined ||
+          lt.minimumServiceDays === null ||
+          isNaN(lt.minimumServiceDays);
+        const minDays = needsMinBackfill
+          ? (lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001' ? 365 : 1)
+          : lt.minimumServiceDays;
+
+        const updatedLt: LeaveType = {
+          ...lt,
+          minimumServiceDays: minDays,
+        };
+        ltList.push(updatedLt);
+
+        if (isPM && needsMinBackfill) {
+          pendingUpdates.push(
+            updateDoc(item.ref, {
+              minimumServiceDays: minDays,
+              lastUpdated: new Date().toISOString(),
+              lastUpdatedBy: userProfile?.fullName || 'Production Manager',
+            }).catch(() => {})
+          );
+        }
+      }
+
+      if (pendingUpdates.length > 0) {
+        await Promise.all(pendingUpdates);
+      }
+
+      ltList.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
       setLeaveTypes(ltList.filter((lt) => lt.status === 'Active'));
 
       // 3. Employees
@@ -338,6 +372,7 @@ export const LeaveManagement: React.FC = () => {
         <EditLeaveModal
           record={editTarget}
           leaveTypes={leaveTypes}
+          employees={employees}
           onClose={() => setEditTarget(null)}
           onSuccess={handleSuccess}
         />
@@ -348,6 +383,7 @@ export const LeaveManagement: React.FC = () => {
         <ExtendLeaveModal
           record={extendTarget}
           leaveTypes={leaveTypes}
+          employees={employees}
           onClose={() => setExtendTarget(null)}
           onSuccess={handleSuccess}
         />

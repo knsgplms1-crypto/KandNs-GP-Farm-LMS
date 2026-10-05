@@ -2,13 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDocs, query, collection, where, writeBatch, getDoc } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { CombinedLeaveTransaction, LeaveBalance, LeaveRecord, LeaveType, ReliefStatus, SanctionStatus } from '../../../types';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveRecord, LeaveType, ReliefStatus, SanctionStatus, Employee } from '../../../types';
 import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
+import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
 import { Edit3, X, AlertCircle, Save } from 'lucide-react';
 
 interface EditLeaveModalProps {
   record: LeaveRecord | CombinedLeaveTransaction | null;
   leaveTypes: LeaveType[];
+  employees?: Employee[];
   onClose: () => void;
   onSuccess: (msg: string) => void;
 }
@@ -16,11 +18,13 @@ interface EditLeaveModalProps {
 export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
   record,
   leaveTypes,
+  employees,
   onClose,
   onSuccess,
 }) => {
   const { userProfile } = useAuth();
   const [employeeBalances, setEmployeeBalances] = useState<{ [ltId: string]: LeaveBalance }>({});
+  const [employeeData, setEmployeeData] = useState<Employee | null>(null);
   const [leaveStartDate, setLeaveStartDate] = useState('');
   const [reliefStatus, setReliefStatus] = useState<ReliefStatus>('Relief Arranged');
   const [sanctionStatus, setSanctionStatus] = useState<SanctionStatus>('Sanctioned');
@@ -60,7 +64,19 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       });
       setEmployeeBalances(map);
     });
-  }, [record]);
+
+    // Resolve employee data for service eligibility checks
+    const foundEmp = employees?.find((e) => e.employeeId === record.employeeId);
+    if (foundEmp) {
+      setEmployeeData(foundEmp);
+    } else {
+      getDoc(doc(db, 'Employees', record.employeeId)).then((snap) => {
+        if (snap.exists()) {
+          setEmployeeData(snap.data() as Employee);
+        }
+      }).catch(() => {});
+    }
+  }, [record, employees]);
 
   if (!record) return null;
 
@@ -98,12 +114,26 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       originalAlloc[item.leaveTypeId] = item.days || 0;
     });
 
-    // Check balances for any positive delta
+    // Check balances and Minimum Service Days for any positive delta
     for (const [ltId, newDays] of Object.entries(allocations)) {
       const oldDays = originalAlloc[ltId] || 0;
       const delta = newDays - oldDays;
       if (delta > 0) {
         const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+        if (lt) {
+          // Verify service tenure eligibility if newly assigning or expanding leave type
+          const emp = employeeData || employees?.find((e) => e.employeeId === record.employeeId);
+          if (emp) {
+            const serviceRes = checkLeaveServiceEligibility(emp, lt, leaveStartDate);
+            if (!serviceRes.eligible) {
+              setError(
+                `Eligibility Block: Employee is not eligible for "${lt.leaveTypeName}". Minimum service required is ${serviceRes.requiredDays} days, but employee currently has ${serviceRes.currentServiceDays} day${serviceRes.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${emp.joiningDate || 'N/A'}).`
+              );
+              return;
+            }
+          }
+        }
+
         const bal = employeeBalances[ltId];
         const remaining = bal ? bal.remaining : 0;
         if (lt?.quotaType !== 'Unlimited' && delta > remaining) {

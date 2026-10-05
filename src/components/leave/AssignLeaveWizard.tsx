@@ -20,6 +20,12 @@ import {
 } from '../../types';
 import { getFinancialYearFromDate } from '../../utils/leaveCalculations';
 import {
+  calculateEmployeeServiceDays,
+  calculateTotalService,
+  checkLeaveServiceEligibility,
+  validateLeaveAllocationsServiceEligibility,
+} from '../../utils/serviceCalculator';
+import {
   User,
   Calendar,
   Layers,
@@ -177,6 +183,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
   // Category Step Validation
   const validateCategoryStep = (typesList: LeaveType[]) => {
+    // 1. Enforce Minimum Service Days requirement for any entered leave type
+    for (const lt of typesList) {
+      const days = allocatedDays[lt.leaveTypeId] || 0;
+      if (days > 0) {
+        const serviceCheck = checkLeaveServiceEligibility(selectedEmployee, lt);
+        if (!serviceCheck.eligible) {
+          setStepError(
+            `Eligibility Requirement Blocked: Employee "${selectedEmployee?.employeeName}" does not meet the Minimum Service Days requirement for "${lt.leaveTypeName}". Required: ${serviceCheck.requiredDays} days of service, but employee currently has ${serviceCheck.currentServiceDays} day${serviceCheck.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${selectedEmployee?.joiningDate || 'N/A'}). Please clear or remove the entered days (${days}) for "${lt.leaveTypeName}" to continue.`
+          );
+          return false;
+        }
+      }
+    }
+
+    // 2. Validate Quota and Max Allowed Per Request
     for (const lt of typesList) {
       const days = allocatedDays[lt.leaveTypeId] || 0;
       if (days > 0) {
@@ -204,6 +225,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (!leaveStartDate) return { ok: false, message: 'Please select a leave start date.' };
     if (totalAssignedDays <= 0) {
       return { ok: false, message: 'Please allocate at least 1 leave day across the categories.' };
+    }
+
+    // Central Minimum Service Days Validation for all entered leave allocations
+    const serviceVal = validateLeaveAllocationsServiceEligibility(
+      selectedEmployee,
+      allocatedDays,
+      leaveTypes
+    );
+    if (!serviceVal.valid) {
+      return {
+        ok: false,
+        message: serviceVal.errorMessage || 'Employee does not meet Minimum Service Days requirement.',
+      };
     }
 
     const activeAllocatedTypes = Object.entries(allocatedDays).filter(([_, days]) => days > 0);
@@ -305,6 +339,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (!validateCategoryStep(eidLeaves)) return;
       if (totalAssignedDays <= 0) {
         setStepError('Please allocate at least 1 day in at least one category before proceeding to summary.');
+        return;
+      }
+      // Re-verify all entered leave types across all categories for minimum service days
+      const allCheck = validateLeaveAllocationsServiceEligibility(selectedEmployee, allocatedDays, leaveTypes);
+      if (!allCheck.valid) {
+        setStepError(allCheck.errorMessage || 'Minimum service days validation failed.');
         return;
       }
     }
@@ -546,11 +586,18 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const assignedNumber = allocatedDays[lt.leaveTypeId] || 0;
     const remainingAfterAlloc = isUnlimited ? 'Unlimited' : (!selectedEmployee ? '—' : Math.max(0, remaining - assignedNumber));
 
+    // Service Days Eligibility Check
+    const serviceEligibility = checkLeaveServiceEligibility(selectedEmployee, lt);
+    const isServiceIneligible = !serviceEligibility.eligible;
+    const hasEnteredValue = assignedNumber > 0;
+
     return (
       <div
         key={lt.leaveTypeId}
         className={`p-3 rounded-2xl border transition ${
-          assignedNumber > 0
+          hasEnteredValue && isServiceIneligible
+            ? 'bg-rose-50/80 border-rose-400 ring-2 ring-rose-400/40'
+            : assignedNumber > 0
             ? 'bg-blue-50/70 border-blue-300 ring-1 ring-blue-400/30'
             : 'bg-slate-50/80 border-slate-200/90 hover:bg-slate-100/70'
         } space-y-2`}
@@ -594,19 +641,55 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               if (!isUnlimited && val > remaining) val = remaining;
               setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: val });
             }}
-            className="w-full px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs text-right font-mono font-bold text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:opacity-40 disabled:bg-slate-100"
+            className={`w-full px-2 py-1 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
+              hasEnteredValue && isServiceIneligible
+                ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
+                : 'border-slate-300 text-blue-600 focus:ring-blue-500/20 focus:border-blue-500'
+            }`}
           />
         </div>
 
-        {/* Real-time Result */}
-        <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono">
-          <span>Used: {bal ? bal.used : 0}</span>
-          <span>
-            Rem:{' '}
-            <strong className={isUnlimited ? 'text-emerald-700' : Number(remainingAfterAlloc) > 0 ? 'text-emerald-700' : 'text-slate-500'}>
-              {remainingAfterAlloc}
-            </strong>
-          </span>
+        {/* Entry Feedback: Warning if user enters a value for a leave type where employee is not eligible */}
+        {hasEnteredValue && isServiceIneligible && (
+          <div className="p-2.5 bg-rose-100/90 border border-rose-300 rounded-xl text-[11px] text-rose-900 space-y-1">
+            <div className="flex items-center gap-1 font-bold text-rose-800">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+              <span>Service Requirement Not Met</span>
+            </div>
+            <div className="leading-tight text-[11px] space-y-0.5">
+              <div>Leave Type: <strong>{lt.leaveTypeName}</strong></div>
+              <div>Required Minimum Service: <strong>{serviceEligibility.requiredDays} Days</strong></div>
+              <div>Employee Current Service: <strong>{serviceEligibility.currentServiceDays} Day{serviceEligibility.currentServiceDays === 1 ? '' : 's'}</strong></div>
+            </div>
+            <p className="text-[10px] text-rose-700 font-medium pt-1 border-t border-rose-200">
+              The Next button will block progression until this value is removed or adjusted.
+            </p>
+          </div>
+        )}
+
+        {/* Real-time Balances & Minimum Service Info */}
+        <div className="pt-1 border-t border-slate-200/60 space-y-1">
+          <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono">
+            <span>Used: {bal ? bal.used : 0}</span>
+            <span>
+              Rem:{' '}
+              <strong className={isUnlimited ? 'text-emerald-700' : Number(remainingAfterAlloc) > 0 ? 'text-emerald-700' : 'text-slate-500'}>
+                {remainingAfterAlloc}
+              </strong>
+            </span>
+          </div>
+          <div className="flex justify-between items-center text-[10px]">
+            <span className="text-slate-400">Min Service:</span>
+            <span
+              className={`font-semibold font-mono text-[10px] px-1.5 py-0.2 rounded ${
+                isServiceIneligible
+                  ? 'text-amber-800 bg-amber-50 border border-amber-200'
+                  : 'text-slate-600 bg-slate-100 border border-slate-200'
+              }`}
+            >
+              {serviceEligibility.requiredDays}d {isServiceIneligible ? `(Emp: ${serviceEligibility.currentServiceDays}d)` : ''}
+            </span>
+          </div>
         </div>
       </div>
     );
@@ -766,6 +849,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     <div>
                       <span className="text-slate-500 block text-[10px]">Joining Date:</span>
                       <span className="font-mono">{selectedEmployee.joiningDate || '—'}</span>
+                    </div>
+                    <div className="col-span-2 pt-1 border-t border-blue-200/40 flex items-center justify-between">
+                      <span className="text-slate-500 text-[10px]">Total Service Tenure:</span>
+                      <span className="font-mono font-semibold text-blue-900">
+                        {calculateEmployeeServiceDays(selectedEmployee.joiningDate)} Days{' '}
+                        <span className="text-[10px] text-slate-500 font-normal">
+                          ({calculateTotalService(selectedEmployee.joiningDate)})
+                        </span>
+                      </span>
                     </div>
                   </div>
                 </div>

@@ -2,13 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType } from '../../../types';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, Employee } from '../../../types';
 import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
+import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
 import { Clock, X, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
 
 interface ExtendLeaveModalProps {
   record: LeaveRecord | CombinedLeaveTransaction | null;
   leaveTypes: LeaveType[];
+  employees?: Employee[];
   onClose: () => void;
   onSuccess: (msg: string) => void;
 }
@@ -16,11 +18,13 @@ interface ExtendLeaveModalProps {
 export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
   record,
   leaveTypes,
+  employees,
   onClose,
   onSuccess,
 }) => {
   const { userProfile } = useAuth();
   const [employeeBalances, setEmployeeBalances] = useState<{ [ltId: string]: LeaveBalance }>({});
+  const [employeeData, setEmployeeData] = useState<Employee | null>(null);
   const [extendAllocations, setExtendAllocations] = useState<{ [ltId: string]: number }>({});
   const [extendRemarks, setExtendRemarks] = useState('');
   const [loading, setLoading] = useState(false);
@@ -41,7 +45,19 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
       });
       setEmployeeBalances(map);
     });
-  }, [record]);
+
+    // Resolve employee data for service eligibility checks
+    const foundEmp = employees?.find((e) => e.employeeId === record.employeeId);
+    if (foundEmp) {
+      setEmployeeData(foundEmp);
+    } else {
+      getDoc(doc(db, 'Employees', record.employeeId)).then((snap) => {
+        if (snap.exists()) {
+          setEmployeeData(snap.data() as Employee);
+        }
+      }).catch(() => {});
+    }
+  }, [record, employees]);
 
   if (!record) return null;
 
@@ -63,10 +79,23 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
       return;
     }
 
-    // Check balances
+    // Check service eligibility and quota balances
     for (const [ltId, days] of Object.entries(extendAllocations)) {
       if (days > 0) {
         const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+        if (lt) {
+          const emp = employeeData || employees?.find((e) => e.employeeId === record.employeeId);
+          if (emp) {
+            const serviceRes = checkLeaveServiceEligibility(emp, lt, record.expectedReturnDate);
+            if (!serviceRes.eligible) {
+              setError(
+                `Eligibility Block: Employee is not eligible for extension on "${lt.leaveTypeName}". Minimum service required is ${serviceRes.requiredDays} days, but employee currently has ${serviceRes.currentServiceDays} day${serviceRes.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${emp.joiningDate || 'N/A'}).`
+              );
+              return;
+            }
+          }
+        }
+
         const bal = employeeBalances[ltId];
         const remaining = bal ? bal.remaining : 0;
         if (lt?.quotaType !== 'Unlimited' && days > remaining) {

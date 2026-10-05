@@ -78,3 +78,172 @@ export const calculateProratedLeaves = (joiningDateStr: string) => {
 
   return { al, cl, sl, totalDays: diffDays };
 };
+
+/**
+ * Calculates total service days for an employee from their joining date to current/target date.
+ * Inclusive count: employee joining on current date has 1 day of service.
+ */
+export const calculateEmployeeServiceDays = (
+  joiningDateStr?: string | null,
+  targetDate?: Date | string | null
+): number => {
+  if (!joiningDateStr || typeof joiningDateStr !== 'string') return 0;
+
+  const cleanStr = joiningDateStr.trim();
+  if (!cleanStr) return 0;
+
+  let startY: number, startM: number, startD: number;
+  if (cleanStr.includes('-')) {
+    const parts = cleanStr.split('-');
+    if (parts.length !== 3) return 0;
+    startY = parseInt(parts[0], 10);
+    startM = parseInt(parts[1], 10);
+    startD = parseInt(parts[2], 10);
+  } else if (cleanStr.includes('/')) {
+    const parts = cleanStr.split('/');
+    if (parts.length !== 3) return 0;
+    startD = parseInt(parts[0], 10);
+    startM = parseInt(parts[1], 10);
+    startY = parseInt(parts[2], 10);
+  } else {
+    return 0;
+  }
+
+  if (isNaN(startY) || isNaN(startM) || isNaN(startD)) return 0;
+
+  const startDate = new Date(startY, startM - 1, startD);
+  if (isNaN(startDate.getTime())) return 0;
+
+  let endDate: Date;
+  if (!targetDate) {
+    const now = new Date();
+    endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  } else if (typeof targetDate === 'string') {
+    const cleanTarget = targetDate.trim();
+    if (cleanTarget.includes('-')) {
+      const parts = cleanTarget.split('-');
+      endDate = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    } else {
+      const d = new Date(targetDate);
+      endDate = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    }
+  } else {
+    endDate = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
+  }
+
+  if (isNaN(endDate.getTime())) return 0;
+
+  if (endDate.getTime() < startDate.getTime()) return 0;
+
+  const diffMs = endDate.getTime() - startDate.getTime();
+  const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24)) + 1;
+
+  return Math.max(0, diffDays);
+};
+
+export interface LeaveServiceEligibilityResult {
+  eligible: boolean;
+  requiredDays: number;
+  currentServiceDays: number;
+  leaveTypeName: string;
+  leaveTypeId: string;
+  reason?: string;
+}
+
+/**
+ * Authoritative Central Eligibility Rule:
+ * Eligible when employeeTotalServiceDays >= leaveType.minimumServiceDays
+ */
+export const checkLeaveServiceEligibility = (
+  employee: { joiningDate?: string; employeeName?: string } | null | undefined,
+  leaveType: { minimumServiceDays?: number; leaveTypeName: string; leaveTypeId: string },
+  targetDate?: Date | string | null
+): LeaveServiceEligibilityResult => {
+  const currentServiceDays = calculateEmployeeServiceDays(employee?.joiningDate, targetDate);
+  const requiredDays =
+    typeof leaveType.minimumServiceDays === 'number' && !isNaN(leaveType.minimumServiceDays)
+      ? Math.max(0, leaveType.minimumServiceDays)
+      : (leaveType.leaveTypeName === 'AL' ? 365 : 1);
+
+  const eligible = currentServiceDays >= requiredDays;
+  return {
+    eligible,
+    requiredDays,
+    currentServiceDays,
+    leaveTypeName: leaveType.leaveTypeName,
+    leaveTypeId: leaveType.leaveTypeId,
+    reason: eligible
+      ? undefined
+      : `Employee has ${currentServiceDays} day${currentServiceDays === 1 ? '' : 's'} of service, but "${leaveType.leaveTypeName}" requires at least ${requiredDays} day${requiredDays === 1 ? '' : 's'} of service.`,
+  };
+};
+
+/**
+ * Validates all entered leave allocations against each leave type's Minimum Service Days.
+ */
+export const validateLeaveAllocationsServiceEligibility = (
+  employee: { joiningDate?: string; employeeName?: string } | null | undefined,
+  allocations: { [leaveTypeId: string]: number },
+  leaveTypes: { minimumServiceDays?: number; leaveTypeName: string; leaveTypeId: string }[],
+  targetDate?: Date | string | null
+): {
+  valid: boolean;
+  failedTypes: LeaveServiceEligibilityResult[];
+  errorMessage?: string;
+} => {
+  const failedTypes: LeaveServiceEligibilityResult[] = [];
+
+  for (const [ltId, days] of Object.entries(allocations)) {
+    if (days > 0) {
+      const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+      if (lt) {
+        const res = checkLeaveServiceEligibility(employee, lt, targetDate);
+        if (!res.eligible) {
+          failedTypes.push(res);
+        }
+      }
+    }
+  }
+
+  if (failedTypes.length > 0) {
+    const errorDetails = failedTypes
+      .map(
+        (f) =>
+          `"${f.leaveTypeName}" (requires ${f.requiredDays} service days, employee has ${f.currentServiceDays} days)`
+      )
+      .join('; ');
+    return {
+      valid: false,
+      failedTypes,
+      errorMessage: `Employee does not meet the Minimum Service Days requirement for: ${errorDetails}.`,
+    };
+  }
+
+  return { valid: true, failedTypes: [] };
+};
+
+/**
+ * Helper to ensure all existing Leave Types have minimumServiceDays backfilled.
+ * AL = 365, all others = 1.
+ */
+export const backfillLeaveTypesList = <T extends { minimumServiceDays?: number; leaveTypeName: string; leaveTypeId: string }>(
+  leaveTypes: T[]
+): {
+  migrated: T[];
+  updatesNeeded: { leaveTypeId: string; minimumServiceDays: number }[];
+} => {
+  const updatesNeeded: { leaveTypeId: string; minimumServiceDays: number }[] = [];
+  const migrated = leaveTypes.map((lt) => {
+    if (lt.minimumServiceDays === undefined || lt.minimumServiceDays === null || isNaN(lt.minimumServiceDays)) {
+      const defaultDays = lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001' ? 365 : 1;
+      updatesNeeded.push({ leaveTypeId: lt.leaveTypeId, minimumServiceDays: defaultDays });
+      return {
+        ...lt,
+        minimumServiceDays: defaultDays,
+      };
+    }
+    return lt;
+  });
+  return { migrated, updatesNeeded };
+};
+

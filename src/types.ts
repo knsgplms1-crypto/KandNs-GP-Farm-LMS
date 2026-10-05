@@ -103,6 +103,7 @@ export interface LeaveType {
   allowCombinedLeave?: boolean;
   allowCarryForward?: boolean;
   maximumCarryForward?: number; // Configured maximum carry forward limit per Leave Type (e.g. AL max 10)
+  minimumServiceDays?: number; // Minimum employee service days required from Joining Date to be eligible
   expiryRule?: string;
   status: 'Active' | 'Inactive';
   displayOrder: number;

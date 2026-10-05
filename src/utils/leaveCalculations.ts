@@ -413,3 +413,12 @@ export const syncAuthoritativeFirestoreLeaveData = ({
     );
   });
 };
+
+export {
+  calculateEmployeeServiceDays,
+  checkLeaveServiceEligibility,
+  validateLeaveAllocationsServiceEligibility,
+  backfillLeaveTypesList,
+  type LeaveServiceEligibilityResult,
+} from './serviceCalculator';
+

@@ -145,6 +145,7 @@
         "quotaType": { "type": "string" },
         "maximumQuota": { "type": "number" },
         "totalQuota": { "type": "number" },
+        "minimumServiceDays": { "type": "number" },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "displayOrder": { "type": "number" },
         "createdBy": { "type": "string" },
