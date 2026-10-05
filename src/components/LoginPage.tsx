@@ -522,7 +522,7 @@ export const LoginPage: React.FC = () => {
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white uppercase">
               K&N's GP Poultry Farms
             </h1>
-            <p className="text-xs text-white tracking-wider font-medium mt-1 uppercase">
+            <p className="text-xs text-orange-300 tracking-wider font-medium mt-1 uppercase">
               Leave Management System
             </p>
           </div>
