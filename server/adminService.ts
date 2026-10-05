@@ -962,3 +962,87 @@ export function getAdminStatus() {
       : 'Firebase Administrative services are in standard mode.',
   };
 }
+
+/**
+ * Public Search & Verification Handler:
+ * Receives ONLY the user's search query (Employee ID), performs isolated lookup,
+ * and returns strictly public fields without exposing internal application data.
+ */
+export async function handlePublicSearch(queryVal: string) {
+  const cleanQuery = String(queryVal || '').trim();
+  if (!cleanQuery) {
+    return { success: false, error: 'Please enter an Employee ID to search.' };
+  }
+
+  const { db } = getAdminInstances();
+  let empData: any = null;
+
+  // 1. Try via Admin SDK if initialized
+  if (db) {
+    try {
+      const docRef = db.collection('Employees').doc(cleanQuery);
+      const snap = await docRef.get();
+      if (snap.exists) {
+        empData = snap.data();
+      } else {
+        const qSnap = await db.collection('Employees').where('employeeId', '==', cleanQuery).limit(1).get();
+        if (!qSnap.empty) {
+          empData = qSnap.docs[0].data();
+        } else if (!cleanQuery.toUpperCase().startsWith('EMP-')) {
+          const prefSnap = await db.collection('Employees').doc(`EMP-${cleanQuery}`).get();
+          if (prefSnap.exists) {
+            empData = prefSnap.data();
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[PUBLIC SEARCH] Admin DB query notice:', e);
+    }
+  }
+
+  // 2. Fallback to Firestore REST API (using deployed security rule: allow get: if true)
+  if (!empData) {
+    const candidateIds = [cleanQuery, cleanQuery.toUpperCase()];
+    if (!cleanQuery.toUpperCase().startsWith('EMP-')) {
+      candidateIds.push(`EMP-${cleanQuery}`);
+      candidateIds.push(`EMP-${cleanQuery.toUpperCase()}`);
+    }
+
+    for (const targetId of candidateIds) {
+      try {
+        const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Employees/${encodeURIComponent(targetId)}`;
+        const restRes = await fetch(url);
+        if (restRes.ok) {
+          const json: any = await restRes.json();
+          empData = parseFirestoreFields(json.fields);
+          break;
+        }
+      } catch (restErr) {
+        console.warn('[PUBLIC SEARCH] REST error:', restErr);
+      }
+    }
+  }
+
+  if (!empData) {
+    return {
+      success: true,
+      found: false,
+      message: `No employee record found matching "${cleanQuery}".`,
+    };
+  }
+
+  // Return strictly isolated public verification fields
+  // Never expose sensitive fields (DOB, salary, CNIC, phone, address, full bio, internal notes)
+  return {
+    success: true,
+    found: true,
+    result: {
+      employeeId: empData.employeeId || cleanQuery,
+      employeeName: empData.employeeName || '—',
+      designation: empData.designation || '—',
+      farm: empData.farm || empData.farmId || '—',
+      status: empData.employeeStatus || empData.status || 'Active',
+      employmentStatus: empData.employmentStatus || 'Active',
+    },
+  };
+}

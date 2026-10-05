@@ -1,2 +1,5 @@
 /api/admin/*  /.netlify/functions/admin-api/:splat  200
-/*             /index.html                           200
+/api/public/* /.netlify/functions/admin-api/:splat  200
+/view.html    /view.html                            200
+/view         /view.html                            200
+/*            /index.html                           200

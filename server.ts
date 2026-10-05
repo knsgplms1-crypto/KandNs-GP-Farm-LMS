@@ -11,8 +11,10 @@ import {
   handleUpdateUser,
   handleReconcileUsers,
   getAdminStatus,
+  handlePublicSearch,
 } from './server/adminService';
 import { isAdminConfigured } from './server/firebaseAdmin';
+import fs from 'fs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -163,6 +165,32 @@ async function startServer() {
       const status = err?.status || 500;
       return res.status(status).json({ success: false, error: err?.message || String(err), code: err?.code });
     }
+  });
+
+  // 6. PUBLIC SEARCH / VERIFICATION ENDPOINT
+  // Receives user search value (Employee ID), performs isolated lookup, returns minimum public result
+  app.all('/api/public/search', async (req, res) => {
+    try {
+      const queryVal = (req.method === 'POST' ? req.body?.query : req.query?.q || req.query?.query || req.query?.employeeId) || '';
+      const result = await handlePublicSearch(queryVal);
+      return res.json(result);
+    } catch (err: any) {
+      console.error('[API PUBLIC SEARCH ERROR]:', err);
+      return res.status(500).json({ success: false, error: 'Internal search error.' });
+    }
+  });
+
+  // Serve static public view interface (view.html / view)
+  app.get(['/view', '/view.html'], (req, res) => {
+    const publicViewPath = path.join(__dirname, 'public', 'view.html');
+    const distViewPath = path.join(__dirname, 'dist', 'view.html');
+    if (fs.existsSync(publicViewPath)) {
+      return res.sendFile(publicViewPath);
+    }
+    if (fs.existsSync(distViewPath)) {
+      return res.sendFile(distViewPath);
+    }
+    return res.status(404).send('Public search view not found.');
   });
 
   // Serve static files or Vite dev middleware

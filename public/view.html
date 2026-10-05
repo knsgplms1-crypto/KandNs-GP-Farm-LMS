@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>K&N's GP Farm - Public Employee Verification</title>
+  <meta name="description" content="Public Employee & Record Verification for K&N's Grand Parent (GP) Poultry Farm." />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, Helvetica, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px;
+      line-height: 1.5;
+    }
+
+    .public-container {
+      width: 100%;
+      max-width: 640px;
+      margin: 20px auto 40px;
+    }
+
+    .brand-header {
+      text-align: center;
+      margin-bottom: 28px;
+    }
+
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #2563eb;
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 13px;
+      letter-spacing: 0.05em;
+      padding: 6px 14px;
+      border-radius: 10px;
+      margin-bottom: 12px;
+      box-shadow: 0 2px 4px rgba(37, 99, 235, 0.2);
+    }
+
+    .brand-title {
+      font-size: 22px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 6px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-subtitle {
+      font-size: 13px;
+      color: #64748b;
+      max-width: 440px;
+      margin: 0 auto;
+    }
+
+    .search-card {
+      background-color: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+      margin-bottom: 24px;
+    }
+
+    .search-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: #334155;
+      margin-bottom: 10px;
+    }
+
+    /* Target Search Bar Container & Input Styling */
+    .search-input-container {
+      position: relative;
+      width: 100%;
+      display: flex;
+      align-items: center;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 18px;
+      height: 18px;
+      color: #94a3b8;
+      pointer-events: none;
+      z-index: 2;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .search-input {
+      position: relative;
+      width: 100%;
+      height: 48px;
+      padding-left: 44px;
+      padding-right: 16px;
+      background-color: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      font-size: 15px;
+      color: #0f172a;
+      outline: none;
+      box-sizing: border-box;
+      line-height: normal;
+      -webkit-appearance: none;
+      appearance: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .search-input::-webkit-search-decoration,
+    .search-input::-webkit-search-cancel-button,
+    .search-input::-webkit-search-results-button,
+    .search-input::-webkit-search-results-decoration {
+      -webkit-appearance: none;
+    }
+
+    .search-input:focus {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+
+    .search-input::placeholder {
+      color: #94a3b8;
+    }
+
+    .search-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .btn-search {
+      flex: 1;
+      height: 44px;
+      background-color: #2563eb;
+      color: #ffffff;
+      border: none;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background-color 0.2s, transform 0.1s;
+    }
+
+    .btn-search:hover {
+      background-color: #1d4ed8;
+    }
+
+    .btn-search:active {
+      transform: scale(0.99);
+    }
+
+    .btn-search:disabled {
+      background-color: #93c5fd;
+      cursor: not-allowed;
+    }
+
+    .btn-clear {
+      height: 44px;
+      padding: 0 16px;
+      background-color: #f1f5f9;
+      color: #475569;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.2s;
+    }
+
+    .btn-clear:hover {
+      background-color: #e2e8f0;
+      color: #1e293b;
+    }
+
+    /* Results section */
+    .results-area {
+      display: none;
+      animation: fadeIn 0.25s ease-out;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .result-card {
+      background-color: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+    }
+
+    .verified-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #f1f5f9;
+      margin-bottom: 16px;
+    }
+
+    .badge-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background-color: #ecfdf5;
+      color: #059669;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .verified-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #065f46;
+    }
+
+    .verified-sub {
+      font-size: 12px;
+      color: #64748b;
+    }
+
+    .data-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+
+    @media (max-width: 640px) {
+      body {
+        padding: 16px 12px;
+      }
+
+      .public-container {
+        margin: 12px auto 28px;
+      }
+
+      .search-card {
+        padding: 18px 16px;
+        border-radius: 14px;
+      }
+
+      .search-input {
+        height: 46px;
+        font-size: 15px;
+        padding-left: 42px;
+        padding-right: 14px;
+      }
+
+      .search-icon {
+        left: 13px;
+        width: 17px;
+        height: 17px;
+      }
+
+      .brand-title {
+        font-size: 20px;
+      }
+
+      .data-grid {
+        grid-template-columns: 1fr;
+        gap: 12px;
+      }
+    }
+
+    .data-item {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .data-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #64748b;
+      margin-bottom: 4px;
+    }
+
+    .data-value {
+      font-size: 14px;
+      font-weight: 600;
+      color: #0f172a;
+    }
+
+    .data-value.emp-id {
+      font-family: monospace;
+      font-size: 15px;
+      color: #2563eb;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 600;
+      width: fit-content;
+      background-color: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+    }
+
+    .status-pill.inactive {
+      background-color: #f1f5f9;
+      color: #475569;
+      border-color: #cbd5e1;
+    }
+
+    .not-found-card {
+      background-color: #fff1f2;
+      border: 1px solid #fecdd3;
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      color: #9f1239;
+    }
+
+    .not-found-icon {
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+      color: #e11d48;
+    }
+
+    .footer-note {
+      text-align: center;
+      font-size: 11px;
+      color: #94a3b8;
+      margin-top: 32px;
+    }
+  </style>
+</head>
+<body>
+  <div class="public-container">
+    <!-- Brand Header -->
+    <header class="brand-header">
+      <div class="brand-badge">K&N'S GRAND PARENT FARM</div>
+      <h1 class="brand-title">Employee Record Verification</h1>
+      <p class="brand-subtitle">
+        Official public record verification system for active K&N's GP Poultry Farm employees.
+      </p>
+    </header>
+
+    <!-- Search Card with Positioned Icon & Input -->
+    <div class="search-card">
+      <label for="searchInput" class="search-label">Verify by Employee ID</label>
+      <form id="searchForm" onsubmit="event.preventDefault(); handleSearch();">
+        <div class="search-input-container">
+          <!-- Magnifying-glass SVG icon correctly positioned inside relative container -->
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            id="searchInput"
+            class="search-input"
+            placeholder="Enter Employee ID (e.g. EMP-101)..."
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            required
+          />
+        </div>
+
+        <div class="search-actions">
+          <button type="submit" id="btnSearch" class="btn-search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 11l3 3L22 4"></path>
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+            </svg>
+            <span id="btnText">Verify Record</span>
+          </button>
+          <button type="button" id="btnClear" class="btn-clear" onclick="handleClear();" style="display: none;">
+            Clear
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Results Area -->
+    <div id="resultsArea" class="results-area">
+      <!-- Success Card (Populated dynamically) -->
+      <div id="resultCard" class="result-card" style="display: none;">
+        <div class="verified-header">
+          <div class="badge-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </div>
+          <div>
+            <div class="verified-title">Verified Official Record</div>
+            <div class="verified-sub">Active GP Poultry Farm Workforce Record</div>
+          </div>
+        </div>
+
+        <div class="data-grid">
+          <div class="data-item">
+            <span class="data-label">Employee ID</span>
+            <span id="resEmpId" class="data-value emp-id">—</span>
+          </div>
+
+          <div class="data-item">
+            <span class="data-label">Full Name</span>
+            <span id="resName" class="data-value">—</span>
+          </div>
+
+          <div class="data-item">
+            <span class="data-label">Designation</span>
+            <span id="resDesig" class="data-value">—</span>
+          </div>
+
+          <div class="data-item">
+            <span class="data-label">Assigned Farm</span>
+            <span id="resFarm" class="data-value">—</span>
+          </div>
+
+          <div class="data-item">
+            <span class="data-label">Record Status</span>
+            <span id="resStatus" class="status-pill">Active</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Not Found Alert -->
+      <div id="notFoundCard" class="not-found-card" style="display: none;">
+        <svg class="not-found-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <div>
+          <div style="font-weight: 700; font-size: 14px; margin-bottom: 2px;">Record Not Found</div>
+          <div id="notFoundMsg" style="font-size: 13px;">No employee record found for the entered Employee ID.</div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="footer-note">
+      K&N's Grand Parent Poultry Farm Portal · Public Verification Module
+    </footer>
+  </div>
+
+  <script>
+    const searchInput = document.getElementById('searchInput');
+    const btnSearch = document.getElementById('btnSearch');
+    const btnText = document.getElementById('btnText');
+    const btnClear = document.getElementById('btnClear');
+    const resultsArea = document.getElementById('resultsArea');
+    const resultCard = document.getElementById('resultCard');
+    const notFoundCard = document.getElementById('notFoundCard');
+    const notFoundMsg = document.getElementById('notFoundMsg');
+
+    const resEmpId = document.getElementById('resEmpId');
+    const resName = document.getElementById('resName');
+    const resDesig = document.getElementById('resDesig');
+    const resFarm = document.getElementById('resFarm');
+    const resStatus = document.getElementById('resStatus');
+
+    searchInput.addEventListener('input', () => {
+      btnClear.style.display = searchInput.value ? 'block' : 'none';
+    });
+
+    async function handleSearch() {
+      // 1. Read ONLY the entered search value
+      const query = (searchInput.value || '').trim();
+      if (!query) return;
+
+      btnSearch.disabled = true;
+      btnText.textContent = 'Verifying...';
+      resultsArea.style.display = 'none';
+      resultCard.style.display = 'none';
+      notFoundCard.style.display = 'none';
+
+      try {
+        // Send only the required search value to isolated public search endpoint
+        const res = await fetch('/api/public/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: query })
+        });
+
+        if (!res.ok) {
+          throw new Error('Verification request could not be completed.');
+        }
+
+        const data = await res.json();
+        resultsArea.style.display = 'block';
+
+        if (data && data.found && data.result) {
+          // Display ONLY the intentionally public fields
+          resEmpId.textContent = data.result.employeeId || query;
+          resName.textContent = data.result.employeeName || '—';
+          resDesig.textContent = data.result.designation || '—';
+          resFarm.textContent = data.result.farm || '—';
+          
+          const statusText = data.result.status || data.result.employmentStatus || 'Active';
+          resStatus.textContent = statusText;
+          if (statusText.toLowerCase().includes('inactive')) {
+            resStatus.className = 'status-pill inactive';
+          } else {
+            resStatus.className = 'status-pill';
+          }
+
+          resultCard.style.display = 'block';
+        } else {
+          notFoundMsg.textContent = 'No employee record found for Employee ID: "' + query + '".';
+          notFoundCard.style.display = 'flex';
+        }
+      } catch (err) {
+        resultsArea.style.display = 'block';
+        notFoundMsg.textContent = 'Unable to complete verification at this time. Please try again.';
+        notFoundCard.style.display = 'flex';
+      } finally {
+        btnSearch.disabled = false;
+        btnText.textContent = 'Verify Record';
+      }
+    }
+
+    function handleClear() {
+      searchInput.value = '';
+      btnClear.style.display = 'none';
+      resultsArea.style.display = 'none';
+      searchInput.focus();
+    }
+
+    // Auto-search if query param ?id= or ?q= is provided
+    window.addEventListener('DOMContentLoaded', () => {
+      const params = new URLSearchParams(window.location.search);
+      const q = params.get('id') || params.get('q') || params.get('query');
+      if (q) {
+        searchInput.value = q;
+        btnClear.style.display = 'block';
+        handleSearch();
+      }
+    });
+  </script>
+</body>
+</html>

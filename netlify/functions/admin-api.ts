@@ -7,6 +7,7 @@ import {
   handleUpdateUser,
   handleReconcileUsers,
   getAdminStatus,
+  handlePublicSearch,
 } from '../../server/adminService';
 import { isAdminConfigured } from '../../server/firebaseAdmin';
 
@@ -44,6 +45,7 @@ export async function handler(event: {
   else if (path.includes('update-user')) route = 'update-user';
   else if (path.includes('reconcile-users')) route = 'reconcile-users';
   else if (path.includes('status')) route = 'status';
+  else if (path.includes('search')) route = 'public-search';
 
   // 1. Status route (diagnostic check)
   if (route === 'status') {
@@ -55,7 +57,24 @@ export async function handler(event: {
     };
   }
 
-  if (route !== 'status' && route !== 'change-login-id' && route !== 'change-password' && !isAdminConfigured()) {
+  // 2. Public Search route (isolated public verification, no admin auth required)
+  if (route === 'public-search') {
+    let q = '';
+    if (event.body) {
+      try {
+        const parsed = JSON.parse(event.body);
+        q = parsed.query || '';
+      } catch {}
+    }
+    const searchResult = await handlePublicSearch(q);
+    return {
+      statusCode: 200,
+      headers: corsHeaders,
+      body: JSON.stringify(searchResult),
+    };
+  }
+
+  if (route !== 'status' && route !== 'public-search' && route !== 'change-login-id' && route !== 'change-password' && !isAdminConfigured()) {
     return {
       statusCode: 503,
       headers: corsHeaders,

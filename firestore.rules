@@ -91,7 +91,9 @@ service cloud.firestore {
 
     // 1. Employees Collection
     match /Employees/{employeeDocId} {
-      allow read: if isActiveUser();
+      // Allow single document get by exact Employee ID for public verification; list remains strictly protected for active users
+      allow get: if true;
+      allow list: if isActiveUser();
       // Farm Manager / Office Clerk can create/update for their assigned farm; PM for any
       allow create: if isActiveUser() && isWriteStaff(request.resource.data.farm);
       allow update: if isActiveUser() && (

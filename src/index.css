@@ -210,6 +210,54 @@ textarea {
   box-sizing: border-box;
 }
 
+/* ========================================================================= */
+/* SHARED SEARCH & LEFT-ICON INPUT POSITIONING (ALL SCREENS & VIEWPORTS)     */
+/* Resolves the magnifying-glass SVG icon overlap across all search inputs.  */
+/* Ensures the search icon is visually positioned inside the input,          */
+/* vertically centered, and the placeholder/typed text starts strictly       */
+/* AFTER the icon with at least 40px left padding.                           */
+/* ========================================================================= */
+
+/* Magnifying-glass SVG icon positioning inside search input containers */
+.relative > svg.lucide-search,
+.relative:has(> input) > svg.lucide-search,
+div:has(> input) > svg.lucide-search,
+.relative > svg.lucide-search.absolute,
+.relative:has(> input) > svg.absolute[class*="left-"] {
+  position: absolute !important;
+  left: 12px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  pointer-events: none !important;
+  z-index: 2 !important;
+  flex-shrink: 0 !important;
+}
+
+/* Enforce sufficient left padding on ALL search inputs and left-icon inputs
+   so text/placeholder always starts clearly after the icon without touching or overlapping */
+.relative:has(> svg.lucide-search) input,
+.relative:has(svg.lucide-search) input,
+div:has(> svg.lucide-search) > input,
+div:has(> svg[class*="absolute"][class*="left-"]) > input,
+.relative:has(> svg.absolute[class*="left-"]) input,
+.relative:has(> svg[class*="absolute"][class*="left-"]) input,
+input[type="search"],
+input.pl-8,
+input.pl-9,
+input.pl-10,
+input.pl-11,
+input.pl-12,
+input.pl-14,
+input[class*="pl-8"],
+input[class*="pl-9"],
+input[class*="pl-10"],
+input[class*="pl-11"],
+input[class*="pl-12"],
+input[class*="pl-14"] {
+  padding-left: 40px !important;
+  box-sizing: border-box !important;
+}
+
 input:focus, select:focus, textarea:focus {
   outline: 2px solid #2563eb !important;
   outline-offset: 1px;
