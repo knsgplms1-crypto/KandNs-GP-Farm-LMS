@@ -340,3 +340,129 @@ aside.bg-slate-900 nav button[class*="bg-blue-600"] {
   color: #92400e !important;
 }
 
+/* ========================================================================= */
+/* 12. MOBILE-ONLY INPUT FIX (ANDROID & TOUCH SCREENS <= 768px)              */
+/* Prevents SVG icons, browser autofill, password managers, and key/account  */
+/* overlays from obscuring or overlapping typed text on mobile screens.      */
+/* DESKTOP/LAPTOP APPEARANCE AND BEHAVIOR ARE 100% UNCHANGED.               */
+/* ========================================================================= */
+@media (max-width: 768px) {
+  /* 1. Prevent Android Chrome/Blink/WebKit native credentials, key, account,
+        contacts, and strong-password autofill buttons from rendering over typed text */
+  input::-webkit-credentials-auto-fill-button,
+  input::-webkit-contacts-auto-fill-button,
+  input::-webkit-strong-password-auto-fill-button {
+    visibility: hidden !important;
+    pointer-events: none !important;
+    position: absolute !important;
+    right: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    opacity: 0 !important;
+    clip: rect(0 0 0 0) !important;
+  }
+
+  /* 2. Suppress Edge/IE clear and password reveal buttons that conflict on mobile touch */
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+
+  /* 3. Suppress native WebKit search cancel/decoration icons that overlap mobile search fields */
+  input[type="search"]::-webkit-search-decoration,
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-results-button,
+  input[type="search"]::-webkit-search-results-decoration {
+    display: none !important;
+    -webkit-appearance: none !important;
+  }
+
+  /* 4. Remove inner/outer spin buttons on mobile number inputs to avoid text overlap */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none !important;
+    margin: 0 !important;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield !important;
+  }
+
+  /* 5. Suppress unwanted third-party password-manager overlay badges (LastPass, Bitwarden,
+        Dashlane, 1Password, etc.) injected over editable input fields on mobile */
+  div[data-lastpass-icon-root],
+  div[class*="bitwarden"],
+  div[id^="__lpform"],
+  [data-dashlane-rid],
+  div[class*="com-1password"],
+  div[class*="enpass"] {
+    display: none !important;
+    pointer-events: none !important;
+    opacity: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+
+  /* 6. Base Mobile Input Safe Zones:
+        Guarantee safe right-side padding (2.25rem = 36px) across all text, number,
+        date, and editable form inputs so browser overlay badges or cursor handles
+        never cover the user's typed text on mobile screens */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="color"]):not([type="range"]) {
+    padding-right: 2.25rem !important;
+    box-sizing: border-box !important;
+  }
+
+  /* 7. Password Fields on Mobile:
+        Must provide ample right padding (3.25rem = 52px) so password text stops
+        well before the Show/Hide Password eye toggle button (positioned at right: 12px, ~20px wide).
+        This guarantees typed password text or dots NEVER type underneath the eye toggle or any key icon. */
+  input[type="password"],
+  input[placeholder*="••••"],
+  input[class*="pr-10"],
+  input[class*="pr-11"],
+  input[class*="pr-12"],
+  .relative:has(button[title*="assword" i]) input,
+  .relative:has(button svg.lucide-eye) input,
+  .relative:has(button svg.lucide-eye-off) input,
+  div:has(> button > svg[class*="w-4"]) > input[type="text"][placeholder*="•••"],
+  div:has(> button > svg[class*="w-4"]) > input[type="password"] {
+    padding-right: 3.25rem !important;
+    box-sizing: border-box !important;
+  }
+
+  /* 8. Inputs with Left-Side Decorative Icons (Search icons, Key icons, Lock icons):
+        When an input container has an absolute left-aligned icon (positioned at left: 10px-14px, ~16px wide),
+        enforce safe left padding (2.75rem = 44px) so the first typed characters start cleanly
+        with a comfortable 14px air gap to the right of the icon and are NEVER obscured */
+  .relative:has(> svg.absolute[class*="left-"]) input,
+  .relative:has(> svg[class*="absolute"][class*="left-"]) input,
+  div:has(> svg[class*="absolute"][class*="left-"]) > input,
+  input.pl-8,
+  input.pl-9,
+  input.pl-10,
+  input[class*="pl-8"],
+  input[class*="pl-9"],
+  input[class*="pl-10"] {
+    padding-left: 2.75rem !important;
+    box-sizing: border-box !important;
+  }
+
+  /* 9. Ensure functional Show/Hide Password buttons on mobile are clearly visible,
+        properly layered above inputs (z-index: 10), and fully clickable without obstructing text */
+  .relative > button.absolute[class*="right-"] {
+    z-index: 10 !important;
+    pointer-events: auto !important;
+    touch-action: manipulation !important;
+  }
+
+  /* 10. Prevent non-functional/unwanted SVG overlays injected directly into input wrappers from covering text */
+  .relative > svg[class*="right-"]:not(button svg),
+  div:has(> input):not(:has(button)) > svg.absolute[class*="right-"] {
+    display: none !important;
+    pointer-events: none !important;
+  }
+}
+

@@ -1746,6 +1746,8 @@ export const EmployeeManagement: React.FC = () => {
                 <input
                   type="text"
                   disabled
+                  autoComplete="off"
+                  data-lpignore="true"
                   value={editingEmployee.employeeId}
                   className="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-500 cursor-not-allowed font-mono"
                 />
@@ -2014,6 +2016,8 @@ export const EmployeeManagement: React.FC = () => {
                   <input
                     type="text"
                     required
+                    autoComplete="off"
+                    data-lpignore="true"
                     value={addForm.employeeId}
                     onFocus={selectOnFocus}
                     onChange={(e) => setAddForm({ ...addForm, employeeId: e.target.value.toUpperCase() })}
@@ -3026,6 +3030,8 @@ export const EmployeeManagement: React.FC = () => {
               </label>
               <input
                 type="text"
+                autoComplete="off"
+                data-lpignore="true"
                 value={confirmDeleteIdInput}
                 onChange={(e) => setConfirmDeleteIdInput(e.target.value)}
                 placeholder={`Type ${employeeToDelete.employeeId} here...`}
