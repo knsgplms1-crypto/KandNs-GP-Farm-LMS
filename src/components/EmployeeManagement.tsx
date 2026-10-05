@@ -744,6 +744,25 @@ export const EmployeeManagement: React.FC = () => {
     });
   };
 
+  // Cancel and reset bulk import operation, clearing file, preview, and validation states
+  const handleCancelBulkImport = () => {
+    setUploadedFileName('');
+    setValidationResults(null);
+    setParsedData([]);
+    setIsImporting(false);
+    const fileInput = document.getElementById('bulkExcelFileInput') as HTMLInputElement | null;
+    if (fileInput) {
+      fileInput.value = '';
+    }
+  };
+
+  // Ensure uncommitted bulk upload/preview state does not persist if user navigates to another subtab
+  useEffect(() => {
+    if (activeSubTab !== 'bulk' && (uploadedFileName || validationResults || parsedData.length > 0)) {
+      handleCancelBulkImport();
+    }
+  }, [activeSubTab]);
+
   // 3. File upload handler
   const handleUploadExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -752,6 +771,9 @@ export const EmployeeManagement: React.FC = () => {
     setUploadedFileName(file.name);
     setValidationResults(null);
     setParsedData([]);
+
+    // Clear input value so selecting the same file again properly triggers onChange
+    e.target.value = '';
 
     const reader = new FileReader();
     reader.onload = (evt) => {
@@ -2070,7 +2092,7 @@ export const EmployeeManagement: React.FC = () => {
           </div>
 
           {/* Action Buttons in exact sequence */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className={`grid grid-cols-1 ${uploadedFileName ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3`}>
             <button
               type="button"
               onClick={handleDownloadSampleFile}
@@ -2088,6 +2110,18 @@ export const EmployeeManagement: React.FC = () => {
               <FileSpreadsheet className="w-4 h-4" />
               Upload Sample File
             </button>
+
+            {uploadedFileName && (
+              <button
+                type="button"
+                onClick={handleCancelBulkImport}
+                disabled={isImporting}
+                className="px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+                Cancel / Close
+              </button>
+            )}
 
             <button
               type="button"
@@ -2114,24 +2148,36 @@ export const EmployeeManagement: React.FC = () => {
 
           {/* Upload Status Area */}
           {uploadedFileName && (
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5 text-xs">
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 text-xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2">
                 <div>
                   <span className="text-slate-500 font-medium">Uploaded File:</span>{' '}
                   <span className="font-mono font-bold text-slate-900">{uploadedFileName}</span>
                 </div>
-                {validationResults && (
-                  <div>
-                    <span className="text-slate-500 font-medium">Validation Status:</span>{' '}
-                    <span
-                      className={`font-semibold ${
-                        validationResults.failedRows > 0 ? 'text-rose-600' : 'text-emerald-600'
-                      }`}
-                    >
-                      {validationResults.failedRows > 0 ? 'Error / Ready to fix' : 'Ready to Import'}
-                    </span>
-                  </div>
-                )}
+                <div className="flex items-center gap-2.5">
+                  {validationResults && (
+                    <div>
+                      <span className="text-slate-500 font-medium">Validation Status:</span>{' '}
+                      <span
+                        className={`font-semibold ${
+                          validationResults.failedRows > 0 ? 'text-rose-600' : 'text-emerald-600'
+                        }`}
+                      >
+                        {validationResults.failedRows > 0 ? 'Error / Ready to fix' : 'Ready to Import'}
+                      </span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleCancelBulkImport}
+                    disabled={isImporting}
+                    title="Cancel and close preview"
+                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 rounded-lg transition cursor-pointer shadow-2xs disabled:opacity-50"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Cancel / Close</span>
+                  </button>
+                </div>
               </div>
 
               {validationResults && (
@@ -2167,6 +2213,31 @@ export const EmployeeManagement: React.FC = () => {
                       </ul>
                     </div>
                   )}
+
+                  {/* Action Bar inside Preview */}
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={handleCancelBulkImport}
+                      disabled={isImporting}
+                      className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-xs rounded-lg transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <X className="w-3.5 h-3.5 text-slate-500" />
+                      Cancel / Close
+                    </button>
+                    <button
+                      type="button"
+                      disabled={validationResults.failedRows > 0 || isImporting}
+                      onClick={handleConfirmBulkImport}
+                      className={`px-4 py-1.5 font-semibold text-xs rounded-lg transition flex items-center justify-center gap-1.5 ${
+                        validationResults.failedRows === 0 && !isImporting
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer shadow-xs'
+                          : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                      }`}
+                    >
+                      {isImporting ? 'Importing...' : 'OK'}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

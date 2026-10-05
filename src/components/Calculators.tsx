@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee } from '../types';
-import { Calculator, Calendar, Clock, UserCheck } from 'lucide-react';
+import { Calculator, Calendar, Clock, UserCheck, Search, ChevronDown, X, Check } from 'lucide-react';
 
 // Helper to get local today date avoiding timezone shift
 const getLocalTodayDateStr = (): string => {
@@ -45,6 +45,55 @@ export const Calculators: React.FC = () => {
   const [selectedEmp, setSelectedEmp] = useState<Employee | null>(null);
   const [serviceAsOfDate, setServiceAsOfDate] = useState(getLocalTodayDateStr);
   const [serviceResult, setServiceResult] = useState<{ years: number; months: number; days: number } | null>(null);
+
+  // Searchable Employee Dropdown State for Service Calculator
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [employeeSearchTerm, setEmployeeSearchTerm] = useState('');
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Filter employees in real time by name or employee ID
+  const filteredEmployees = employees.filter((e) => {
+    const term = employeeSearchTerm.trim().toLowerCase();
+    if (!term) return true;
+    const nameMatch = (e.employeeName || '').toLowerCase().includes(term);
+    const idMatch = (e.employeeId || '').toLowerCase().includes(term);
+    return nameMatch || idMatch;
+  });
+
+  const handleSelectEmployee = (emp: Employee | null) => {
+    if (emp) {
+      setSelectedEmpId(emp.employeeId);
+      setSelectedEmp(emp);
+    } else {
+      setSelectedEmpId('');
+      setSelectedEmp(null);
+    }
+    setServiceResult(null);
+    setIsDropdownOpen(false);
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setIsDropdownOpen(false);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (filteredEmployees.length > 0) {
+        handleSelectEmployee(filteredEmployees[0]);
+      }
+    }
+  };
 
   // New Employee Leave Quota Calculator State (Defaults: 1 Oct of current FY -> 30 Jun of following year)
   const [quotaJoiningDate, setQuotaJoiningDate] = useState(() => getDefaultQuotaCalculatorDates().fromDate);
@@ -175,28 +224,137 @@ export const Calculators: React.FC = () => {
           </div>
 
           <div className="space-y-4">
-            <div>
+            {/* Searchable / Filterable Employee Dropdown */}
+            <div className="relative" ref={dropdownRef}>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Select Employee
               </label>
-              <select
-                value={selectedEmpId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedEmpId(id);
-                  const emp = employees.find((x) => x.employeeId === id) || null;
-                  setSelectedEmp(emp);
-                  setServiceResult(null);
+
+              {/* Dropdown trigger button showing selected employee */}
+              <button
+                type="button"
+                onClick={() => {
+                  const nextState = !isDropdownOpen;
+                  setIsDropdownOpen(nextState);
+                  if (nextState) {
+                    setTimeout(() => searchInputRef.current?.focus(), 50);
+                  }
                 }}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-left flex items-center justify-between focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition cursor-pointer hover:border-slate-400"
               >
-                <option value="">-- Choose Employee --</option>
-                {employees.map((e) => (
-                  <option key={e.employeeId} value={e.employeeId}>
-                    {e.employeeId} - {e.employeeName} ({e.farm})
-                  </option>
-                ))}
-              </select>
+                <span className={selectedEmp ? 'font-medium text-slate-900 truncate' : 'text-slate-500'}>
+                  {selectedEmp
+                    ? `${selectedEmp.employeeId} - ${selectedEmp.employeeName} (${selectedEmp.farm})`
+                    : '-- Choose Employee --'}
+                </span>
+                <div className="flex items-center gap-1.5 ml-2 shrink-0">
+                  {selectedEmp && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectEmployee(null);
+                        setEmployeeSearchTerm('');
+                      }}
+                      className="p-0.5 hover:bg-slate-200 text-slate-400 hover:text-slate-600 rounded transition cursor-pointer"
+                      title="Clear selection"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 transition-transform ${
+                      isDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
+              </button>
+
+              {/* Integrated Search Box and Filtered Results Dropdown */}
+              {isDropdownOpen && (
+                <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden animate-fadeIn">
+                  {/* Real-time Search Input inside Dropdown */}
+                  <div className="p-2 border-b border-slate-100 bg-slate-50/80">
+                    <div className="relative flex items-center">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+                      <input
+                        ref={searchInputRef}
+                        type="text"
+                        value={employeeSearchTerm}
+                        onChange={(e) => setEmployeeSearchTerm(e.target.value)}
+                        onKeyDown={handleSearchKeyDown}
+                        placeholder="Search employee name or ID (e.g. Muh)..."
+                        className="w-full pl-8 pr-7 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      />
+                      {employeeSearchTerm && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmployeeSearchTerm('');
+                            searchInputRef.current?.focus();
+                          }}
+                          className="absolute right-2 text-slate-400 hover:text-slate-600 p-0.5 rounded cursor-pointer"
+                          title="Clear search"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {employeeSearchTerm && (
+                      <div className="mt-1 px-1 text-[11px] text-slate-500 flex justify-between">
+                        <span>Matching "{employeeSearchTerm}":</span>
+                        <span className="font-semibold text-blue-600">{filteredEmployees.length} found</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Filterable Employee List */}
+                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectEmployee(null)}
+                      className="w-full px-3 py-2 text-left text-xs text-slate-500 hover:bg-slate-50 transition cursor-pointer"
+                    >
+                      -- Choose Employee --
+                    </button>
+
+                    {filteredEmployees.length === 0 ? (
+                      <div className="px-3 py-4 text-center text-xs text-slate-400">
+                        No employees found matching "{employeeSearchTerm}"
+                      </div>
+                    ) : (
+                      filteredEmployees.map((e) => {
+                        const isSelected = e.employeeId === selectedEmpId;
+                        return (
+                          <button
+                            key={e.employeeId}
+                            type="button"
+                            onClick={() => handleSelectEmployee(e)}
+                            className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between hover:bg-blue-50 transition cursor-pointer ${
+                              isSelected ? 'bg-blue-50/80 font-semibold text-blue-900' : 'text-slate-800'
+                            }`}
+                          >
+                            <div className="truncate pr-2">
+                              <span className="font-mono text-blue-600 font-semibold mr-1.5">
+                                {e.employeeId}
+                              </span>
+                              <span className="text-slate-400 mr-1.5">-</span>
+                              <span>{e.employeeName}</span>
+                              <span className="text-slate-400 ml-1.5 font-normal">
+                                ({e.farm})
+                              </span>
+                            </div>
+                            {isSelected && (
+                              <Check className="w-4 h-4 text-blue-600 shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {selectedEmp && (
