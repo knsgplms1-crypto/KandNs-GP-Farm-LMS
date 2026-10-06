@@ -17,8 +17,10 @@ import {
   validateAssignedLeaveQuota,
   getLeaveTypeMaxQuota,
   BatchQuotaValidationResult,
+  formatDate,
 } from '../utils/validation';
 import { AUTHORITATIVE_EMPLOYEE_FIELDS } from '../constants';
+import { DateInput } from './common/DateInput';
 import {
   Users,
   UserPlus,
@@ -1138,10 +1140,10 @@ export const EmployeeManagement: React.FC = () => {
         'Employee Name': emp.employeeName,
         'Farm Name': getFarmDisplayName(emp.farm),
         'Designation': emp.designation,
-        'Employee Joining Date': emp.joiningDate || '—',
+        'Employee Joining Date': formatDate(emp.joiningDate),
         'Total Service': totalService,
-        'Date of Birth': emp.dateOfBirth || '—',
-        'Transfer Date': transferDate,
+        'Date of Birth': formatDate(emp.dateOfBirth),
+        'Transfer Date': formatDate(emp.transferDate || emp.lastTransferDate),
         'Province/Region': emp.provinceRegion || '—',
         'District': emp.district || '—',
         'City/Area': emp.cityArea || '—',
@@ -1402,8 +1404,7 @@ export const EmployeeManagement: React.FC = () => {
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
                     <label className="text-[10px] text-slate-400 block mb-0.5">From</label>
-                    <input
-                      type="date"
+                    <DateInput
                       value={dobFrom}
                       onChange={(e) => setDobFrom(e.target.value)}
                       title="Date of Birth From"
@@ -1412,8 +1413,7 @@ export const EmployeeManagement: React.FC = () => {
                   </div>
                   <div>
                     <label className="text-[10px] text-slate-400 block mb-0.5">To</label>
-                    <input
-                      type="date"
+                    <DateInput
                       value={dobTo}
                       onChange={(e) => setDobTo(e.target.value)}
                       title="Date of Birth To"
@@ -1431,8 +1431,7 @@ export const EmployeeManagement: React.FC = () => {
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
                     <label className="text-[10px] text-slate-400 block mb-0.5">From</label>
-                    <input
-                      type="date"
+                    <DateInput
                       value={transferFrom}
                       onChange={(e) => setTransferFrom(e.target.value)}
                       title="Transfer Date From"
@@ -1441,8 +1440,7 @@ export const EmployeeManagement: React.FC = () => {
                   </div>
                   <div>
                     <label className="text-[10px] text-slate-400 block mb-0.5">To</label>
-                    <input
-                      type="date"
+                    <DateInput
                       value={transferTo}
                       onChange={(e) => setTransferTo(e.target.value)}
                       title="Transfer Date To"
@@ -1460,8 +1458,7 @@ export const EmployeeManagement: React.FC = () => {
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
                     <label className="text-[10px] text-slate-400 block mb-0.5">From</label>
-                    <input
-                      type="date"
+                    <DateInput
                       value={joiningDateFrom}
                       onChange={(e) => setJoiningDateFrom(e.target.value)}
                       title="Joining Date From"
@@ -1470,8 +1467,7 @@ export const EmployeeManagement: React.FC = () => {
                   </div>
                   <div>
                     <label className="text-[10px] text-slate-400 block mb-0.5">To</label>
-                    <input
-                      type="date"
+                    <DateInput
                       value={joiningDateTo}
                       onChange={(e) => setJoiningDateTo(e.target.value)}
                       title="Joining Date To"
@@ -1535,7 +1531,7 @@ export const EmployeeManagement: React.FC = () => {
                         <td className="px-4 py-3 text-slate-600">{emp.designation}</td>
 
                         {/* 5. Employee Joining Date */}
-                        <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{emp.joiningDate || '—'}</td>
+                        <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{formatDate(emp.joiningDate)}</td>
 
                         {/* 6. Total Service (Dynamic Years, Months, Days) */}
                         <td className="px-4 py-3 text-slate-800 font-medium text-[11px] whitespace-nowrap">
@@ -1543,7 +1539,7 @@ export const EmployeeManagement: React.FC = () => {
                         </td>
 
                         {/* 7. Date of Birth */}
-                        <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{emp.dateOfBirth || '—'}</td>
+                        <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{formatDate(emp.dateOfBirth)}</td>
 
                         {/* 8. Employment Status (Overall Record Status) */}
                         <td className="px-4 py-3">
@@ -1796,8 +1792,7 @@ export const EmployeeManagement: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Joining Date <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="date"
+                <DateInput
                   required
                   value={editForm.joiningDate}
                   onChange={(e) => setEditForm({ ...editForm, joiningDate: e.target.value })}
@@ -1811,8 +1806,7 @@ export const EmployeeManagement: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
-                <input
-                  type="date"
+                <DateInput
                   value={editForm.dateOfBirth}
                   onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -1825,8 +1819,7 @@ export const EmployeeManagement: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
-                <input
-                  type="date"
+                <DateInput
                   value={editForm.transferDate}
                   onChange={(e) => setEditForm({ ...editForm, transferDate: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -2086,8 +2079,7 @@ export const EmployeeManagement: React.FC = () => {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     6. Joining Date <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="date"
+                  <DateInput
                     required
                     value={addForm.joiningDate}
                     onChange={(e) => setAddForm({ ...addForm, joiningDate: e.target.value })}
@@ -2101,8 +2093,7 @@ export const EmployeeManagement: React.FC = () => {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     7. Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
-                  <input
-                    type="date"
+                  <DateInput
                     value={addForm.dateOfBirth}
                     onChange={(e) => setAddForm({ ...addForm, dateOfBirth: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -2115,8 +2106,7 @@ export const EmployeeManagement: React.FC = () => {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     8. Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
-                  <input
-                    type="date"
+                  <DateInput
                     disabled={addForm.registrationType === 'New Employee' || !addForm.registrationType}
                     value={addForm.lastTransferDate}
                     onChange={(e) => setAddForm({ ...addForm, lastTransferDate: e.target.value })}
@@ -2258,14 +2248,14 @@ export const EmployeeManagement: React.FC = () => {
                   {/* 6. Joining Date */}
                   <div>
                     <span className="text-slate-500">6. Joining Date:</span>
-                    <p className="text-slate-800 font-medium">{addForm.joiningDate}</p>
+                    <p className="text-slate-800 font-medium">{formatDate(addForm.joiningDate)}</p>
                   </div>
 
                   {/* 7. Date of Birth — Optional */}
                   {addForm.dateOfBirth && addForm.dateOfBirth.trim() !== '' && (
                     <div>
                       <span className="text-slate-500">7. Date of Birth:</span>
-                      <p className="text-slate-800">{addForm.dateOfBirth}</p>
+                      <p className="text-slate-800">{formatDate(addForm.dateOfBirth)}</p>
                     </div>
                   )}
 
@@ -2273,7 +2263,7 @@ export const EmployeeManagement: React.FC = () => {
                   {addForm.registrationType === 'Already in Service' && addForm.lastTransferDate && addForm.lastTransferDate.trim() !== '' && (
                     <div>
                       <span className="text-slate-500">8. Last Transfer Date:</span>
-                      <p className="text-slate-800">{addForm.lastTransferDate}</p>
+                      <p className="text-slate-800">{formatDate(addForm.lastTransferDate)}</p>
                     </div>
                   )}
 
@@ -2600,20 +2590,16 @@ export const EmployeeManagement: React.FC = () => {
                     </div>
                     <div>
                       <span className="text-slate-500 block">5. Joining Date:</span>
-                      <span className="text-slate-800 font-medium">{selectedEmployee.joiningDate}</span>
+                      <span className="text-slate-800 font-medium">{formatDate(selectedEmployee.joiningDate)}</span>
                     </div>
                     <div>
                       <span className="text-slate-500 block">6. Date of Birth:</span>
-                      <span className="text-slate-800">{selectedEmployee.dateOfBirth || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                      <span className="text-slate-800">{formatDate(selectedEmployee.dateOfBirth, 'Not Specified')}</span>
                     </div>
                     <div>
                       <span className="text-slate-500 block">7. Last Transfer Date:</span>
                       <span className="text-slate-800 font-medium">
-                        {(selectedEmployee.lastTransferDate || selectedEmployee.transferDate) ? (
-                          String(selectedEmployee.lastTransferDate || selectedEmployee.transferDate).trim().split('T')[0]
-                        ) : (
-                          <span className="text-slate-400 italic">—</span>
-                        )}
+                        {formatDate(selectedEmployee.lastTransferDate || selectedEmployee.transferDate, '—')}
                       </span>
                     </div>
                     <div>
@@ -2699,8 +2685,8 @@ export const EmployeeManagement: React.FC = () => {
                         </span>
                       </div>
                       <p className="text-slate-700">
-                        From: <span className="font-semibold text-slate-900">{r.leaveStartDate}</span> → Expected Return:{' '}
-                        <span className="font-semibold text-slate-900">{r.expectedReturnDate}</span> ({r.totalLeaveDays} calendar days)
+                        From: <span className="font-semibold text-slate-900">{formatDate(r.leaveStartDate)}</span> → Expected Return:{' '}
+                        <span className="font-semibold text-slate-900">{formatDate(r.expectedReturnDate)}</span> ({r.totalLeaveDays} calendar days)
                       </p>
                       <div className="pt-2">
                         <LeaveBreakdownTable
@@ -2856,15 +2842,14 @@ export const EmployeeManagement: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Transfer Date <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="date"
+              <DateInput
                 required
                 value={transferForm.transferDate}
                 onChange={(e) => setTransferForm({ ...transferForm, transferDate: e.target.value })}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               />
               <p className="text-[10px] text-slate-400 mt-1">
-                Defaults to today ({new Date().toISOString().split('T')[0]}), but you can select an effective transfer date in the past or future.
+                Defaults to today ({formatDate(new Date())}), but you can select an effective transfer date in the past or future.
               </p>
             </div>
 

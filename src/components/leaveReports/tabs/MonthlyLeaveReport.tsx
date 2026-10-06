@@ -13,6 +13,7 @@ import {
   getMonthDateRangeForFY,
   getFinancialYearFromDate,
 } from '../leaveReportUtils';
+import { formatDate } from '../../../utils/dateUtils';
 import {
   Calendar,
   Search,
@@ -195,9 +196,9 @@ export const MonthlyLeaveReport: React.FC<MonthlyLeaveReportProps> = ({
         employeeName: txn.employeeName,
         farm: txn.farm,
         designation: txn.designation,
-        leaveStartDate: txn.leaveStartDate,
-        expectedReturnDate: txn.expectedReturnDate,
-        actualReturnDate: txn.actualReturnDate || txn.returnDetails?.actualReturnDate || '—',
+        leaveStartDate: formatDate(txn.leaveStartDate),
+        expectedReturnDate: formatDate(txn.expectedReturnDate),
+        actualReturnDate: txn.actualReturnDate || txn.returnDetails?.actualReturnDate ? formatDate(txn.actualReturnDate || txn.returnDetails?.actualReturnDate) : '—',
         ...typeCols,
         totalLeaveDays: txn.totalLeaveDays,
         status: txn.status,
@@ -430,9 +431,9 @@ export const MonthlyLeaveReport: React.FC<MonthlyLeaveReportProps> = ({
                     <td className="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">{txn.employeeName}</td>
                     <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{txn.farm}</td>
                     <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{txn.designation}</td>
-                    <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{txn.leaveStartDate}</td>
+                    <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{formatDate(txn.leaveStartDate)}</td>
                     <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap">
-                      {txn.expectedReturnDate}
+                      {formatDate(txn.expectedReturnDate)}
                     </td>
                     {primaryLeaveTypes.map((lt) => {
                       const found = txn.leaveTypes?.find((c) => c.leaveTypeId === lt.leaveTypeId);

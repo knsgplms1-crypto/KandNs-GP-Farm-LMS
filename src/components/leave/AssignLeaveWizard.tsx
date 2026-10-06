@@ -25,6 +25,8 @@ import {
   checkLeaveServiceEligibility,
   validateLeaveAllocationsServiceEligibility,
 } from '../../utils/serviceCalculator';
+import { formatDate } from '../../utils/dateUtils';
+import { DateInput } from '../common/DateInput';
 import {
   User,
   Calendar,
@@ -285,7 +287,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (newStart <= recEnd && newEnd >= recStart) {
         return {
           ok: false,
-          message: `Dates overlap with an existing active leave record (${rec.leaveId}: ${rec.leaveStartDate} to ${rec.expectedReturnDate}).`,
+          message: `Dates overlap with an existing active leave record (${rec.leaveId}: ${formatDate(rec.leaveStartDate)} to ${formatDate(rec.expectedReturnDate)}).`,
         };
       }
     }
@@ -874,8 +876,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Leave Start Date <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="date"
+                <DateInput
+                  required
                   value={leaveStartDate}
                   onChange={(e) => setLeaveStartDate(e.target.value)}
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -1063,11 +1065,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               <span className="text-[11px] font-bold text-blue-900 uppercase tracking-wider block">Leave Parameters</span>
               <div className="flex justify-between py-1 border-b border-blue-200/60">
                 <span className="text-slate-600">Start Date:</span>
-                <span className="font-mono font-bold text-slate-900">{leaveStartDate}</span>
+                <span className="font-mono font-bold text-slate-900">{formatDate(leaveStartDate)}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-blue-200/60">
                 <span className="text-slate-600">Expected Return Date:</span>
-                <span className="font-mono font-bold text-emerald-700">{expectedReturnDate}</span>
+                <span className="font-mono font-bold text-emerald-700">{formatDate(expectedReturnDate)}</span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-slate-600">Remarks:</span>

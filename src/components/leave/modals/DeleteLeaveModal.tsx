@@ -4,6 +4,7 @@ import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType } from '../../../types';
 import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
+import { formatDateRange } from '../../../utils/dateUtils';
 import { Trash2, X, AlertTriangle, RotateCcw, ShieldAlert } from 'lucide-react';
 
 interface DeleteLeaveModalProps {
@@ -260,7 +261,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
             <div className="flex justify-between py-1 border-b border-slate-200/60">
               <span className="text-slate-500">Leave Duration:</span>
               <span className="font-mono font-semibold text-slate-800">
-                {record.leaveStartDate} → {record.expectedReturnDate} ({record.totalLeaveDays}d)
+                {formatDateRange(record.leaveStartDate, record.expectedReturnDate)} ({record.totalLeaveDays}d)
               </span>
             </div>
             <div className="flex justify-between py-1">

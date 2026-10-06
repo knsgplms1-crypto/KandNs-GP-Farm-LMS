@@ -22,6 +22,155 @@ import {
   Coins,
 } from 'lucide-react';
 
+export interface NavCardGroupItem {
+  label: MainNavModule;
+  icon: React.FC<{ className?: string }>;
+  moduleId: string;
+  action: string;
+  description: string;
+}
+
+export interface NavCardGroup {
+  id: string;
+  cardNumber: number;
+  cardTitle: string;
+  items: NavCardGroupItem[];
+}
+
+export const NAV_CARD_GROUPS: NavCardGroup[] = [
+  // CARD 1
+  {
+    id: 'card-1',
+    cardNumber: 1,
+    cardTitle: 'Dashboard Overview',
+    items: [
+      {
+        label: 'Dashboard',
+        icon: LayoutDashboard,
+        moduleId: 'dashboard',
+        action: 'view',
+        description: 'Real-time staff status, active leaves, and farm metrics',
+      },
+    ],
+  },
+  // CARD 2
+  {
+    id: 'card-2',
+    cardNumber: 2,
+    cardTitle: 'Leave & Quota Operations',
+    items: [
+      {
+        label: 'Leave Management',
+        icon: CalendarCheck,
+        moduleId: 'leaves',
+        action: 'view',
+        description: 'Assign, extend, view, and close employee leaves',
+      },
+      {
+        label: 'Quota Management',
+        icon: Coins,
+        moduleId: 'quotas',
+        action: 'view',
+        description: 'Financial year quotas, adjustments, and carry forward',
+      },
+      {
+        label: 'Leave Reports',
+        icon: FileSpreadsheet,
+        moduleId: 'reports',
+        action: 'view',
+        description: 'Comprehensive leave analytics, history, and exports',
+      },
+      {
+        label: 'Leave Types',
+        icon: Layers,
+        moduleId: 'leave_types',
+        action: 'view',
+        description: 'Master leave category and entitlement definitions',
+      },
+    ],
+  },
+  // CARD 3
+  {
+    id: 'card-3',
+    cardNumber: 3,
+    cardTitle: 'Employee Management',
+    items: [
+      {
+        label: 'Employee Management',
+        icon: Users,
+        moduleId: 'employees',
+        action: 'view',
+        description: 'Staff directory, joining dates, DOB, and transfers',
+      },
+      {
+        label: 'Designations',
+        icon: Layers,
+        moduleId: 'designations',
+        action: 'view',
+        description: 'Staff designation and job role master setup',
+      },
+    ],
+  },
+  // CARD 4
+  {
+    id: 'card-4',
+    cardNumber: 4,
+    cardTitle: 'Farm & User Management',
+    items: [
+      {
+        label: 'Farm Management',
+        icon: Building2,
+        moduleId: 'farms',
+        action: 'view',
+        description: 'Grand Parent poultry farm locations and status',
+      },
+      {
+        label: 'User Management',
+        icon: UserCog,
+        moduleId: 'user_management',
+        action: 'view',
+        description: 'System user accounts, roles, and farm scope',
+      },
+      {
+        label: 'User Settings',
+        icon: Settings,
+        moduleId: 'user_settings',
+        action: 'view',
+        description: 'Personal profile and password preferences',
+      },
+    ],
+  },
+  // CARD 5
+  {
+    id: 'card-5',
+    cardNumber: 5,
+    cardTitle: 'Tools & System Settings',
+    items: [
+      {
+        label: 'Calculators',
+        icon: Calculator,
+        moduleId: 'calculators',
+        action: 'view',
+        description: 'Service tenure and pro-rated quota calculator tools',
+      },
+      {
+        label: 'Website Settings',
+        icon: Globe,
+        moduleId: 'website_settings',
+        action: 'manage',
+        description: 'Company branding, portal titles, and header config',
+      },
+      {
+        label: 'Backup & Restore',
+        icon: Database,
+        moduleId: 'backup_restore',
+        action: 'export',
+        description: 'Firestore database backups and restoration',
+      },
+    ],
+  },
+];
+
 interface AppLayoutProps {
   currentModule: MainNavModule;
   onNavigate: (module: MainNavModule) => void;
@@ -31,38 +180,6 @@ interface AppLayoutProps {
 export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate, children }) => {
   const { userProfile, assignedFarm, logout, systemSettings } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
-
-  // Main navigation items grouped according to required order with 4 separators
-  const navGroups: { label: MainNavModule; icon: React.FC<{ className?: string }>; moduleId: string; action: string }[][] = [
-    // Group 1: Primary Overview
-    [
-      { label: 'Dashboard', icon: LayoutDashboard, moduleId: 'dashboard', action: 'view' },
-    ],
-    // Group 2: Leave & Quota Operations
-    [
-      { label: 'Leave Management', icon: CalendarCheck, moduleId: 'leaves', action: 'view' },
-      { label: 'Quota Management', icon: Coins, moduleId: 'quotas', action: 'view' },
-      { label: 'Leave Reports', icon: FileSpreadsheet, moduleId: 'reports', action: 'view' },
-      { label: 'Leave Types', icon: Layers, moduleId: 'leave_types', action: 'view' },
-    ],
-    // Group 3: Workforce & Organization
-    [
-      { label: 'Employee Management', icon: Users, moduleId: 'employees', action: 'view' },
-      { label: 'Designations', icon: Layers, moduleId: 'designations', action: 'view' },
-    ],
-    // Group 4: Infrastructure & Access Control
-    [
-      { label: 'Farm Management', icon: Building2, moduleId: 'farms', action: 'view' },
-      { label: 'User Management', icon: UserCog, moduleId: 'user_management', action: 'view' },
-      { label: 'User Settings', icon: Settings, moduleId: 'user_settings', action: 'view' },
-    ],
-    // Group 5: Tools & System Administration
-    [
-      { label: 'Calculators', icon: Calculator, moduleId: 'calculators', action: 'view' },
-      { label: 'Website Settings', icon: Globe, moduleId: 'website_settings', action: 'manage' },
-      { label: 'Backup & Restore', icon: Database, moduleId: 'backup_restore', action: 'export' },
-    ],
-  ];
 
   const userRole = userProfile?.role || 'Office Clerk';
 
@@ -136,17 +253,19 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
             </div>
           </div>
 
-          {/* Navigation Links with Group Separators */}
-          <nav className="px-3 py-2">
-            {navGroups.map((group, groupIdx) => {
-              const visibleGroupItems = group.filter((item) => isNavVisible(item.moduleId, item.action));
+          {/* 5 Visual Navigation Cards in Sidebar */}
+          <nav className="px-3 py-2 space-y-3">
+            {NAV_CARD_GROUPS.map((group) => {
+              const visibleGroupItems = group.items.filter((item) =>
+                isNavVisible(item.moduleId, item.action)
+              );
               if (visibleGroupItems.length === 0) return null;
 
               return (
-                <React.Fragment key={groupIdx}>
-                  {groupIdx > 0 && (
-                    <div className="my-2.5 mx-2 border-t border-slate-800/80" role="separator" />
-                  )}
+                <div
+                  key={group.id}
+                  className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-2.5 shadow-sm space-y-1 transition-all"
+                >
                   <div className="space-y-1">
                     {visibleGroupItems.map((item) => {
                       const Icon = item.icon;
@@ -159,19 +278,19 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
                             onNavigate(item.label);
                             setMobileMenuOpen(false);
                           }}
-                          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-medium tracking-wide transition-all cursor-pointer ${
+                          className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium tracking-wide transition-all cursor-pointer ${
                             isActive
                               ? 'bg-blue-600 text-white shadow-sm font-semibold'
-                              : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                              : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                           }`}
                         >
-                          <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                          <span>{item.label}</span>
+                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                          <span className="truncate">{item.label}</span>
                         </button>
                       );
                     })}
                   </div>
-                </React.Fragment>
+                </div>
               );
             })}
           </nav>

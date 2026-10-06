@@ -44,10 +44,35 @@ export interface AuthoritativeLeaveBalance {
  */
 export const getFinancialYearFromDate = (dateStr: string): string => {
   if (!dateStr) return 'FY-2026-27';
-  const parts = dateStr.split('-');
-  if (parts.length < 2) return 'FY-2026-27';
-  const year = parseInt(parts[0], 10);
-  const month = parseInt(parts[1], 10);
+  let year: number;
+  let month: number;
+
+  const trimmed = dateStr.trim();
+  if (trimmed.includes('/')) {
+    const parts = trimmed.split('/');
+    if (parts.length >= 3) {
+      if (parts[0].length === 4) {
+        year = parseInt(parts[0], 10);
+        month = parseInt(parts[1], 10);
+      } else {
+        month = parseInt(parts[1], 10);
+        year = parseInt(parts[2], 10);
+      }
+    } else {
+      return 'FY-2026-27';
+    }
+  } else {
+    const parts = trimmed.split('-');
+    if (parts.length < 2) return 'FY-2026-27';
+    if (parts[0].length === 4) {
+      year = parseInt(parts[0], 10);
+      month = parseInt(parts[1], 10);
+    } else {
+      month = parseInt(parts[1], 10);
+      year = parseInt(parts[2], 10);
+    }
+  }
+
   if (isNaN(year) || isNaN(month)) return 'FY-2026-27';
 
   if (month >= 7) {

@@ -1,3 +1,5 @@
+export * from './dateUtils';
+
 export interface ValidationResult {
   valid: boolean;
   error?: string;

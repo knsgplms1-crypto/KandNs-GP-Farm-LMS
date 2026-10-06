@@ -12,6 +12,7 @@ import {
 } from '../../../types';
 import { exportReportToExcel, getFinancialYearFromDate } from '../leaveReportUtils';
 import { calculateTotalService } from '../../../utils/serviceCalculator';
+import { formatDate } from '../../../utils/dateUtils';
 import {
   History,
   Search,
@@ -199,7 +200,7 @@ export const EmployeeLeaveHistoryReport: React.FC<EmployeeLeaveHistoryReportProp
 
     exportReportToExcel({
       reportTitle: `Employee Leave History - ${employeeData.employeeName} (${employeeData.employeeId})`,
-      subTitle: `Farm: ${employeeData.farm} · Designation: ${employeeData.designation} · Joining: ${employeeData.joiningDate}`,
+      subTitle: `Farm: ${employeeData.farm} · Designation: ${employeeData.designation} · Joining: ${formatDate(employeeData.joiningDate)}`,
       appliedFilters: [
         { label: 'Employee', value: `${employeeData.employeeName} (${employeeData.employeeId})` },
         { label: 'Financial Year', value: filterFY },
@@ -340,7 +341,7 @@ export const EmployeeLeaveHistoryReport: React.FC<EmployeeLeaveHistoryReportProp
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-700/60 text-xs">
               <div>
                 <span className="text-slate-400 text-[10px] block">Joining Date</span>
-                <span className="font-mono text-slate-200">{employeeData.joiningDate}</span>
+                <span className="font-mono text-slate-200">{formatDate(employeeData.joiningDate)}</span>
               </div>
               <div>
                 <span className="text-slate-400 text-[10px] block">Total Service</span>
@@ -348,7 +349,7 @@ export const EmployeeLeaveHistoryReport: React.FC<EmployeeLeaveHistoryReportProp
               </div>
               <div>
                 <span className="text-slate-400 text-[10px] block">Date of Birth</span>
-                <span className="text-slate-200">{employeeData.dateOfBirth || '—'}</span>
+                <span className="text-slate-200">{formatDate(employeeData.dateOfBirth, '—')}</span>
               </div>
               <div>
                 <span className="text-slate-400 text-[10px] block">Total Leave Days Taken</span>
@@ -419,10 +420,10 @@ export const EmployeeLeaveHistoryReport: React.FC<EmployeeLeaveHistoryReportProp
                             {txn.leaveId}
                           </td>
                           <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 whitespace-nowrap">{fy}</td>
-                          <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{txn.leaveStartDate}</td>
-                          <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{txn.expectedReturnDate}</td>
+                          <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{formatDate(txn.leaveStartDate)}</td>
+                          <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{formatDate(txn.expectedReturnDate)}</td>
                           <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                            {txn.actualReturnDate || txn.returnDetails?.actualReturnDate || '—'}
+                            {txn.actualReturnDate || txn.returnDetails?.actualReturnDate ? formatDate(txn.actualReturnDate || txn.returnDetails?.actualReturnDate) : '—'}
                           </td>
                           <td className="px-3 py-2.5 text-slate-800 font-medium whitespace-nowrap">{typesStr}</td>
                           <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">

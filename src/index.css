@@ -221,6 +221,15 @@ select {
   appearance: none;
 }
 
+/* Perfect Vertical Centering for Native Date Picker Calendar Indicator */
+input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  margin-top: auto !important;
+  margin-bottom: auto !important;
+  align-self: center !important;
+  vertical-align: middle !important;
+}
+
 /* Consistent Dropdown Select with custom down-chevron indicator */
 select {
   background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%2364748b' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e") !important;

@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Employee, Farm, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
+import { formatDate } from '../../utils/dateUtils';
 import {
   Search,
   Printer,
@@ -235,11 +236,11 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                         </td>
 
                         {/* 4. Start Date */}
-                        <td className="px-3 py-2.5 font-mono whitespace-nowrap">{rec.leaveStartDate}</td>
+                        <td className="px-3 py-2.5 font-mono whitespace-nowrap">{formatDate(rec.leaveStartDate)}</td>
 
                         {/* 5. Expected Return */}
                         <td className="px-3 py-2.5 font-mono font-bold text-emerald-700 whitespace-nowrap">
-                          {rec.expectedReturnDate}
+                          {formatDate(rec.expectedReturnDate)}
                         </td>
 
                         {/* 6. Days */}

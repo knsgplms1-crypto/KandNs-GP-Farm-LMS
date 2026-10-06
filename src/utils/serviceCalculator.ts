@@ -1,13 +1,38 @@
+import { parseDateToISO } from './dateUtils';
+
 export const calculateTotalService = (joiningDateStr?: string, targetDateStr?: string): string => {
   if (!joiningDateStr || typeof joiningDateStr !== 'string') return '0 Years, 0 Months, 0 Days';
 
   const cleanStr = joiningDateStr.trim();
-  const parts = cleanStr.split('-');
-  if (parts.length !== 3) return '0 Years, 0 Months, 0 Days';
+  let startY: number, startM: number, startD: number;
 
-  const startY = parseInt(parts[0], 10);
-  const startM = parseInt(parts[1], 10) - 1; // 0-indexed month
-  const startD = parseInt(parts[2], 10);
+  if (cleanStr.includes('-')) {
+    const parts = cleanStr.split('-');
+    if (parts.length !== 3) return '0 Years, 0 Months, 0 Days';
+    if (parts[0].length === 4) {
+      startY = parseInt(parts[0], 10);
+      startM = parseInt(parts[1], 10) - 1;
+      startD = parseInt(parts[2], 10);
+    } else {
+      startD = parseInt(parts[0], 10);
+      startM = parseInt(parts[1], 10) - 1;
+      startY = parseInt(parts[2], 10);
+    }
+  } else if (cleanStr.includes('/')) {
+    const parts = cleanStr.split('/');
+    if (parts.length !== 3) return '0 Years, 0 Months, 0 Days';
+    if (parts[0].length === 4) {
+      startY = parseInt(parts[0], 10);
+      startM = parseInt(parts[1], 10) - 1;
+      startD = parseInt(parts[2], 10);
+    } else {
+      startD = parseInt(parts[0], 10);
+      startM = parseInt(parts[1], 10) - 1;
+      startY = parseInt(parts[2], 10);
+    }
+  } else {
+    return '0 Years, 0 Months, 0 Days';
+  }
 
   if (isNaN(startY) || isNaN(startM) || isNaN(startD)) return '0 Years, 0 Months, 0 Days';
 
@@ -60,7 +85,8 @@ export const getFinancialYearRange = (date: Date) => {
 };
 
 export const calculateProratedLeaves = (joiningDateStr: string) => {
-  const joiningDate = new Date(joiningDateStr);
+  const isoDate = parseDateToISO(joiningDateStr) || joiningDateStr;
+  const joiningDate = new Date(isoDate);
   joiningDate.setHours(0, 0, 0, 0);
 
   const { end } = getFinancialYearRange(new Date());

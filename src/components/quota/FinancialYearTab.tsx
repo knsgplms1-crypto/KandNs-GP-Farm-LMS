@@ -9,6 +9,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { FinancialYear, EmployeeQuota, LeaveRecord } from '../../types';
+import { formatDate } from '../../utils/dateUtils';
+import { DateInput } from '../common/DateInput';
 import {
   Calendar,
   Plus,
@@ -364,7 +366,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
               <div>
                 <h3 className="text-lg font-bold text-slate-900">{fy.yearName}</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {fy.startDate} to {fy.endDate}
+                  {formatDate(fy.startDate)} to {formatDate(fy.endDate)}
                 </p>
               </div>
 
@@ -466,8 +468,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Start Date <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="date"
+                  <DateInput
                     value={newYearForm.startDate}
                     onChange={(e) => setNewYearForm({ ...newYearForm, startDate: e.target.value })}
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -479,8 +480,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     End Date <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="date"
+                  <DateInput
                     value={newYearForm.endDate}
                     onChange={(e) => setNewYearForm({ ...newYearForm, endDate: e.target.value })}
                     className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -548,7 +548,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
               <div>
                 <h3 className="text-base font-bold text-slate-900">Close Financial Year</h3>
                 <p className="text-xs text-slate-500">
-                  {closingFY.yearName} ({closingFY.startDate} to {closingFY.endDate})
+                  {closingFY.yearName} ({formatDate(closingFY.startDate)} to {formatDate(closingFY.endDate)})
                 </p>
               </div>
             </div>

@@ -5,6 +5,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, Employee } from '../../../types';
 import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
 import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
+import { formatDate } from '../../../utils/dateUtils';
 import { Clock, X, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
 
 interface ExtendLeaveModalProps {
@@ -275,11 +276,11 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
             </div>
             <div>
               <span className="text-slate-500 block text-[10px]">Current Return Date</span>
-              <span className="font-mono font-bold text-slate-800">{record.expectedReturnDate}</span>
+              <span className="font-mono font-bold text-slate-800">{formatDate(record.expectedReturnDate)}</span>
             </div>
             <div>
               <span className="text-slate-500 block text-[10px]">New Expected Return</span>
-              <span className="font-mono font-bold text-emerald-700">{newExpectedReturnDate}</span>
+              <span className="font-mono font-bold text-emerald-700">{formatDate(newExpectedReturnDate)}</span>
             </div>
           </div>
 

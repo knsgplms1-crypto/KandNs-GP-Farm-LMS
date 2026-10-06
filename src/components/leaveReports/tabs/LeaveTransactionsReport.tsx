@@ -9,6 +9,8 @@ import {
   LeaveRecord,
 } from '../../../types';
 import { exportReportToExcel, FY_MONTHS, getFinancialYearFromDate } from '../leaveReportUtils';
+import { formatDate } from '../../../utils/dateUtils';
+import { DateInput } from '../../common/DateInput';
 import {
   FileText,
   Search,
@@ -236,9 +238,9 @@ export const LeaveTransactionsReport: React.FC<LeaveTransactionsReportProps> = (
         employeeName: row.employeeName,
         farm: row.farm,
         designation: row.designation,
-        leaveStartDate: row.leaveStartDate,
-        expectedReturnDate: row.expectedReturnDate,
-        actualReturnDate: row.actualReturnDate || row.returnDetails?.actualReturnDate || '—',
+        leaveStartDate: formatDate(row.leaveStartDate),
+        expectedReturnDate: formatDate(row.expectedReturnDate),
+        actualReturnDate: row.actualReturnDate || row.returnDetails?.actualReturnDate ? formatDate(row.actualReturnDate || row.returnDetails?.actualReturnDate) : '—',
         ...typeDays,
         totalLeaveDays: row.totalLeaveDays,
         status: row.status,
@@ -512,8 +514,7 @@ export const LeaveTransactionsReport: React.FC<LeaveTransactionsReportProps> = (
           <div className="sm:col-span-2 lg:col-span-3 flex items-center gap-2">
             <div className="w-1/2">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Date Range: From</label>
-              <input
-                type="date"
+              <DateInput
                 value={filterDateFrom}
                 onChange={(e) => setFilterDateFrom(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none"
@@ -521,8 +522,7 @@ export const LeaveTransactionsReport: React.FC<LeaveTransactionsReportProps> = (
             </div>
             <div className="w-1/2">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">To</label>
-              <input
-                type="date"
+              <DateInput
                 value={filterDateTo}
                 onChange={(e) => setFilterDateTo(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none"
@@ -588,13 +588,13 @@ export const LeaveTransactionsReport: React.FC<LeaveTransactionsReportProps> = (
                         {row.designation}
                       </td>
                       <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                        {row.leaveStartDate}
+                        {formatDate(row.leaveStartDate)}
                       </td>
                       <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                        {row.expectedReturnDate}
+                        {formatDate(row.expectedReturnDate)}
                       </td>
                       <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                        {row.actualReturnDate || row.returnDetails?.actualReturnDate || '—'}
+                        {row.actualReturnDate || row.returnDetails?.actualReturnDate ? formatDate(row.actualReturnDate || row.returnDetails?.actualReturnDate) : '—'}
                       </td>
                       {primaryLeaveTypes.map((lt) => {
                         const child = row.leaveTypes?.find((c) => c.leaveTypeId === lt.leaveTypeId);

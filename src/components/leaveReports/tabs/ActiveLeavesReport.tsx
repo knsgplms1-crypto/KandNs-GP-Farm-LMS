@@ -8,6 +8,7 @@ import {
   CombinedLeaveTransaction,
 } from '../../../types';
 import { exportReportToExcel } from '../leaveReportUtils';
+import { formatDate } from '../../../utils/dateUtils';
 import {
   Clock,
   Search,
@@ -215,8 +216,8 @@ export const ActiveLeavesReport: React.FC<ActiveLeavesReportProps> = ({
       employeeName: r.employeeName,
       farm: r.farm,
       designation: r.designation,
-      leaveStartDate: r.leaveStartDate,
-      expectedReturnDate: r.expectedReturnDate,
+      leaveStartDate: formatDate(r.leaveStartDate),
+      expectedReturnDate: formatDate(r.expectedReturnDate),
       leaveTypesBreakdown: r.leaveTypesBreakdown,
       totalLeaveDays: r.totalLeaveDays,
       daysCompleted: r.daysCompleted,
@@ -441,9 +442,9 @@ export const ActiveLeavesReport: React.FC<ActiveLeavesReportProps> = ({
                     <td className="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">{r.employeeName}</td>
                     <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{r.farm}</td>
                     <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{r.designation}</td>
-                    <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{r.leaveStartDate}</td>
+                    <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{formatDate(r.leaveStartDate)}</td>
                     <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap">
-                      {r.expectedReturnDate}
+                      {formatDate(r.expectedReturnDate)}
                     </td>
                     <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap">{r.leaveTypesBreakdown}</td>
                     <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">

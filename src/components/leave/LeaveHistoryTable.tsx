@@ -1,5 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { CombinedLeaveTransaction, Employee, Farm, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
+import { formatDate, formatDateRange } from '../../utils/dateUtils';
+import { DateInput } from '../common/DateInput';
 import {
   History,
   Search,
@@ -253,26 +255,24 @@ export const LeaveHistoryTable: React.FC<LeaveHistoryTableProps> = ({
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-1.5">
               <span className="text-slate-500 text-[11px]">From:</span>
-              <input
-                type="date"
+              <DateInput
                 value={dateFrom}
                 onChange={(e) => {
                   setDateFrom(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs"
+                className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs w-36"
               />
             </div>
             <div className="flex items-center gap-1.5">
               <span className="text-slate-500 text-[11px]">To:</span>
-              <input
-                type="date"
+              <DateInput
                 value={dateTo}
                 onChange={(e) => {
                   setDateTo(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs"
+                className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs w-36"
               />
             </div>
           </div>
@@ -361,7 +361,7 @@ export const LeaveHistoryTable: React.FC<LeaveHistoryTableProps> = ({
 
                         {/* 4. Duration */}
                         <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                          {rec.leaveStartDate} → {rec.expectedReturnDate}
+                          {formatDateRange(rec.leaveStartDate, rec.expectedReturnDate)}
                         </td>
 
                         {/* 5. Total Days */}

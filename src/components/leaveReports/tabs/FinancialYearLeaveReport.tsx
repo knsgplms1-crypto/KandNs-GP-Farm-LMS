@@ -15,6 +15,7 @@ import {
 import { calculateAuthoritativeLeaveUsage, getFinancialYearDateRange } from '../../../utils/leaveCalculations';
 import { exportReportToExcel } from '../leaveReportUtils';
 import { EmployeeSearchSelect } from '../EmployeeSearchSelect';
+import { formatDate } from '../../../utils/dateUtils';
 import {
   Calendar,
   Search,
@@ -771,10 +772,10 @@ export const FinancialYearLeaveReport: React.FC<FinancialYearLeaveReportProps> =
                           <td className="px-3.5 py-2.5 font-mono font-bold text-blue-600 whitespace-nowrap">
                             {rec.leaveId}
                           </td>
-                          <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{rec.leaveStartDate}</td>
-                          <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{rec.expectedReturnDate}</td>
+                          <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{formatDate(rec.leaveStartDate)}</td>
+                          <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{formatDate(rec.expectedReturnDate)}</td>
                           <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                            {rec.actualReturnDate || '—'}
+                            {rec.actualReturnDate ? formatDate(rec.actualReturnDate) : '—'}
                           </td>
                           <td className="px-3 py-2.5 text-slate-800 font-medium whitespace-nowrap">{typesStr}</td>
                           <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">

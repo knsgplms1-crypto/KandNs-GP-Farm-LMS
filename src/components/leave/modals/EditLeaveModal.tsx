@@ -5,6 +5,8 @@ import { useAuth } from '../../../context/AuthContext';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveRecord, LeaveType, ReliefStatus, SanctionStatus, Employee } from '../../../types';
 import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
 import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
+import { formatDate } from '../../../utils/dateUtils';
+import { DateInput } from '../../common/DateInput';
 import { Edit3, X, AlertCircle, Save } from 'lucide-react';
 
 interface EditLeaveModalProps {
@@ -127,7 +129,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
             const serviceRes = checkLeaveServiceEligibility(emp, lt, leaveStartDate);
             if (!serviceRes.eligible) {
               setError(
-                `Eligibility Block: Employee is not eligible for "${lt.leaveTypeName}". Minimum service required is ${serviceRes.requiredDays} days, but employee currently has ${serviceRes.currentServiceDays} day${serviceRes.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${emp.joiningDate || 'N/A'}).`
+                `Eligibility Block: Employee is not eligible for "${lt.leaveTypeName}". Minimum service required is ${serviceRes.requiredDays} days, but employee currently has ${serviceRes.currentServiceDays} day${serviceRes.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${formatDate(emp.joiningDate) || 'N/A'}).`
               );
               return;
             }
@@ -307,8 +309,8 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Start Date <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="date"
+              <DateInput
+                required
                 value={leaveStartDate}
                 onChange={(e) => setLeaveStartDate(e.target.value)}
                 className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -349,7 +351,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
                 Leave Allocations Breakdown
               </label>
               <span className="text-xs font-bold text-blue-600 font-mono">
-                Total: {totalAssignedDays}d (Expected Return: {expectedReturnDate})
+                Total: {totalAssignedDays}d (Expected Return: {formatDate(expectedReturnDate)})
               </span>
             </div>
 

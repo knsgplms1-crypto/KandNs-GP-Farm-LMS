@@ -3,6 +3,8 @@ import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee } from '../types';
+import { formatDate } from '../utils/dateUtils';
+import { DateInput } from './common/DateInput';
 import { Calculator, Calendar, Clock, UserCheck, Search, ChevronDown, X, Check } from 'lucide-react';
 
 // Helper to get local today date avoiding timezone shift
@@ -360,7 +362,7 @@ export const Calculators: React.FC = () => {
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs flex justify-between">
                 <div>
                   <span className="text-slate-500">Joining Date: </span>
-                  <span className="font-semibold text-slate-900">{selectedEmp.joiningDate}</span>
+                  <span className="font-semibold text-slate-900">{formatDate(selectedEmp.joiningDate)}</span>
                 </div>
                 <div>
                   <span className="text-slate-500">Designation: </span>
@@ -373,8 +375,7 @@ export const Calculators: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Service As Of Date (Past / Today / Future)
               </label>
-              <input
-                type="date"
+              <DateInput
                 value={serviceAsOfDate}
                 onChange={(e) => setServiceAsOfDate(e.target.value)}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -434,8 +435,7 @@ export const Calculators: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Joining Date (Inclusive)
               </label>
-              <input
-                type="date"
+              <DateInput
                 value={quotaJoiningDate}
                 onChange={(e) => setQuotaJoiningDate(e.target.value)}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -446,8 +446,7 @@ export const Calculators: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 To Date (Inclusive, e.g. FY End Jun 30)
               </label>
-              <input
-                type="date"
+              <DateInput
                 value={quotaToDate}
                 onChange={(e) => setQuotaToDate(e.target.value)}
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"

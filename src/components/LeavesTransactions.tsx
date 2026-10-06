@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { CombinedLeaveTransaction, Employee, Farm, LeaveType } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
+import { formatDate } from '../utils/dateUtils';
+import { DateInput } from './common/DateInput';
 import {
   FileText,
   Search,
@@ -250,17 +252,17 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
         `"${t.employeeName}"`,
         `"${t.farm}"`,
         `"${t.designation}"`,
-        `"${t.leaveStartDate}"`,
-        `"${t.leaveEndDate || t.expectedReturnDate}"`,
+        `"${formatDate(t.leaveStartDate)}"`,
+        `"${formatDate(t.leaveEndDate || t.expectedReturnDate)}"`,
         `"${typesStr}"`,
         t.totalLeaveDays,
         `"${t.relief || 'Relief Not Required'}"`,
         `"${t.sanctioned || 'Sanctioned'}"`,
-        `"${t.expectedReturnDate}"`,
-        `"${t.actualReturnDate || '—'}"`,
+        `"${formatDate(t.expectedReturnDate)}"`,
+        `"${t.actualReturnDate ? formatDate(t.actualReturnDate) : '—'}"`,
         `"${t.status}"`,
         `"${t.assignedBy || ''}"`,
-        `"${t.transactionDate}"`,
+        `"${formatDate(t.transactionDate)}"`,
         `"${t.transactionTime || ''}"`,
         `"${(t.remarks || '').replace(/"/g, '""')}"`,
       ];
@@ -560,8 +562,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
           <div className="flex gap-2">
             <div className="w-1/2">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">From Date</label>
-              <input
-                type="date"
+              <DateInput
                 value={dateFrom}
                 onChange={(e) => {
                   setDateFrom(e.target.value);
@@ -572,8 +573,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
             </div>
             <div className="w-1/2">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">To Date</label>
-              <input
-                type="date"
+              <DateInput
                 value={dateTo}
                 onChange={(e) => {
                   setDateTo(e.target.value);
@@ -774,12 +774,12 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
 
                       {/* 6. Start Date */}
                       <td className="px-3 py-2.5 text-slate-700 font-mono whitespace-nowrap">
-                        {txn.leaveStartDate}
+                        {formatDate(txn.leaveStartDate)}
                       </td>
 
                       {/* 7. End Date */}
                       <td className="px-3 py-2.5 text-slate-700 font-mono whitespace-nowrap">
-                        {txn.leaveEndDate || txn.expectedReturnDate}
+                        {formatDate(txn.leaveEndDate || txn.expectedReturnDate)}
                       </td>
 
                       {/* 8. Combined Leave Type(s) Tags */}
@@ -1037,22 +1037,22 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
                     <span className="text-slate-500 block text-[11px]">Leave Start Date</span>
-                    <span className="font-mono font-semibold text-slate-900">{selectedTxn.leaveStartDate}</span>
+                    <span className="font-mono font-semibold text-slate-900">{formatDate(selectedTxn.leaveStartDate)}</span>
                   </div>
                   <div>
                     <span className="text-slate-500 block text-[11px]">Leave End Date</span>
                     <span className="font-mono font-semibold text-slate-900">
-                      {selectedTxn.leaveEndDate || selectedTxn.expectedReturnDate}
+                      {formatDate(selectedTxn.leaveEndDate || selectedTxn.expectedReturnDate)}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-500 block text-[11px]">Expected Return Date</span>
-                    <span className="font-mono font-bold text-emerald-700">{selectedTxn.expectedReturnDate}</span>
+                    <span className="font-mono font-bold text-emerald-700">{formatDate(selectedTxn.expectedReturnDate)}</span>
                   </div>
                   <div>
                     <span className="text-slate-500 block text-[11px]">Actual Return Date</span>
                     <span className="font-mono font-semibold text-slate-800">
-                      {selectedTxn.actualReturnDate || 'Not yet returned'}
+                      {selectedTxn.actualReturnDate ? formatDate(selectedTxn.actualReturnDate) : 'Not yet returned'}
                     </span>
                   </div>
                 </div>

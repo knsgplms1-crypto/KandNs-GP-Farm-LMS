@@ -1,6 +1,7 @@
 import React from 'react';
 import { CombinedLeaveTransaction, Employee, LeaveExtension, LeaveRecord, LeaveType } from '../../../types';
 import { LeaveBreakdownTable } from '../../LeaveBreakdownTable';
+import { formatDate } from '../../../utils/dateUtils';
 import {
   X,
   FileText,
@@ -157,15 +158,15 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
               </span>
               <div className="flex justify-between py-1 border-b border-blue-200/60">
                 <span className="text-slate-600">Start Date:</span>
-                <span className="font-mono font-bold text-slate-900">{record.leaveStartDate}</span>
+                <span className="font-mono font-bold text-slate-900">{formatDate(record.leaveStartDate)}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-blue-200/60">
                 <span className="text-slate-600">Expected Return:</span>
-                <span className="font-mono font-bold text-emerald-700">{record.expectedReturnDate}</span>
+                <span className="font-mono font-bold text-emerald-700">{formatDate(record.expectedReturnDate)}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-blue-200/60">
                 <span className="text-slate-600">Actual Return:</span>
-                <span className="font-mono font-bold text-slate-900">{record.actualReturnDate || '— (Active/Pending)'}</span>
+                <span className="font-mono font-bold text-slate-900">{record.actualReturnDate ? formatDate(record.actualReturnDate) : '— (Active/Pending)'}</span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-slate-600">Created / Assigned By:</span>
