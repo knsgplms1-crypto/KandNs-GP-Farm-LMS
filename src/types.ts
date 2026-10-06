@@ -126,10 +126,14 @@ export interface Employee {
   dailyWagesHireDate?: string; // Optional YYYY-MM-DD
   transferDate?: string; // Optional YYYY-MM-DD (Preserved for backward compatibility)
   lastTransferDate?: string; // Optional YYYY-MM-DD
-  province?: string; // Optional Province
+  cnicNumber?: string; // Optional CNIC Number (Field 9)
+  cnicExpiryDate?: string; // Optional CNIC Expiry Date (Field 10)
+  location?: string; // Optional Location (Field 11)
+  mobileNumber?: string; // Optional Mobile Number (Field 12)
+  province?: string; // Optional Province (Historical field preserved)
   provinceRegion?: string; // Optional Province/Region (Preserved for backward compatibility)
-  district?: string; // Optional District
-  cityArea?: string; // Optional City/Area
+  district?: string; // Optional District (Historical field preserved)
+  cityArea?: string; // Optional City/Area (Historical field preserved)
   employmentType?: string; // Historical field preserved for backward compatibility
   employmentStatus?: 'Active' | 'Inactive'; // Overall company record status
   employeeStatus: EmployeeStatus; // Leave / Duty status

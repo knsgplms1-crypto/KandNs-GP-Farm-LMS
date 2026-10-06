@@ -306,6 +306,10 @@ export interface EmployeeInputData {
   joiningDate: string;
   dateOfBirth?: string;
   lastTransferDate?: string;
+  cnicNumber?: string;
+  cnicExpiryDate?: string;
+  location?: string;
+  mobileNumber?: string;
   province?: string;
   district?: string;
   cityArea?: string;
@@ -415,9 +419,17 @@ export const validateEmployeeData = (
     }
   }
 
-  // 9. Province (Optional - blank allowed)
-  // 10. District (Optional - blank allowed)
-  // 11. City / Area (Optional - blank allowed)
+  // 9. CNIC Number (Optional - no restrictions, blank allowed)
+  // 10. CNIC Expiry Date (Optional - validate date if provided)
+  const cnicExp = (data.cnicExpiryDate || '').trim();
+  if (cnicExp) {
+    const pDate = parseFlexibleDate(cnicExp);
+    if (!pDate.valid || !pDate.isoDate) {
+      errors.push(`Invalid CNIC Expiry Date "${cnicExp}". Expected format: DD/MM/YYYY or YYYY-MM-DD.`);
+    }
+  }
+  // 11. Location (Optional - no restrictions, blank allowed)
+  // 12. Mobile Number (Optional - no restrictions, blank allowed)
 
   return {
     valid: errors.length === 0,

@@ -115,7 +115,7 @@ export const EmployeeManagement: React.FC = () => {
   const [employeeClosures, setEmployeeClosures] = useState<any[]>([]);
   const [employeeTransfers, setEmployeeTransfers] = useState<FarmTransferRecord[]>([]);
 
-  // Add Employee Form State (11 Authoritative Fields per specification)
+  // Add Employee Form State (12 Fields per specification)
   const [addForm, setAddForm] = useState<{
     registrationType: EmployeeRegistrationType | '';
     employeeId: string;
@@ -125,9 +125,10 @@ export const EmployeeManagement: React.FC = () => {
     joiningDate: string;
     dateOfBirth: string;
     lastTransferDate: string;
-    province: string;
-    district: string;
-    cityArea: string;
+    cnicNumber: string;
+    cnicExpiryDate: string;
+    location: string;
+    mobileNumber: string;
   }>({
     registrationType: '',
     employeeId: '',
@@ -137,9 +138,10 @@ export const EmployeeManagement: React.FC = () => {
     joiningDate: new Date().toISOString().split('T')[0],
     dateOfBirth: '',
     lastTransferDate: '',
-    province: '',
-    district: '',
-    cityArea: '',
+    cnicNumber: '',
+    cnicExpiryDate: '',
+    location: '',
+    mobileNumber: '',
   });
   const [addStep, setAddStep] = useState<'info' | 'summary'>('info');
 
@@ -151,9 +153,10 @@ export const EmployeeManagement: React.FC = () => {
     joiningDate: string;
     dateOfBirth: string;
     transferDate: string;
-    provinceRegion: string;
-    district: string;
-    cityArea: string;
+    cnicNumber: string;
+    cnicExpiryDate: string;
+    location: string;
+    mobileNumber: string;
     employmentStatus: 'Active' | 'Inactive';
   }>({
     employeeName: '',
@@ -161,9 +164,10 @@ export const EmployeeManagement: React.FC = () => {
     joiningDate: '',
     dateOfBirth: '',
     transferDate: '',
-    provinceRegion: '',
-    district: '',
-    cityArea: '',
+    cnicNumber: '',
+    cnicExpiryDate: '',
+    location: '',
+    mobileNumber: '',
     employmentStatus: 'Active',
   });
 
@@ -340,6 +344,9 @@ export const EmployeeManagement: React.FC = () => {
     try {
       const now = new Date().toISOString();
       const lastTf = addForm.registrationType === 'New Employee' ? '' : (addForm.lastTransferDate ? addForm.lastTransferDate.trim() : '');
+      const cnicExpParsed = parseFlexibleDate(addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
+      const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
+
       const newEmp: Employee = {
         employeeId: empId,
         employeeName: addForm.employeeName.trim(),
@@ -350,10 +357,10 @@ export const EmployeeManagement: React.FC = () => {
         dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
         lastTransferDate: lastTf,
         transferDate: lastTf, // Preserved for backward compatibility
-        province: addForm.province ? addForm.province.trim() : '',
-        provinceRegion: addForm.province ? addForm.province.trim() : '', // Preserved for backward compatibility
-        district: addForm.district ? addForm.district.trim() : '',
-        cityArea: addForm.cityArea ? addForm.cityArea.trim() : '',
+        cnicNumber: addForm.cnicNumber ? addForm.cnicNumber.trim() : '',
+        cnicExpiryDate: cnicExpVal,
+        location: addForm.location ? addForm.location.trim() : '',
+        mobileNumber: addForm.mobileNumber ? addForm.mobileNumber.trim() : '',
         employmentStatus: 'Active',
         employeeStatus: 'Present/Active',
         createdDate: now,
@@ -373,9 +380,10 @@ export const EmployeeManagement: React.FC = () => {
         joiningDate: new Date().toISOString().split('T')[0],
         dateOfBirth: '',
         lastTransferDate: '',
-        province: '',
-        district: '',
-        cityArea: '',
+        cnicNumber: '',
+        cnicExpiryDate: '',
+        location: '',
+        mobileNumber: '',
       });
       setAddStep('info');
       setActiveSubTab('list');
@@ -390,6 +398,9 @@ export const EmployeeManagement: React.FC = () => {
   const handleSaveEditProfile = async () => {
     if (!editingEmployee) return;
     try {
+      const cnicExpParsed = parseFlexibleDate(editForm.cnicExpiryDate ? editForm.cnicExpiryDate.trim() : '');
+      const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (editForm.cnicExpiryDate ? editForm.cnicExpiryDate.trim() : '');
+
       const empRef = doc(db, 'Employees', editingEmployee.employeeId);
       await updateDoc(empRef, {
         employeeName: editForm.employeeName.trim(),
@@ -397,9 +408,10 @@ export const EmployeeManagement: React.FC = () => {
         joiningDate: editForm.joiningDate,
         dateOfBirth: editForm.dateOfBirth ? editForm.dateOfBirth.trim() : '',
         transferDate: editForm.transferDate ? editForm.transferDate.trim() : '',
-        provinceRegion: editForm.provinceRegion ? editForm.provinceRegion.trim() : '',
-        district: editForm.district ? editForm.district.trim() : '',
-        cityArea: editForm.cityArea ? editForm.cityArea.trim() : '',
+        cnicNumber: editForm.cnicNumber ? editForm.cnicNumber.trim() : '',
+        cnicExpiryDate: cnicExpVal,
+        location: editForm.location ? editForm.location.trim() : '',
+        mobileNumber: editForm.mobileNumber ? editForm.mobileNumber.trim() : '',
         employmentStatus: editForm.employmentStatus || 'Active',
         lastUpdated: new Date().toISOString(),
       });
@@ -552,9 +564,10 @@ export const EmployeeManagement: React.FC = () => {
         '01/10/2026',
         '15/05/1995',
         '',
-        'Khyber Pakhtunkhwa',
-        'Abbottabad',
-        'Abbottabad',
+        '37405-1234567-1',
+        '01/10/2030',
+        'Rawalpindi',
+        '03001234567',
       ];
       const sampleRow2 = [
         'Already in Service',
@@ -565,9 +578,10 @@ export const EmployeeManagement: React.FC = () => {
         '10/03/2020',
         '20/08/1988',
         '15/07/2025',
-        'Khyber Pakhtunkhwa',
+        '37405-7654321-9',
+        '15/05/2029',
         'Abbottabad',
-        'Abbottabad',
+        '03129876543',
       ];
 
       const worksheet = XLSX.utils.aoa_to_sheet([headers, sampleRow1, sampleRow2]);
@@ -581,9 +595,10 @@ export const EmployeeManagement: React.FC = () => {
         { wch: 16 }, // Joining Date
         { wch: 16 }, // Date of Birth
         { wch: 20 }, // Last Transfer Date
-        { wch: 24 }, // Province
-        { wch: 20 }, // District
-        { wch: 20 }, // City / Area
+        { wch: 20 }, // CNIC Number
+        { wch: 18 }, // CNIC Expiry Date
+        { wch: 20 }, // Location
+        { wch: 18 }, // Mobile Number
       ];
 
       const workbook = XLSX.utils.book_new();
@@ -618,9 +633,11 @@ export const EmployeeManagement: React.FC = () => {
       if (clean === 'Joining Date' || clean === 'Employee Joining Date') return true;
       if (clean === 'Date of Birth' || clean === 'Date of Birth (Optional)') return true;
       if (clean === 'Last Transfer Date' || clean === 'Last Transfer Date (Optional)' || clean === 'Transfer Date' || clean === 'Transfer Date (Optional)') return true;
-      if (clean === 'Province' || clean === 'Province (Optional)' || clean === 'Province/Region' || clean === 'Province/Region (Optional)') return true;
-      if (clean === 'District' || clean === 'District (Optional)') return true;
-      if (clean === 'City / Area' || clean === 'City / Area (Optional)' || clean === 'City/Area' || clean === 'City/Area (Optional)') return true;
+      if (clean === 'CNIC Number' || clean === 'CNIC Number (Optional)') return true;
+      if (clean === 'CNIC Expiry Date' || clean === 'CNIC Expiry Date (Optional)') return true;
+      if (clean === 'Location' || clean === 'Location (Optional)') return true;
+      if (clean === 'Mobile Number' || clean === 'Mobile Number (Optional)') return true;
+      if (clean === 'Province' || clean === 'District' || clean === 'City / Area') return true;
       return false;
     };
 
@@ -648,21 +665,15 @@ export const EmployeeManagement: React.FC = () => {
         rowObj['Transfer Date (Optional)'] ||
         ''
       ).trim();
-      const provinceRaw = String(
-        rowObj['Province'] ||
-        rowObj['Province (Optional)'] ||
-        rowObj['Province/Region'] ||
-        rowObj['Province/Region (Optional)'] ||
-        ''
-      ).trim();
-      const districtRaw = String(rowObj['District'] || rowObj['District (Optional)'] || '').trim();
-      const cityRaw = String(
-        rowObj['City / Area'] ||
-        rowObj['City / Area (Optional)'] ||
-        rowObj['City/Area'] ||
-        rowObj['City/Area (Optional)'] ||
-        ''
-      ).trim();
+      const cnicNumRaw = String(rowObj['CNIC Number'] || rowObj['CNIC Number (Optional)'] || '').trim();
+      const cnicExpRaw = String(rowObj['CNIC Expiry Date'] || rowObj['CNIC Expiry Date (Optional)'] || '').trim();
+      const locationRaw = String(rowObj['Location'] || rowObj['Location (Optional)'] || '').trim();
+      const mobileNumRaw = String(rowObj['Mobile Number'] || rowObj['Mobile Number (Optional)'] || '').trim();
+
+      const cnicExpParsed = parseFlexibleDate(cnicExpRaw);
+      if (cnicExpRaw && (!cnicExpParsed.valid || !cnicExpParsed.isoDate)) {
+        errors.push({ row: rowNum, empId, message: `Invalid CNIC Expiry Date "${cnicExpRaw}". Expected format: DD/MM/YYYY.` });
+      }
 
       // Check if sample row was left in the file
       const isSample =
@@ -716,9 +727,10 @@ export const EmployeeManagement: React.FC = () => {
           joiningDate: joinParsed.valid && joinParsed.isoDate ? joinParsed.isoDate : joinDateRaw,
           dateOfBirth: dobParsed.valid && dobParsed.isoDate ? dobParsed.isoDate : dobRaw,
           lastTransferDate: tfParsed.valid && tfParsed.isoDate ? tfParsed.isoDate : tfRaw,
-          province: provinceRaw,
-          district: districtRaw,
-          cityArea: cityRaw,
+          cnicNumber: cnicNumRaw,
+          cnicExpiryDate: cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : cnicExpRaw,
+          location: locationRaw,
+          mobileNumber: mobileNumRaw,
         },
         employees,
         designations,
@@ -908,21 +920,12 @@ export const EmployeeManagement: React.FC = () => {
         const tfParsed = parseFlexibleDate(tfRaw);
         const tfFormatted = (regTypeRaw === 'Already in Service' && tfParsed.isoDate) ? tfParsed.isoDate : '';
 
-        const provinceRaw = String(
-          rowObj['Province'] ||
-          rowObj['Province (Optional)'] ||
-          rowObj['Province/Region'] ||
-          rowObj['Province/Region (Optional)'] ||
-          ''
-        ).trim();
-        const districtRaw = String(rowObj['District'] || rowObj['District (Optional)'] || '').trim();
-        const cityRaw = String(
-          rowObj['City / Area'] ||
-          rowObj['City / Area (Optional)'] ||
-          rowObj['City/Area'] ||
-          rowObj['City/Area (Optional)'] ||
-          ''
-        ).trim();
+        const cnicNumRaw = String(rowObj['CNIC Number'] || rowObj['CNIC Number (Optional)'] || '').trim();
+        const cnicExpRaw = String(rowObj['CNIC Expiry Date'] || rowObj['CNIC Expiry Date (Optional)'] || '').trim();
+        const cnicExpParsed = parseFlexibleDate(cnicExpRaw);
+        const cnicExpFormatted = cnicExpParsed.isoDate || '';
+        const locationRaw = String(rowObj['Location'] || rowObj['Location (Optional)'] || '').trim();
+        const mobileNumRaw = String(rowObj['Mobile Number'] || rowObj['Mobile Number (Optional)'] || '').trim();
 
         const newEmp: Employee = {
           employeeId: empId,
@@ -934,10 +937,10 @@ export const EmployeeManagement: React.FC = () => {
           dateOfBirth: dobFormatted,
           lastTransferDate: tfFormatted,
           transferDate: tfFormatted,
-          province: provinceRaw,
-          provinceRegion: provinceRaw,
-          district: districtRaw,
-          cityArea: cityRaw,
+          cnicNumber: cnicNumRaw,
+          cnicExpiryDate: cnicExpFormatted,
+          location: locationRaw,
+          mobileNumber: mobileNumRaw,
           employmentStatus: 'Active',
           employeeStatus: 'Present/Active',
           createdDate: now,
@@ -1597,9 +1600,10 @@ export const EmployeeManagement: React.FC = () => {
                                     joiningDate: emp.joiningDate || '',
                                     dateOfBirth: emp.dateOfBirth || '',
                                     transferDate: emp.transferDate || emp.lastTransferDate || '',
-                                    provinceRegion: emp.provinceRegion || '',
-                                    district: emp.district || '',
-                                    cityArea: emp.cityArea || '',
+                                    cnicNumber: emp.cnicNumber || '',
+                                    cnicExpiryDate: emp.cnicExpiryDate || '',
+                                    location: emp.location || '',
+                                    mobileNumber: emp.mobileNumber || '',
                                     employmentStatus: emp.employmentStatus || 'Active',
                                   });
                                 }}
@@ -1827,49 +1831,62 @@ export const EmployeeManagement: React.FC = () => {
                 <p className="text-[10px] text-slate-400 mt-1">Date of last farm transfer (if applicable).</p>
               </div>
 
-              {/* 7. Province/Region */}
+              {/* CNIC Number */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Province/Region <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  CNIC Number <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
                 <input
                   type="text"
-                  value={editForm.provinceRegion}
-                  onChange={(e) => setEditForm({ ...editForm, provinceRegion: e.target.value })}
-                  placeholder="e.g. Punjab, Sindh, KPK, Balochistan"
+                  value={editForm.cnicNumber}
+                  onChange={(e) => setEditForm({ ...editForm, cnicNumber: e.target.value })}
+                  placeholder="e.g. 12345-6789012-3"
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Province or region of residence.</p>
+                <p className="text-[10px] text-slate-400 mt-1">Optional CNIC number.</p>
               </div>
 
-              {/* 8. District */}
+              {/* CNIC Expiry Date */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  District <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  CNIC Expiry Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
-                <input
-                  type="text"
-                  value={editForm.district}
-                  onChange={(e) => setEditForm({ ...editForm, district: e.target.value })}
-                  placeholder="e.g. Rawalpindi, Lahore, Abbottabad"
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                <DateInput
+                  value={editForm.cnicExpiryDate}
+                  onChange={(e) => setEditForm({ ...editForm, cnicExpiryDate: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">District of residence.</p>
+                <p className="text-[10px] text-slate-400 mt-1">Optional CNIC expiry date.</p>
               </div>
 
-              {/* 9. City/Area */}
+              {/* Location */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  City/Area <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  Location <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
                 <input
                   type="text"
-                  value={editForm.cityArea}
-                  onChange={(e) => setEditForm({ ...editForm, cityArea: e.target.value })}
-                  placeholder="e.g. Gujar Khan, Taxila, Chakwal"
+                  value={editForm.location}
+                  onChange={(e) => setEditForm({ ...editForm, location: e.target.value })}
+                  placeholder="e.g. Rawalpindi"
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Town, city, or local area.</p>
+                <p className="text-[10px] text-slate-400 mt-1">Location of employee.</p>
+              </div>
+
+              {/* Mobile Number */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Mobile Number <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={editForm.mobileNumber}
+                  onChange={(e) => setEditForm({ ...editForm, mobileNumber: e.target.value })}
+                  placeholder="e.g. 03001234567"
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Mobile contact number.</p>
               </div>
 
               {/* 10. Employment Status */}
@@ -2125,52 +2142,65 @@ export const EmployeeManagement: React.FC = () => {
                   </p>
                 </div>
 
-                {/* 9. Province — Optional */}
+                {/* 9. CNIC Number — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    9. Province <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    9. CNIC Number <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="text"
-                    value={addForm.province}
+                    value={addForm.cnicNumber}
                     onFocus={selectOnFocus}
-                    onChange={(e) => setAddForm({ ...addForm, province: e.target.value })}
-                    placeholder="e.g. Punjab, Sindh, KPK, Balochistan"
+                    onChange={(e) => setAddForm({ ...addForm, cnicNumber: e.target.value })}
+                    placeholder="e.g. 12345-6789012-3"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional province or administrative region.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">Optional CNIC number.</p>
                 </div>
 
-                {/* 10. District — Optional */}
+                {/* 10. CNIC Expiry Date — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    10. District <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    10. CNIC Expiry Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
-                  <input
-                    type="text"
-                    value={addForm.district}
-                    onFocus={selectOnFocus}
-                    onChange={(e) => setAddForm({ ...addForm, district: e.target.value })}
-                    placeholder="e.g. Rawalpindi, Lahore, Abbottabad"
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  <DateInput
+                    value={addForm.cnicExpiryDate}
+                    onChange={(e) => setAddForm({ ...addForm, cnicExpiryDate: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional district.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">Optional CNIC expiry date.</p>
                 </div>
 
-                {/* 11. City / Area — Optional */}
+                {/* 11. Location — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    11. City / Area <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    11. Location <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="text"
-                    value={addForm.cityArea}
+                    value={addForm.location}
                     onFocus={selectOnFocus}
-                    onChange={(e) => setAddForm({ ...addForm, cityArea: e.target.value })}
-                    placeholder="e.g. Gujar Khan, Taxila, Chakwal"
+                    onChange={(e) => setAddForm({ ...addForm, location: e.target.value })}
+                    placeholder="e.g. Rawalpindi"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional city or local area name.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">Optional location name.</p>
+                </div>
+
+                {/* 12. Mobile Number — Optional */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    12. Mobile Number <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={addForm.mobileNumber}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setAddForm({ ...addForm, mobileNumber: e.target.value })}
+                    placeholder="e.g. 03001234567"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">Optional mobile contact number.</p>
                 </div>
               </div>
 
@@ -2267,27 +2297,35 @@ export const EmployeeManagement: React.FC = () => {
                     </div>
                   )}
 
-                  {/* 9. Province — Optional */}
-                  {addForm.province && addForm.province.trim() !== '' && (
+                  {/* 9. CNIC Number — Optional */}
+                  {addForm.cnicNumber && addForm.cnicNumber.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">9. Province:</span>
-                      <p className="text-slate-800">{addForm.province}</p>
+                      <span className="text-slate-500">9. CNIC Number:</span>
+                      <p className="text-slate-800 font-medium">{addForm.cnicNumber}</p>
                     </div>
                   )}
 
-                  {/* 10. District — Optional */}
-                  {addForm.district && addForm.district.trim() !== '' && (
+                  {/* 10. CNIC Expiry Date — Optional */}
+                  {addForm.cnicExpiryDate && addForm.cnicExpiryDate.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">10. District:</span>
-                      <p className="text-slate-800">{addForm.district}</p>
+                      <span className="text-slate-500">10. CNIC Expiry Date:</span>
+                      <p className="text-slate-800">{formatDate(addForm.cnicExpiryDate)}</p>
                     </div>
                   )}
 
-                  {/* 11. City / Area — Optional */}
-                  {addForm.cityArea && addForm.cityArea.trim() !== '' && (
+                  {/* 11. Location — Optional */}
+                  {addForm.location && addForm.location.trim() !== '' && (
                     <div>
-                      <span className="text-slate-500">11. City / Area:</span>
-                      <p className="text-slate-800">{addForm.cityArea}</p>
+                      <span className="text-slate-500">11. Location:</span>
+                      <p className="text-slate-800">{addForm.location}</p>
+                    </div>
+                  )}
+
+                  {/* 12. Mobile Number — Optional */}
+                  {addForm.mobileNumber && addForm.mobileNumber.trim() !== '' && (
+                    <div>
+                      <span className="text-slate-500">12. Mobile Number:</span>
+                      <p className="text-slate-800">{addForm.mobileNumber}</p>
                     </div>
                   )}
 
@@ -2342,7 +2380,7 @@ export const EmployeeManagement: React.FC = () => {
             </div>
             <ul className="space-y-1 list-disc list-inside text-[11px] text-slate-600 leading-relaxed">
               <li>
-                <span className="font-medium text-slate-800">11 Form Fields:</span> Registration Type, Employee ID, Employee Name, Designation, Farm, Joining Date, Date of Birth, Last Transfer Date, Province, District, City / Area.
+                <span className="font-medium text-slate-800">12 Form Fields:</span> Registration Type, Employee ID, Employee Name, Designation, Farm, Joining Date, Date of Birth, Last Transfer Date, CNIC Number, CNIC Expiry Date, Location, Mobile Number.
               </li>
               <li>
                 <span className="font-medium text-slate-800">Standard Date Format:</span> Use <span className="font-mono font-semibold text-blue-800">DD/MM/YYYY</span> (e.g. <span className="font-mono text-slate-800">01/10/2026</span>, <span className="font-mono text-slate-800">15/05/1995</span>).
@@ -2603,16 +2641,20 @@ export const EmployeeManagement: React.FC = () => {
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">8. Province:</span>
-                      <span className="text-slate-800">{selectedEmployee.province || selectedEmployee.provinceRegion || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                      <span className="text-slate-500 block">8. CNIC Number:</span>
+                      <span className="text-slate-800">{selectedEmployee.cnicNumber || <span className="text-slate-400 italic">Not Specified</span>}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">9. District:</span>
-                      <span className="text-slate-800">{selectedEmployee.district || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                      <span className="text-slate-500 block">9. CNIC Expiry Date:</span>
+                      <span className="text-slate-800">{formatDate(selectedEmployee.cnicExpiryDate, 'Not Specified')}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">10. City / Area:</span>
-                      <span className="text-slate-800">{selectedEmployee.cityArea || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                      <span className="text-slate-500 block">10. Location:</span>
+                      <span className="text-slate-800">{selectedEmployee.location || <span className="text-slate-400 italic">Not Specified</span>}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">11. Mobile Number:</span>
+                      <span className="text-slate-800">{selectedEmployee.mobileNumber || <span className="text-slate-400 italic">Not Specified</span>}</span>
                     </div>
                     <div>
                       <span className="text-slate-500 block">Total Service:</span>
