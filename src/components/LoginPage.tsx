@@ -499,25 +499,17 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4 py-8 sm:py-12 text-slate-800 selection:bg-blue-600 selection:text-white relative">
-      {/* Centered Group: Bismillah -> 40-50px -> Login Card -> 40-50px -> Developed by Sajjad Ahmed */}
+      {/* Centered Group: Login Card -> 40-50px -> Developed by Sajjad Ahmed */}
       <div className="w-full max-w-md flex flex-col items-center relative z-10">
-        {/* 1. Bismillah (Standalone Text, no container/box/border/background) */}
-        <p className="text-center text-[24px] sm:text-[28px] md:text-[30px] lg:text-[32px] font-serif tracking-widest text-slate-800 select-none [text-shadow:_0_1px_2px_rgba(0,0,0,0.12)] leading-normal">
-          بسم الله الرحمن الرحيم
-        </p>
-
-        {/* 40–50px Responsive Vertical Spacing */}
-        <div className="h-[40px] sm:h-[48px] w-full" aria-hidden="true" />
-
         {/* 2. Login Card (The ONLY Card/Container) */}
-        <div className="w-full bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden">
+        <div className="w-full bg-white border border-[#E31B23] rounded-2xl shadow-xl overflow-hidden">
           {/* Header Banner */}
           <div className="bg-[#E31E24] px-6 py-6 border-b border-[#c8191e] text-center">
             <img
-              src="/images/Icon01.jpg"
+              src="/images/icon02.png"
               alt="K&N's GP Poultry Farms"
-              className="w-auto mx-auto mb-3 object-contain block max-h-[100px] min-h-[75px]"
-              style={{ height: 'clamp(75px, 10vw, 100px)', width: 'auto' }}
+              className="w-auto mx-auto mb-3 object-contain block h-[150px]"
+              style={{ height: '150px', width: 'auto' }}
             />
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white uppercase">
               K&N's GP Poultry Farms
@@ -700,7 +692,7 @@ export const LoginPage: React.FC = () => {
                         setRecoveryInput('');
                         setRecoveryResult(null);
                       }}
-                      className="text-xs text-blue-600 hover:text-blue-800 transition font-medium cursor-pointer"
+                      className="text-xs text-[#E31B23] hover:text-[#c4161d] transition font-medium cursor-pointer"
                     >
                       Forgot Login ID?
                     </button>
@@ -729,7 +721,7 @@ export const LoginPage: React.FC = () => {
                         setRecoveryInput(email.trim());
                         setRecoveryResult(null);
                       }}
-                      className="text-xs text-blue-600 hover:text-blue-800 transition font-medium cursor-pointer"
+                      className="text-xs text-[#E31B23] hover:text-[#c4161d] transition font-medium cursor-pointer"
                     >
                       Forgot Password?
                     </button>
@@ -756,7 +748,7 @@ export const LoginPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full mt-2 py-3 px-4 bg-[#E31E24] hover:bg-[#c8191e] active:bg-[#b01419] text-white font-semibold text-sm rounded-xl shadow-sm flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+                  className="w-full mt-2 py-3 px-4 bg-[#E31B23] hover:bg-[#c4161d] active:bg-[#a81318] text-white font-semibold text-sm rounded-xl shadow-sm flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
                 >
                   <LogIn className="w-4 h-4" />
                   {loading ? 'Authenticating...' : 'Sign In to Portal'}
