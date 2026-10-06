@@ -3,7 +3,6 @@ import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Farm, LeaveRecord, LeaveClosure, MainNavModule } from '../types';
-import { NAV_CARD_GROUPS } from './AppLayout';
 import { hasPermission } from '../utils/permissionUtils';
 import {
   Building2,
@@ -15,7 +14,6 @@ import {
   RotateCcw,
   ArrowRight,
   TrendingUp,
-  Layers,
 } from 'lucide-react';
 
 interface DashboardProps {
@@ -190,52 +188,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             <span className="text-3xl font-extrabold text-rose-600 font-mono">{overdueCount}</span>
             <span className="text-[11px] text-slate-500 font-medium">Requires Closure</span>
           </div>
-        </div>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* 5 VISUAL NAVIGATION CARDS */}
-      {/* ========================================================================= */}
-      <div className="pt-1">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {NAV_CARD_GROUPS.map((group) => {
-            const visibleItems = group.items.filter((item) =>
-              hasPermission(userProfile, item.moduleId, item.action)
-            );
-            if (visibleItems.length === 0) return null;
-
-            return (
-              <div
-                key={group.id}
-                className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between"
-              >
-                {/* Navigation Links inside Card — Card begins directly with links */}
-                <div className="space-y-1.5">
-                  {visibleItems.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.label}
-                        onClick={() => onNavigate(item.label)}
-                        className="w-full flex items-center justify-between p-2.5 rounded-xl bg-slate-50/90 hover:bg-blue-50/90 hover:border-blue-200 border border-slate-200/70 text-slate-800 hover:text-blue-700 transition group cursor-pointer text-left"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-600 group-hover:text-blue-600 group-hover:border-blue-200 shrink-0 transition shadow-2xs">
-                            <Icon className="w-3.5 h-3.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <span className="text-xs font-bold block truncate">{item.label}</span>
-                            <span className="text-[10px] text-slate-400 group-hover:text-slate-500 block truncate">{item.description}</span>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition shrink-0 ml-1" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
         </div>
       </div>
 
