@@ -2,10 +2,13 @@ import * as XLSX from 'xlsx';
 import { FinancialYear, EmployeeQuota, LeaveRecord, LeaveType, Employee } from '../../types';
 import {
   getFinancialYearFromDate as baseGetFY,
+  getFinancialYearChronologicalStatus,
+  findOverlappingFinancialYear,
   calculateAuthoritativeLeaveUsage,
 } from '../../utils/leaveCalculations';
 
 export const getFinancialYearFromDate = baseGetFY;
+export { getFinancialYearChronologicalStatus, findOverlappingFinancialYear };
 
 export const INITIAL_DEFAULT_FINANCIAL_YEARS: FinancialYear[] = [
   {

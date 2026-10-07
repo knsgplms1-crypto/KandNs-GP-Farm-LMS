@@ -8,6 +8,8 @@ import {
   EmployeeQuota,
   LeaveRecord,
 } from '../../../types';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../../constants';
+import { calculateEmployeeMonthlyOffTokens } from '../../../utils/leaveCalculations';
 import { exportReportToExcel } from '../leaveReportUtils';
 import {
   Users,
@@ -110,6 +112,26 @@ export const EmployeeLeaveSummaryReport: React.FC<EmployeeLeaveSummaryReportProp
           totalUsedQuota += q.used || 0;
         });
 
+        // If Monthly Off exists and is not already in empQuotas, incorporate its dynamic earned schedule
+        const hasMoQuota = empQuotas.some((q) => q.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID);
+        const moLt = leaveTypes.find((l) => l.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID);
+        let moUsed = 0;
+
+        if (moLt && (filterCategory === 'ALL' || moLt.category === filterCategory)) {
+          if (!hasMoQuota) {
+            const moSchedule = calculateEmployeeMonthlyOffTokens({
+              employee: emp,
+              financialYearId: filterFY,
+              leaveRecords,
+              minimumServiceDays: moLt.minimumServiceDays ?? 1,
+            });
+            totalAssigned += moSchedule.totalEarned;
+            totalUsedQuota += moSchedule.totalConsumed;
+            totalRemaining += moSchedule.totalAvailable;
+            moUsed = moSchedule.totalConsumed;
+          }
+        }
+
         // Calculate Active Leaves (Currently on leave)
         let activeLeaveDays = 0;
         const empLeaves = leaveRecords.filter((rec) => {
@@ -132,7 +154,13 @@ export const EmployeeLeaveSummaryReport: React.FC<EmployeeLeaveSummaryReportProp
         const typeUsage: Record<string, number> = {};
         displayLeaveTypes.forEach((lt) => {
           const matchedQuota = empQuotas.find((q) => q.leaveTypeId === lt.leaveTypeId);
-          typeUsage[lt.leaveTypeId] = matchedQuota ? matchedQuota.used || 0 : 0;
+          if (matchedQuota) {
+            typeUsage[lt.leaveTypeId] = matchedQuota.used || 0;
+          } else if (lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID) {
+            typeUsage[lt.leaveTypeId] = moUsed;
+          } else {
+            typeUsage[lt.leaveTypeId] = 0;
+          }
         });
 
         return {

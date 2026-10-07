@@ -9,6 +9,12 @@ import {
   LeaveRecord,
   LeaveClosure,
 } from '../../../types';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../../constants';
+import { calculateEmployeeMonthlyOffTokens } from '../../../utils/leaveCalculations';
+import {
+  calculateEmployeeGazettedEntitlements,
+  isGazettedCategory,
+} from '../../../utils/gazettedLeaveUtils';
 import { exportReportToExcel } from '../leaveReportUtils';
 import {
   Layers,
@@ -128,19 +134,80 @@ export const LeaveTypeAnalysisReport: React.FC<LeaveTypeAnalysisReportProps> = (
       })
       .map((lt) => {
         const quotasForType = scopedQuotas.filter((q) => q.leaveTypeId === lt.leaveTypeId);
-        const isUnlimited = lt.quotaType === 'Unlimited';
+        const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring';
+        const isGaz = isGazettedCategory(lt);
+        const isUnlimited = !isMonthlyOff && !isGaz && lt.quotaType === 'Unlimited';
 
         let totalAssigned = 0;
         let totalUsed = 0;
         let totalRemaining = 0;
+        let mappedCount = quotasForType.length;
 
-        quotasForType.forEach((q) => {
-          if (!isUnlimited) {
-            totalAssigned += (q.originalQuota || 0) + (q.adjustments || 0) + (q.carryForward || 0);
-            totalRemaining += q.remaining || 0;
-          }
-          totalUsed += q.used || 0;
-        });
+        if (isMonthlyOff && quotasForType.length === 0) {
+          const scopedEmployees = employees.filter((emp) => {
+            if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
+            if (filterFarm !== 'ALL' && emp.farm !== filterFarm) return false;
+            if (filterDesignation !== 'ALL' && emp.designation !== filterDesignation) return false;
+            if (filterEmpQuery.trim()) {
+              const qStr = filterEmpQuery.toLowerCase().trim();
+              if (!emp.employeeId.toLowerCase().includes(qStr) && !emp.employeeName.toLowerCase().includes(qStr)) {
+                return false;
+              }
+            }
+            return true;
+          });
+
+          scopedEmployees.forEach((emp) => {
+            const moSchedule = calculateEmployeeMonthlyOffTokens({
+              employee: emp,
+              financialYearId: filterFY,
+              leaveRecords,
+              minimumServiceDays: lt.minimumServiceDays ?? 1,
+            });
+            totalAssigned += moSchedule.totalEarned;
+            totalUsed += moSchedule.totalConsumed;
+            totalRemaining += moSchedule.totalAvailable;
+          });
+          mappedCount = scopedEmployees.length;
+        } else if (isGaz && quotasForType.length === 0) {
+          const scopedEmployees = employees.filter((emp) => {
+            if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
+            if (filterFarm !== 'ALL' && emp.farm !== filterFarm) return false;
+            if (filterDesignation !== 'ALL' && emp.designation !== filterDesignation) return false;
+            if (filterEmpQuery.trim()) {
+              const qStr = filterEmpQuery.toLowerCase().trim();
+              if (!emp.employeeId.toLowerCase().includes(qStr) && !emp.employeeName.toLowerCase().includes(qStr)) {
+                return false;
+              }
+            }
+            return true;
+          });
+
+          scopedEmployees.forEach((emp) => {
+            const gazSchedule = calculateEmployeeGazettedEntitlements({
+              employee: emp,
+              financialYearId: filterFY,
+              leaveRecords,
+              leaveTypes,
+              minimumServiceDays: lt.minimumServiceDays ?? 1,
+            });
+            const ent = gazSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId);
+            if (ent) {
+              if (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') totalAssigned += 1;
+              if (ent.state === 'CONSUMED') totalUsed += 1;
+              if (ent.state === 'EARNED_AVAILABLE') totalRemaining += 1;
+            }
+          });
+          mappedCount = scopedEmployees.length;
+        } else {
+          quotasForType.forEach((q) => {
+            if (!isUnlimited) {
+              totalAssigned += (q.originalQuota || 0) + (q.adjustments || 0) + (q.carryForward || 0);
+              totalRemaining += q.remaining || 0;
+            }
+            totalUsed += q.used || 0;
+          });
+        }
 
         const activeDays = activeDaysByType.get(lt.leaveTypeId) || 0;
         const restoredDays = restoredDaysByType.get(lt.leaveTypeId) || 0;
@@ -160,7 +227,7 @@ export const LeaveTypeAnalysisReport: React.FC<LeaveTypeAnalysisReportProps> = (
           totalRemaining: isUnlimited ? 'Unlimited' : totalRemaining,
           numericRemaining: totalRemaining,
           utilRate,
-          mappedEmployeesCount: quotasForType.length,
+          mappedEmployeesCount: mappedCount,
         };
       });
   }, [

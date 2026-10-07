@@ -12,7 +12,16 @@ import {
   LeaveExtension,
   LeaveClosure,
 } from '../../../types';
-import { calculateAuthoritativeLeaveUsage } from '../../../utils/leaveCalculations';
+import {
+  calculateAuthoritativeLeaveUsage,
+  calculateEmployeeMonthlyOffTokens,
+} from '../../../utils/leaveCalculations';
+import {
+  calculateEmployeeGazettedEntitlements,
+  isGazettedCategory,
+} from '../../../utils/gazettedLeaveUtils';
+import { GazettedHolidayEvent } from '../../../types';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../../constants';
 import { exportReportToExcel } from '../leaveReportUtils';
 import { EmployeeSearchSelect } from '../EmployeeSearchSelect';
 import {
@@ -76,6 +85,7 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
   const [employeeLeaveRecords, setEmployeeLeaveRecords] = useState<LeaveRecord[]>([]);
   const [employeeExtensions, setEmployeeExtensions] = useState<LeaveExtension[]>([]);
   const [employeeClosures, setEmployeeClosures] = useState<LeaveClosure[]>([]);
+  const [gazettedHolidayEvents, setGazettedHolidayEvents] = useState<GazettedHolidayEvent[]>([]);
   const [loadingEmployeeData, setLoadingEmployeeData] = useState<boolean>(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
@@ -111,10 +121,15 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
       const clSnap = await getDocs(clQuery);
       const cList = clSnap.docs.map((d) => d.data() as LeaveClosure);
 
+      // 5. Gazetted Holiday Events
+      const gazSnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
+      const gList = gazSnap.docs.map((d) => d.data() as GazettedHolidayEvent);
+
       setEmployeeQuotas(qList);
       setEmployeeLeaveRecords(rList);
       setEmployeeExtensions(eList);
       setEmployeeClosures(cList);
+      setGazettedHolidayEvents(gList);
     } catch (err) {
       console.error('Failed to fetch employee leave balance data:', err);
       setFetchError('Failed to load leave records for the selected employee. Please try again.');
@@ -189,11 +204,9 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
         (q) => q.financialYearId === filterFY && q.leaveTypeId === lt.leaveTypeId
       );
 
-      const isUnlimited = lt.quotaType === 'Unlimited' || storedQ?.quotaType === 'Unlimited';
-      const originalQuota = isUnlimited ? 0 : (storedQ?.originalQuota ?? 0);
-      const carryForward = isUnlimited ? 0 : (storedQ?.carryForward ?? 0);
-      const adjustments = isUnlimited ? 0 : (storedQ?.adjustments ?? 0);
-      const totalEffectiveQuota = isUnlimited ? 999999 : originalQuota + carryForward + adjustments;
+      const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring';
+      const isGaz = isGazettedCategory(lt);
+      const isUnlimited = !isMonthlyOff && !isGaz && (lt.quotaType === 'Unlimited' || storedQ?.quotaType === 'Unlimited');
 
       // Authoritative leave usage calculation
       const usage = calculateAuthoritativeLeaveUsage({
@@ -205,11 +218,55 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
         closures: employeeClosures,
       });
 
+      let originalQuota: number;
+      let carryForward: number;
+      let adjustments: number;
+      let totalEffectiveQuota: number;
+      let remainingDays: number | 'Unlimited';
+
+      if (isMonthlyOff) {
+        const moSchedule = calculateEmployeeMonthlyOffTokens({
+          employee: selectedEmployee,
+          financialYearId: filterFY,
+          leaveRecords: employeeLeaveRecords,
+          extensions: employeeExtensions,
+          closures: employeeClosures,
+          minimumServiceDays: lt.minimumServiceDays ?? 1,
+        });
+        originalQuota = moSchedule.totalEarned;
+        carryForward = storedQ?.carryForward ?? 0;
+        adjustments = 0;
+        totalEffectiveQuota = originalQuota + carryForward;
+        remainingDays = Math.max(0, moSchedule.totalAvailable + carryForward);
+      } else if (isGaz) {
+        const gazSchedule = calculateEmployeeGazettedEntitlements({
+          employee: selectedEmployee,
+          financialYearId: filterFY,
+          leaveRecords: employeeLeaveRecords,
+          extensions: employeeExtensions,
+          closures: employeeClosures,
+          leaveTypes,
+          gazettedHolidayEvents,
+          minimumServiceDays: lt.minimumServiceDays ?? 1,
+        });
+        const ent = gazSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId);
+        originalQuota = ent ? (ent.state === 'LOCKED' ? 0 : 1) : 0;
+        carryForward = ent && ent.state === 'CARRIED_FORWARD' ? 1 : (storedQ?.carryForward ?? 0);
+        adjustments = 0;
+        totalEffectiveQuota = ent ? (ent.state === 'LOCKED' ? 0 : 1) : 0;
+        remainingDays = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CARRIED_FORWARD') ? 1 : 0;
+      } else {
+        originalQuota = isUnlimited ? 0 : (storedQ?.originalQuota ?? 0);
+        carryForward = isUnlimited ? 0 : (storedQ?.carryForward ?? 0);
+        adjustments = isUnlimited ? 0 : (storedQ?.adjustments ?? 0);
+        totalEffectiveQuota = isUnlimited ? 999999 : originalQuota + carryForward + adjustments;
+        remainingDays = isUnlimited
+          ? 'Unlimited'
+          : Math.max(0, totalEffectiveQuota - usage.netUsedDays);
+      }
+
       const activeDays = activeLeaveMap.get(lt.leaveTypeId) || 0;
       const restoredDays = usage.restoredDays || restoredDaysMap.get(lt.leaveTypeId) || 0;
-      const remainingDays = isUnlimited
-        ? 'Unlimited'
-        : Math.max(0, totalEffectiveQuota - usage.netUsedDays);
 
       rows.push({
         id: `${selectedEmployee.employeeId}_${filterFY}_${lt.leaveTypeId}`,

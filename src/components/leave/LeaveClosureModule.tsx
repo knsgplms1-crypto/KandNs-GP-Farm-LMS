@@ -4,8 +4,10 @@ import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveClosure, LeaveRecord, LeaveType } from '../../types';
 import { getFinancialYearFromDate } from '../../utils/leaveCalculations';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
 import { formatDate } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
+import { removeUndefinedFields } from '../../utils/formUtils';
 import { CheckSquare, Search, AlertCircle, CheckCircle2, RotateCcw, Clock, User } from 'lucide-react';
 
 interface LeaveClosureModuleProps {
@@ -101,9 +103,24 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
       const returnId = `RET-${Date.now()}`;
       const batch = writeBatch(db);
 
-      // 1. LeaveClosure doc
+      // 1. Calculate any restored Monthly Off and Gazetted Leave tokens (LIFO)
+      const restoredEntitlementsList: string[] = [];
+      if (unusedDaysRestored > 0 && targetRecord.selectedLeaveTypes?.length > 0) {
+        let countToRestore = unusedDaysRestored;
+        for (let i = targetRecord.selectedLeaveTypes.length - 1; i >= 0 && countToRestore > 0; i--) {
+          const slt = targetRecord.selectedLeaveTypes[i];
+          const restoreAmount = Math.min(slt.days, countToRestore);
+          if (Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements.length > 0) {
+            const tokens = slt.consumedEntitlements.slice(-restoreAmount);
+            restoredEntitlementsList.push(...tokens);
+          }
+          countToRestore -= restoreAmount;
+        }
+      }
+
+      // 1b. LeaveClosure doc
       const closureRef = doc(db, 'LeaveClosures', returnId);
-      const closureData: LeaveClosure = {
+      const closureData: any = {
         returnId,
         leaveId: targetRecord.leaveId,
         employeeId: targetRecord.employeeId,
@@ -117,21 +134,30 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
         closureDate: now,
         remarks: closureRemarks || '',
       };
-      batch.set(closureRef, closureData);
+      if (restoredEntitlementsList.length > 0) {
+        closureData.restoredEntitlements = restoredEntitlementsList;
+      }
+      batch.set(closureRef, removeUndefinedFields(closureData));
 
       // 2. Update LeaveRecord
       const leaveRef = doc(db, 'LeaveRecords', targetRecord.leaveId);
-      batch.update(leaveRef, {
-        status: 'Returned',
-        actualReturnDate,
-      });
+      batch.update(
+        leaveRef,
+        removeUndefinedFields({
+          status: 'Returned',
+          actualReturnDate,
+        })
+      );
 
       // 3. Update Employee status
       const empRef = doc(db, 'Employees', targetRecord.employeeId);
-      batch.update(empRef, {
-        employeeStatus: 'Present/Active',
-        lastUpdated: now,
-      });
+      batch.update(
+        empRef,
+        removeUndefinedFields({
+          employeeStatus: 'Present/Active',
+          lastUpdated: now,
+        })
+      );
 
       // 4. If Early, restore unused quota days to balance and EmployeeQuotas
       if (unusedDaysRestored > 0 && targetRecord.selectedLeaveTypes?.length > 0) {
@@ -147,17 +173,20 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
             const b = balDoc.data() as LeaveBalance;
             const newUsed = Math.max(0, b.used - restoreAmount);
             const newRem = b.totalQuota >= 999999 ? 999999 : b.totalQuota - newUsed;
-            batch.update(balRef, {
-              used: newUsed,
-              remaining: newRem,
-            });
+            batch.update(
+              balRef,
+              removeUndefinedFields({
+                used: newUsed,
+                remaining: newRem,
+              })
+            );
 
             // Also update EmployeeQuotas
             const quotaDocId = `${targetRecord.employeeId}_${fyId}_${slt.leaveTypeId}`;
             const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
             batch.set(
               quotaRef,
-              {
+              removeUndefinedFields({
                 id: quotaDocId,
                 employeeId: targetRecord.employeeId,
                 financialYearId: fyId,
@@ -166,7 +195,7 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
                 remaining: newRem,
                 lastUpdated: now,
                 lastUpdatedBy: userProfile?.fullName || 'Authorized Staff',
-              },
+              }),
               { merge: true }
             );
           }
@@ -178,7 +207,7 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
       const txnRef = doc(db, 'LeavesTransactions', targetRecord.leaveId);
       batch.set(
         txnRef,
-        {
+        removeUndefinedFields({
           status: 'Returned',
           actualReturnDate,
           returnDetails: {
@@ -190,7 +219,7 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
             remarks: closureRemarks,
             closedDate: now,
           },
-        },
+        }),
         { merge: true }
       );
 

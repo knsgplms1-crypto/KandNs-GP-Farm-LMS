@@ -33,9 +33,14 @@ export const BackupRestore: React.FC = () => {
         'Designations',
         'LeaveTypes',
         'GazettedHolidayEvents',
+        'IslamicHolidayEvents',
         'Farms',
         'Users',
         'WebsiteSystemSettings',
+        'EmployeeQuotas',
+        'QuotaAdjustments',
+        'CarryForwardRecords',
+        'LeavesTransactions',
       ];
 
       for (const col of colNames) {

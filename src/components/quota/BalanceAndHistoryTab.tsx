@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from '../../firebase';
 import {
   Employee,
   LeaveType,
@@ -8,7 +10,9 @@ import {
   CarryForwardRecord,
   LeaveRecord,
   Farm,
+  GazettedHolidayEvent,
 } from '../../types';
+import { calculateEmployeeGazettedEntitlements } from '../../utils/gazettedLeaveUtils';
 import {
   FileText,
   Search,
@@ -22,6 +26,9 @@ import {
   Building2,
   Clock,
   Coins,
+  Lock,
+  Sparkles,
+  Check,
 } from 'lucide-react';
 
 interface BalanceAndHistoryTabProps {
@@ -56,9 +63,30 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
   const [selectedEmpId, setSelectedEmpId] = useState('');
   const [selectedLtId, setSelectedLtId] = useState('ALL');
   const [viewMode, setViewMode] = useState<'single_fy' | 'multi_year'>('single_fy');
+  const [gazettedHolidayEvents, setGazettedHolidayEvents] = useState<GazettedHolidayEvent[]>([]);
+
+  useEffect(() => {
+    getDocs(collection(db, 'GazettedHolidayEvents'))
+      .then((snap) => {
+        setGazettedHolidayEvents(snap.docs.map((d) => d.data() as GazettedHolidayEvent));
+      })
+      .catch((err) => console.warn('Non-blocking gazetted holiday events fetch:', err));
+  }, []);
 
   const selectedEmployee = employees.find((e) => e.employeeId === selectedEmpId);
   const currentFY = financialYears.find((f) => f.id === selectedFYId);
+
+  // Compute live Gazetted Holiday Entitlements schedule for the selected employee
+  const gazettedSchedule = useMemo(() => {
+    if (!selectedEmployee) return null;
+    return calculateEmployeeGazettedEntitlements({
+      employee: selectedEmployee,
+      financialYearId: selectedFYId,
+      leaveRecords,
+      leaveTypes,
+      gazettedHolidayEvents,
+    });
+  }, [selectedEmployee, selectedFYId, leaveRecords, leaveTypes, gazettedHolidayEvents]);
 
   // Quotas for selected employee in selected FY
   const empQuotasInFY = quotas.filter(
@@ -346,6 +374,87 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
               </div>
             </div>
           </div>
+          {/* Gazetted Holiday Entitlements Lifecycle Ledger */}
+          {gazettedSchedule && gazettedSchedule.entitlements.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-emerald-600" />
+                  Gazetted Holiday Entitlements ({currentFY?.yearName})
+                </h4>
+                <div className="flex items-center gap-3 text-[11px] font-mono">
+                  <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200 font-bold">
+                    Available: {gazettedSchedule.totalAvailable}
+                  </span>
+                  <span className="text-slate-600 bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
+                    Locked (Future): {gazettedSchedule.totalLocked}
+                  </span>
+                  <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200">
+                    Consumed: {gazettedSchedule.totalConsumed}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                {gazettedSchedule.entitlements.map((ent) => {
+                  const isAvail = ent.state === 'EARNED_AVAILABLE';
+                  const isConsumed = ent.state === 'CONSUMED';
+                  const isCF = ent.state === 'CARRIED_FORWARD';
+                  const isLocked = ent.state === 'LOCKED';
+
+                  return (
+                    <div
+                      key={ent.token}
+                      className={`p-3 rounded-xl border transition flex flex-col justify-between gap-2 ${
+                        isAvail
+                          ? 'bg-emerald-50/50 border-emerald-200 text-emerald-950'
+                          : isConsumed
+                          ? 'bg-amber-50/40 border-amber-200 text-amber-950'
+                          : isCF
+                          ? 'bg-teal-50/40 border-teal-200 text-teal-950'
+                          : 'bg-slate-50/70 border-slate-200 text-slate-500 opacity-80'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span className="font-bold text-xs truncate text-slate-900">{ent.leaveTypeName}</span>
+                          <span
+                            className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded font-bold ${
+                              isAvail
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : isConsumed
+                                ? 'bg-amber-100 text-amber-800'
+                                : isCF
+                                ? 'bg-teal-100 text-teal-800'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {isAvail ? 'Available' : isConsumed ? 'Consumed' : isCF ? 'Carried Fwd' : 'Locked'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-600 flex items-center justify-between">
+                          <span>{ent.eventDate}</span>
+                          <span className="text-[10px] text-slate-400">{ent.token}</span>
+                        </div>
+                      </div>
+
+                      {ent.consumedInLeaveId && (
+                        <div className="text-[10px] text-amber-800 bg-amber-100/60 px-2 py-0.5 rounded font-mono truncate">
+                          Used in {ent.consumedInLeaveId}
+                        </div>
+                      )}
+
+                      {!ent.isServiceEligible && (
+                        <div className="text-[10px] text-rose-700 bg-rose-50 px-2 py-0.5 rounded truncate">
+                          {ent.lockReason || 'Tenure required'}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* Multi-Year Comparison View */

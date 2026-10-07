@@ -1,0 +1,554 @@
+import {
+  Employee,
+  LeaveRecord,
+  LeaveExtension,
+  LeaveClosure,
+  LeaveType,
+  GazettedHolidayEvent,
+} from '../types';
+import { calculateEmployeeServiceDays } from './serviceCalculator';
+import { getFinancialYearDateRange, getFinancialYearFromDate } from './leaveCalculations';
+
+export type GazettedEntitlementState = 'LOCKED' | 'EARNED_AVAILABLE' | 'CONSUMED' | 'CARRIED_FORWARD';
+
+export interface GazettedEntitlementInfo {
+  token: string; // e.g. "FY-2026-27_LT-019" or "FY-2026-27_14AUG"
+  leaveTypeId: string;
+  leaveTypeName: string;
+  category: string;
+  eventDate: string; // "YYYY-MM-DD" e.g. "2026-08-14"
+  financialYearId: string;
+  state: GazettedEntitlementState;
+  isFuture: boolean;
+  isServiceEligible: boolean;
+  consumedInLeaveId?: string;
+  lockReason?: string;
+  isCustomConfigured?: boolean;
+}
+
+export interface GazettedScheduleResult {
+  financialYearId: string;
+  referenceDate: string; // "YYYY-MM-DD"
+  entitlements: GazettedEntitlementInfo[];
+  earnedTokens: string[]; // Earned up to referenceDate (Available + Consumed)
+  availableTokens: string[]; // Currently available to consume
+  consumedTokens: string[]; // Already consumed in valid leave records
+  lockedTokens: string[]; // Locked due to future date or service tenure requirement
+  totalEarned: number;
+  totalAvailable: number;
+  totalConsumed: number;
+  totalLocked: number;
+}
+
+/**
+ * Standard known fixed-date Gazetted holidays mapping in Pakistan:
+ * Month (1-12), Day (1-31).
+ */
+export const KNOWN_GAZETTED_FIXED_DATES: Record<string, { month: number; day: number; defaultName: string }> = {
+  '14 aug': { month: 8, day: 14, defaultName: '14 August' },
+  '14 august': { month: 8, day: 14, defaultName: '14 August' },
+  '9 nov': { month: 11, day: 9, defaultName: '9 November' },
+  '9 november': { month: 11, day: 9, defaultName: '9 November' },
+  '25 dec': { month: 12, day: 25, defaultName: '25 December' },
+  '25 december': { month: 12, day: 25, defaultName: '25 December' },
+  '5 feb': { month: 2, day: 5, defaultName: '5 February' },
+  '5 february': { month: 2, day: 5, defaultName: '5 February' },
+  '23 mar': { month: 3, day: 23, defaultName: '23 March' },
+  '23 march': { month: 3, day: 23, defaultName: '23 March' },
+  '1 may': { month: 5, day: 1, defaultName: '1 May' },
+  '28 may': { month: 5, day: 28, defaultName: '28 May' },
+};
+
+/**
+ * Checks whether a LeaveType or category string is in the Gazetted Leaves category.
+ */
+export const isGazettedCategory = (lt?: LeaveType | { category?: string } | string | null): boolean => {
+  if (!lt) return false;
+  const cat = typeof lt === 'string' ? lt.toLowerCase().trim() : (lt.category || '').toLowerCase().trim();
+  return cat.includes('gazetted') || cat === 'gazetted leaves' || cat === 'gazetted leave';
+};
+
+/**
+ * Derives the fixed ISO date ("YYYY-MM-DD") for a fixed-date Gazetted holiday in a Financial Year.
+ */
+export const deriveFixedGazettedDate = (name: string, financialYearId = 'FY-2026-27'): string | null => {
+  const md = parseMonthDayFromName(name);
+  if (!md) return null;
+
+  const match = financialYearId.match(/FY-(\d{4})/);
+  const startYear = match ? parseInt(match[1], 10) : 2026;
+  const nextYear = startYear + 1;
+
+  const year = md.month >= 7 ? startYear : nextYear;
+  const mStr = String(md.month).padStart(2, '0');
+  const dStr = String(md.day).padStart(2, '0');
+  return `${year}-${mStr}-${dStr}`;
+};
+
+/**
+ * Default fallback estimates for Lunar / Islamic Gazetted holidays for recent Financial Years.
+ * These can be overridden at runtime by GazettedHolidayEvents documents in Firestore.
+ */
+const KNOWN_LUNAR_HOLIDAYS_BY_FY: Record<string, Record<string, string>> = {
+  'FY-2025-26': {
+    'eid milad': '2025-09-05',
+  },
+  'FY-2026-27': {
+    'eid milad': '2026-08-25',
+  },
+  'FY-2027-28': {
+    'eid milad': '2027-08-14',
+  },
+};
+
+/**
+ * Parses month and day from a LeaveType name if present (e.g. "14 Aug", "25 Dec", "5 Feb", "March 23").
+ */
+export const parseMonthDayFromName = (name: string): { month: number; day: number } | null => {
+  if (!name) return null;
+  const lower = name.toLowerCase().trim();
+
+  // 1. Check known lookup table
+  for (const [key, val] of Object.entries(KNOWN_GAZETTED_FIXED_DATES)) {
+    if (lower.includes(key)) {
+      return { month: val.month, day: val.day };
+    }
+  }
+
+  // 2. Regex check: e.g. "14 Aug", "25 December", "5 Feb", "1 May"
+  const monthMap: Record<string, number> = {
+    jan: 1, january: 1,
+    feb: 2, february: 2,
+    mar: 3, march: 3,
+    apr: 4, april: 4,
+    may: 5,
+    jun: 6, june: 6,
+    jul: 7, july: 7,
+    aug: 8, august: 8,
+    sep: 9, sept: 9, september: 9,
+    oct: 10, october: 10,
+    nov: 11, november: 11,
+    dec: 12, december: 12,
+  };
+
+  // Pattern 1: Day followed by Month (e.g. "14 Aug", "25 Dec")
+  const match1 = lower.match(/\b(\d{1,2})\s*([a-z]+)\b/);
+  if (match1) {
+    const day = parseInt(match1[1], 10);
+    const mStr = match1[2];
+    for (const [mKey, mNum] of Object.entries(monthMap)) {
+      if (mStr.startsWith(mKey)) {
+        if (day >= 1 && day <= 31) return { month: mNum, day };
+      }
+    }
+  }
+
+  // Pattern 2: Month followed by Day (e.g. "Aug 14", "December 25")
+  const match2 = lower.match(/\b([a-z]+)\s*(\d{1,2})\b/);
+  if (match2) {
+    const mStr = match2[1];
+    const day = parseInt(match2[2], 10);
+    for (const [mKey, mNum] of Object.entries(monthMap)) {
+      if (mStr.startsWith(mKey)) {
+        if (day >= 1 && day <= 31) return { month: mNum, day };
+      }
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Calculates the exact annual ISO event date ("YYYY-MM-DD") for a Gazetted Leave Type in a specific Financial Year.
+ * Financial Year: 1 July (startYear) -> 30 June (startYear + 1).
+ */
+export const deriveGazettedEventDate = ({
+  leaveType,
+  financialYearId = 'FY-2026-27',
+  eventsList = [],
+}: {
+  leaveType: LeaveType;
+  financialYearId?: string;
+  eventsList?: GazettedHolidayEvent[];
+}): { eventDate: string; isCustomConfigured: boolean } => {
+  // 1. Check if an explicit GazettedHolidayEvent exists in Firestore for this (leaveTypeId, financialYearId)
+  if (eventsList && eventsList.length > 0) {
+    const matchedEvent = eventsList.find((ev) => {
+      if (ev.leaveTypeId !== leaveType.leaveTypeId) return false;
+      if (ev.status === 'Inactive') return false;
+      if (ev.financialYearId && ev.financialYearId === financialYearId) return true;
+      if (ev.eventDate && getFinancialYearFromDate(ev.eventDate) === financialYearId) return true;
+      return false;
+    });
+
+    if (matchedEvent && matchedEvent.eventDate) {
+      return { eventDate: matchedEvent.eventDate, isCustomConfigured: true };
+    }
+  }
+
+  // 2. Extract base start year from Financial Year ID (e.g. "FY-2026-27" -> 2026)
+  const match = financialYearId.match(/FY-(\d{4})/);
+  const startYear = match ? parseInt(match[1], 10) : 2026;
+  const nextYear = startYear + 1;
+
+  const ltName = leaveType.leaveTypeName || '';
+  const lowerName = ltName.toLowerCase().trim();
+
+  // 3. Check lunar/Islamic known holiday tables
+  const fyLunar = KNOWN_LUNAR_HOLIDAYS_BY_FY[financialYearId];
+  if (fyLunar) {
+    for (const [key, dateStr] of Object.entries(fyLunar)) {
+      if (lowerName.includes(key)) {
+        return { eventDate: dateStr, isCustomConfigured: false };
+      }
+    }
+  }
+
+  // 4. Try parsing Month and Day from Leave Type Name
+  const md = parseMonthDayFromName(ltName);
+  if (md) {
+    // If month is July to Dec (>= 7), it falls in startYear (e.g. 2026)
+    // If month is Jan to June (<= 6), it falls in nextYear (e.g. 2027)
+    const year = md.month >= 7 ? startYear : nextYear;
+    const mStr = String(md.month).padStart(2, '0');
+    const dStr = String(md.day).padStart(2, '0');
+    return { eventDate: `${year}-${mStr}-${dStr}`, isCustomConfigured: false };
+  }
+
+  // 5. Default fallback to 1st of July of the startYear
+  return { eventDate: `${startYear}-07-01`, isCustomConfigured: false };
+};
+
+/**
+ * Returns deterministic unique Gazetted Entitlement Token ID.
+ * e.g. "FY-2026-27_LT-019"
+ */
+export const getGazettedEntitlementToken = (financialYearId: string, leaveTypeId: string): string => {
+  const cleanFY = financialYearId || 'FY-2026-27';
+  return `${cleanFY}_${leaveTypeId}`;
+};
+
+/**
+ * Extracts map of consumed Gazetted entitlement tokens for an employee in this FY,
+ * accounting for valid leave records, extensions, and early-return restorations.
+ */
+export const extractConsumedGazettedTokens = ({
+  employeeId,
+  financialYearId = 'FY-2026-27',
+  gazettedLeaveTypeIds = new Set<string>(),
+  leaveRecords = [],
+  extensions = [],
+  closures = [],
+  excludeLeaveId,
+}: {
+  employeeId: string;
+  financialYearId?: string;
+  gazettedLeaveTypeIds?: Set<string>;
+  leaveRecords: LeaveRecord[];
+  extensions?: LeaveExtension[];
+  closures?: LeaveClosure[];
+  excludeLeaveId?: string;
+}): Map<string, string> => {
+  const tokenToLeaveIdMap = new Map<string, string>();
+  const { startDate, endDate } = getFinancialYearDateRange(financialYearId);
+
+  // 1. Gather valid records for this employee starting in this FY
+  const validRecords = leaveRecords.filter((rec) => {
+    if (rec.employeeId !== employeeId) return false;
+    if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
+    const st = rec.status as string;
+    if (st === 'Cancelled' || st === 'Rejected') return false;
+    return rec.leaveStartDate >= startDate && rec.leaveStartDate <= endDate;
+  });
+
+  const validRecordIds = new Set(validRecords.map((r) => r.leaveId));
+
+  // Build closures map for fast lookup of restored tokens
+  const closureByLeaveId = new Map<string, LeaveClosure>();
+  closures.forEach((c) => {
+    if (c.employeeId === employeeId && validRecordIds.has(c.leaveId)) {
+      closureByLeaveId.set(c.leaveId, c);
+    }
+  });
+
+  validRecords.forEach((rec) => {
+    if (!rec.selectedLeaveTypes || !Array.isArray(rec.selectedLeaveTypes)) return;
+
+    rec.selectedLeaveTypes.forEach((slt) => {
+      const isGazetted = gazettedLeaveTypeIds.has(slt.leaveTypeId);
+      if (!isGazetted || slt.days <= 0) return;
+
+      const token = getGazettedEntitlementToken(financialYearId, slt.leaveTypeId);
+      let isConsumed = true;
+
+      // Check if closure restored this Gazetted token
+      const closure = closureByLeaveId.get(rec.leaveId);
+      if (closure && closure.unusedDaysRestored > 0) {
+        if (Array.isArray(closure.restoredEntitlements) && closure.restoredEntitlements.length > 0) {
+          if (closure.restoredEntitlements.includes(token)) {
+            isConsumed = false;
+          }
+        } else {
+          // If restored count covers this item, mark as restored
+          let remainingToRestore = closure.unusedDaysRestored;
+          for (let i = rec.selectedLeaveTypes.length - 1; i >= 0 && remainingToRestore > 0; i--) {
+            const item = rec.selectedLeaveTypes[i];
+            const restoreAmt = Math.min(item.days, remainingToRestore);
+            if (item.leaveTypeId === slt.leaveTypeId && restoreAmt >= slt.days) {
+              isConsumed = false;
+            }
+            remainingToRestore -= restoreAmt;
+          }
+        }
+      }
+
+      if (isConsumed) {
+        tokenToLeaveIdMap.set(token, rec.leaveId);
+      }
+    });
+  });
+
+  // 2. Also account for any Gazetted Leave consumed via LeaveExtensions
+  extensions.forEach((ext) => {
+    if (ext.employeeId !== employeeId) return;
+    if (excludeLeaveId && ext.leaveId === excludeLeaveId) return;
+    if (!validRecordIds.has(ext.leaveId)) return;
+
+    const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
+    list.forEach((elt: any) => {
+      if (gazettedLeaveTypeIds.has(elt.leaveTypeId) && elt.days > 0) {
+        const token = getGazettedEntitlementToken(financialYearId, elt.leaveTypeId);
+        tokenToLeaveIdMap.set(token, `${ext.leaveId} (ext)`);
+      }
+    });
+  });
+
+  return tokenToLeaveIdMap;
+};
+
+/**
+ * Calculates canonical schedule of Gazetted holiday entitlements for an employee in a Financial Year.
+ * Pure deterministic function: evaluates event dates, tenure eligibility, locked status, and consumed states.
+ */
+export const calculateEmployeeGazettedEntitlements = ({
+  employee,
+  financialYearId = 'FY-2026-27',
+  gazettedLeaveTypes = [],
+  leaveTypes = [],
+  holidayEvents = [],
+  gazettedHolidayEvents = [],
+  leaveRecords = [],
+  extensions = [],
+  closures = [],
+  referenceDate,
+  excludeLeaveId,
+  minimumServiceDays,
+}: {
+  employee?: { employeeId: string; joiningDate?: string; employeeName?: string } | null;
+  financialYearId?: string;
+  gazettedLeaveTypes?: LeaveType[];
+  leaveTypes?: LeaveType[];
+  holidayEvents?: GazettedHolidayEvent[];
+  gazettedHolidayEvents?: GazettedHolidayEvent[];
+  leaveRecords?: LeaveRecord[];
+  extensions?: LeaveExtension[];
+  closures?: LeaveClosure[];
+  referenceDate?: Date | string | null;
+  excludeLeaveId?: string;
+  minimumServiceDays?: number;
+}): GazettedScheduleResult => {
+  const refDateStr = referenceDate
+    ? typeof referenceDate === 'string'
+      ? referenceDate.split('T')[0]
+      : referenceDate.toISOString().split('T')[0]
+    : new Date().toISOString().split('T')[0];
+
+  const sourceLeaveTypes = (gazettedLeaveTypes && gazettedLeaveTypes.length > 0)
+    ? gazettedLeaveTypes
+    : leaveTypes;
+
+  const sourceEvents = (holidayEvents && holidayEvents.length > 0)
+    ? holidayEvents
+    : gazettedHolidayEvents;
+
+  const activeGazettedTypes = sourceLeaveTypes.filter((lt) => {
+    return isGazettedCategory(lt) && lt.status !== 'Inactive';
+  });
+
+  const gazettedTypeIdsSet = new Set(activeGazettedTypes.map((l) => l.leaveTypeId));
+
+  const consumedMap = employee?.employeeId
+    ? extractConsumedGazettedTokens({
+        employeeId: employee.employeeId,
+        financialYearId,
+        gazettedLeaveTypeIds: gazettedTypeIdsSet,
+        leaveRecords,
+        extensions,
+        closures,
+        excludeLeaveId,
+      })
+    : new Map<string, string>();
+
+  const entitlements: GazettedEntitlementInfo[] = [];
+  const earnedTokens: string[] = [];
+  const availableTokens: string[] = [];
+  const consumedTokens: string[] = [];
+  const lockedTokens: string[] = [];
+
+  activeGazettedTypes.forEach((lt) => {
+    const { eventDate, isCustomConfigured } = deriveGazettedEventDate({
+      leaveType: lt,
+      financialYearId,
+      eventsList: holidayEvents,
+    });
+
+    const token = getGazettedEntitlementToken(financialYearId, lt.leaveTypeId);
+    const isFuture = eventDate > refDateStr;
+    const minRequiredDays = typeof lt.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
+      ? Math.max(0, lt.minimumServiceDays)
+      : 1;
+
+    let isServiceEligible = false;
+    let lockReason: string | undefined;
+
+    if (!employee?.joiningDate) {
+      lockReason = 'Employee joining date missing';
+    } else {
+      const cleanJoining = employee.joiningDate.trim();
+      // Employee must have joined on or before the holiday event date
+      if (cleanJoining > eventDate) {
+        lockReason = `Employee joined on ${cleanJoining}, after holiday event date (${eventDate})`;
+      } else {
+        // Calculate service tenure on the actual holiday event date
+        const serviceDaysOnEvent = calculateEmployeeServiceDays(cleanJoining, eventDate);
+        isServiceEligible = serviceDaysOnEvent >= minRequiredDays;
+
+        if (!isServiceEligible) {
+          lockReason = `Service tenure requirement not met (requires ${minRequiredDays}d service, employee had ${serviceDaysOnEvent}d on ${eventDate})`;
+        }
+      }
+    }
+
+    if (isFuture) {
+      lockReason = `Future Gazetted holiday — cannot be consumed before ${eventDate}`;
+    }
+
+    let state: GazettedEntitlementState;
+    let consumedInLeaveId: string | undefined;
+
+    if (consumedMap.has(token)) {
+      state = 'CONSUMED';
+      consumedInLeaveId = consumedMap.get(token);
+      consumedTokens.push(token);
+      earnedTokens.push(token);
+    } else if (isFuture || !isServiceEligible) {
+      state = 'LOCKED';
+      lockedTokens.push(token);
+    } else {
+      state = 'EARNED_AVAILABLE';
+      availableTokens.push(token);
+      earnedTokens.push(token);
+    }
+
+    entitlements.push({
+      token,
+      leaveTypeId: lt.leaveTypeId,
+      leaveTypeName: lt.leaveTypeName,
+      category: lt.category,
+      eventDate,
+      financialYearId,
+      state,
+      isFuture,
+      isServiceEligible,
+      consumedInLeaveId,
+      lockReason,
+      isCustomConfigured,
+    });
+  });
+
+  // Sort entitlements chronologically by eventDate
+  entitlements.sort((a, b) => a.eventDate.localeCompare(b.eventDate));
+
+  return {
+    financialYearId,
+    referenceDate: refDateStr,
+    entitlements,
+    earnedTokens,
+    availableTokens,
+    consumedTokens,
+    lockedTokens,
+    totalEarned: earnedTokens.length,
+    totalAvailable: availableTokens.length,
+    totalConsumed: consumedTokens.length,
+    totalLocked: lockedTokens.length,
+  };
+};
+
+/**
+ * Validates selected Gazetted holiday entitlement tokens before leave assignment or update.
+ * Enforces NO ADVANCE CONSUMPTION and service tenure prerequisites at business logic level.
+ */
+export const validateGazettedEntitlementsSelection = ({
+  requestedTokens,
+  schedule,
+  requestedDays,
+}: {
+  requestedTokens: string[];
+  schedule: GazettedScheduleResult;
+  requestedDays: number;
+}): { valid: boolean; errorMessage?: string } => {
+  if (requestedDays <= 0 && requestedTokens.length === 0) {
+    return { valid: true };
+  }
+
+  if (requestedTokens.length !== requestedDays) {
+    return {
+      valid: false,
+      errorMessage: `Gazetted holiday selection mismatch: requested ${requestedDays} day(s), but selected ${requestedTokens.length} holiday entitlement(s).`,
+    };
+  }
+
+  // Duplicate check
+  const unique = new Set(requestedTokens);
+  if (unique.size !== requestedTokens.length) {
+    return {
+      valid: false,
+      errorMessage: 'Duplicate Gazetted holiday tokens selected. Each holiday entitlement can only be consumed once.',
+    };
+  }
+
+  const availableSet = new Set(schedule.availableTokens);
+
+  for (const token of requestedTokens) {
+    const ent = schedule.entitlements.find((e) => e.token === token);
+    if (!ent) {
+      return {
+        valid: false,
+        errorMessage: `Gazetted holiday token "${token}" is not configured for Financial Year ${schedule.financialYearId}.`,
+      };
+    }
+
+    if (ent.isFuture) {
+      return {
+        valid: false,
+        errorMessage: `Advance consumption rejected: "${ent.leaveTypeName}" occurs on ${ent.eventDate} and cannot be consumed in advance.`,
+      };
+    }
+
+    if (ent.state === 'CONSUMED') {
+      return {
+        valid: false,
+        errorMessage: `Gazetted holiday "${ent.leaveTypeName}" (${ent.eventDate}) has already been consumed in leave record "${ent.consumedInLeaveId || 'existing'}". Duplicate consumption is strictly prohibited.`,
+      };
+    }
+
+    if (!availableSet.has(token)) {
+      return {
+        valid: false,
+        errorMessage: `Gazetted holiday "${ent.leaveTypeName}" is currently locked: ${ent.lockReason || 'Not available'}.`,
+      };
+    }
+  }
+
+  return { valid: true };
+};

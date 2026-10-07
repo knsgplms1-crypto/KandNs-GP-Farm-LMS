@@ -24,7 +24,12 @@ import {
   Shield,
   Layers,
   ArrowRight,
+  History,
 } from 'lucide-react';
+import {
+  getFinancialYearChronologicalStatus,
+  findOverlappingFinancialYear,
+} from './quotaUtils';
 
 interface FinancialYearTabProps {
   financialYears: FinancialYear[];
@@ -54,13 +59,18 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
   const [saving, setSaving] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
 
-  // Form State for New Financial Year
+  // Form State for New Financial Year (Status is dynamically derived from dates)
   const [newYearForm, setNewYearForm] = useState({
     yearName: 'FY 2027–28',
     startDate: '2027-07-01',
     endDate: '2028-06-30',
-    status: 'Upcoming' as 'Upcoming' | 'Current',
     notes: '',
+  });
+
+  // Calculate chronological position live from form dates
+  const calculatedChronoStatus = getFinancialYearChronologicalStatus({
+    startDate: newYearForm.startDate,
+    endDate: newYearForm.endDate,
   });
 
   // Create New Financial Year
@@ -82,6 +92,21 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
       return;
     }
 
+    // Overlap Protection Validation
+    const overlappingFY = findOverlappingFinancialYear(
+      newYearForm.startDate,
+      newYearForm.endDate,
+      financialYears
+    );
+
+    if (overlappingFY) {
+      setNotification({
+        type: 'error',
+        text: `Proposed period (${newYearForm.startDate} to ${newYearForm.endDate}) overlaps with existing Financial Year "${overlappingFY.yearName}" (${overlappingFY.startDate} to ${overlappingFY.endDate}).`,
+      });
+      return;
+    }
+
     // Generate consistent ID like FY-2027-28
     const startYear = newYearForm.startDate.split('-')[0];
     const endYearShort = newYearForm.endDate.split('-')[0].slice(-2);
@@ -95,17 +120,28 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
     setSaving(true);
     try {
       const now = new Date().toISOString();
+      const todayStr = now.split('T')[0];
       const batch = writeBatch(db);
 
-      // If user sets new year as Current, ensure previous current year is switched
-      if (newYearForm.status === 'Current') {
-        const prevCurrent = financialYears.find((f) => f.status === 'Current');
-        if (prevCurrent) {
-          batch.update(doc(db, 'FinancialYears', prevCurrent.id), {
-            status: 'Upcoming',
+      // Administrative Lifecycle Status determined safely from chronological position
+      let initialLifecycleStatus: 'Current' | 'Closed' | 'Upcoming' = 'Upcoming';
+
+      if (calculatedChronoStatus === 'Current') {
+        initialLifecycleStatus = 'Current';
+        // Demote previous current active year safely: expired years become Closed, unstarted years become Upcoming
+        const prevCurrentList = financialYears.filter((f) => f.status === 'Current');
+        for (const prev of prevCurrentList) {
+          const isExpired = prev.endDate < todayStr;
+          batch.update(doc(db, 'FinancialYears', prev.id), {
+            status: isExpired ? 'Closed' : 'Upcoming',
             lastUpdated: now,
           });
         }
+      } else if (calculatedChronoStatus === 'Previous') {
+        // Historical Financial Years are saved as administratively Closed
+        initialLifecycleStatus = 'Closed';
+      } else {
+        initialLifecycleStatus = 'Upcoming';
       }
 
       const fyDocRef = doc(db, 'FinancialYears', fyId);
@@ -114,7 +150,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
         yearName: cleanName,
         startDate: newYearForm.startDate,
         endDate: newYearForm.endDate,
-        status: newYearForm.status,
+        status: initialLifecycleStatus,
         notes: newYearForm.notes.trim() || 'Centralized Financial Year',
         createdBy: userName,
         createdDate: now,
@@ -126,7 +162,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
 
       setNotification({
         type: 'success',
-        text: `Financial Year "${cleanName}" (${fyId}) created successfully.`,
+        text: `Financial Year "${cleanName}" (${fyId}) created successfully as ${calculatedChronoStatus} Financial Year (${initialLifecycleStatus}).`,
       });
 
       setShowAddModal(false);
@@ -138,7 +174,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
     }
   };
 
-  // Set Financial Year as Current (Single Current FY Constraint)
+  // Set Financial Year as Current (Single Active Current FY Constraint)
   const handleSetCurrent = async (targetFY: FinancialYear) => {
     if (!isPM) {
       setNotification({ type: 'error', text: 'Only Production Manager can change the Active Financial Year.' });
@@ -153,13 +189,15 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
     setSaving(true);
     try {
       const now = new Date().toISOString();
+      const todayStr = now.split('T')[0];
       const batch = writeBatch(db);
 
-      // Set any other Current FY to Upcoming
+      // Demote previous Current active years safely: expired years become Closed, future years remain Upcoming
       const prevCurrentList = financialYears.filter((f) => f.status === 'Current' && f.id !== targetFY.id);
       for (const prev of prevCurrentList) {
+        const isExpired = prev.endDate < todayStr;
         batch.update(doc(db, 'FinancialYears', prev.id), {
-          status: 'Upcoming',
+          status: isExpired ? 'Closed' : 'Upcoming',
           lastUpdated: now,
         });
       }
@@ -279,7 +317,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
             Financial Year Management
           </h2>
           <p className="text-xs text-slate-500">
-            Centralized fiscal calendar (1 July to 30 June). Independent from employee registration and joining dates.
+            Centralized fiscal calendar (1 July to 30 June). Derived chronologically and managed administratively.
           </p>
         </div>
 
@@ -311,7 +349,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
             {notification.type === 'warning' && <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />}
             <span>{notification.text}</span>
           </div>
-          <button onClick={() => setNotification(null)} className="text-slate-400 hover:text-slate-700">
+          <button onClick={() => setNotification(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -319,20 +357,23 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
 
       {/* Rules Explainer */}
       <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-700 space-y-1">
-        <span className="font-bold text-slate-900 block">Centralized Financial Year Rules:</span>
+        <span className="font-bold text-slate-900 block">Centralized Financial Year Governance:</span>
         <p className="text-[11px] text-slate-600 leading-relaxed">
-          • Exactly <strong>ONE</strong> Financial Year can be 'Current' at any time.
+          • <strong>Chronological Position</strong> (Previous, Current, Upcoming) is derived automatically from Start & End Dates relative to today.
           <br />
-          • Creating a Financial Year does NOT automatically assign quotas to employees. Quotas are managed through Employee Quota Setup.
+          • Exactly <strong>ONE</strong> Financial Year can be administratively 'Current' at any time.
           <br />
-          • When a year is <strong>Closed</strong>: all quota history, leave usage, and closing balances are permanently preserved, and normal editing of that year's data is disabled.
+          • Overlapping date ranges are automatically blocked to maintain fiscal integrity.
+          <br />
+          • When a year is <strong>Closed</strong>: quota history and final closing balances are permanently snapshot for carry-forward.
         </p>
       </div>
 
-      {/* Financial Years List */}
+      {/* Financial Years List Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {financialYears.map((fy) => {
           const quotaCount = quotas.filter((q) => q.financialYearId === fy.id).length;
+          const chronoPos = getFinancialYearChronologicalStatus(fy);
           const isCurrent = fy.status === 'Current';
           const isClosed = fy.status === 'Closed';
 
@@ -347,20 +388,35 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
                   : 'border-slate-200'
               }`}
             >
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Chronological Tag */}
                 <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase ${
-                    isCurrent
-                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                      : isClosed
-                      ? 'bg-slate-200 text-slate-700 border border-slate-300'
-                      : 'bg-blue-100 text-blue-800 border border-blue-200'
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase flex items-center gap-1 ${
+                    chronoPos === 'Previous'
+                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                      : chronoPos === 'Current'
+                      ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                      : 'bg-blue-100 text-blue-900 border border-blue-200'
                   }`}
                 >
-                  {fy.status}
+                  {chronoPos === 'Previous' && <History className="w-3 h-3 text-amber-700" />}
+                  {chronoPos === 'Current' && <CheckCircle2 className="w-3 h-3 text-emerald-700" />}
+                  {chronoPos === 'Upcoming' && <Calendar className="w-3 h-3 text-blue-700" />}
+                  <span>{chronoPos} FY</span>
                 </span>
 
-                <span className="text-[10px] font-mono text-slate-400 font-semibold">{fy.id}</span>
+                {/* Administrative Lifecycle Tag */}
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    isCurrent
+                      ? 'bg-emerald-600 text-white font-mono'
+                      : isClosed
+                      ? 'bg-slate-200 text-slate-700 border border-slate-300 font-mono'
+                      : 'bg-slate-100 text-slate-600 border border-slate-200 font-mono'
+                  }`}
+                >
+                  {isCurrent ? 'Active' : isClosed ? 'Closed' : 'Upcoming'}
+                </span>
               </div>
 
               <div>
@@ -389,7 +445,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
               {/* Actions */}
               {isPM && (
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
-                  {!isCurrent && !isClosed && (
+                  {!isCurrent && !isClosed && chronoPos !== 'Previous' && (
                     <button
                       type="button"
                       onClick={() => handleSetCurrent(fy)}
@@ -421,7 +477,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeleteFY(fy)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 transition cursor-pointer ml-auto"
                       title="Delete empty FY"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -443,7 +499,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
                 <Calendar className="w-4 h-4 text-blue-600" />
                 Add New Financial Year
               </h3>
-              <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-slate-700">
+              <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -489,18 +545,32 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Status
-                </label>
-                <select
-                  value={newYearForm.status}
-                  onChange={(e) => setNewYearForm({ ...newYearForm, status: e.target.value as any })}
-                  className="w-full py-2 px-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                >
-                  <option value="Upcoming">Upcoming</option>
-                  <option value="Current">Current (Sets as Active)</option>
-                </select>
+              {/* Automatic Chronological Position Preview Card */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1 text-xs">
+                <span className="font-semibold text-slate-700 block text-[11px] uppercase tracking-wider">
+                  Automatic Chronological Position
+                </span>
+                {calculatedChronoStatus === 'Previous' && (
+                  <div className="flex items-center gap-1.5 font-bold text-amber-800">
+                    <History className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Previous Financial Year (Historical Period)</span>
+                  </div>
+                )}
+                {calculatedChronoStatus === 'Current' && (
+                  <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Current Financial Year (Active Operational Period)</span>
+                  </div>
+                )}
+                {calculatedChronoStatus === 'Upcoming' && (
+                  <div className="flex items-center gap-1.5 font-bold text-blue-800">
+                    <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>Upcoming Financial Year (Future Period)</span>
+                  </div>
+                )}
+                <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200/60">
+                  Classification is derived dynamically from Start & End Dates relative to current date.
+                </p>
               </div>
 
               <div>

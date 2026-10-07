@@ -15,6 +15,7 @@ import {
   QuotaAdjustment,
   Farm,
 } from '../../types';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
 import {
   TrendingUp,
   History,
@@ -120,6 +121,14 @@ export const QuotaAdjustmentTab: React.FC<QuotaAdjustmentTabProps> = ({
 
     if (selectedLt.quotaType === 'Unlimited') {
       setNotification({ type: 'error', text: 'Adjustments are not applicable to Unlimited leave types (e.g. LWP).' });
+      return;
+    }
+
+    if (selectedLt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || selectedLt.accrualType === 'MonthlyRecurring') {
+      setNotification({
+        type: 'error',
+        text: 'Manual quota adjustment is prohibited for Monthly Off. Monthly Off entitlements are automatically accrued based on service tenure.',
+      });
       return;
     }
 
@@ -360,7 +369,13 @@ export const QuotaAdjustmentTab: React.FC<QuotaAdjustmentTabProps> = ({
               >
                 <option value="">-- Choose Leave Type --</option>
                 {leaveTypes
-                  .filter((lt) => lt.status === 'Active' && lt.quotaType !== 'Unlimited')
+                  .filter(
+                    (lt) =>
+                      lt.status === 'Active' &&
+                      lt.quotaType !== 'Unlimited' &&
+                      lt.leaveTypeId !== MONTHLY_OFF_LEAVE_TYPE_ID &&
+                      lt.accrualType !== 'MonthlyRecurring'
+                  )
                   .map((lt) => (
                     <option key={lt.leaveTypeId} value={lt.leaveTypeId}>
                       {lt.leaveTypeName} ({lt.category})

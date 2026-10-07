@@ -146,6 +146,8 @@
         "maximumQuota": { "type": "number" },
         "totalQuota": { "type": "number" },
         "minimumServiceDays": { "type": "number" },
+        "isProtected": { "type": "boolean" },
+        "accrualType": { "type": "string" },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "displayOrder": { "type": "number" },
         "createdBy": { "type": "string" },
@@ -294,6 +296,27 @@
         "status": { "type": "string" }
       },
       "required": ["id", "employeeId", "leaveTypeId", "previousFinancialYearId", "newFinancialYearId", "actualCarryForward", "status"]
+    },
+    "IslamicHolidayEvents": {
+      "title": "IslamicHolidayEvent",
+      "description": "Financial Year declared Islamic holiday events and Gregorian dates",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string" },
+        "financialYearId": { "type": "string" },
+        "holidayKey": { "type": "string", "enum": ["MUHARRAM", "RABI_UL_AWWAL", "EID_UL_FITR", "EID_UL_ADHA"] },
+        "eventName": { "type": "string" },
+        "category": { "type": "string" },
+        "declaredDays": { "type": "number" },
+        "eventDates": { "type": "array" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "status": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdDate": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["eventId", "financialYearId", "holidayKey", "eventName", "declaredDays", "eventDates"]
     }
   }
 }

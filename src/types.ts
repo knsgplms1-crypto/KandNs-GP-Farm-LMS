@@ -107,6 +107,8 @@ export interface LeaveType {
   expiryRule?: string;
   status: 'Active' | 'Inactive';
   displayOrder: number;
+  isProtected?: boolean; // Protected / System-managed Leave Type
+  accrualType?: 'Annual' | 'MonthlyRecurring' | 'Unlimited'; // Unified accrual model
   createdBy?: string;
   createdDate: string;
   lastUpdated?: string;
@@ -160,6 +162,7 @@ export interface ChildLeaveDetail {
   previousBalance: number | string;
   deductedDays: number;
   remainingBalance: number | string;
+  consumedEntitlements?: string[]; // e.g. ["2026-07", "2026-08"] for Monthly Off
 }
 
 export interface SelectedLeaveTypeAllocation {
@@ -169,6 +172,7 @@ export interface SelectedLeaveTypeAllocation {
   previousBalance?: number | string;
   deductedDays?: number;
   remainingBalance?: number | string;
+  consumedEntitlements?: string[]; // e.g. ["2026-07", "2026-08"] for Monthly Off
 }
 
 export interface LeaveRecord {
@@ -217,6 +221,7 @@ export interface LeaveClosure {
   returnStatus: ReturnStatus;
   overdueDays: number;
   unusedDaysRestored: number;
+  restoredEntitlements?: string[]; // e.g. ["2026-08"] for restored Monthly Off tokens
   closedBy: string;
   closureDate: string;
   remarks?: string;
@@ -282,6 +287,25 @@ export interface GazettedHolidayEvent {
   eventDate: string;
   category: string;
   status: 'Active' | 'Inactive';
+  financialYearId?: string;
+  createdBy?: string;
+  createdDate: string;
+  lastUpdated?: string;
+}
+
+export type IslamicHolidayKey = 'MUHARRAM' | 'RABI_UL_AWWAL' | 'EID_UL_FITR' | 'EID_UL_ADHA';
+
+export interface IslamicHolidayEvent {
+  eventId: string; // ${financialYearId}_${holidayKey}
+  financialYearId: string;
+  holidayKey: IslamicHolidayKey;
+  eventName: string;
+  category: 'Islamic Holidays';
+  declaredDays: number;
+  eventDates: string[];
+  startDate: string;
+  endDate: string;
+  status: 'Active' | 'Inactive';
   createdBy?: string;
   createdDate: string;
   lastUpdated?: string;
@@ -301,6 +325,8 @@ export interface WebsiteSystemSettings {
 }
 
 export type FinancialYearStatus = 'Upcoming' | 'Current' | 'Closed';
+
+export type FinancialYearChronologicalStatus = 'Previous' | 'Current' | 'Upcoming';
 
 export interface FinancialYear {
   id: string; // e.g. FY-2026-27

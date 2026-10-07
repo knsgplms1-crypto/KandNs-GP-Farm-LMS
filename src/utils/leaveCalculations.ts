@@ -1,5 +1,6 @@
 import {
   FinancialYear,
+  FinancialYearChronologicalStatus,
   EmployeeQuota,
   LeaveRecord,
   LeaveExtension,
@@ -7,8 +8,31 @@ import {
   LeaveType,
   Employee,
   LeaveBalance,
+  GazettedHolidayEvent,
 } from '../types';
 import { doc, WriteBatch, Firestore } from 'firebase/firestore';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../constants';
+import { removeUndefinedFields } from './formUtils';
+import {
+  calculateEmployeeMonthlyOffTokens,
+  extractConsumedMonthlyOffTokens,
+  getFinancialYearMonths,
+  getCurrentEntitlementMonth,
+  getMonthTokenDisplayName,
+  validateMonthlyOffTokensSelection,
+  type MonthlyOffTokenInfo,
+  type MonthlyOffScheduleResult,
+} from './monthlyOffUtils';
+import {
+  calculateEmployeeGazettedEntitlements,
+  extractConsumedGazettedTokens,
+  deriveGazettedEventDate,
+  getGazettedEntitlementToken,
+  validateGazettedEntitlementsSelection,
+  type GazettedEntitlementInfo,
+  type GazettedScheduleResult,
+  type GazettedEntitlementState,
+} from './gazettedLeaveUtils';
 
 export interface AuthoritativeLeaveUsage {
   assignedDays: number;
@@ -113,6 +137,45 @@ export const isRecordInFinancialYear = (
 ): boolean => {
   if (!rec.leaveStartDate) return false;
   return rec.leaveStartDate >= fyStartDate && rec.leaveStartDate <= fyEndDate;
+};
+
+/**
+ * Determine the dynamic Chronological Position ('Previous' | 'Current' | 'Upcoming')
+ * of a Financial Year based on its start/end dates relative to a reference date (defaults to today YYYY-MM-DD).
+ */
+export const getFinancialYearChronologicalStatus = (
+  fy: { startDate: string; endDate: string },
+  referenceDateStr?: string
+): FinancialYearChronologicalStatus => {
+  if (!fy || !fy.startDate || !fy.endDate) return 'Upcoming';
+  const todayStr = referenceDateStr || new Date().toISOString().split('T')[0];
+  if (fy.endDate < todayStr) {
+    return 'Previous';
+  }
+  if (fy.startDate <= todayStr && fy.endDate >= todayStr) {
+    return 'Current';
+  }
+  return 'Upcoming';
+};
+
+/**
+ * Checks if a proposed Financial Year date range [startDate, endDate] overlaps with any existing Financial Year.
+ * Returns the overlapping Financial Year if one exists, or null if valid.
+ */
+export const findOverlappingFinancialYear = (
+  startDate: string,
+  endDate: string,
+  existingFYs: FinancialYear[],
+  excludeFYId?: string
+): FinancialYear | null => {
+  if (!startDate || !endDate || !Array.isArray(existingFYs)) return null;
+  return (
+    existingFYs.find((fy) => {
+      if (!fy.startDate || !fy.endDate) return false;
+      if (excludeFYId && fy.id === excludeFYId) return false;
+      return startDate <= fy.endDate && endDate >= fy.startDate;
+    }) || null
+  );
 };
 
 /**
@@ -235,25 +298,29 @@ export const calculateAuthoritativeLeaveBalance = ({
   financialYearId = 'FY-2026-27',
   quota,
   leaveType,
+  employee,
   leaveRecords = [],
   extensions = [],
   closures = [],
+  holidayEvents = [],
+  referenceDate,
 }: {
   employeeId: string;
   leaveTypeId: string;
   financialYearId?: string;
   quota?: EmployeeQuota;
   leaveType?: LeaveType;
+  employee?: { employeeId: string; joiningDate?: string; employeeName?: string } | null;
   leaveRecords: LeaveRecord[];
   extensions?: LeaveExtension[];
   closures?: LeaveClosure[];
+  holidayEvents?: GazettedHolidayEvent[];
+  referenceDate?: Date | string | null;
 }): AuthoritativeLeaveBalance => {
-  const isUnlimited = leaveType?.quotaType === 'Unlimited' || quota?.quotaType === 'Unlimited';
-  const originalQuota = isUnlimited ? 0 : (quota?.originalQuota ?? 0);
-  const adjustments = isUnlimited ? 0 : (quota?.adjustments ?? 0);
-  const revisedQuota = isUnlimited ? 0 : (quota?.revisedQuota ?? originalQuota + adjustments);
-  const carryForward = isUnlimited ? 0 : (quota?.carryForward ?? 0);
-  const totalEffectiveQuota = isUnlimited ? 999999 : revisedQuota + carryForward;
+  const isMonthlyOff = leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID;
+  const categoryStr = (leaveType?.category || quota?.category || '').toLowerCase();
+  const isGazetted = !isMonthlyOff && (categoryStr.includes('gazetted') || categoryStr === 'gazetted leaves');
+  const isUnlimited = !isMonthlyOff && !isGazetted && (leaveType?.quotaType === 'Unlimited' || quota?.quotaType === 'Unlimited');
 
   const usage = calculateAuthoritativeLeaveUsage({
     employeeId,
@@ -264,15 +331,81 @@ export const calculateAuthoritativeLeaveBalance = ({
     closures,
   });
 
-  const remainingDays = isUnlimited
-    ? 'Unlimited'
-    : Math.max(0, totalEffectiveQuota - usage.netUsedDays);
+  let originalQuota: number;
+  let adjustments: number;
+  let revisedQuota: number;
+  let carryForward: number;
+  let totalEffectiveQuota: number;
+  let remainingDays: number | 'Unlimited';
+  let usedDays = usage.netUsedDays;
+
+  if (isMonthlyOff) {
+    // Dynamic Monthly Recurring Entitlement: 1 Day/Month Auto-Earned
+    const schedule = calculateEmployeeMonthlyOffTokens({
+      employee: employee || (quota ? { employeeId: quota.employeeId, employeeName: quota.employeeName, joiningDate: (employee as any)?.joiningDate } : { employeeId }),
+      financialYearId,
+      leaveRecords,
+      extensions,
+      closures,
+      referenceDate,
+      minimumServiceDays: leaveType?.minimumServiceDays ?? 1,
+    });
+    originalQuota = schedule.totalEarned;
+    adjustments = 0;
+    revisedQuota = schedule.totalEarned;
+    carryForward = quota?.carryForward ?? 0;
+    totalEffectiveQuota = revisedQuota + carryForward;
+    remainingDays = Math.max(0, schedule.totalAvailable + carryForward);
+  } else if (isGazetted) {
+    // System-Entitlement-Driven Gazetted Holiday: Auto-determined per holiday event & tenure
+    const effectiveLt: LeaveType = leaveType || {
+      leaveTypeId,
+      leaveTypeName: quota?.leaveTypeName || leaveTypeId,
+      category: 'Gazetted Leaves',
+      quotaType: 'Standard',
+      maximumQuota: 1,
+      allowCombinedLeave: true,
+      displayOrder: 1,
+      status: 'Active',
+      createdDate: '',
+    };
+    const gazettedSchedule = calculateEmployeeGazettedEntitlements({
+      employee: employee || (quota ? { employeeId: quota.employeeId, employeeName: quota.employeeName, joiningDate: (employee as any)?.joiningDate } : { employeeId }),
+      financialYearId,
+      gazettedLeaveTypes: [effectiveLt],
+      holidayEvents,
+      leaveRecords,
+      extensions,
+      closures,
+      referenceDate,
+    });
+    const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === leaveTypeId);
+    const earned = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') ? 1 : 0;
+    const available = ent && ent.state === 'EARNED_AVAILABLE' ? 1 : 0;
+    const consumed = ent && ent.state === 'CONSUMED' ? 1 : usage.netUsedDays;
+    const cf = quota?.carryForward ?? 0;
+
+    originalQuota = earned;
+    adjustments = 0;
+    revisedQuota = earned;
+    carryForward = cf;
+    totalEffectiveQuota = revisedQuota + carryForward;
+    remainingDays = Math.max(0, available + carryForward);
+    usedDays = consumed;
+  } else {
+    originalQuota = isUnlimited ? 0 : (quota?.originalQuota ?? 0);
+    adjustments = isUnlimited ? 0 : (quota?.adjustments ?? 0);
+    revisedQuota = isUnlimited ? 0 : (quota?.revisedQuota ?? originalQuota + adjustments);
+    carryForward = isUnlimited ? 0 : (quota?.carryForward ?? 0);
+    totalEffectiveQuota = isUnlimited ? 999999 : revisedQuota + carryForward;
+    remainingDays = isUnlimited ? 'Unlimited' : Math.max(0, totalEffectiveQuota - usage.netUsedDays);
+  }
 
   return {
     employeeId,
     leaveTypeId,
-    leaveTypeName: leaveType?.leaveTypeName || quota?.leaveTypeName || leaveTypeId,
-    category: leaveType?.category || quota?.category || 'Card Leaves',
+    leaveTypeName: leaveType?.leaveTypeName || quota?.leaveTypeName || (isMonthlyOff ? 'Monthly Off' : leaveTypeId),
+    category: leaveType?.category || quota?.category || (isMonthlyOff ? 'Monthly Off Leaves' : isGazetted ? 'Gazetted Leaves' : 'Card Leaves'),
     financialYearId,
     quotaType: isUnlimited ? 'Unlimited' : 'Standard',
     originalQuota,
@@ -283,7 +416,7 @@ export const calculateAuthoritativeLeaveBalance = ({
     assignedDays: usage.assignedDays,
     extensionDays: usage.extensionDays,
     restoredDays: usage.restoredDays,
-    usedDays: usage.netUsedDays,
+    usedDays,
     remainingDays,
     isUnlimited,
   };
@@ -301,6 +434,7 @@ export const reconcileEmployeeQuotasList = ({
   leaveRecords = [],
   extensions = [],
   closures = [],
+  holidayEvents = [],
   selectedFYId,
 }: {
   quotas: EmployeeQuota[];
@@ -310,12 +444,16 @@ export const reconcileEmployeeQuotasList = ({
   leaveRecords: LeaveRecord[];
   extensions?: LeaveExtension[];
   closures?: LeaveClosure[];
+  holidayEvents?: GazettedHolidayEvent[];
   selectedFYId?: string;
 }): EmployeeQuota[] => {
   return quotas.map((q) => {
     const fyId = q.financialYearId || selectedFYId || 'FY-2026-27';
     const lt = leaveTypes.find((l) => l.leaveTypeId === q.leaveTypeId);
-    const isUnlimited = q.quotaType === 'Unlimited' || lt?.quotaType === 'Unlimited';
+    const isMonthlyOff = q.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID;
+    const catStr = (lt?.category || q.category || '').toLowerCase();
+    const isGazetted = !isMonthlyOff && (catStr.includes('gazetted') || catStr === 'gazetted leaves');
+    const isUnlimited = !isMonthlyOff && !isGazetted && (q.quotaType === 'Unlimited' || lt?.quotaType === 'Unlimited');
 
     const usage = calculateAuthoritativeLeaveUsage({
       employeeId: q.employeeId,
@@ -325,6 +463,69 @@ export const reconcileEmployeeQuotasList = ({
       extensions,
       closures,
     });
+
+    if (isMonthlyOff) {
+      const emp = employees.find((e) => e.employeeId === q.employeeId);
+      const schedule = calculateEmployeeMonthlyOffTokens({
+        employee: emp || { employeeId: q.employeeId, employeeName: q.employeeName },
+        financialYearId: fyId,
+        leaveRecords,
+        extensions,
+        closures,
+        minimumServiceDays: lt?.minimumServiceDays ?? 1,
+      });
+      const cf = Number(q.carryForward || 0);
+      return {
+        ...q,
+        quotaType: 'Standard',
+        originalQuota: schedule.totalEarned,
+        adjustments: 0,
+        revisedQuota: schedule.totalEarned,
+        carryForward: cf,
+        used: usage.netUsedDays,
+        remaining: Math.max(0, schedule.totalAvailable + cf),
+      };
+    }
+
+    if (isGazetted) {
+      const emp = employees.find((e) => e.employeeId === q.employeeId);
+      const effectiveLt: LeaveType = lt || {
+        leaveTypeId: q.leaveTypeId,
+        leaveTypeName: q.leaveTypeName,
+        category: 'Gazetted Leaves',
+        quotaType: 'Standard',
+        maximumQuota: 1,
+        allowCombinedLeave: true,
+        displayOrder: 1,
+        status: 'Active',
+        createdDate: '',
+      };
+      const gazettedSchedule = calculateEmployeeGazettedEntitlements({
+        employee: emp || { employeeId: q.employeeId, employeeName: q.employeeName },
+        financialYearId: fyId,
+        gazettedLeaveTypes: [effectiveLt],
+        holidayEvents,
+        leaveRecords,
+        extensions,
+        closures,
+      });
+      const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === q.leaveTypeId);
+      const earned = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') ? 1 : 0;
+      const available = ent && ent.state === 'EARNED_AVAILABLE' ? 1 : 0;
+      const consumed = ent && ent.state === 'CONSUMED' ? 1 : usage.netUsedDays;
+      const cf = Number(q.carryForward || 0);
+
+      return {
+        ...q,
+        quotaType: 'Standard',
+        originalQuota: earned,
+        adjustments: 0,
+        revisedQuota: earned,
+        carryForward: cf,
+        used: consumed,
+        remaining: Math.max(0, available + cf),
+      };
+    }
 
     const originalQ = isUnlimited ? 0 : Number(q.originalQuota || 0);
     const adj = isUnlimited ? 0 : Number(q.adjustments || 0);
@@ -354,22 +555,26 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   batch,
   db,
   employeeId,
+  employee,
   financialYearId = 'FY-2026-27',
   leaveRecords,
   extensions = [],
   closures = [],
   leaveTypes,
+  holidayEvents = [],
   quotas = [],
   userName = 'System',
 }: {
   batch: WriteBatch;
   db: Firestore;
   employeeId: string;
+  employee?: Employee;
   financialYearId?: string;
   leaveRecords: LeaveRecord[];
   extensions?: LeaveExtension[];
   closures?: LeaveClosure[];
   leaveTypes: LeaveType[];
+  holidayEvents?: GazettedHolidayEvent[];
   quotas?: EmployeeQuota[];
   userName?: string;
 }) => {
@@ -380,12 +585,10 @@ export const syncAuthoritativeFirestoreLeaveData = ({
     const existingQ = quotas.find(
       (q) => q.employeeId === employeeId && q.financialYearId === financialYearId && q.leaveTypeId === lt.leaveTypeId
     );
-
-    const isUnlimited = lt.quotaType === 'Unlimited' || existingQ?.quotaType === 'Unlimited';
-    const originalQuota = isUnlimited ? 0 : (existingQ?.originalQuota ?? 0);
-    const adjustments = isUnlimited ? 0 : (existingQ?.adjustments ?? 0);
-    const revisedQuota = isUnlimited ? 0 : (existingQ?.revisedQuota ?? originalQuota + adjustments);
-    const carryForward = isUnlimited ? 0 : (existingQ?.carryForward ?? 0);
+    const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID;
+    const catStr = (lt.category || '').toLowerCase();
+    const isGazetted = !isMonthlyOff && (catStr.includes('gazetted') || catStr === 'gazetted leaves');
+    const isUnlimited = !isMonthlyOff && !isGazetted && (lt.quotaType === 'Unlimited' || existingQ?.quotaType === 'Unlimited');
 
     const usage = calculateAuthoritativeLeaveUsage({
       employeeId,
@@ -396,14 +599,63 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       closures,
     });
 
-    const totalEffective = isUnlimited ? 999999 : revisedQuota + carryForward;
-    const remaining = isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays);
+    let originalQuota: number;
+    let adjustments: number;
+    let revisedQuota: number;
+    let carryForward: number;
+    let remaining: number;
+    let usedDays = usage.netUsedDays;
+
+    if (isMonthlyOff) {
+      const schedule = calculateEmployeeMonthlyOffTokens({
+        employee: employee || (existingQ ? { employeeId: existingQ.employeeId, employeeName: existingQ.employeeName } : { employeeId }),
+        financialYearId,
+        leaveRecords,
+        extensions,
+        closures,
+        minimumServiceDays: lt.minimumServiceDays ?? 1,
+      });
+      originalQuota = schedule.totalEarned;
+      adjustments = 0;
+      revisedQuota = schedule.totalEarned;
+      carryForward = existingQ?.carryForward ?? 0;
+      remaining = Math.max(0, schedule.totalAvailable + carryForward);
+    } else if (isGazetted) {
+      const gazettedSchedule = calculateEmployeeGazettedEntitlements({
+        employee: employee || (existingQ ? { employeeId: existingQ.employeeId, employeeName: existingQ.employeeName } : { employeeId }),
+        financialYearId,
+        gazettedLeaveTypes: [lt],
+        holidayEvents,
+        leaveRecords,
+        extensions,
+        closures,
+      });
+      const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId);
+      const earned = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') ? 1 : 0;
+      const available = ent && ent.state === 'EARNED_AVAILABLE' ? 1 : 0;
+      const consumed = ent && ent.state === 'CONSUMED' ? 1 : usage.netUsedDays;
+      const cf = existingQ?.carryForward ?? 0;
+
+      originalQuota = earned;
+      adjustments = 0;
+      revisedQuota = earned;
+      carryForward = cf;
+      remaining = Math.max(0, available + cf);
+      usedDays = consumed;
+    } else {
+      originalQuota = isUnlimited ? 0 : (existingQ?.originalQuota ?? 0);
+      adjustments = isUnlimited ? 0 : (existingQ?.adjustments ?? 0);
+      revisedQuota = isUnlimited ? 0 : (existingQ?.revisedQuota ?? originalQuota + adjustments);
+      carryForward = isUnlimited ? 0 : (existingQ?.carryForward ?? 0);
+      const totalEffective = isUnlimited ? 999999 : revisedQuota + carryForward;
+      remaining = isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays);
+    }
 
     // 1. Update EmployeeQuotas document
     const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
     batch.set(
       quotaRef,
-      {
+      removeUndefinedFields({
         id: quotaDocId,
         employeeId,
         financialYearId,
@@ -415,11 +667,11 @@ export const syncAuthoritativeFirestoreLeaveData = ({
         adjustments,
         revisedQuota,
         carryForward,
-        used: usage.netUsedDays,
+        used: usedDays,
         remaining,
         lastUpdated: now,
         lastUpdatedBy: userName,
-      },
+      }),
       { merge: true }
     );
 
@@ -427,13 +679,13 @@ export const syncAuthoritativeFirestoreLeaveData = ({
     const balRef = doc(db, 'LeaveBalances', `${employeeId}_${lt.leaveTypeId}`);
     batch.set(
       balRef,
-      {
+      removeUndefinedFields({
         employeeId,
         leaveTypeId: lt.leaveTypeId,
-        totalQuota: isUnlimited ? 999999 : totalEffective,
-        used: usage.netUsedDays,
+        totalQuota: isUnlimited ? 999999 : (revisedQuota + carryForward),
+        used: usedDays,
         remaining,
-      },
+      }),
       { merge: true }
     );
   });
@@ -446,4 +698,30 @@ export {
   backfillLeaveTypesList,
   type LeaveServiceEligibilityResult,
 } from './serviceCalculator';
+
+export {
+  calculateEmployeeMonthlyOffTokens,
+  extractConsumedMonthlyOffTokens,
+  getFinancialYearMonths,
+  getCurrentEntitlementMonth,
+  getMonthTokenDisplayName,
+  getMonthTokenEndDate,
+  validateMonthlyOffTokensSelection,
+  type MonthlyOffTokenState,
+  type MonthlyOffTokenInfo,
+  type MonthlyOffScheduleResult,
+} from './monthlyOffUtils';
+
+export {
+  calculateEmployeeGazettedEntitlements,
+  extractConsumedGazettedTokens,
+  deriveGazettedEventDate,
+  getGazettedEntitlementToken,
+  validateGazettedEntitlementsSelection,
+  parseMonthDayFromName,
+  type GazettedEntitlementInfo,
+  type GazettedScheduleResult,
+  type GazettedEntitlementState,
+} from './gazettedLeaveUtils';
+
 

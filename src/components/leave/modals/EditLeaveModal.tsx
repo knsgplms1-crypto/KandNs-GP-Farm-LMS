@@ -7,6 +7,7 @@ import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
 import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
 import { formatDate } from '../../../utils/dateUtils';
 import { DateInput } from '../../common/DateInput';
+import { removeUndefinedFields } from '../../../utils/formUtils';
 import { Edit3, X, AlertCircle, Save } from 'lucide-react';
 
 interface EditLeaveModalProps {
@@ -157,11 +158,20 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         .filter(([_, days]) => days > 0)
         .map(([ltId, days]) => {
           const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
-          return {
+          const existingItem = existingList.find((item) => item.leaveTypeId === ltId);
+          let consumedTokens = existingItem?.consumedEntitlements;
+          if (consumedTokens && consumedTokens.length > days) {
+            consumedTokens = consumedTokens.slice(0, days);
+          }
+          const itemObj: any = {
             leaveTypeId: ltId,
             leaveTypeName: lt?.leaveTypeName || ltId,
             days,
           };
+          if (consumedTokens && consumedTokens.length > 0) {
+            itemObj.consumedEntitlements = consumedTokens;
+          }
+          return itemObj;
         });
 
       // 2. Adjust LeaveBalances and EmployeeQuotas according to delta
@@ -185,13 +195,13 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
 
           batch.set(
             balRef,
-            {
+            removeUndefinedFields({
               employeeId: record.employeeId,
               leaveTypeId: ltId,
               totalQuota: isUnlimited ? 999999 : prevTotal,
               used: updatedUsed,
               remaining: updatedRemaining,
-            },
+            }),
             { merge: true }
           );
 
@@ -200,7 +210,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
           const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
           batch.set(
             quotaRef,
-            {
+            removeUndefinedFields({
               id: quotaDocId,
               employeeId: record.employeeId,
               financialYearId: fyId,
@@ -209,7 +219,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
               remaining: updatedRemaining,
               lastUpdated: now,
               lastUpdatedBy: userProfile?.fullName || 'Staff',
-            },
+            }),
             { merge: true }
           );
         }
@@ -217,23 +227,26 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
 
       // 3. Update LeaveRecord
       const leaveRef = doc(db, 'LeaveRecords', record.leaveId);
-      batch.update(leaveRef, {
-        leaveStartDate,
-        expectedReturnDate,
-        totalLeaveDays: totalAssignedDays,
-        selectedLeaveTypes: updatedList,
-        relief: reliefStatus,
-        sanctioned: sanctionStatus,
-        remarks: remarks || '',
-        lastUpdated: now,
-        lastUpdatedBy: userProfile?.fullName || 'Staff',
-      });
+      batch.update(
+        leaveRef,
+        removeUndefinedFields({
+          leaveStartDate,
+          expectedReturnDate,
+          totalLeaveDays: totalAssignedDays,
+          selectedLeaveTypes: updatedList,
+          relief: reliefStatus,
+          sanctioned: sanctionStatus,
+          remarks: remarks || '',
+          lastUpdated: now,
+          lastUpdatedBy: userProfile?.fullName || 'Staff',
+        })
+      );
 
       // 4. Update LeavesTransactions
       const txnRef = doc(db, 'LeavesTransactions', record.leaveId);
       batch.set(
         txnRef,
-        {
+        removeUndefinedFields({
           leaveStartDate,
           leaveEndDate: expectedReturnDate,
           expectedReturnDate,
@@ -249,7 +262,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
           relief: reliefStatus,
           sanctioned: sanctionStatus,
           remarks: remarks || '',
-        },
+        }),
         { merge: true }
       );
 

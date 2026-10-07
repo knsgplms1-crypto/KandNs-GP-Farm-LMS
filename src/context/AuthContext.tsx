@@ -3,7 +3,13 @@ import { User, onAuthStateChanged, signOut as firebaseSignOut, deleteUser } from
 import { doc, getDoc, collection, getDocs, limit, query, where, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { UserProfile, WebsiteSystemSettings, Farm, SystemRole } from '../types';
-import { AUTHORITATIVE_DESIGNATIONS, AUTHORITATIVE_LEAVE_TYPES, INITIAL_SYSTEM_SETTINGS } from '../constants';
+import {
+  AUTHORITATIVE_DESIGNATIONS,
+  AUTHORITATIVE_LEAVE_TYPES,
+  INITIAL_SYSTEM_SETTINGS,
+  MONTHLY_OFF_LEAVE_TYPE_ID,
+  PROTECTED_MONTHLY_OFF_DEFINITION,
+} from '../constants';
 
 import { isSystemInitialized } from '../services/authService';
 
@@ -109,9 +115,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             maxAllowedPerRequest: def.quotaType === 'Unlimited' ? 999999 : (def.name === 'AL' ? 37 : def.maximumQuota),
             allowCombinedLeave: true,
             allowCarryForward: def.name === 'AL',
+            maximumCarryForward: def.name === 'AL' ? 10 : 0,
+            minimumServiceDays: def.name === 'AL' ? 365 : 1,
             expiryRule: def.name === 'AL' ? 'Fiscal Year End' : 'None',
             status: 'Active',
             displayOrder: i + 1,
+            isProtected: false,
+            accrualType: 'Annual',
             createdBy: 'System Setup',
             createdDate: new Date().toISOString(),
             lastUpdated: new Date().toISOString(),
@@ -164,6 +174,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             });
           }
         }
+      }
+
+      // 3b. Ensure Protected System-Managed Unified Monthly Off exists
+      try {
+        const moDocRef = doc(db, 'LeaveTypes', MONTHLY_OFF_LEAVE_TYPE_ID);
+        const moDoc = await getDoc(moDocRef);
+        if (!moDoc.exists()) {
+          await setDoc(moDocRef, {
+            ...PROTECTED_MONTHLY_OFF_DEFINITION,
+            createdDate: new Date().toISOString(),
+            lastUpdated: new Date().toISOString(),
+          });
+        } else {
+          const moData = moDoc.data();
+          if (!moData.isProtected || moData.accrualType !== 'MonthlyRecurring') {
+            await updateDoc(moDocRef, {
+              isProtected: true,
+              accrualType: 'MonthlyRecurring',
+              lastUpdated: new Date().toISOString(),
+            });
+          }
+        }
+      } catch (moErr) {
+        console.warn('Notice: Non-blocking Monthly Off init check:', moErr);
       }
 
       // 4. Default Farms if empty (GP Farm 01, GP Farm 02)

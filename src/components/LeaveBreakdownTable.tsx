@@ -1,5 +1,6 @@
 import React from 'react';
 import { LeaveType, LeaveBalance, SelectedLeaveTypeAllocation, LeaveExtension } from '../types';
+import { getMonthTokenDisplayName } from '../utils/monthlyOffUtils';
 
 export interface LeaveBreakdownRow {
   leaveTypeId: string;
@@ -8,6 +9,7 @@ export interface LeaveBreakdownRow {
   extendedDays: number;
   totalDays: number;
   availableBalance: number | 'Unlimited' | string;
+  consumedEntitlements?: string[];
 }
 
 export interface LeaveBreakdownTableProps {
@@ -23,7 +25,7 @@ export function computeLeaveBreakdownRows(
   leaveTypes: LeaveType[] = [],
   employeeBalances: LeaveBalance[] | { [ltId: string]: LeaveBalance } = []
 ): LeaveBreakdownRow[] {
-  const map: Record<string, { leaveTypeId: string; leaveTypeName: string; assignedDays: number; extendedDays: number }> = {};
+  const map: Record<string, { leaveTypeId: string; leaveTypeName: string; assignedDays: number; extendedDays: number; consumedEntitlements?: string[] }> = {};
 
   // 1. Process original assigned leave types
   if (selectedLeaveTypes && Array.isArray(selectedLeaveTypes)) {
@@ -34,6 +36,7 @@ export function computeLeaveBreakdownRows(
           leaveTypeName: slt.leaveTypeName || slt.leaveTypeId,
           assignedDays: slt.days,
           extendedDays: 0,
+          consumedEntitlements: Array.isArray(slt.consumedEntitlements) ? slt.consumedEntitlements : undefined,
         };
       }
     }
@@ -49,12 +52,19 @@ export function computeLeaveBreakdownRows(
             const existing = map[elt.leaveTypeId];
             if (existing) {
               existing.extendedDays += elt.days;
+              if (Array.isArray(elt.consumedEntitlements) && elt.consumedEntitlements.length > 0) {
+                existing.consumedEntitlements = [
+                  ...(existing.consumedEntitlements || []),
+                  ...elt.consumedEntitlements,
+                ];
+              }
             } else {
               map[elt.leaveTypeId] = {
                 leaveTypeId: elt.leaveTypeId,
                 leaveTypeName: elt.leaveTypeName || elt.leaveTypeId,
                 assignedDays: 0,
                 extendedDays: elt.days,
+                consumedEntitlements: Array.isArray(elt.consumedEntitlements) ? elt.consumedEntitlements : undefined,
               };
             }
           }
@@ -88,6 +98,7 @@ export function computeLeaveBreakdownRows(
       extendedDays: item.extendedDays,
       totalDays: item.assignedDays + item.extendedDays,
       availableBalance,
+      consumedEntitlements: item.consumedEntitlements,
     };
   });
 
@@ -121,7 +132,21 @@ export const LeaveBreakdownTable: React.FC<LeaveBreakdownTableProps> = ({
         <tbody className="divide-y divide-slate-100 font-sans">
           {rows.map((row) => (
             <tr key={row.leaveTypeId} className="hover:bg-slate-50/80 transition">
-              <td className="px-3 py-2 font-semibold text-slate-900">{row.leaveTypeName}</td>
+              <td className="px-3 py-2">
+                <span className="font-semibold text-slate-900 block">{row.leaveTypeName}</span>
+                {row.consumedEntitlements && row.consumedEntitlements.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-0.5">
+                    {row.consumedEntitlements.map((tok) => (
+                      <span
+                        key={tok}
+                        className="inline-block px-1.5 py-0.2 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                      >
+                        {getMonthTokenDisplayName(tok)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </td>
               <td className="px-3 py-2 text-right font-mono font-medium text-slate-700">{row.assignedDays}d</td>
               <td className="px-3 py-2 text-right font-mono font-bold text-amber-700">
                 {row.extendedDays > 0 ? `+${row.extendedDays}d` : '0d'}

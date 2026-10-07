@@ -33,11 +33,15 @@ import {
   Coins,
   Loader2,
   RefreshCw,
+  Sparkles,
+  Moon,
 } from 'lucide-react';
 import { INITIAL_DEFAULT_FINANCIAL_YEARS, calculateUsedLeaveInYear } from './quota/quotaUtils';
 import { reconcileEmployeeQuotasList } from '../utils/leaveCalculations';
 import { QuotaDashboardTab } from './quota/QuotaDashboardTab';
 import { EmployeeQuotaSetupTab } from './quota/EmployeeQuotaSetupTab';
+import { GazettedEntitlementSetupTab } from './quota/GazettedEntitlementSetupTab';
+import { IslamicEntitlementSetupTab } from './quota/IslamicEntitlementSetupTab';
 import { QuotaAdjustmentTab } from './quota/QuotaAdjustmentTab';
 import { BalanceAndHistoryTab } from './quota/BalanceAndHistoryTab';
 import { CarryForwardTab } from './quota/CarryForwardTab';
@@ -56,7 +60,7 @@ export const QuotaManagement: React.FC = () => {
   const userName = userProfile?.fullName || 'System User';
 
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'setup' | 'adjustment' | 'balance' | 'carry_forward' | 'fy' | 'reports'
+    'dashboard' | 'setup' | 'gazetted_setup' | 'islamic_setup' | 'adjustment' | 'balance' | 'carry_forward' | 'fy' | 'reports'
   >('dashboard');
 
   // Navigation Filter Context
@@ -72,7 +76,7 @@ export const QuotaManagement: React.FC = () => {
   const [adjustments, setAdjustments] = useState<QuotaAdjustment[]>([]);
   const [carryForwardRecords, setCarryForwardRecords] = useState<CarryForwardRecord[]>([]);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
-  const [selectedFYId, setSelectedFYId] = useState<string>('FY-2026-27');
+  const [selectedFYId, setSelectedFYId] = useState<string>('');
   const [loading, setLoading] = useState(true);
 
   // Load all required collections
@@ -339,6 +343,36 @@ export const QuotaManagement: React.FC = () => {
 
         <button
           onClick={() => {
+            setActiveTab('gazetted_setup');
+            setNavTargetFilter(null);
+          }}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+            activeTab === 'gazetted_setup'
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>3. Gazetted Setup</span>
+        </button>
+
+        <button
+          onClick={() => {
+            setActiveTab('islamic_setup');
+            setNavTargetFilter(null);
+          }}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+            activeTab === 'islamic_setup'
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <Moon className="w-4 h-4" />
+          <span>4. Islamic Holidays Setup</span>
+        </button>
+
+        <button
+          onClick={() => {
             setActiveTab('adjustment');
             setNavTargetFilter(null);
           }}
@@ -455,6 +489,37 @@ export const QuotaManagement: React.FC = () => {
           onRefreshData={loadMasterData}
           preselectedEmpId={navTargetFilter?.empId}
           initialFilterMode={navTargetFilter?.filter}
+        />
+      )}
+
+      {activeTab === 'gazetted_setup' && (
+        <GazettedEntitlementSetupTab
+          employees={employees}
+          farms={farms}
+          designations={designations}
+          leaveTypes={leaveTypes}
+          financialYears={financialYears}
+          selectedFYId={selectedFYId}
+          onSelectFY={setSelectedFYId}
+          quotas={quotas}
+          leaveRecords={leaveRecords}
+          isPM={isPM}
+          isGuest={isGuest}
+          userFarmId={userFarmId}
+          userName={userName}
+          onRefreshData={loadMasterData}
+        />
+      )}
+
+      {activeTab === 'islamic_setup' && (
+        <IslamicEntitlementSetupTab
+          financialYears={financialYears}
+          selectedFYId={selectedFYId}
+          onSelectFY={setSelectedFYId}
+          isPM={isPM}
+          isGuest={isGuest}
+          userName={userName}
+          onRefreshData={loadMasterData}
         />
       )}
 

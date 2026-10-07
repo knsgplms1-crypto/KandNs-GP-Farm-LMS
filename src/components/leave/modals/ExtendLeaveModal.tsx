@@ -3,9 +3,11 @@ import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'fire
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, Employee } from '../../../types';
-import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
+import { getFinancialYearFromDate, calculateEmployeeMonthlyOffTokens } from '../../../utils/leaveCalculations';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../../constants';
 import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
 import { formatDate } from '../../../utils/dateUtils';
+import { removeUndefinedFields } from '../../../utils/formUtils';
 import { Clock, X, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
 
 interface ExtendLeaveModalProps {
@@ -116,11 +118,26 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
         .filter(([_, days]) => days > 0)
         .map(([ltId, days]) => {
           const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
-          return {
+          let consumedTokens: string[] | undefined;
+          if (ltId === MONTHLY_OFF_LEAVE_TYPE_ID) {
+            const fyId = getFinancialYearFromDate(record.leaveStartDate);
+            const moSchedule = calculateEmployeeMonthlyOffTokens({
+              employee: { employeeId: record.employeeId, employeeName: record.employeeName },
+              financialYearId: fyId,
+              leaveRecords: [],
+              minimumServiceDays: lt?.minimumServiceDays ?? 1,
+            });
+            consumedTokens = moSchedule.availableTokens.slice(0, days);
+          }
+          const extItem: any = {
             leaveTypeId: ltId,
             leaveTypeName: lt?.leaveTypeName || ltId,
             days,
           };
+          if (consumedTokens && consumedTokens.length > 0) {
+            extItem.consumedEntitlements = consumedTokens;
+          }
+          return extItem;
         });
 
       // 1. Create LeaveExtension doc
@@ -140,14 +157,17 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
         createdBy: userProfile?.fullName || 'Staff',
         createdDate: now,
       };
-      batch.set(extRef, extData);
+      batch.set(extRef, removeUndefinedFields(extData));
 
       // 2. Update LeaveRecord
       const leaveRef = doc(db, 'LeaveRecords', record.leaveId);
-      batch.update(leaveRef, {
-        expectedReturnDate: newExpectedReturnDate,
-        totalLeaveDays: record.totalLeaveDays + totalExtensionDays,
-      });
+      batch.update(
+        leaveRef,
+        removeUndefinedFields({
+          expectedReturnDate: newExpectedReturnDate,
+          totalLeaveDays: record.totalLeaveDays + totalExtensionDays,
+        })
+      );
 
       // 3. Deduct Quotas
       const fyId = getFinancialYearFromDate(record.leaveStartDate);
@@ -166,13 +186,13 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
 
           batch.set(
             balRef,
-            {
+            removeUndefinedFields({
               employeeId: record.employeeId,
               leaveTypeId: ltId,
               totalQuota: isUnlimited ? 999999 : prevTotal,
               used: newUsed,
               remaining: newRemaining,
-            },
+            }),
             { merge: true }
           );
 
@@ -181,7 +201,7 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
           const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
           batch.set(
             quotaRef,
-            {
+            removeUndefinedFields({
               id: quotaDocId,
               employeeId: record.employeeId,
               financialYearId: fyId,
@@ -190,7 +210,7 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
               remaining: newRemaining,
               lastUpdated: now,
               lastUpdatedBy: userProfile?.fullName || 'Staff',
-            },
+            }),
             { merge: true }
           );
         }
@@ -210,13 +230,13 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
 
       batch.set(
         txnRef,
-        {
+        removeUndefinedFields({
           leaveEndDate: newExpectedReturnDate,
           expectedReturnDate: newExpectedReturnDate,
           totalLeaveDays: record.totalLeaveDays + totalExtensionDays,
           status: 'Extended',
           extensionDetails: currentExt,
-        },
+        }),
         { merge: true }
       );
 

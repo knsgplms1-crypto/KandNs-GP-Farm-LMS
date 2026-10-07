@@ -14,6 +14,9 @@ import {
   Farm,
   Designation,
 } from '../../types';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
+import { calculateEmployeeMonthlyOffTokens } from '../../utils/leaveCalculations';
+import { isGazettedCategory } from '../../utils/gazettedLeaveUtils';
 import {
   Users,
   Search,
@@ -28,8 +31,11 @@ import {
   RefreshCw,
   Building2,
   ShieldAlert,
+  Calendar,
+  History,
+  Lock,
 } from 'lucide-react';
-import { selectOnFocus } from '../../utils/formUtils';
+import { selectOnFocus, removeUndefinedFields } from '../../utils/formUtils';
 
 interface EmployeeQuotaSetupTabProps {
   employees: Employee[];
@@ -66,7 +72,17 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   preselectedEmpId,
   initialFilterMode,
 }) => {
-  const currentFY = financialYears.find((f) => f.id === selectedFYId) || financialYears.find((f) => f.status === 'Current');
+  // Determine Financial Year classification dynamically
+  const activeCurrentFY = financialYears.find((f) => f.status === 'Current') || financialYears[0];
+  const targetFYObj = financialYears.find((f) => f.id === selectedFYId) || activeCurrentFY;
+
+  const isTargetFYCurrent = targetFYObj?.id === activeCurrentFY?.id || targetFYObj?.status === 'Current';
+  const isTargetFYPrevious =
+    targetFYObj?.status === 'Closed' ||
+    (targetFYObj && activeCurrentFY && targetFYObj.startDate < activeCurrentFY.startDate && !isTargetFYCurrent);
+  const isTargetFYFuture =
+    targetFYObj?.status === 'Upcoming' ||
+    (targetFYObj && activeCurrentFY && targetFYObj.startDate > activeCurrentFY.startDate && !isTargetFYCurrent);
 
   // Filters
   const [searchEmp, setSearchEmp] = useState('');
@@ -85,24 +101,16 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
 
-  // Automatically select preselectedEmpId if passed
-  useEffect(() => {
-    if (preselectedEmpId) {
-      const emp = employees.find((e) => e.employeeId === preselectedEmpId);
-      if (emp) {
-        selectEmployeeForSetup(emp);
-      }
-    }
-  }, [preselectedEmpId, employees]);
+  const activeLeaveTypes = leaveTypes.filter((lt) => lt.status === 'Active');
 
-  const selectEmployeeForSetup = (emp: Employee) => {
+  const selectEmployeeForSetup = (emp: Employee, overrideFYId?: string) => {
     setActiveEmp(emp);
     setNotification(null);
     setValidationErrors([]);
 
-    // Pre-populate input values from existing quotas or LeaveType defaults
+    const fyToUse = overrideFYId || selectedFYId;
     const existingForEmp = quotas.filter(
-      (q) => q.employeeId === emp.employeeId && q.financialYearId === selectedFYId
+      (q) => q.employeeId === emp.employeeId && q.financialYearId === fyToUse
     );
 
     const inputs: { [ltId: string]: number | string } = {};
@@ -114,7 +122,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         if (lt.quotaType === 'Unlimited') {
           inputs[lt.leaveTypeId] = 'Unlimited';
         } else {
-          // Unassigned standard leave types must default to 0. maximumQuota is only the validation ceiling.
           inputs[lt.leaveTypeId] = 0;
         }
       }
@@ -123,7 +130,22 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     setQuotaInputs(inputs);
   };
 
-  const activeLeaveTypes = leaveTypes.filter((lt) => lt.status === 'Active');
+  // Automatically select preselectedEmpId if passed
+  useEffect(() => {
+    if (preselectedEmpId) {
+      const emp = employees.find((e) => e.employeeId === preselectedEmpId);
+      if (emp) {
+        selectEmployeeForSetup(emp);
+      }
+    }
+  }, [preselectedEmpId, employees]);
+
+  // Keep inputs in sync when selectedFYId changes or quotas list updates for the selected employee
+  useEffect(() => {
+    if (activeEmp) {
+      selectEmployeeForSetup(activeEmp, selectedFYId);
+    }
+  }, [selectedFYId, quotas]);
 
   // Filtered employees
   const filteredEmployees = employees.filter((emp) => {
@@ -168,8 +190,13 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       setNotification({ type: 'error', text: 'Guest accounts have view-only permissions.' });
       return;
     }
-    if (currentFY?.status === 'Closed') {
-      setNotification({ type: 'error', text: 'This Financial Year is Closed. Historical quotas cannot be modified.' });
+
+    // Future FY Protection
+    if (isTargetFYFuture) {
+      setNotification({
+        type: 'error',
+        text: 'Future Financial Year employee quota setup is not available. Please select the Previous or Current Financial Year.',
+      });
       return;
     }
 
@@ -180,7 +207,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
     // Validate each leave type
     for (const lt of activeLeaveTypes) {
-      if (lt.quotaType === 'Unlimited') continue;
+      if (lt.quotaType === 'Unlimited' || lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring') continue;
       const rawVal = quotaInputs[lt.leaveTypeId];
       const valNum = Number(rawVal);
 
@@ -189,9 +216,9 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         continue;
       }
 
-      const maxLimit = lt.maximumQuota ?? lt.totalQuota ?? 999;
+      const maxLimit = isGazettedCategory(lt) ? 1 : (lt.maximumQuota ?? lt.totalQuota ?? 999);
       if (valNum > maxLimit) {
-        errors.push(`${lt.leaveTypeName}: Quota cannot exceed configured maximum limit (${maxLimit}).`);
+        errors.push(`${lt.leaveTypeName}: Quota cannot exceed configured maximum limit (${maxLimit} day${maxLimit === 1 ? '' : 's'}).`);
       }
 
       // Check existing used leave
@@ -225,7 +252,8 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       const batch = writeBatch(db);
 
       for (const lt of activeLeaveTypes) {
-        const isUnlimited = lt.quotaType === 'Unlimited';
+        const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring';
+        const isUnlimited = !isMonthlyOff && lt.quotaType === 'Unlimited';
         const rawVal = quotaInputs[lt.leaveTypeId];
         const assignedQ = isUnlimited ? 999999 : Number(rawVal || 0);
 
@@ -234,11 +262,27 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           (q) => q.employeeId === activeEmp.employeeId && q.financialYearId === selectedFYId && q.leaveTypeId === lt.leaveTypeId
         );
 
-        const adjustments = existing ? existing.adjustments : 0;
-        const carryForward = existing ? existing.carryForward : 0;
-        const used = existing ? existing.used : 0;
-        const revisedQuota = isUnlimited ? 999999 : assignedQ + adjustments;
-        const remaining = isUnlimited ? 999999 : Math.max(0, revisedQuota + carryForward - used);
+        let adjustments = existing ? existing.adjustments : 0;
+        let carryForward = existing ? existing.carryForward : 0;
+        let used = existing ? existing.used : 0;
+        let originalQuota = isUnlimited ? 0 : assignedQ;
+        let revisedQuota = isUnlimited ? 999999 : assignedQ + adjustments;
+        let remaining = isUnlimited ? 999999 : Math.max(0, revisedQuota + carryForward - used);
+
+        if (isMonthlyOff) {
+          const moSchedule = calculateEmployeeMonthlyOffTokens({
+            employee: activeEmp,
+            financialYearId: selectedFYId,
+            leaveRecords: [],
+            extensions: [],
+            closures: [],
+            minimumServiceDays: lt.minimumServiceDays ?? 1,
+          });
+          originalQuota = moSchedule.totalEarned;
+          adjustments = 0;
+          revisedQuota = moSchedule.totalEarned;
+          remaining = Math.max(0, moSchedule.totalAvailable + carryForward - used);
+        }
 
         // Unique deterministic ID: Employee + FY + LeaveType
         const quotaDocId = `${activeEmp.employeeId}_${selectedFYId}_${lt.leaveTypeId}`;
@@ -251,7 +295,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           farmId: activeEmp.farm,
           designation: activeEmp.designation,
           financialYearId: selectedFYId,
-          financialYearName: currentFY?.yearName || selectedFYId,
+          financialYearName: targetFYObj?.yearName || selectedFYId,
           leaveTypeId: lt.leaveTypeId,
           leaveTypeName: lt.leaveTypeName,
           category: lt.category,
@@ -268,20 +312,20 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           lastUpdatedBy: userName,
         };
 
-        batch.set(quotaRef, quotaDocData, { merge: true });
+        batch.set(quotaRef, removeUndefinedFields(quotaDocData), { merge: true });
 
-        // If Current Financial Year, also keep LeaveBalances synchronized for seamless existing LMS compatibility
-        if (currentFY?.status === 'Current') {
+        // If Current Financial Year, also keep live LeaveBalances synchronized
+        if (isTargetFYCurrent) {
           const balRef = doc(db, 'LeaveBalances', `${activeEmp.employeeId}_${lt.leaveTypeId}`);
           batch.set(
             balRef,
-            {
+            removeUndefinedFields({
               employeeId: activeEmp.employeeId,
               leaveTypeId: lt.leaveTypeId,
               totalQuota: isUnlimited ? 999999 : (revisedQuota + carryForward),
               used,
               remaining,
-            },
+            }),
             { merge: true }
           );
         }
@@ -290,7 +334,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       await batch.commit();
       setNotification({
         type: 'success',
-        text: `Leave quotas successfully saved for ${activeEmp.employeeName} (${activeEmp.employeeId}) for ${currentFY?.yearName}.`,
+        text: `${isTargetFYPrevious ? 'Historical' : 'Live operational'} leave quotas successfully saved for ${activeEmp.employeeName} (${activeEmp.employeeId}) for ${targetFYObj?.yearName || selectedFYId}.`,
       });
       await onRefreshData();
     } catch (err: any) {
@@ -303,8 +347,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   // Batch Initialize Standard Quotas for all employees without quota in this FY
   const handleBatchInitialize = async () => {
     if (isGuest) return;
-    if (currentFY?.status === 'Closed') {
-      setNotification({ type: 'error', text: 'Cannot initialize quotas for a Closed Financial Year.' });
+    if (isTargetFYFuture) {
+      setNotification({
+        type: 'error',
+        text: 'Future Financial Year employee quota setup is not available. Please select the Previous or Current Financial Year.',
+      });
       return;
     }
 
@@ -322,7 +369,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       if (applicableEmployees.length === 0) {
         setNotification({
           type: 'warning',
-          text: 'No uninitialized employees found in this Financial Year.',
+          text: `No uninitialized employees found in Financial Year ${targetFYObj?.yearName || selectedFYId}.`,
         });
         setBatchModalOpen(false);
         setSaving(false);
@@ -335,10 +382,22 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
       for (const emp of applicableEmployees) {
         for (const lt of activeLeaveTypes) {
-          const isUnlimited = lt.quotaType === 'Unlimited';
+          const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring';
+          const isUnlimited = !isMonthlyOff && lt.quotaType === 'Unlimited';
           let defaultQ = isUnlimited ? 0 : (lt.maximumQuota ?? lt.totalQuota ?? 0);
           if (lt.leaveTypeName === 'AL') {
             defaultQ = Math.max(0, Math.min(defaultQ, 37));
+          }
+          if (isMonthlyOff) {
+            const moSchedule = calculateEmployeeMonthlyOffTokens({
+              employee: emp,
+              financialYearId: selectedFYId,
+              leaveRecords: [],
+              extensions: [],
+              closures: [],
+              minimumServiceDays: lt.minimumServiceDays ?? 1,
+            });
+            defaultQ = moSchedule.totalEarned;
           }
           const quotaDocId = `${emp.employeeId}_${selectedFYId}_${lt.leaveTypeId}`;
           const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
@@ -350,7 +409,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             farmId: emp.farm,
             designation: emp.designation,
             financialYearId: selectedFYId,
-            financialYearName: currentFY?.yearName || selectedFYId,
+            financialYearName: targetFYObj?.yearName || selectedFYId,
             leaveTypeId: lt.leaveTypeId,
             leaveTypeName: lt.leaveTypeName,
             category: lt.category,
@@ -367,20 +426,20 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             lastUpdatedBy: userName,
           };
 
-          batch.set(quotaRef, quotaDocData, { merge: true });
+          batch.set(quotaRef, removeUndefinedFields(quotaDocData), { merge: true });
           count++;
 
-          if (currentFY?.status === 'Current') {
+          if (isTargetFYCurrent) {
             const balRef = doc(db, 'LeaveBalances', `${emp.employeeId}_${lt.leaveTypeId}`);
             batch.set(
               balRef,
-              {
+              removeUndefinedFields({
                 employeeId: emp.employeeId,
                 leaveTypeId: lt.leaveTypeId,
                 totalQuota: isUnlimited ? 999999 : defaultQ,
                 used: 0,
                 remaining: isUnlimited ? 999999 : defaultQ,
-              },
+              }),
               { merge: true }
             );
             count++;
@@ -400,7 +459,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
       setNotification({
         type: 'success',
-        text: `Successfully initialized standard quotas for ${applicableEmployees.length} employee(s) in ${currentFY?.yearName}.`,
+        text: `Successfully initialized standard quotas for ${applicableEmployees.length} employee(s) in ${targetFYObj?.yearName || selectedFYId}.`,
       });
       setBatchModalOpen(false);
       await onRefreshData();
@@ -413,22 +472,21 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Filter and Actions Bar */}
+      {/* Top Header & Financial Year Selector Bar */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-3 border-b border-slate-100">
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Coins className="w-5 h-5 text-blue-600" />
               Employee Quota Setup & Allocation
             </h2>
             <p className="text-xs text-slate-500">
-              Manage annual leave quotas for Financial Year{' '}
-              <span className="font-semibold text-blue-700">{currentFY?.yearName || selectedFYId}</span> ({currentFY?.status}).
+              Configure employee annual leave entitlements by selecting both the Employee and Target Financial Year.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
-            {!isGuest && currentFY?.status !== 'Closed' && (
+            {!isGuest && !isTargetFYFuture && (
               <button
                 type="button"
                 onClick={() => setBatchModalOpen(true)}
@@ -441,7 +499,74 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           </div>
         </div>
 
-        {/* Filters */}
+        {/* PROMINENT FINANCIAL YEAR SELECTOR BAR */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
+            <span className="font-bold text-slate-800 text-xs">Target Financial Year:</span>
+            <select
+              value={selectedFYId}
+              onChange={(e) => onSelectFY(e.target.value)}
+              className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-xs cursor-pointer"
+            >
+              {financialYears.map((fy) => {
+                const isCurr = fy.id === activeCurrentFY?.id || fy.status === 'Current';
+                const isPrev =
+                  fy.status === 'Closed' ||
+                  (activeCurrentFY && fy.startDate < activeCurrentFY.startDate && !isCurr);
+                const isFut =
+                  fy.status === 'Upcoming' ||
+                  (activeCurrentFY && fy.startDate > activeCurrentFY.startDate && !isCurr);
+
+                const label = isCurr
+                  ? `${fy.yearName || fy.id} — Current Financial Year`
+                  : isPrev
+                  ? `${fy.yearName || fy.id} — Previous Financial Year`
+                  : `${fy.yearName || fy.id} — Future Financial Year (Blocked)`;
+
+                return (
+                  <option key={fy.id} value={fy.id} disabled={isFut}>
+                    {label}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          {/* Operational Mode Badge */}
+          <div className="flex items-center gap-2">
+            {isTargetFYCurrent && (
+              <span className="px-3 py-1 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                Live Operational Mode
+              </span>
+            )}
+            {isTargetFYPrevious && (
+              <span className="px-3 py-1 bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs">
+                <History className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                Historical Data Entry Mode
+              </span>
+            )}
+            {isTargetFYFuture && (
+              <span className="px-3 py-1 bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs">
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                Future Financial Year — Setup Blocked
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Future FY Warning Banner if selected */}
+        {isTargetFYFuture && (
+          <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 flex items-center gap-2 font-semibold">
+            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>
+              Future Financial Year employee quota setup is not available. Please select the Previous or Current Financial Year.
+            </span>
+          </div>
+        )}
+
+        {/* Directory Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           {/* Search */}
           <div className="relative">
@@ -533,7 +658,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             {notification.type === 'warning' && <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />}
             <span>{notification.text}</span>
           </div>
-          <button onClick={() => setNotification(null)} className="text-slate-400 hover:text-slate-700">
+          <button onClick={() => setNotification(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -567,7 +692,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                 return (
                   <div
                     key={emp.employeeId}
-                    onClick={() => selectEmployeeForSetup(emp)}
+                    onClick={() => selectEmployeeForSetup(emp, selectedFYId)}
                     className={`p-3 transition cursor-pointer flex items-center justify-between text-xs ${
                       isSelected
                         ? 'bg-blue-50/80 border-l-4 border-blue-600'
@@ -612,13 +737,13 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               <Users className="w-10 h-10 text-slate-300 mx-auto" />
               <h4 className="text-sm font-semibold text-slate-600">No Employee Selected</h4>
               <p className="text-xs">
-                Select an employee from the left panel to configure their annual leave quotas for{' '}
-                <strong className="text-slate-700">{currentFY?.yearName || selectedFYId}</strong>.
+                Select an employee from the left panel to configure their leave quotas for{' '}
+                <strong className="text-slate-700">{targetFYObj?.yearName || selectedFYId}</strong>.
               </p>
             </div>
           ) : (
             <div className="space-y-4 animate-fadeIn">
-              {/* Employee Summary Card */}
+              {/* Employee & Target Financial Year Summary Card */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div>
                   <div className="flex items-center gap-2">
@@ -636,8 +761,12 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                   <span className="text-[10px] text-slate-400 block uppercase tracking-wider font-semibold">
                     Target Financial Year
                   </span>
-                  <span className="font-bold text-blue-700 text-sm">{currentFY?.yearName}</span>
-                  <span className="block text-[10px] text-slate-500 font-medium">({currentFY?.status})</span>
+                  <span className="font-bold text-blue-700 text-sm">{targetFYObj?.yearName || selectedFYId}</span>
+                  <span className="block text-[10px] font-semibold mt-0.5">
+                    {isTargetFYCurrent && <span className="text-emerald-700">Live Operational Mode</span>}
+                    {isTargetFYPrevious && <span className="text-amber-700">Historical Data Entry Mode</span>}
+                    {isTargetFYFuture && <span className="text-rose-700 font-bold">Future FY (Blocked)</span>}
+                  </span>
                 </div>
               </div>
 
@@ -665,8 +794,9 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
                 <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
                   {activeLeaveTypes.map((lt) => {
-                    const isUnlimited = lt.quotaType === 'Unlimited';
-                    const maxAllowed = isUnlimited ? 'Unlimited' : (lt.maximumQuota ?? lt.totalQuota ?? 0);
+                    const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring';
+                    const isUnlimited = !isMonthlyOff && lt.quotaType === 'Unlimited';
+                    const maxAllowed = isMonthlyOff ? '1 Day / Month' : (isUnlimited ? 'Unlimited' : (lt.maximumQuota ?? lt.totalQuota ?? 0));
                     const existingQ = quotas.find(
                       (q) => q.employeeId === activeEmp.employeeId && q.financialYearId === selectedFYId && q.leaveTypeId === lt.leaveTypeId
                     );
@@ -674,10 +804,25 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                     const carryForward = existingQ ? existingQ.carryForward : 0;
                     const used = existingQ ? existingQ.used : 0;
 
-                    const inputVal = quotaInputs[lt.leaveTypeId] ?? (isUnlimited ? 'Unlimited' : maxAllowed);
-                    const assignedNum = isUnlimited ? 0 : Number(inputVal || 0);
-                    const revised = isUnlimited ? 'Unlimited' : (assignedNum + adjustments);
-                    const remaining = isUnlimited ? 'Unlimited' : Math.max(0, (assignedNum + adjustments + carryForward) - used);
+                    let remaining: number | string = 0;
+                    let inputVal: any;
+
+                    if (isMonthlyOff) {
+                      const moSchedule = calculateEmployeeMonthlyOffTokens({
+                        employee: activeEmp,
+                        financialYearId: selectedFYId,
+                        leaveRecords: [],
+                        extensions: [],
+                        closures: [],
+                        minimumServiceDays: lt.minimumServiceDays ?? 1,
+                      });
+                      inputVal = `${moSchedule.totalEarned}d Auto`;
+                      remaining = Math.max(0, moSchedule.totalAvailable + carryForward - used);
+                    } else {
+                      inputVal = quotaInputs[lt.leaveTypeId] ?? (isUnlimited ? 'Unlimited' : maxAllowed);
+                      const assignedNum = isUnlimited ? 0 : Number(inputVal || 0);
+                      remaining = isUnlimited ? 'Unlimited' : Math.max(0, (assignedNum + adjustments + carryForward) - used);
+                    }
 
                     return (
                       <div
@@ -690,14 +835,18 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
                               {lt.category}
                             </span>
-                            {lt.allowCarryForward && (
+                            {isMonthlyOff ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-300">
+                                Monthly Recurring (Auto-Earned)
+                              </span>
+                            ) : lt.allowCarryForward ? (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-teal-50 text-teal-700 border border-teal-200">
                                 Carry Forward Eligible (Max {lt.maximumCarryForward ?? 10}d)
                               </span>
-                            )}
+                            ) : null}
                           </div>
                           <div className="text-[11px] text-slate-500 flex items-center gap-2">
-                            <span>Max Rule Limit: <strong className="font-mono text-slate-700">{maxAllowed}</strong></span>
+                            <span>Rule Limit: <strong className="font-mono text-slate-700">{maxAllowed}</strong></span>
                             <span>•</span>
                             <span>Used: <strong className="font-mono text-amber-600">{used}d</strong></span>
                             {carryForward > 0 && (
@@ -718,22 +867,28 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                         {/* Quota Input & Available Preview */}
                         <div className="flex items-center gap-3">
                           <div className="text-right">
-                            <span className="text-[10px] text-slate-400 block">Original Quota:</span>
-                            <input
-                              type="number"
-                              disabled={isUnlimited || isGuest || currentFY?.status === 'Closed'}
-                              min={0}
-                              max={isUnlimited ? undefined : (typeof maxAllowed === 'number' ? maxAllowed : undefined)}
-                              value={isUnlimited ? 'Unlimited' : (inputVal === '' ? '' : inputVal)}
-                              onFocus={selectOnFocus}
-                              onChange={(e) => {
-                                setQuotaInputs({
-                                  ...quotaInputs,
-                                  [lt.leaveTypeId]: e.target.value === '' ? '' : Number(e.target.value),
-                                });
-                              }}
-                              className="w-20 px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-500"
-                            />
+                            <span className="text-[10px] text-slate-400 block">{isMonthlyOff ? 'Accrued Quota:' : 'Original Quota:'}</span>
+                            {isMonthlyOff ? (
+                              <span className="px-2.5 py-1 inline-block bg-blue-50 border border-blue-200 rounded-lg text-xs font-mono font-bold text-blue-700">
+                                {inputVal}
+                              </span>
+                            ) : (
+                              <input
+                                type="number"
+                                disabled={isUnlimited || isGuest || isTargetFYFuture}
+                                min={0}
+                                max={isUnlimited ? undefined : (typeof maxAllowed === 'number' ? maxAllowed : undefined)}
+                                value={isUnlimited ? 'Unlimited' : (inputVal === '' ? '' : inputVal)}
+                                onFocus={selectOnFocus}
+                                onChange={(e) => {
+                                  setQuotaInputs({
+                                    ...quotaInputs,
+                                    [lt.leaveTypeId]: e.target.value === '' ? '' : Number(e.target.value),
+                                  });
+                                }}
+                                className="w-20 px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-500"
+                              />
+                            )}
                           </div>
 
                           <div className="text-right min-w-[70px]">
@@ -752,7 +907,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               {/* Action Buttons */}
               <div className="flex items-center justify-between pt-3 border-t border-slate-200">
                 <span className="text-[11px] text-slate-500">
-                  Unique quota identity: <code className="bg-slate-100 px-1 py-0.5 rounded font-mono text-slate-700">{activeEmp.employeeId}_{selectedFYId}</code>
+                  Document ID: <code className="bg-slate-100 px-1 py-0.5 rounded font-mono text-slate-700">{activeEmp.employeeId}_{selectedFYId}</code>
                 </span>
 
                 <div className="flex items-center gap-2">
@@ -764,7 +919,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                     Cancel
                   </button>
 
-                  {!isGuest && currentFY?.status !== 'Closed' && (
+                  {!isGuest && !isTargetFYFuture && (
                     <button
                       type="button"
                       disabled={saving}
@@ -802,7 +957,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               <div>
                 <h3 className="text-base font-bold text-slate-900">Initialize Standard Quotas</h3>
                 <p className="text-xs text-slate-500">
-                  Bulk initialization for employees without quota in {currentFY?.yearName}
+                  Bulk initialization for employees without quota in {targetFYObj?.yearName || selectedFYId}
                 </p>
               </div>
             </div>
@@ -810,13 +965,12 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 space-y-2">
               <p className="font-semibold">
                 This will automatically generate standard quota records for all eligible active employees in{' '}
-                <strong>{currentFY?.yearName}</strong> who do not have any quota setup yet.
+                <strong>{targetFYObj?.yearName || selectedFYId}</strong> who do not have any quota setup yet.
               </p>
               <ul className="list-disc list-inside space-y-0.5 text-[11px] text-blue-800">
                 <li>Card Leaves: AL 37, CL 10, SL 8, LWP Unlimited</li>
                 <li>Monthly Off Leaves: 1 day each (Jan Off to Dec Off)</li>
-                <li>Gazetted Leaves: 1 day each (10 events)</li>
-                <li>Eid Leaves: 1 day each (8 events)</li>
+                <li>Gazetted Leaves: 1 day each (7 events)</li>
               </ul>
               <p className="text-[11px] text-slate-600">
                 Existing quota records will NOT be overwritten or duplicated.
