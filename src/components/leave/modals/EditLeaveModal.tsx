@@ -2,12 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDocs, query, collection, where, writeBatch, getDoc } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { CombinedLeaveTransaction, LeaveBalance, LeaveRecord, LeaveType, ReliefStatus, SanctionStatus, Employee } from '../../../types';
-import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveRecord, LeaveType, ReliefStatus, SanctionStatus, Employee, EmployeeQuota, LeaveExtension, LeaveClosure } from '../../../types';
+import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
 import { formatDate } from '../../../utils/dateUtils';
 import { DateInput } from '../../common/DateInput';
 import { removeUndefinedFields } from '../../../utils/formUtils';
+import { withExponentialBackoff } from '../../../utils/firestoreUtils';
 import { Edit3, X, AlertCircle, Save } from 'lucide-react';
 
 interface EditLeaveModalProps {
@@ -33,6 +34,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
   const [sanctionStatus, setSanctionStatus] = useState<SanctionStatus>('Sanctioned');
   const [remarks, setRemarks] = useState('');
   const [allocations, setAllocations] = useState<{ [ltId: string]: number }>({});
+  const [editingAllocations, setEditingAllocations] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -174,56 +176,63 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
           return itemObj;
         });
 
-      // 2. Adjust LeaveBalances and EmployeeQuotas according to delta
+      // 2. Dynamically synchronize authoritative leave balances and quotas
       const fyId = getFinancialYearFromDate(leaveStartDate);
-      const allTouchedLtIds = new Set([...Object.keys(allocations), ...Object.keys(originalAlloc)]);
-      for (const ltId of allTouchedLtIds) {
-        const oldDays = originalAlloc[ltId] || 0;
-        const newDays = allocations[ltId] || 0;
-        const delta = newDays - oldDays;
 
-        if (delta !== 0) {
-          const bal = employeeBalances[ltId];
-          const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
-          const isUnlimited = lt?.quotaType === 'Unlimited';
-          const balRef = doc(db, 'LeaveBalances', `${record.employeeId}_${ltId}`);
+      const empRecordsSnap = await getDocs(
+        query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))
+      );
+      const empExtensionsSnap = await getDocs(
+        query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))
+      );
+      const empClosuresSnap = await getDocs(
+        query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))
+      );
 
-          const prevUsed = bal ? bal.used : 0;
-          const prevTotal = bal ? bal.totalQuota : 0;
-          const updatedUsed = Math.max(0, prevUsed + delta);
-          const updatedRemaining = isUnlimited ? 999999 : Math.max(0, prevTotal - updatedUsed);
+      const editedRecord: LeaveRecord = {
+        ...record,
+        leaveStartDate,
+        expectedReturnDate,
+        totalLeaveDays: totalAssignedDays,
+        selectedLeaveTypes: updatedList,
+        remarks: remarks || '',
+      } as any;
 
-          batch.set(
-            balRef,
-            removeUndefinedFields({
-              employeeId: record.employeeId,
-              leaveTypeId: ltId,
-              totalQuota: isUnlimited ? 999999 : prevTotal,
-              used: updatedUsed,
-              remaining: updatedRemaining,
-            }),
-            { merge: true }
-          );
+      const freshRecords = empRecordsSnap.docs
+        .map((d) => d.data() as LeaveRecord)
+        .map((r) => r.leaveId === record.leaveId ? editedRecord : r);
 
-          // Also update EmployeeQuotas
-          const quotaDocId = `${record.employeeId}_${fyId}_${ltId}`;
-          const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
-          batch.set(
-            quotaRef,
-            removeUndefinedFields({
-              id: quotaDocId,
-              employeeId: record.employeeId,
-              financialYearId: fyId,
-              leaveTypeId: ltId,
-              used: updatedUsed,
-              remaining: updatedRemaining,
-              lastUpdated: now,
-              lastUpdatedBy: userProfile?.fullName || 'Staff',
-            }),
-            { merge: true }
-          );
-        }
-      }
+      const qSnap = await getDocs(
+        query(
+          collection(db, 'EmployeeQuotas'),
+          where('employeeId', '==', record.employeeId),
+          where('financialYearId', '==', fyId)
+        )
+      );
+      const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+
+      const balSnap = await getDocs(
+        query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))
+      );
+      const employeeBalancesSnap = balSnap.docs.map((d) => d.data() as LeaveBalance);
+
+      const holidaySnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
+      const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
+
+      syncAuthoritativeFirestoreLeaveData({
+        batch,
+        db,
+        employeeId: record.employeeId,
+        financialYearId: fyId,
+        leaveRecords: freshRecords,
+        extensions: empExtensionsSnap.docs.map((d) => d.data() as LeaveExtension),
+        closures: empClosuresSnap.docs.map((d) => d.data() as LeaveClosure),
+        leaveTypes,
+        holidayEvents,
+        quotas: employeeQuotas,
+        userName: userProfile?.fullName || 'Staff',
+        balances: employeeBalancesSnap,
+      });
 
       // 3. Update LeaveRecord
       const leaveRef = doc(db, 'LeaveRecords', record.leaveId);
@@ -266,7 +275,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         { merge: true }
       );
 
-      await batch.commit();
+      await withExponentialBackoff(() => batch.commit());
       onSuccess(`Leave ${record.leaveId} updated successfully! New Total Days: ${totalAssignedDays}d.`);
       onClose();
     } catch (err: any) {
@@ -395,21 +404,31 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
                     <div className="flex items-center gap-1.5">
                       <label className="text-[10px] font-medium text-slate-500">Days:</label>
                       <input
-                        type="number"
-                        min={0}
-                        max={isUnlimited ? 365 : availablePool}
-                        value={currentVal}
+                        type="text"
+                        inputMode="numeric"
+                        value={editingAllocations[lt.leaveTypeId] !== undefined ? editingAllocations[lt.leaveTypeId] : (allocations[lt.leaveTypeId] !== undefined && allocations[lt.leaveTypeId] !== 0 ? String(allocations[lt.leaveTypeId]) : '')}
                         placeholder="0"
                         onChange={(e) => {
-                          const raw = e.target.value;
-                          if (raw === '') {
-                            setAllocations({ ...allocations, [lt.leaveTypeId]: 0 });
-                            return;
+                          const raw = e.target.value.replace(/[^0-9]/g, '');
+                          let cleaned = raw;
+                          if (raw.length > 1 && raw.startsWith('0')) {
+                            cleaned = raw.replace(/^0+/, '');
                           }
-                          let val = parseInt(raw, 10);
-                          if (isNaN(val) || val < 0) val = 0;
-                          if (!isUnlimited && val > availablePool) val = availablePool;
-                          setAllocations({ ...allocations, [lt.leaveTypeId]: val });
+                          setEditingAllocations({ ...editingAllocations, [lt.leaveTypeId]: cleaned });
+                          
+                          const parsed = parseInt(cleaned, 10) || 0;
+                          const clamped = Math.min(availablePool, parsed);
+                          setAllocations({ ...allocations, [lt.leaveTypeId]: clamped });
+                        }}
+                        onBlur={() => {
+                          setEditingAllocations((prev) => {
+                            const copy = { ...prev };
+                            delete copy[lt.leaveTypeId];
+                            return copy;
+                          });
+                          if (allocations[lt.leaveTypeId] === undefined) {
+                            setAllocations({ ...allocations, [lt.leaveTypeId]: 0 });
+                          }
                         }}
                         className="w-full px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs text-right font-mono font-bold text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                       />

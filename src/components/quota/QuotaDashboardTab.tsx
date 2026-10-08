@@ -1,45 +1,31 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
-  Calendar,
+  FinancialYear,
+  Employee,
+  CarryForwardRecord,
+  EmployeeQuotaSetup,
+} from '../../types';
+import {
   Users,
   CheckCircle2,
   AlertTriangle,
-  Coins,
-  TrendingUp,
-  Clock,
   ArrowRight,
-  ShieldAlert,
-  ArrowUpRight,
+  Calendar,
   Sparkles,
-  PieChart,
+  ArrowUpRight,
+  Clock,
+  ShieldCheck,
 } from 'lucide-react';
-import { FinancialYear, EmployeeQuota, CarryForwardRecord, QuotaAdjustment } from '../../types';
 
 interface QuotaDashboardTabProps {
   currentFY: FinancialYear | null;
   allFYs: FinancialYear[];
   selectedFYId: string;
   onSelectFY: (fyId: string) => void;
-  totalActiveEmployees: number;
-  employeesWithQuotaCount: number;
-  employeesWithCompleteQuotaCount: number;
-  employeesWithoutQuotaCount: number;
-  totalAllocatedQuota: number;
-  totalAdjustmentsCount: number;
-  totalAdjustmentsNet: number;
-  totalUsed: number;
-  totalRemaining: number;
-  totalCarryForward: number;
-  carryForwardPendingCount: number;
-  carryForwardCompletedCount: number;
-  exceptionsList: {
-    employeeId: string;
-    employeeName: string;
-    farmId: string;
-    issue: string;
-    severity: 'high' | 'medium';
-  }[];
-  onNavigateTab: (tab: 'setup' | 'adjustment' | 'balance' | 'carry_forward' | 'fy' | 'reports', filterState?: any) => void;
+  employees: Employee[];
+  quotaSetups: EmployeeQuotaSetup[];
+  carryForwardRecords: CarryForwardRecord[];
+  onNavigateTab: (tab: 'dashboard' | 'setup' | 'balance' | 'carry_forward' | 'fy', filterState?: any) => void;
   isPM: boolean;
 }
 
@@ -48,356 +34,285 @@ export const QuotaDashboardTab: React.FC<QuotaDashboardTabProps> = ({
   allFYs,
   selectedFYId,
   onSelectFY,
-  totalActiveEmployees,
-  employeesWithQuotaCount,
-  employeesWithCompleteQuotaCount,
-  employeesWithoutQuotaCount,
-  totalAllocatedQuota,
-  totalAdjustmentsCount,
-  totalAdjustmentsNet,
-  totalUsed,
-  totalRemaining,
-  totalCarryForward,
-  carryForwardPendingCount,
-  carryForwardCompletedCount,
-  exceptionsList,
+  employees,
+  quotaSetups,
+  carryForwardRecords,
   onNavigateTab,
+  isPM,
 }) => {
-  const selectedFY = allFYs.find((f) => f.id === selectedFYId) || currentFY;
+  // Active employees for this scope
+  const activeEmployees = useMemo(() => {
+    return employees.filter((e) => (e.employmentStatus as string) !== 'Inactive');
+  }, [employees]);
+
+  // Setups for selected Financial Year
+  const setupsInSelectedFY = useMemo(() => {
+    return quotaSetups.filter((s) => s.financialYearId === selectedFYId && s.isCompleted);
+  }, [quotaSetups, selectedFYId]);
+
+  const completedEmpIds = useMemo(() => {
+    return new Set(setupsInSelectedFY.map((s) => s.employeeId));
+  }, [setupsInSelectedFY]);
+
+  // Employees Pending Quota Setup
+  const pendingEmployees = useMemo(() => {
+    return activeEmployees.filter((e) => !completedEmpIds.has(e.employeeId));
+  }, [activeEmployees, completedEmpIds]);
+
+  // Employees With Completed Quota Setup
+  const completedEmployees = useMemo(() => {
+    return activeEmployees.filter((e) => completedEmpIds.has(e.employeeId));
+  }, [activeEmployees, completedEmpIds]);
+
+  // Carry Forward Status for this FY
+  const cfInFY = useMemo(() => {
+    return carryForwardRecords.filter((cf) => cf.newFinancialYearId === selectedFYId);
+  }, [carryForwardRecords, selectedFYId]);
+
+  const cfCompletedCount = cfInFY.filter((cf) => cf.status === 'Completed').length;
+  const cfPendingCount = cfInFY.filter((cf) => cf.status === 'Pending').length;
 
   return (
     <div className="space-y-6">
-      {/* Top FY Selector Banner */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Financial Year Selector & Quick Summary Banner */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-blue-100 text-blue-700 border border-blue-200">
-              {selectedFY?.status || 'Active'} FY
-            </span>
-            <h2 className="text-lg font-bold text-slate-900">
-              {selectedFY?.yearName || 'Financial Year'} Quota Overview
-            </h2>
+            <Calendar className="w-5 h-5 text-blue-600" />
+            <h2 className="text-base font-bold text-slate-900">Quota Operations Dashboard</h2>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Period: <span className="font-semibold text-slate-700">{selectedFY?.startDate || '1 July'}</span> to{' '}
-            <span className="font-semibold text-slate-700">{selectedFY?.endDate || '30 June'}</span> · Centralized live leave balance & quota metrics.
+          <p className="text-xs text-slate-500 mt-0.5">
+            Overview of quota readiness, pending employee setups, and carry-forward status for the selected Financial Year.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Select Financial Year:</label>
+        <div className="flex items-center gap-2.5">
+          <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+            Financial Year:
+          </label>
           <select
             value={selectedFYId}
             onChange={(e) => onSelectFY(e.target.value)}
-            className="px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
+            className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
           >
             {allFYs.map((fy) => (
               <option key={fy.id} value={fy.id}>
-                {fy.yearName} ({fy.status})
+                {fy.yearName} ({fy.id}) {fy.status === 'Current' ? '• Active' : ''}
               </option>
             ))}
           </select>
         </div>
       </div>
 
-      {/* 13 Summary Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Current Financial Year */}
-        <div
-          onClick={() => onNavigateTab('fy')}
-          className="bg-white border border-slate-200 hover:border-blue-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Financial Year</span>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 group-hover:scale-105 transition">
-              <Calendar className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-xl font-bold text-slate-900">{selectedFY?.yearName || 'FY 2026–27'}</h3>
-            <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
-              <span className={`font-semibold ${selectedFY?.status === 'Current' ? 'text-emerald-600' : selectedFY?.status === 'Closed' ? 'text-amber-600' : 'text-blue-600'}`}>
-                Status: {selectedFY?.status || 'Current'}
+      {/* 4 Core Action Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Card A: Pending Quota Setup */}
+        <div className="bg-white border border-amber-200 rounded-2xl p-5 shadow-xs flex flex-col justify-between relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-amber-50 rounded-full blur-xl -mr-6 -mt-6 pointer-events-none" />
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
+                A. Pending Quota Setup
               </span>
-              <span className="text-[10px] text-blue-600 flex items-center gap-0.5 group-hover:underline">
-                Manage FY <ArrowUpRight className="w-3 h-3" />
+              <span className="p-2 bg-amber-50 text-amber-600 rounded-xl">
+                <Users className="w-4 h-4" />
               </span>
             </div>
-          </div>
-        </div>
-
-        {/* Card 2: Total Employees */}
-        <div
-          onClick={() => onNavigateTab('setup')}
-          className="bg-white border border-slate-200 hover:border-blue-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Employees</span>
-            <div className="w-8 h-8 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600 group-hover:scale-105 transition">
-              <Users className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-slate-900 font-mono">{totalActiveEmployees}</h3>
-            <p className="mt-1 text-xs text-slate-500">Active employees applicable to this FY</p>
-          </div>
-        </div>
-
-        {/* Card 3: Employees with Quota */}
-        <div
-          onClick={() => onNavigateTab('setup', { filter: 'with_quota' })}
-          className="bg-white border border-slate-200 hover:border-emerald-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Employees with Quota</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 group-hover:scale-105 transition">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-emerald-700 font-mono">{employeesWithQuotaCount}</h3>
-            <p className="mt-1 text-xs text-slate-500">
-              {totalActiveEmployees > 0 ? `${Math.round((employeesWithQuotaCount / totalActiveEmployees) * 100)}% of total active staff` : '0%'}
+            <div className="text-3xl font-extrabold text-amber-900">{pendingEmployees.length}</div>
+            <p className="text-xs text-slate-500 mt-1">
+              Active employees without completed quota setup in {selectedFYId}.
             </p>
           </div>
-        </div>
 
-        {/* Card 4: Employees with Complete Quota */}
-        <div
-          onClick={() => onNavigateTab('setup', { filter: 'complete_quota' })}
-          className="bg-white border border-slate-200 hover:border-emerald-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Complete Quota</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-700 group-hover:scale-105 transition">
-              <Sparkles className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-emerald-800 font-mono">{employeesWithCompleteQuotaCount}</h3>
-            <p className="mt-1 text-xs text-slate-500">All applicable leave types configured</p>
+          <div className="mt-4 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('setup', { filter: 'pending' })}
+              className="w-full flex items-center justify-center gap-1.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+            >
+              <span>Setup Quotas</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
-        {/* Card 5: Employees without Quota */}
-        <div
-          onClick={() => onNavigateTab('setup', { filter: 'without_quota' })}
-          className="bg-white border border-slate-200 hover:border-rose-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Without Quota</span>
-            <div className="w-8 h-8 rounded-xl bg-rose-50 flex items-center justify-center text-rose-600 group-hover:scale-105 transition">
-              <AlertTriangle className="w-4 h-4" />
+        {/* Card B: Completed Quota Setup */}
+        <div className="bg-white border border-emerald-200 rounded-2xl p-5 shadow-xs flex flex-col justify-between relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-50 rounded-full blur-xl -mr-6 -mt-6 pointer-events-none" />
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                B. Completed Setup
+              </span>
+              <span className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+                <CheckCircle2 className="w-4 h-4" />
+              </span>
             </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-rose-700 font-mono">{employeesWithoutQuotaCount}</h3>
-            <p className="mt-1 text-xs text-rose-600 font-semibold flex items-center gap-1">
-              {employeesWithoutQuotaCount > 0 ? 'Requires quota assignment' : 'All employees initialized'}
+            <div className="text-3xl font-extrabold text-emerald-900">{completedEmployees.length}</div>
+            <p className="text-xs text-slate-500 mt-1">
+              Active employees with complete yearly entitlement package configured.
             </p>
           </div>
-        </div>
 
-        {/* Card 6: Total Allocated Quota */}
-        <div
-          onClick={() => onNavigateTab('reports')}
-          className="bg-white border border-slate-200 hover:border-blue-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Allocated Quota</span>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 group-hover:scale-105 transition">
-              <Coins className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-blue-700 font-mono">{totalAllocatedQuota} <span className="text-xs font-normal text-slate-500">days</span></h3>
-            <p className="mt-1 text-xs text-slate-500">Sum of revised quotas (excl. unlimited LWP)</p>
+          <div className="mt-4 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('balance')}
+              className="w-full flex items-center justify-center gap-1.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              <span>View Quota Balance</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
-        {/* Card 7: Total Quota Adjustments */}
-        <div
-          onClick={() => onNavigateTab('adjustment')}
-          className="bg-white border border-slate-200 hover:border-purple-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Adjustments</span>
-            <div className="w-8 h-8 rounded-xl bg-purple-50 flex items-center justify-center text-purple-600 group-hover:scale-105 transition">
-              <TrendingUp className="w-4 h-4" />
+        {/* Card C: Carry Forward Status */}
+        <div className="bg-white border border-blue-200 rounded-2xl p-5 shadow-xs flex flex-col justify-between relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-blue-50 rounded-full blur-xl -mr-6 -mt-6 pointer-events-none" />
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                C. Carry Forward Status
+              </span>
+              <span className="p-2 bg-blue-50 text-blue-600 rounded-xl">
+                <Sparkles className="w-4 h-4" />
+              </span>
             </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-purple-700 font-mono">{totalAdjustmentsCount}</h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Net: <span className="font-bold text-purple-800 font-mono">{totalAdjustmentsNet > 0 ? `+${totalAdjustmentsNet}` : totalAdjustmentsNet}d</span> across {totalAdjustmentsCount} action(s)
+            <div className="flex items-baseline gap-2">
+              <div className="text-3xl font-extrabold text-blue-900">{cfCompletedCount}</div>
+              <span className="text-xs font-semibold text-slate-500">processed</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">
+              {cfPendingCount > 0 ? (
+                <span className="text-amber-700 font-semibold">{cfPendingCount} pending records</span>
+              ) : (
+                'All eligible carry-forwards up-to-date.'
+              )}
             </p>
           </div>
-        </div>
 
-        {/* Card 8: Total Used */}
-        <div
-          onClick={() => onNavigateTab('reports')}
-          className="bg-white border border-slate-200 hover:border-amber-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Used</span>
-            <div className="w-8 h-8 rounded-xl bg-amber-50 flex items-center justify-center text-amber-600 group-hover:scale-105 transition">
-              <Clock className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-amber-700 font-mono">{totalUsed} <span className="text-xs font-normal text-slate-500">days</span></h3>
-            <p className="mt-1 text-xs text-slate-500">Derived from Leave Management transactions</p>
+          <div className="mt-4 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('carry_forward')}
+              className="w-full flex items-center justify-center gap-1.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+            >
+              <span>Carry Forward Wizard</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
-        {/* Card 9: Total Remaining */}
-        <div
-          onClick={() => onNavigateTab('reports')}
-          className="bg-white border border-slate-200 hover:border-emerald-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Remaining</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 group-hover:scale-105 transition">
-              <PieChart className="w-4 h-4" />
+        {/* Card D: Important Alerts */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                D. System Alerts
+              </span>
+              <span className="p-2 bg-slate-100 text-slate-600 rounded-xl">
+                <AlertTriangle className="w-4 h-4" />
+              </span>
             </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-emerald-600 font-mono">{totalRemaining} <span className="text-xs font-normal text-slate-500">days</span></h3>
-            <p className="mt-1 text-xs text-slate-500">Quota + Carry Forward − Used</p>
-          </div>
-        </div>
 
-        {/* Card 10: Total Carry Forward */}
-        <div
-          onClick={() => onNavigateTab('carry_forward')}
-          className="bg-white border border-slate-200 hover:border-teal-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Carry Forward</span>
-            <div className="w-8 h-8 rounded-xl bg-teal-50 flex items-center justify-center text-teal-600 group-hover:scale-105 transition">
-              <ArrowRight className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-teal-700 font-mono">{totalCarryForward} <span className="text-xs font-normal text-slate-500">days</span></h3>
-            <p className="mt-1 text-xs text-slate-500">Brought forward into {selectedFY?.yearName || 'this year'}</p>
-          </div>
-        </div>
+            <div className="space-y-2">
+              {pendingEmployees.length > 0 ? (
+                <div className="flex items-start gap-2 p-2 bg-amber-50 rounded-xl border border-amber-200 text-amber-800 text-[11px]">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                  <span>{pendingEmployees.length} staff member(s) require quota initialization for {selectedFYId}.</span>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 p-2 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-800 text-[11px]">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                  <span>All active employees have complete quota setup in {selectedFYId}.</span>
+                </div>
+              )}
 
-        {/* Card 11: Carry Forward Pending */}
-        <div
-          onClick={() => onNavigateTab('carry_forward', { status: 'Pending' })}
-          className="bg-white border border-slate-200 hover:border-amber-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Carry Forward Pending</span>
-            <div className="w-8 h-8 rounded-xl bg-amber-50 flex items-center justify-center text-amber-600 group-hover:scale-105 transition">
-              <Clock className="w-4 h-4" />
+              {cfPendingCount > 0 && (
+                <div className="flex items-start gap-2 p-2 bg-blue-50 rounded-xl border border-blue-200 text-blue-800 text-[11px]">
+                  <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+                  <span>{cfPendingCount} carry-forward transaction(s) pending review.</span>
+                </div>
+              )}
             </div>
           </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-amber-700 font-mono">{carryForwardPendingCount}</h3>
-            <p className="mt-1 text-xs text-slate-500">Eligible records awaiting review / confirm</p>
-          </div>
-        </div>
 
-        {/* Card 12: Carry Forward Completed */}
-        <div
-          onClick={() => onNavigateTab('carry_forward', { status: 'Completed' })}
-          className="bg-white border border-slate-200 hover:border-emerald-300 p-4 rounded-2xl shadow-sm transition hover:shadow-md cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Carry Forward Completed</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 group-hover:scale-105 transition">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <h3 className="text-2xl font-black text-emerald-700 font-mono">{carryForwardCompletedCount}</h3>
-            <p className="mt-1 text-xs text-slate-500">Transferred and applied to live quota</p>
+          <div className="mt-4 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('fy')}
+              className="w-full flex items-center justify-center gap-1.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              <span>Manage Financial Years</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Card 13: Quota Exceptions Box */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-rose-50 flex items-center justify-center text-rose-600">
-              <ShieldAlert className="w-4 h-4" />
-            </div>
+      {/* Actionable List: Pending Employees Table */}
+      {pendingEmployees.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Quota Exceptions & Attention Items ({exceptionsList.length})
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Users className="w-4 h-4 text-amber-600" />
+                <span>Employees Pending Quota Setup ({pendingEmployees.length})</span>
               </h3>
-              <p className="text-[11px] text-slate-500">
-                System integrity monitoring: missing quotas, pending carry forward, and rule discrepancies.
+              <p className="text-xs text-slate-500">
+                These staff members cannot take quota-based leave in {selectedFYId} until their quota package is configured.
               </p>
             </div>
-          </div>
-          {exceptionsList.length > 0 && (
             <button
-              onClick={() => onNavigateTab('setup', { filter: 'without_quota' })}
-              className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer"
+              type="button"
+              onClick={() => onNavigateTab('setup')}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
             >
-              Resolve Missing Quotas <ArrowRight className="w-3.5 h-3.5" />
+              Launch Setup Wizard
             </button>
+          </div>
+
+          <div className="overflow-x-auto max-h-72">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="bg-slate-50 sticky top-0 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                <tr>
+                  <th className="py-2.5 px-4">Employee ID</th>
+                  <th className="py-2.5 px-4">Name</th>
+                  <th className="py-2.5 px-4">Farm</th>
+                  <th className="py-2.5 px-4">Designation</th>
+                  <th className="py-2.5 px-4">Joining Date</th>
+                  <th className="py-2.5 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pendingEmployees.slice(0, 10).map((emp) => (
+                  <tr key={emp.employeeId} className="hover:bg-slate-50 transition">
+                    <td className="py-2.5 px-4 font-mono font-bold text-slate-900">{emp.employeeId}</td>
+                    <td className="py-2.5 px-4 font-semibold text-slate-800">{emp.employeeName}</td>
+                    <td className="py-2.5 px-4 text-slate-600">{emp.farm}</td>
+                    <td className="py-2.5 px-4 text-slate-600">{emp.designation}</td>
+                    <td className="py-2.5 px-4 text-slate-500">{emp.joiningDate}</td>
+                    <td className="py-2.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('setup', { empId: emp.employeeId })}
+                        className="px-3 py-1 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg text-xs font-bold transition cursor-pointer"
+                      >
+                        Setup Quota →
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pendingEmployees.length > 10 && (
+            <div className="p-2.5 text-center bg-slate-50 border-t border-slate-100 text-xs text-slate-500">
+              Showing 10 of {pendingEmployees.length} pending staff. Open Employee Quota Setup for all.
+            </div>
           )}
         </div>
-
-        {exceptionsList.length === 0 ? (
-          <div className="p-4 bg-emerald-50/60 border border-emerald-200 rounded-xl flex items-center gap-3 text-xs text-emerald-800">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-            <div>
-              <span className="font-bold">No Quota Exceptions Detected!</span>
-              <p className="text-[11px] text-emerald-700 mt-0.5">
-                All applicable active employees have valid leave quotas assigned for {selectedFY?.yearName || 'this year'}.
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
-            {exceptionsList.map((item, idx) => (
-              <div
-                key={idx}
-                className="p-3 flex items-center justify-between text-xs hover:bg-slate-50 transition"
-              >
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      item.severity === 'high' ? 'bg-rose-500' : 'bg-amber-500'
-                    }`}
-                  />
-                  <div>
-                    <span className="font-mono font-bold text-slate-900">{item.employeeId}</span>
-                    <span className="text-slate-500 mx-1.5">·</span>
-                    <span className="font-semibold text-slate-800">{item.employeeName}</span>
-                    <span className="text-slate-400 text-[11px] ml-2">Farm: {item.farmId}</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                      item.severity === 'high'
-                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                        : 'bg-amber-50 text-amber-700 border border-amber-200'
-                    }`}
-                  >
-                    {item.issue}
-                  </span>
-                  <button
-                    onClick={() => onNavigateTab('setup', { empId: item.employeeId })}
-                    className="px-2.5 py-1 text-[11px] font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg border border-blue-200 transition cursor-pointer"
-                  >
-                    Setup
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 };

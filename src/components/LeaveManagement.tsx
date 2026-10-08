@@ -13,6 +13,7 @@ import {
   LeaveBalance,
   LeaveRecord,
   LeaveExtension,
+  LeaveClosure,
   CombinedLeaveTransaction,
   Farm,
 } from '../types';
@@ -55,6 +56,7 @@ export const LeaveManagement: React.FC = () => {
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
   const [allExtensions, setAllExtensions] = useState<LeaveExtension[]>([]);
+  const [allClosures, setAllClosures] = useState<LeaveClosure[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Global Notification / Toast
@@ -78,12 +80,10 @@ export const LeaveManagement: React.FC = () => {
 
       // 2. Leave Types with guaranteed minimumServiceDays backfill
       const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
-      const rawLtDocs = ltSnap.docs.map((d) => ({ ref: d.ref, data: d.data() as LeaveType }));
       const ltList: LeaveType[] = [];
-      const pendingUpdates: Promise<any>[] = [];
 
-      for (const item of rawLtDocs) {
-        const lt = item.data;
+      for (const d of ltSnap.docs) {
+        const lt = d.data() as LeaveType;
         const needsMinBackfill =
           lt.minimumServiceDays === undefined ||
           lt.minimumServiceDays === null ||
@@ -92,25 +92,10 @@ export const LeaveManagement: React.FC = () => {
           ? (lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001' ? 365 : 1)
           : lt.minimumServiceDays;
 
-        const updatedLt: LeaveType = {
+        ltList.push({
           ...lt,
           minimumServiceDays: minDays,
-        };
-        ltList.push(updatedLt);
-
-        if (isPM && needsMinBackfill) {
-          pendingUpdates.push(
-            updateDoc(item.ref, {
-              minimumServiceDays: minDays,
-              lastUpdated: new Date().toISOString(),
-              lastUpdatedBy: userProfile?.fullName || 'Production Manager',
-            }).catch(() => {})
-          );
-        }
-      }
-
-      if (pendingUpdates.length > 0) {
-        await Promise.all(pendingUpdates);
+        });
       }
 
       ltList.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
@@ -133,9 +118,12 @@ export const LeaveManagement: React.FC = () => {
       recList.sort((a, b) => (b.createdDate || '').localeCompare(a.createdDate || ''));
       setLeaveRecords(recList);
 
-      // 5. Extensions
+      // 5. Extensions & Closures
       const extSnap = await getDocs(collection(db, 'LeaveExtensions'));
       setAllExtensions(extSnap.docs.map((d) => d.data() as LeaveExtension));
+
+      const clsSnap = await getDocs(collection(db, 'LeaveClosures'));
+      setAllClosures(clsSnap.docs.map((d) => d.data() as LeaveClosure));
     } catch (err: any) {
       console.error('Error loading leave operations data:', err);
       setNotification({ type: 'error', text: 'Error fetching database records: ' + (err.message || '') });
@@ -305,6 +293,7 @@ export const LeaveManagement: React.FC = () => {
         <ActiveLeavesTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
+          allClosures={allClosures}
           employees={employees}
           farms={farms}
           leaveTypes={leaveTypes}
@@ -326,6 +315,7 @@ export const LeaveManagement: React.FC = () => {
         <LeaveHistoryTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
+          allClosures={allClosures}
           employees={employees}
           farms={farms}
           leaveTypes={leaveTypes}
@@ -345,6 +335,7 @@ export const LeaveManagement: React.FC = () => {
       {activeTab === 'closure' && (
         <LeaveClosureModule
           leaveRecords={leaveRecords}
+          allClosures={allClosures}
           isPM={isPM}
           userFarmId={userFarmId}
           onSuccess={handleSuccess}

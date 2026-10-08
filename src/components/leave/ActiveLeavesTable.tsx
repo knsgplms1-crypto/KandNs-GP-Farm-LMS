@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { Employee, Farm, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
+import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
 import { formatDate } from '../../utils/dateUtils';
+import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
 import {
   Search,
   Printer,
@@ -21,6 +22,7 @@ import {
 interface ActiveLeavesTableProps {
   leaveRecords: LeaveRecord[];
   allExtensions: LeaveExtension[];
+  allClosures?: LeaveClosure[];
   employees: Employee[];
   farms: Farm[];
   leaveTypes: LeaveType[];
@@ -37,6 +39,7 @@ interface ActiveLeavesTableProps {
 export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
   leaveRecords,
   allExtensions,
+  allClosures = [],
   employees,
   farms,
   leaveTypes,
@@ -63,15 +66,16 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
 
   const activeLeavesList = useMemo(() => {
     return leaveRecords.filter((r) => {
-      // Exclude returned & cancelled
-      if (r.status === 'Returned' || (r.status as string) === 'Cancelled') return false;
+      const liveStatus = getAuthoritativeLeaveStatus(r, allClosures);
+      // Exclude returned, closed, cancelled, rejected
+      if (liveStatus === 'Returned' || liveStatus === 'Closed' || liveStatus === 'Cancelled' || liveStatus === 'Rejected') return false;
 
       // Farm filter
       if (!isPM && userFarmId && r.farmId !== userFarmId) return false;
       if (farmFilter !== 'ALL' && r.farmId !== farmFilter) return false;
 
       // Status filter
-      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (statusFilter !== 'ALL' && liveStatus !== statusFilter) return false;
 
       // Search term
       if (searchTerm.trim()) {
@@ -88,7 +92,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
 
       return true;
     });
-  }, [leaveRecords, searchTerm, farmFilter, statusFilter, isPM, userFarmId]);
+  }, [leaveRecords, allClosures, searchTerm, farmFilter, statusFilter, isPM, userFarmId]);
 
   return (
     <div className="space-y-4">
@@ -250,17 +254,24 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
 
                         {/* 7. Status */}
                         <td className="px-3 py-2.5 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                              rec.status === 'Active'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : rec.status === 'Overdue'
-                                ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                : 'bg-blue-50 text-blue-700 border-blue-200'
-                            }`}
-                          >
-                            {rec.status}
-                          </span>
+                          {(() => {
+                            const liveSt = getAuthoritativeLeaveStatus(rec, allClosures);
+                            return (
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                  liveSt === 'Active'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : liveSt === 'Overdue'
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                    : liveSt === 'Scheduled'
+                                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                {liveSt}
+                              </span>
+                            );
+                          })()}
                         </td>
 
                         {/* 8. Allocations Tags */}

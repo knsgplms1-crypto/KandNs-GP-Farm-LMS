@@ -20,6 +20,7 @@ import {
   formatDate,
 } from '../utils/validation';
 import { AUTHORITATIVE_EMPLOYEE_FIELDS } from '../constants';
+import { withExponentialBackoff } from '../utils/firestoreUtils';
 import { DateInput } from './common/DateInput';
 import {
   Users,
@@ -464,6 +465,7 @@ export const EmployeeManagement: React.FC = () => {
       const tfSnap = await getDocs(query(collection(db, 'FarmTransferHistory'), where('employeeId', '==', empId)));
       const usrSnap = await getDocs(query(collection(db, 'Users'), where('employeeId', '==', empId)));
       const qSnap = await getDocs(query(collection(db, 'EmployeeQuotas'), where('employeeId', '==', empId)));
+      const qsSnap = await getDocs(query(collection(db, 'EmployeeQuotaSetups'), where('employeeId', '==', empId)));
       const adjSnap = await getDocs(query(collection(db, 'QuotaAdjustments'), where('employeeId', '==', empId)));
       const cfSnap = await getDocs(query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', empId)));
 
@@ -473,8 +475,9 @@ export const EmployeeManagement: React.FC = () => {
       const addToBatch = async (docRef: any) => {
         batch.delete(docRef);
         count++;
-        if (count >= 400) {
-          await batch.commit();
+        if (count >= 30) {
+          await withExponentialBackoff(() => batch.commit());
+          await new Promise((res) => setTimeout(res, 100));
           batch = writeBatch(db);
           count = 0;
         }
@@ -489,6 +492,7 @@ export const EmployeeManagement: React.FC = () => {
       for (const d of tfSnap.docs) await addToBatch(d.ref);
       for (const d of usrSnap.docs) await addToBatch(d.ref);
       for (const d of qSnap.docs) await addToBatch(d.ref);
+      for (const d of qsSnap.docs) await addToBatch(d.ref);
       for (const d of adjSnap.docs) await addToBatch(d.ref);
       for (const d of cfSnap.docs) await addToBatch(d.ref);
 
@@ -516,7 +520,7 @@ export const EmployeeManagement: React.FC = () => {
       await addToBatch(doc(db, 'Employees', empId));
 
       if (count > 0) {
-        await batch.commit();
+        await withExponentialBackoff(() => batch.commit());
       }
 
       const totalDocs =
@@ -528,6 +532,10 @@ export const EmployeeManagement: React.FC = () => {
         txnSnap.size +
         tfSnap.size +
         usrSnap.size +
+        qSnap.size +
+        qsSnap.size +
+        adjSnap.size +
+        cfSnap.size +
         1;
 
       setNotification({
@@ -874,8 +882,9 @@ export const EmployeeManagement: React.FC = () => {
       let count = 0;
 
       const commitBatchIfNeeded = async () => {
-        if (count >= 400) {
-          await batch.commit();
+        if (count >= 30) {
+          await withExponentialBackoff(() => batch.commit());
+          await new Promise((res) => setTimeout(res, 100));
           batch = writeBatch(db);
           count = 0;
         }
@@ -956,7 +965,7 @@ export const EmployeeManagement: React.FC = () => {
       }
 
       if (count > 0) {
-        await batch.commit();
+        await withExponentialBackoff(() => batch.commit());
       }
 
       setNotification({

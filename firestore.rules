@@ -80,19 +80,7 @@ service cloud.firestore {
     // 8. LeaveTypes Collection
     match /LeaveTypes/{leaveTypeId} {
       allow read: if isActiveUser();
-      allow create: if isProductionManager() &&
-        (leaveTypeId != 'LT-MO' || request.resource.data.isProtected == true);
-      allow update: if isProductionManager() && (
-        !(leaveTypeId == 'LT-MO' || resource.data.get('isProtected', false) == true) ||
-        (
-          request.resource.data.leaveTypeId == resource.data.leaveTypeId &&
-          request.resource.data.leaveTypeName == resource.data.leaveTypeName &&
-          request.resource.data.isProtected == true
-        )
-      );
-      allow delete: if isProductionManager() &&
-        leaveTypeId != 'LT-MO' &&
-        !(leaveTypeId in ['LT-GZ-14AUG', 'LT-GZ-9NOV', 'LT-GZ-25DEC', 'LT-GZ-5FEB', 'LT-GZ-23MAR', 'LT-GZ-1MAY', 'LT-GZ-28MAY']);
+      allow create, update, delete: if isProductionManager();
     }
 
     // 9. GazettedHolidayEvents Collection
@@ -217,21 +205,45 @@ service cloud.firestore {
     match /EmployeeQuotas/{quotaId} {
       allow read: if isActiveUser();
       allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
-      allow delete: if isActiveUser() && isProductionManager();
+      allow delete: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
     }
 
     // 16. QuotaAdjustments Collection (Immutable Audit Log)
     match /QuotaAdjustments/{adjustmentId} {
       allow read: if isActiveUser();
       allow create: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
-      allow update, delete: if false; // Immutable log
+      allow update: if false; // Immutable log
+      allow delete: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
     }
 
     // 17. CarryForwardRecords Collection
     match /CarryForwardRecords/{cfId} {
       allow read: if isActiveUser();
       allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
-      allow delete: if isActiveUser() && isProductionManager();
+      allow delete: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
+    }
+
+    // 18. EmployeeQuotaSetups Collection
+    match /EmployeeQuotaSetups/{setupId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
+      allow delete: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
     }
   }
 }

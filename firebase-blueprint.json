@@ -317,6 +317,30 @@
         "lastUpdated": { "type": "string" }
       },
       "required": ["eventId", "financialYearId", "holidayKey", "eventName", "declaredDays", "eventDates"]
+    },
+    "EmployeeQuotaSetups": {
+      "title": "EmployeeQuotaSetup",
+      "description": "Multi-step employee yearly leave quota and entitlement package",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "farmId": { "type": "string" },
+        "designation": { "type": "string" },
+        "financialYearId": { "type": "string" },
+        "isCompleted": { "type": "boolean" },
+        "basicQuotas": { "type": "object" },
+        "monthlyOffMonths": { "type": "array" },
+        "gazettedHolidayIds": { "type": "array" },
+        "islamicHolidays": { "type": "object" },
+        "totalEntitlementDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["Completed", "Pending"] },
+        "createdDate": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "lastUpdated": { "type": "string" }
+      },
+      "required": ["id", "employeeId", "financialYearId", "isCompleted", "status"]
     }
   }
 }

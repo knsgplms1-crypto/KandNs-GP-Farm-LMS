@@ -257,19 +257,26 @@ export interface IslamicScheduleResult {
  */
 export const calculateEmployeeIslamicEntitlements = ({
   employeeId,
+  employee,
+  isEligible,
   financialYearId = 'FY-2026-27',
   eventsList = [],
   leaveRecords = [],
   extensions = [],
   closures = [],
+  configuredIslamicEntitlements,
 }: {
   employeeId: string;
+  employee?: { employeeId: string; islamicEligible?: boolean } | null;
+  isEligible?: boolean;
   financialYearId?: string;
   eventsList: IslamicHolidayEvent[];
   leaveRecords: LeaveRecord[];
   extensions?: LeaveExtension[];
   closures?: LeaveClosure[];
+  configuredIslamicEntitlements?: Record<string, { selected: boolean; days: number }>;
 }): IslamicScheduleResult => {
+  const isEmployeeEligible = isEligible !== undefined ? isEligible : employee?.islamicEligible !== false;
   const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(financialYearId);
 
   // Filter events for selected FY
@@ -349,8 +356,22 @@ export const calculateEmployeeIslamicEntitlements = ({
     const isConfigured = !!configuredEvent;
     const eventId = configuredEvent?.eventId || `${financialYearId}_${hKey}`;
     const eventName = configuredEvent?.eventName || HOLIDAY_KEY_DEFAULTS[hKey].eventName;
-    // If not configured by PM, company declaredDays is 0 or unassigned until configured
-    const declaredDays = configuredEvent ? configuredEvent.declaredDays : 0;
+
+    // Check if EmployeeQuotaSetup defined specific entitlement
+    let declaredDays = 0;
+    if (configuredIslamicEntitlements) {
+      // Find matching key
+      const match = Object.entries(configuredIslamicEntitlements).find(
+        ([k]) => k.includes(hKey) || k === eventId || (configuredEvent && k === configuredEvent.eventId)
+      );
+      if (match && match[1].selected) {
+        declaredDays = match[1].days || 1;
+      }
+    } else {
+      const rawDeclared = configuredEvent ? configuredEvent.declaredDays : 0;
+      declaredDays = isEmployeeEligible ? rawDeclared : 0;
+    }
+
     const eventDates = configuredEvent?.eventDates || [];
     const startDate = configuredEvent?.startDate || (eventDates[0] || '');
     const endDate = configuredEvent?.endDate || (eventDates[eventDates.length - 1] || '');
@@ -378,7 +399,7 @@ export const calculateEmployeeIslamicEntitlements = ({
       startDate,
       endDate,
       status: configuredEvent?.status || 'Active',
-      isConfigured,
+      isConfigured: declaredDays > 0,
     });
   }
 

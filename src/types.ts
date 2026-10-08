@@ -109,6 +109,9 @@ export interface LeaveType {
   displayOrder: number;
   isProtected?: boolean; // Protected / System-managed Leave Type
   accrualType?: 'Annual' | 'MonthlyRecurring' | 'Unlimited'; // Unified accrual model
+  monthNumber?: number; // Calendar month: 1 = Jan, 2 = Feb, ..., 7 = Jul, ..., 12 = Dec
+  monthToken?: string; // Two-digit string: '01', '02', ..., '07', ..., '12'
+  fyMonthOrder?: number; // Financial Year order: 1 = July (1st), ..., 6 = December (6th), 7 = January (7th), ..., 12 = June (12th)
   createdBy?: string;
   createdDate: string;
   lastUpdated?: string;
@@ -141,6 +144,14 @@ export interface Employee {
   employeeStatus: EmployeeStatus; // Leave / Duty status
   createdDate: string;
   lastUpdated?: string;
+  // Centralized Employee Leave / Quota Setup eligibility fields
+  monthlyOffEligible?: boolean;
+  monthlyOffEffectiveDate?: string;
+  monthlyOffNotes?: string;
+  gazettedEligible?: boolean;
+  gazettedNotes?: string;
+  islamicEligible?: boolean;
+  islamicNotes?: string;
 }
 
 export interface LeaveBalance {
@@ -341,6 +352,27 @@ export interface FinancialYear {
   closedDate?: string;
   closedBy?: string;
   lastUpdated?: string;
+}
+
+export interface EmployeeQuotaSetup {
+  id: string; // ${employeeId}_${financialYearId}
+  employeeId: string;
+  employeeName: string;
+  farmId: string;
+  designation: string;
+  financialYearId: string;
+  isCompleted: boolean;
+  basicQuotas: Record<string, number>; // leaveTypeId -> quota days
+  monthlyOffMonths: string[]; // e.g. ['2026-07', '2026-08', ...]
+  monthlyOffLeaveTypeIds?: string[]; // Authoritative LeaveType IDs e.g. ['LT-MO-JUL', 'LT-MO-AUG']
+  gazettedHolidayIds: string[]; // leaveTypeIds
+  islamicHolidays: Record<string, { selected: boolean; days: number }>; // leaveTypeId -> { selected: boolean, days: number }
+  totalEntitlementDays: number;
+  status: 'Completed' | 'Pending';
+  createdDate: string;
+  createdBy: string;
+  lastUpdated: string;
+  lastUpdatedBy?: string;
 }
 
 export interface EmployeeQuota {

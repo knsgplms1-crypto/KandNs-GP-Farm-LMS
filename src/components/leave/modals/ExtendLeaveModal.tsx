@@ -2,12 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, Employee } from '../../../types';
-import { getFinancialYearFromDate, calculateEmployeeMonthlyOffTokens } from '../../../utils/leaveCalculations';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, Employee, EmployeeQuota, LeaveClosure } from '../../../types';
+import { getFinancialYearFromDate, calculateEmployeeMonthlyOffTokens, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../../constants';
 import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
 import { formatDate } from '../../../utils/dateUtils';
 import { removeUndefinedFields } from '../../../utils/formUtils';
+import { withExponentialBackoff } from '../../../utils/firestoreUtils';
 import { Clock, X, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
 
 interface ExtendLeaveModalProps {
@@ -29,6 +30,7 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
   const [employeeBalances, setEmployeeBalances] = useState<{ [ltId: string]: LeaveBalance }>({});
   const [employeeData, setEmployeeData] = useState<Employee | null>(null);
   const [extendAllocations, setExtendAllocations] = useState<{ [ltId: string]: number }>({});
+  const [editingExtendAllocations, setEditingExtendAllocations] = useState<Record<string, string>>({});
   const [extendRemarks, setExtendRemarks] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -169,52 +171,65 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
         })
       );
 
-      // 3. Deduct Quotas
+      // 3. Dynamically synchronize authoritative leave balances and quotas
       const fyId = getFinancialYearFromDate(record.leaveStartDate);
 
-      for (const [ltId, days] of Object.entries(extendAllocations)) {
-        if (days > 0) {
-          const bal = employeeBalances[ltId];
-          const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
-          const isUnlimited = lt?.quotaType === 'Unlimited';
-          const balRef = doc(db, 'LeaveBalances', `${record.employeeId}_${ltId}`);
+      const empRecordsSnap = await getDocs(
+        query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))
+      );
+      const empExtensionsSnap = await getDocs(
+        query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))
+      );
+      const empClosuresSnap = await getDocs(
+        query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))
+      );
 
-          const prevUsed = bal ? bal.used : 0;
-          const prevTotal = bal ? bal.totalQuota : 0;
-          const newUsed = prevUsed + days;
-          const newRemaining = isUnlimited ? 999999 : prevTotal - newUsed;
+      const updatedRecord: LeaveRecord = {
+        ...record,
+        expectedReturnDate: newExpectedReturnDate,
+        totalLeaveDays: record.totalLeaveDays + totalExtensionDays,
+      } as any;
 
-          batch.set(
-            balRef,
-            removeUndefinedFields({
-              employeeId: record.employeeId,
-              leaveTypeId: ltId,
-              totalQuota: isUnlimited ? 999999 : prevTotal,
-              used: newUsed,
-              remaining: newRemaining,
-            }),
-            { merge: true }
-          );
+      const freshRecords = empRecordsSnap.docs
+        .map((d) => d.data() as LeaveRecord)
+        .map((r) => r.leaveId === record.leaveId ? updatedRecord : r);
 
-          // Also update EmployeeQuotas
-          const quotaDocId = `${record.employeeId}_${fyId}_${ltId}`;
-          const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
-          batch.set(
-            quotaRef,
-            removeUndefinedFields({
-              id: quotaDocId,
-              employeeId: record.employeeId,
-              financialYearId: fyId,
-              leaveTypeId: ltId,
-              used: newUsed,
-              remaining: newRemaining,
-              lastUpdated: now,
-              lastUpdatedBy: userProfile?.fullName || 'Staff',
-            }),
-            { merge: true }
-          );
-        }
-      }
+      const freshExtensions = [
+        ...empExtensionsSnap.docs.map((d) => d.data() as LeaveExtension),
+        extData,
+      ];
+
+      const qSnap = await getDocs(
+        query(
+          collection(db, 'EmployeeQuotas'),
+          where('employeeId', '==', record.employeeId),
+          where('financialYearId', '==', fyId)
+        )
+      );
+      const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+
+      const balSnap = await getDocs(
+        query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))
+      );
+      const employeeBalancesSnap = balSnap.docs.map((d) => d.data() as LeaveBalance);
+
+      const holidaySnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
+      const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
+
+      syncAuthoritativeFirestoreLeaveData({
+        batch,
+        db,
+        employeeId: record.employeeId,
+        financialYearId: fyId,
+        leaveRecords: freshRecords,
+        extensions: freshExtensions,
+        closures: empClosuresSnap.docs.map((d) => d.data() as LeaveClosure),
+        leaveTypes,
+        holidayEvents,
+        quotas: employeeQuotas,
+        userName: userProfile?.fullName || 'Staff',
+        balances: employeeBalancesSnap,
+      });
 
       // 4. Update Combined Leave Transaction
       const txnRef = doc(db, 'LeavesTransactions', record.leaveId);
@@ -240,7 +255,7 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
         { merge: true }
       );
 
-      await batch.commit();
+      await withExponentialBackoff(() => batch.commit());
       onSuccess(`Leave ${record.leaveId} extended successfully by ${totalExtensionDays} days! New return date: ${newExpectedReturnDate}.`);
       onClose();
     } catch (err: any) {
@@ -314,7 +329,7 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
                 const bal = employeeBalances[lt.leaveTypeId];
                 const isUnlimited = lt.quotaType === 'Unlimited';
                 const remaining = isUnlimited ? 999999 : (bal ? bal.remaining : 0);
-                const currentVal = extendAllocations[lt.leaveTypeId] || '';
+                const currentVal = editingExtendAllocations[lt.leaveTypeId] !== undefined ? editingExtendAllocations[lt.leaveTypeId] : (extendAllocations[lt.leaveTypeId] !== undefined && extendAllocations[lt.leaveTypeId] !== 0 ? String(extendAllocations[lt.leaveTypeId]) : '');
 
                 return (
                   <div key={lt.leaveTypeId} className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
@@ -327,22 +342,33 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
                     <div className="flex items-center gap-1.5">
                       <label className="text-[10px] font-medium text-slate-500">Days:</label>
                       <input
-                        type="number"
-                        min={0}
-                        max={isUnlimited ? 365 : remaining}
+                        type="text"
+                        inputMode="numeric"
                         value={currentVal}
                         placeholder="0"
                         disabled={!isUnlimited && remaining <= 0}
                         onChange={(e) => {
-                          const raw = e.target.value;
-                          if (raw === '') {
-                            setExtendAllocations({ ...extendAllocations, [lt.leaveTypeId]: 0 });
-                            return;
+                          const raw = e.target.value.replace(/[^0-9]/g, '');
+                          let cleaned = raw;
+                          if (raw.length > 1 && raw.startsWith('0')) {
+                            cleaned = raw.replace(/^0+/, '');
                           }
-                          let val = parseInt(raw, 10);
-                          if (isNaN(val) || val < 0) val = 0;
-                          if (!isUnlimited && val > remaining) val = remaining;
-                          setExtendAllocations({ ...extendAllocations, [lt.leaveTypeId]: val });
+                          setEditingExtendAllocations({ ...editingExtendAllocations, [lt.leaveTypeId]: cleaned });
+                          
+                          const parsed = parseInt(cleaned, 10) || 0;
+                          const maxVal = isUnlimited ? 365 : remaining;
+                          const clamped = Math.min(maxVal, parsed);
+                          setExtendAllocations({ ...extendAllocations, [lt.leaveTypeId]: clamped });
+                        }}
+                        onBlur={() => {
+                          setEditingExtendAllocations((prev) => {
+                            const copy = { ...prev };
+                            delete copy[lt.leaveTypeId];
+                            return copy;
+                          });
+                          if (extendAllocations[lt.leaveTypeId] === undefined) {
+                            setExtendAllocations({ ...extendAllocations, [lt.leaveTypeId]: 0 });
+                          }
                         }}
                         className="w-full px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs text-right font-mono font-bold text-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 disabled:bg-slate-100"
                       />

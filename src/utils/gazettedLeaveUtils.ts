@@ -343,8 +343,14 @@ export const calculateEmployeeGazettedEntitlements = ({
   referenceDate,
   excludeLeaveId,
   minimumServiceDays,
+  configuredHolidayIds,
 }: {
-  employee?: { employeeId: string; joiningDate?: string; employeeName?: string } | null;
+  employee?: {
+    employeeId: string;
+    joiningDate?: string;
+    employeeName?: string;
+    gazettedEligible?: boolean;
+  } | null;
   financialYearId?: string;
   gazettedLeaveTypes?: LeaveType[];
   leaveTypes?: LeaveType[];
@@ -356,6 +362,7 @@ export const calculateEmployeeGazettedEntitlements = ({
   referenceDate?: Date | string | null;
   excludeLeaveId?: string;
   minimumServiceDays?: number;
+  configuredHolidayIds?: string[];
 }): GazettedScheduleResult => {
   const refDateStr = referenceDate
     ? typeof referenceDate === 'string'
@@ -395,42 +402,42 @@ export const calculateEmployeeGazettedEntitlements = ({
   const consumedTokens: string[] = [];
   const lockedTokens: string[] = [];
 
+  const hasConfiguredSet = Array.isArray(configuredHolidayIds);
+  const configuredSet = hasConfiguredSet ? new Set(configuredHolidayIds) : null;
+
   activeGazettedTypes.forEach((lt) => {
     const { eventDate, isCustomConfigured } = deriveGazettedEventDate({
       leaveType: lt,
       financialYearId,
-      eventsList: holidayEvents,
+      eventsList: sourceEvents,
     });
 
     const token = getGazettedEntitlementToken(financialYearId, lt.leaveTypeId);
-    const isFuture = eventDate > refDateStr;
     const minRequiredDays = typeof lt.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
       ? Math.max(0, lt.minimumServiceDays)
       : 1;
 
-    let isServiceEligible = false;
+    let isServiceEligible = true;
     let lockReason: string | undefined;
 
-    if (!employee?.joiningDate) {
-      lockReason = 'Employee joining date missing';
-    } else {
+    if (employee && (employee as any).gazettedEligible === false) {
+      lockReason = 'Employee is configured as Not Eligible for Gazetted Holidays in Employee Leave Setup';
+      isServiceEligible = false;
+    } else if (configuredSet !== null && !configuredSet.has(lt.leaveTypeId)) {
+      lockReason = 'Not entitled in employee quota setup for this Financial Year';
+      isServiceEligible = false;
+    } else if (employee?.joiningDate) {
       const cleanJoining = employee.joiningDate.trim();
-      // Employee must have joined on or before the holiday event date
       if (cleanJoining > eventDate) {
         lockReason = `Employee joined on ${cleanJoining}, after holiday event date (${eventDate})`;
+        isServiceEligible = false;
       } else {
-        // Calculate service tenure on the actual holiday event date
         const serviceDaysOnEvent = calculateEmployeeServiceDays(cleanJoining, eventDate);
-        isServiceEligible = serviceDaysOnEvent >= minRequiredDays;
-
-        if (!isServiceEligible) {
+        if (serviceDaysOnEvent < minRequiredDays) {
+          isServiceEligible = false;
           lockReason = `Service tenure requirement not met (requires ${minRequiredDays}d service, employee had ${serviceDaysOnEvent}d on ${eventDate})`;
         }
       }
-    }
-
-    if (isFuture) {
-      lockReason = `Future Gazetted holiday — cannot be consumed before ${eventDate}`;
     }
 
     let state: GazettedEntitlementState;
@@ -441,7 +448,7 @@ export const calculateEmployeeGazettedEntitlements = ({
       consumedInLeaveId = consumedMap.get(token);
       consumedTokens.push(token);
       earnedTokens.push(token);
-    } else if (isFuture || !isServiceEligible) {
+    } else if (!isServiceEligible) {
       state = 'LOCKED';
       lockedTokens.push(token);
     } else {
@@ -458,7 +465,7 @@ export const calculateEmployeeGazettedEntitlements = ({
       eventDate,
       financialYearId,
       state,
-      isFuture,
+      isFuture: false, // In new architecture, FY boundary controls entitlement
       isServiceEligible,
       consumedInLeaveId,
       lockReason,

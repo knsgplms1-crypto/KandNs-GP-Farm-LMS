@@ -1,15 +1,15 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, onAuthStateChanged, signOut as firebaseSignOut, deleteUser } from 'firebase/auth';
-import { doc, getDoc, collection, getDocs, limit, query, where, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, collection, getDocs, limit, query, where, setDoc, updateDoc, deleteDoc, writeBatch, WriteBatch } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { UserProfile, WebsiteSystemSettings, Farm, SystemRole } from '../types';
 import {
   AUTHORITATIVE_DESIGNATIONS,
   AUTHORITATIVE_LEAVE_TYPES,
   INITIAL_SYSTEM_SETTINGS,
-  MONTHLY_OFF_LEAVE_TYPE_ID,
-  PROTECTED_MONTHLY_OFF_DEFINITION,
 } from '../constants';
+import { resolveMonthlyOffMetadata } from '../utils/monthlyOffUtils';
+import { withExponentialBackoff, commitChunkedOperations } from '../utils/firestoreUtils';
 
 import { isSystemInitialized } from '../services/authService';
 
@@ -76,146 +76,91 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const settingsRef = doc(db, 'WebsiteSystemSettings', 'main');
       const settingsDoc = await getDoc(settingsRef);
       if (!settingsDoc.exists()) {
-        await setDoc(settingsRef, {
-          ...INITIAL_SYSTEM_SETTINGS,
-          lastUpdated: new Date().toISOString(),
-        });
+        await withExponentialBackoff(() =>
+          setDoc(settingsRef, {
+            ...INITIAL_SYSTEM_SETTINGS,
+            lastUpdated: new Date().toISOString(),
+          })
+        );
       }
 
       // 2. Designations - verify 28 authoritative designations
-      const desigSnap = await getDocs(collection(db, 'Designations'));
+      const desigSnap = await getDocs(query(collection(db, 'Designations'), limit(1)));
       if (desigSnap.empty) {
+        const ops: Array<(b: WriteBatch) => void> = [];
         for (let i = 0; i < AUTHORITATIVE_DESIGNATIONS.length; i++) {
           const name = AUTHORITATIVE_DESIGNATIONS[i];
           const desigId = `DESIG-${String(i + 1).padStart(3, '0')}`;
-          await setDoc(doc(db, 'Designations', desigId), {
-            designationId: desigId,
-            designationName: name,
-            status: 'Active',
-            createdDate: new Date().toISOString(),
-            lastUpdated: new Date().toISOString(),
-          });
+          ops.push((b) =>
+            b.set(doc(db, 'Designations', desigId), {
+              designationId: desigId,
+              designationName: name,
+              status: 'Active',
+              createdDate: new Date().toISOString(),
+              lastUpdated: new Date().toISOString(),
+            })
+          );
         }
+        await commitChunkedOperations(db, ops, 15, 150);
       }
 
       // 3. Leave Types - verify 34 authoritative leave types
-      const leaveTypeSnap = await getDocs(collection(db, 'LeaveTypes'));
+      const leaveTypeSnap = await getDocs(query(collection(db, 'LeaveTypes'), limit(1)));
       if (leaveTypeSnap.empty) {
+        const ops: Array<(b: WriteBatch) => void> = [];
         for (let i = 0; i < AUTHORITATIVE_LEAVE_TYPES.length; i++) {
           const def = AUTHORITATIVE_LEAVE_TYPES[i];
           const ltId = `LT-${String(i + 1).padStart(3, '0')}`;
-          await setDoc(doc(db, 'LeaveTypes', ltId), {
-            leaveTypeId: ltId,
-            leaveTypeName: def.name,
-            leaveCode: def.name,
-            category: def.category,
-            quotaType: def.quotaType,
-            maximumQuota: def.maximumQuota,
-            totalQuota: def.maximumQuota,
-            maxAllowedPerRequest: def.quotaType === 'Unlimited' ? 999999 : (def.name === 'AL' ? 37 : def.maximumQuota),
-            allowCombinedLeave: true,
-            allowCarryForward: def.name === 'AL',
-            maximumCarryForward: def.name === 'AL' ? 10 : 0,
-            minimumServiceDays: def.name === 'AL' ? 365 : 1,
-            expiryRule: def.name === 'AL' ? 'Fiscal Year End' : 'None',
-            status: 'Active',
-            displayOrder: i + 1,
-            isProtected: false,
-            accrualType: 'Annual',
-            createdBy: 'System Setup',
-            createdDate: new Date().toISOString(),
-            lastUpdated: new Date().toISOString(),
-          });
-        }
-      } else {
-        // Safe migration for existing LeaveTypes:
-        // Ensure maximumQuota is defined on every LeaveType record without touching any employee quotas.
-        // Migrate defaultQuota value to maximumQuota where intended to represent the maximum limit.
-        for (const d of leaveTypeSnap.docs) {
-          const ltData = d.data();
-          if (ltData.maximumQuota === undefined || ltData.maximumQuota === null) {
-            let maxQ = 0;
-            if (ltData.quotaType === 'Unlimited') {
-              maxQ = 0;
-            } else if (ltData.leaveTypeName === 'AL') {
-              maxQ = 37;
-            } else if (ltData.leaveTypeName === 'CL') {
-              maxQ = 10;
-            } else if (ltData.leaveTypeName === 'SL') {
-              maxQ = 8;
-            } else if (
-              ltData.category === 'Monthly Off Leaves' ||
-              ltData.category === 'Gazetted Leaves' ||
-              ltData.category === 'Islamic Holidays' ||
-              ltData.category === 'Eid Leaves'
-            ) {
-              maxQ = 1;
-            } else {
-              maxQ = Number(ltData.maxAllowedPerRequest ?? ltData.defaultQuota ?? ltData.totalQuota ?? 0);
-            }
-            await updateDoc(d.ref, {
-              maximumQuota: maxQ,
-              totalQuota: maxQ,
+          const moMeta = resolveMonthlyOffMetadata(def.name);
+          ops.push((b) =>
+            b.set(doc(db, 'LeaveTypes', ltId), {
+              leaveTypeId: ltId,
+              leaveTypeName: def.name,
+              leaveCode: moMeta ? moMeta.canonicalCode : def.name,
+              category: def.category,
+              quotaType: def.quotaType,
+              maximumQuota: def.maximumQuota,
+              totalQuota: def.maximumQuota,
+              maxAllowedPerRequest: def.quotaType === 'Unlimited' ? 999999 : (def.name === 'AL' ? 37 : def.maximumQuota),
+              allowCombinedLeave: true,
+              allowCarryForward: def.name === 'AL',
+              maximumCarryForward: def.name === 'AL' ? 10 : 0,
+              minimumServiceDays: def.name === 'AL' ? 365 : 1,
+              expiryRule: def.name === 'AL' ? 'Fiscal Year End' : 'None',
+              status: 'Active',
+              displayOrder: i + 1,
+              isProtected: false,
+              accrualType: 'Annual',
+              ...(moMeta ? { monthNumber: moMeta.monthNumber, monthToken: moMeta.monthToken, fyMonthOrder: moMeta.fyMonthOrder } : {}),
+              createdBy: 'System Setup',
+              createdDate: new Date().toISOString(),
               lastUpdated: new Date().toISOString(),
-            });
-          }
-
-          // Migrate existing Eid Leave category to Islamic Holidays while preserving ID and all other data
-          const rawCat = ltData.category as string;
-          const isEidRelated =
-            rawCat === 'Eid Leaves' ||
-            rawCat === 'Eid Leave' ||
-            (ltData.leaveTypeName && String(ltData.leaveTypeName).toLowerCase().includes('eid'));
-
-          if (rawCat === 'Eid Leaves' || rawCat === 'Eid Leave' || (isEidRelated && rawCat !== 'Islamic Holidays')) {
-            await updateDoc(d.ref, {
-              category: 'Islamic Holidays',
-              lastUpdated: new Date().toISOString(),
-            });
-          }
+            })
+          );
         }
-      }
-
-      // 3b. Ensure Protected System-Managed Unified Monthly Off exists
-      try {
-        const moDocRef = doc(db, 'LeaveTypes', MONTHLY_OFF_LEAVE_TYPE_ID);
-        const moDoc = await getDoc(moDocRef);
-        if (!moDoc.exists()) {
-          await setDoc(moDocRef, {
-            ...PROTECTED_MONTHLY_OFF_DEFINITION,
-            createdDate: new Date().toISOString(),
-            lastUpdated: new Date().toISOString(),
-          });
-        } else {
-          const moData = moDoc.data();
-          if (!moData.isProtected || moData.accrualType !== 'MonthlyRecurring') {
-            await updateDoc(moDocRef, {
-              isProtected: true,
-              accrualType: 'MonthlyRecurring',
-              lastUpdated: new Date().toISOString(),
-            });
-          }
-        }
-      } catch (moErr) {
-        console.warn('Notice: Non-blocking Monthly Off init check:', moErr);
+        await commitChunkedOperations(db, ops, 15, 150);
       }
 
       // 4. Default Farms if empty (GP Farm 01, GP Farm 02)
-      const farmSnap = await getDocs(collection(db, 'Farms'));
+      const farmSnap = await getDocs(query(collection(db, 'Farms'), limit(1)));
       if (farmSnap.empty) {
         const defaultFarms = [
           { farmId: 'GP-01', farmName: "K&N's GP Farm 01", farmLocation: 'Chakri Road, Rawalpindi', farmStatus: 'Active' },
           { farmId: 'GP-02', farmName: "K&N's GP Farm 02", farmLocation: 'Fateh Jang Road, Attock', farmStatus: 'Active' },
           { farmId: 'GP-03', farmName: "K&N's GP Farm 03", farmLocation: 'Mandra, Gujar Khan', farmStatus: 'Active' },
         ];
+        const ops: Array<(b: WriteBatch) => void> = [];
         for (const f of defaultFarms) {
-          await setDoc(doc(db, 'Farms', f.farmId), {
-            ...f,
-            createdBy: 'System Setup',
-            createdDate: new Date().toISOString(),
-            lastUpdated: new Date().toISOString(),
-          });
+          ops.push((b) =>
+            b.set(doc(db, 'Farms', f.farmId), {
+              ...f,
+              createdBy: 'System Setup',
+              createdDate: new Date().toISOString(),
+              lastUpdated: new Date().toISOString(),
+            })
+          );
         }
+        await commitChunkedOperations(db, ops, 10, 100);
       }
     } catch (e) {
       console.warn('Auto-bootstrap notice:', e);

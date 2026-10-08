@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType } from '../../../types';
-import { getFinancialYearFromDate } from '../../../utils/leaveCalculations';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, EmployeeQuota, LeaveClosure } from '../../../types';
+import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { formatDateRange } from '../../../utils/dateUtils';
+import { withExponentialBackoff } from '../../../utils/firestoreUtils';
 import { Trash2, X, AlertTriangle, RotateCcw, ShieldAlert } from 'lucide-react';
 
 interface DeleteLeaveModalProps {
@@ -107,44 +108,63 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
 
       const batch = writeBatch(db);
 
-      // 3. Restore Leave Balances and EmployeeQuotas
+      // 3. Central authoritative balance and quota dynamic sync
       const fyId = getFinancialYearFromDate(record.leaveStartDate);
 
-      for (const item of Object.values(restorationMap)) {
-        if (item.totalDays <= 0) continue;
-        const balRef = doc(db, 'LeaveBalances', `${record.employeeId}_${item.leaveTypeId}`);
-        const balDoc = await getDoc(balRef);
-        if (balDoc.exists()) {
-          const b = balDoc.data() as LeaveBalance;
-          const lt = leaveTypes.find((l) => l.leaveTypeId === item.leaveTypeId);
-          const isUnlimited = lt?.quotaType === 'Unlimited' || b.totalQuota >= 999999;
-          const newUsed = Math.max(0, b.used - item.totalDays);
-          const newRem = isUnlimited ? 999999 : Math.max(0, b.totalQuota - newUsed);
+      // Fetch employee's complete records to accurately calculate the remaining authoritative balance
+      const empRecordsSnap = await getDocs(
+        query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))
+      );
+      const empExtensionsSnap = await getDocs(
+        query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))
+      );
+      const empClosuresSnap = await getDocs(
+        query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))
+      );
 
-          batch.update(balRef, {
-            used: newUsed,
-            remaining: newRem,
-          });
+      const remainingRecords = empRecordsSnap.docs
+        .map((d) => d.data() as LeaveRecord)
+        .filter((r) => r.leaveId !== cleanLeaveId);
 
-          // Also update EmployeeQuotas
-          const quotaDocId = `${record.employeeId}_${fyId}_${item.leaveTypeId}`;
-          const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
-          batch.set(
-            quotaRef,
-            {
-              id: quotaDocId,
-              employeeId: record.employeeId,
-              financialYearId: fyId,
-              leaveTypeId: item.leaveTypeId,
-              used: newUsed,
-              remaining: newRem,
-              lastUpdated: new Date().toISOString(),
-              lastUpdatedBy: userProfile?.fullName || 'Staff',
-            },
-            { merge: true }
-          );
-        }
-      }
+      const remainingExtensions = empExtensionsSnap.docs
+        .map((d) => d.data() as LeaveExtension)
+        .filter((e) => e.leaveId !== cleanLeaveId);
+
+      const remainingClosures = empClosuresSnap.docs
+        .map((d) => d.data() as LeaveClosure)
+        .filter((c) => c.leaveId !== cleanLeaveId);
+
+      const qSnap = await getDocs(
+        query(
+          collection(db, 'EmployeeQuotas'),
+          where('employeeId', '==', record.employeeId),
+          where('financialYearId', '==', fyId)
+        )
+      );
+      const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+
+      const balSnap = await getDocs(
+        query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))
+      );
+      const employeeBalances = balSnap.docs.map((d) => d.data() as LeaveBalance);
+
+      const holidaySnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
+      const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
+
+      syncAuthoritativeFirestoreLeaveData({
+        batch,
+        db,
+        employeeId: record.employeeId,
+        financialYearId: fyId,
+        leaveRecords: remainingRecords,
+        extensions: remainingExtensions,
+        closures: remainingClosures,
+        leaveTypes,
+        holidayEvents,
+        quotas: employeeQuotas,
+        userName: userProfile?.fullName || 'Staff',
+        balances: employeeBalances,
+      });
 
       // 4. Delete linked LeaveExtensions
       for (const extDoc of extSnap.docs) {
@@ -188,7 +208,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         { merge: true }
       );
 
-      await batch.commit();
+      await withExponentialBackoff(() => batch.commit());
       onSuccess(
         `Leave ${cleanLeaveId} deleted successfully. Restored ${totalRestoredDays} total leave days across ${Object.keys(restorationMap).length} balance buckets.`
       );

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { CombinedLeaveTransaction, Employee, Farm, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
+import { CombinedLeaveTransaction, Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
 import { formatDate, formatDateRange } from '../../utils/dateUtils';
+import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
 import { DateInput } from '../common/DateInput';
 import {
   History,
@@ -22,6 +23,7 @@ import {
 interface LeaveHistoryTableProps {
   leaveRecords: LeaveRecord[];
   allExtensions: LeaveExtension[];
+  allClosures?: LeaveClosure[];
   employees: Employee[];
   farms: Farm[];
   leaveTypes: LeaveType[];
@@ -37,6 +39,7 @@ interface LeaveHistoryTableProps {
 export const LeaveHistoryTable: React.FC<LeaveHistoryTableProps> = ({
   leaveRecords,
   allExtensions,
+  allClosures = [],
   employees,
   farms,
   leaveTypes,
@@ -82,12 +85,14 @@ export const LeaveHistoryTable: React.FC<LeaveHistoryTableProps> = ({
   // Filtered dataset
   const filteredList = useMemo(() => {
     return leaveRecords.filter((rec) => {
+      const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
+
       // 1. Farm scope
       if (!isPM && userFarmId && rec.farmId !== userFarmId) return false;
       if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
 
       // 2. Status
-      if (statusFilter !== 'ALL' && rec.status !== statusFilter) return false;
+      if (statusFilter !== 'ALL' && liveStatus !== statusFilter) return false;
 
       // 3. Search query
       if (searchTerm.trim()) {

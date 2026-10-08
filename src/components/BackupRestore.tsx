@@ -3,6 +3,7 @@ import { collection, getDocs, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { hasPermission } from '../utils/permissionUtils';
+import { withExponentialBackoff } from '../utils/firestoreUtils';
 import { Database, Download, Upload, AlertTriangle, Shield, CheckCircle2 } from 'lucide-react';
 
 export const BackupRestore: React.FC = () => {
@@ -96,7 +97,8 @@ export const BackupRestore: React.FC = () => {
               item.userId ||
               'main';
             if (docId) {
-              await setDoc(doc(db, colName, docId), item, { merge: true });
+              await withExponentialBackoff(() => setDoc(doc(db, colName, docId), item, { merge: true }));
+              await new Promise((res) => setTimeout(res, 50));
             }
           }
         }

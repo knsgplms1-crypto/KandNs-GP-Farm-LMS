@@ -2,16 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { CombinedLeaveTransaction, LeaveBalance, LeaveClosure, LeaveRecord, LeaveType } from '../../types';
-import { getFinancialYearFromDate } from '../../utils/leaveCalculations';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveClosure, LeaveRecord, LeaveType, EmployeeQuota, LeaveExtension } from '../../types';
+import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../utils/leaveCalculations';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
 import { formatDate } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
+import { withExponentialBackoff } from '../../utils/firestoreUtils';
 import { CheckSquare, Search, AlertCircle, CheckCircle2, RotateCcw, Clock, User } from 'lucide-react';
 
 interface LeaveClosureModuleProps {
   leaveRecords: LeaveRecord[];
+  allClosures?: LeaveClosure[];
   isPM: boolean;
   userFarmId: string;
   onSuccess: (msg: string) => void;
@@ -20,6 +22,7 @@ interface LeaveClosureModuleProps {
 
 export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
   leaveRecords,
+  allClosures = [],
   isPM,
   userFarmId,
   onSuccess,
@@ -159,49 +162,71 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
         })
       );
 
-      // 4. If Early, restore unused quota days to balance and EmployeeQuotas
-      if (unusedDaysRestored > 0 && targetRecord.selectedLeaveTypes?.length > 0) {
-        const fyId = getFinancialYearFromDate(targetRecord.leaveStartDate);
-        let daysToRestore = unusedDaysRestored;
-        for (let i = targetRecord.selectedLeaveTypes.length - 1; i >= 0 && daysToRestore > 0; i--) {
-          const slt = targetRecord.selectedLeaveTypes[i];
-          const restoreAmount = Math.min(slt.days, daysToRestore);
+      // 4. Dynamically synchronize authoritative leave balances and quotas
+      const fyId = getFinancialYearFromDate(targetRecord.leaveStartDate);
 
-          const balRef = doc(db, 'LeaveBalances', `${targetRecord.employeeId}_${slt.leaveTypeId}`);
-          const balDoc = await getDoc(balRef);
-          if (balDoc.exists()) {
-            const b = balDoc.data() as LeaveBalance;
-            const newUsed = Math.max(0, b.used - restoreAmount);
-            const newRem = b.totalQuota >= 999999 ? 999999 : b.totalQuota - newUsed;
-            batch.update(
-              balRef,
-              removeUndefinedFields({
-                used: newUsed,
-                remaining: newRem,
-              })
-            );
+      // Fetch active leave types from Firestore
+      const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
+      const activeLeaveTypes = ltSnap.docs
+        .map((d) => d.data() as LeaveType)
+        .filter((lt) => lt.status === 'Active');
 
-            // Also update EmployeeQuotas
-            const quotaDocId = `${targetRecord.employeeId}_${fyId}_${slt.leaveTypeId}`;
-            const quotaRef = doc(db, 'EmployeeQuotas', quotaDocId);
-            batch.set(
-              quotaRef,
-              removeUndefinedFields({
-                id: quotaDocId,
-                employeeId: targetRecord.employeeId,
-                financialYearId: fyId,
-                leaveTypeId: slt.leaveTypeId,
-                used: newUsed,
-                remaining: newRem,
-                lastUpdated: now,
-                lastUpdatedBy: userProfile?.fullName || 'Authorized Staff',
-              }),
-              { merge: true }
-            );
-          }
-          daysToRestore -= restoreAmount;
-        }
-      }
+      const empRecordsSnap = await getDocs(
+        query(collection(db, 'LeaveRecords'), where('employeeId', '==', targetRecord.employeeId))
+      );
+      const empExtensionsSnap = await getDocs(
+        query(collection(db, 'LeaveExtensions'), where('employeeId', '==', targetRecord.employeeId))
+      );
+      const empClosuresSnap = await getDocs(
+        query(collection(db, 'LeaveClosures'), where('employeeId', '==', targetRecord.employeeId))
+      );
+
+      const updatedRecord: LeaveRecord = {
+        ...targetRecord,
+        status: 'Returned',
+        actualReturnDate,
+      };
+
+      const freshRecords = empRecordsSnap.docs
+        .map((d) => d.data() as LeaveRecord)
+        .map((r) => r.leaveId === targetRecord.leaveId ? updatedRecord : r);
+
+      const freshClosures = [
+        ...empClosuresSnap.docs.map((d) => d.data() as LeaveClosure),
+        closureData,
+      ];
+
+      const qSnap = await getDocs(
+        query(
+          collection(db, 'EmployeeQuotas'),
+          where('employeeId', '==', targetRecord.employeeId),
+          where('financialYearId', '==', fyId)
+        )
+      );
+      const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+
+      const balSnap = await getDocs(
+        query(collection(db, 'LeaveBalances'), where('employeeId', '==', targetRecord.employeeId))
+      );
+      const employeeBalancesSnap = balSnap.docs.map((d) => d.data() as LeaveBalance);
+
+      const holidaySnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
+      const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
+
+      syncAuthoritativeFirestoreLeaveData({
+        batch,
+        db,
+        employeeId: targetRecord.employeeId,
+        financialYearId: fyId,
+        leaveRecords: freshRecords,
+        extensions: empExtensionsSnap.docs.map((d) => d.data() as LeaveExtension),
+        closures: freshClosures,
+        leaveTypes: activeLeaveTypes,
+        holidayEvents,
+        quotas: employeeQuotas,
+        userName: userProfile?.fullName || 'Staff',
+        balances: employeeBalancesSnap,
+      });
 
       // 5. Update LeavesTransactions
       const txnRef = doc(db, 'LeavesTransactions', targetRecord.leaveId);
@@ -223,7 +248,7 @@ export const LeaveClosureModule: React.FC<LeaveClosureModuleProps> = ({
         { merge: true }
       );
 
-      await batch.commit();
+      await withExponentialBackoff(() => batch.commit());
 
       onSuccess(
         `Leave ${targetRecord.leaveId} closed successfully! Return Status: ${returnStatus}. Employee marked Present/Active.`

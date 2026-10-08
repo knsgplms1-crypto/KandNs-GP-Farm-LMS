@@ -564,6 +564,8 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   holidayEvents = [],
   quotas = [],
   userName = 'System',
+  quotaSetup = null,
+  balances = [],
 }: {
   batch: WriteBatch;
   db: Firestore;
@@ -577,6 +579,8 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   holidayEvents?: GazettedHolidayEvent[];
   quotas?: EmployeeQuota[];
   userName?: string;
+  quotaSetup?: any | null;
+  balances?: LeaveBalance[];
 }) => {
   const now = new Date().toISOString();
 
@@ -643,7 +647,10 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       remaining = Math.max(0, available + cf);
       usedDays = consumed;
     } else {
-      originalQuota = isUnlimited ? 0 : (existingQ?.originalQuota ?? 0);
+      const fallbackBal = balances?.find((b) => b.employeeId === employeeId && b.leaveTypeId === lt.leaveTypeId);
+      originalQuota = isUnlimited
+        ? 0
+        : (existingQ?.originalQuota ?? (quotaSetup?.basicQuotas?.[lt.leaveTypeId] ?? fallbackBal?.totalQuota ?? lt.maximumQuota ?? 0));
       adjustments = isUnlimited ? 0 : (existingQ?.adjustments ?? 0);
       revisedQuota = isUnlimited ? 0 : (existingQ?.revisedQuota ?? originalQuota + adjustments);
       carryForward = isUnlimited ? 0 : (existingQ?.carryForward ?? 0);
@@ -658,7 +665,11 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       removeUndefinedFields({
         id: quotaDocId,
         employeeId,
+        employeeName: employee?.employeeName || existingQ?.employeeName || '',
+        farmId: employee?.farm || existingQ?.farmId || '',
+        designation: employee?.designation || existingQ?.designation || '',
         financialYearId,
+        financialYearName: financialYearId.replace('-', ' '),
         leaveTypeId: lt.leaveTypeId,
         leaveTypeName: lt.leaveTypeName,
         category: lt.category,
@@ -689,6 +700,147 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       { merge: true }
     );
   });
+};
+
+/**
+ * Calculates the live operational status of a leave record based on current date, actual return dates, and closures.
+ * Operational statuses: 'Scheduled' | 'Active' | 'Overdue' | 'Returned' | 'Closed' | 'Cancelled' | 'Rejected'
+ */
+export const getAuthoritativeLeaveStatus = (
+  record: LeaveRecord,
+  closures: LeaveClosure[] = [],
+  referenceDateStr?: string
+): 'Scheduled' | 'Active' | 'Overdue' | 'Returned' | 'Closed' | 'Cancelled' | 'Rejected' => {
+  const st = (record.status || '').trim();
+  if (st === 'Cancelled') return 'Cancelled';
+  if (st === 'Rejected') return 'Rejected';
+  if (st === 'Returned' || st === 'Closed') return st as 'Returned' | 'Closed';
+
+  const hasClosure = closures.some((c) => c.leaveId === record.leaveId);
+  if (hasClosure) return 'Returned';
+
+  const todayStr = referenceDateStr || new Date().toISOString().split('T')[0];
+  const start = record.leaveStartDate;
+  const end = record.expectedReturnDate || (record as any).leaveEndDate;
+
+  if (start && todayStr < start) {
+    return 'Scheduled';
+  }
+  if (end && todayStr > end) {
+    return 'Overdue';
+  }
+  return 'Active';
+};
+
+export interface EmployeeFYLeaveMetrics {
+  employeeId: string;
+  financialYearId: string;
+  totalQuotas: number;
+  totalAssignedDays: number;
+  totalExtensionDays: number;
+  totalRestoredDays: number;
+  totalNetUsedDays: number;
+  totalRemainingDays: number;
+  activeLeavesCount: number;
+  closedLeavesCount: number;
+  cancelledLeavesCount: number;
+  typeBalances: Record<string, AuthoritativeLeaveBalance>;
+}
+
+/**
+ * Derives comprehensive, central leave metrics and balances per employee per Financial Year.
+ */
+export const calculateEmployeeFYLeaveMetrics = ({
+  employeeId,
+  financialYearId,
+  leaveTypes = [],
+  quotas = [],
+  leaveRecords = [],
+  extensions = [],
+  closures = [],
+  holidayEvents = [],
+  referenceDateStr,
+}: {
+  employeeId: string;
+  financialYearId: string;
+  leaveTypes: LeaveType[];
+  quotas?: EmployeeQuota[];
+  leaveRecords: LeaveRecord[];
+  extensions?: LeaveExtension[];
+  closures?: LeaveClosure[];
+  holidayEvents?: GazettedHolidayEvent[];
+  referenceDateStr?: string;
+}): EmployeeFYLeaveMetrics => {
+  const { startDate, endDate } = getFinancialYearDateRange(financialYearId);
+  const typeBalances: Record<string, AuthoritativeLeaveBalance> = {};
+
+  let totalQuotas = 0;
+  let totalAssignedDays = 0;
+  let totalExtensionDays = 0;
+  let totalRestoredDays = 0;
+  let totalNetUsedDays = 0;
+  let totalRemainingDays = 0;
+
+  leaveTypes.forEach((lt) => {
+    const qDoc = quotas?.find((q) => q.leaveTypeId === lt.leaveTypeId && q.financialYearId === financialYearId);
+    const bal = calculateAuthoritativeLeaveBalance({
+      employeeId,
+      leaveTypeId: lt.leaveTypeId,
+      financialYearId,
+      quota: qDoc,
+      leaveType: lt,
+      leaveRecords,
+      extensions,
+      closures,
+      holidayEvents,
+      referenceDate: referenceDateStr,
+    });
+
+    typeBalances[lt.leaveTypeId] = bal;
+
+    if (!bal.isUnlimited) {
+      totalQuotas += bal.totalEffectiveQuota;
+      totalRemainingDays += typeof bal.remainingDays === 'number' ? bal.remainingDays : 0;
+    }
+    totalAssignedDays += bal.assignedDays;
+    totalExtensionDays += bal.extensionDays;
+    totalRestoredDays += bal.restoredDays;
+    totalNetUsedDays += bal.usedDays;
+  });
+
+  const fyRecords = leaveRecords.filter(
+    (r) => r.employeeId === employeeId && r.leaveStartDate >= startDate && r.leaveStartDate <= endDate
+  );
+
+  let activeLeavesCount = 0;
+  let closedLeavesCount = 0;
+  let cancelledLeavesCount = 0;
+
+  fyRecords.forEach((r) => {
+    const st = getAuthoritativeLeaveStatus(r, closures, referenceDateStr);
+    if (st === 'Cancelled' || st === 'Rejected') {
+      cancelledLeavesCount++;
+    } else if (st === 'Returned' || st === 'Closed') {
+      closedLeavesCount++;
+    } else {
+      activeLeavesCount++;
+    }
+  });
+
+  return {
+    employeeId,
+    financialYearId,
+    totalQuotas,
+    totalAssignedDays,
+    totalExtensionDays,
+    totalRestoredDays,
+    totalNetUsedDays,
+    totalRemainingDays,
+    activeLeavesCount,
+    closedLeavesCount,
+    cancelledLeavesCount,
+    typeBalances,
+  };
 };
 
 export {
