@@ -689,6 +689,59 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }));
   };
 
+  // Toggle Card Leave selection and sync allocatedDays
+  const toggleCardLeave = (lt: LeaveType) => {
+    if (!selectedEmployee) return;
+    const serviceEligibility = checkLeaveServiceEligibility(selectedEmployee, lt);
+    if (!serviceEligibility.eligible) return;
+    const isUnlimited = lt.quotaType === 'Unlimited';
+    const remaining = getCardLeaveRemainingBalance(lt);
+    if (!isUnlimited && remaining <= 0) return;
+
+    const currentAssigned = allocatedDays[lt.leaveTypeId] || 0;
+    if (currentAssigned > 0) {
+      setAllocatedDays((prev) => ({ ...prev, [lt.leaveTypeId]: 0 }));
+      setEditingAllocatedDays((prev) => {
+        const copy = { ...prev };
+        delete copy[lt.leaveTypeId];
+        return copy;
+      });
+    } else {
+      const maxVal = isUnlimited ? 365 : (lt.maxAllowedPerRequest ? Math.min(remaining, lt.maxAllowedPerRequest) : remaining);
+      const defaultDays = Math.min(maxVal, 1);
+      setAllocatedDays((prev) => ({ ...prev, [lt.leaveTypeId]: defaultDays }));
+      setEditingAllocatedDays((prev) => {
+        const copy = { ...prev };
+        delete copy[lt.leaveTypeId];
+        return copy;
+      });
+    }
+  };
+
+  // Toggle Islamic Holiday selection and sync allocatedDays
+  const toggleIslamicHoliday = (ltId: string, availableDays: number) => {
+    if (!selectedEmployee || !ltId) return;
+    if (availableDays <= 0) return;
+
+    const currentAssigned = allocatedDays[ltId] || 0;
+    if (currentAssigned > 0) {
+      setAllocatedDays((prev) => ({ ...prev, [ltId]: 0 }));
+      setEditingAllocatedDays((prev) => {
+        const copy = { ...prev };
+        delete copy[ltId];
+        return copy;
+      });
+    } else {
+      const daysToAssign = Math.max(1, availableDays);
+      setAllocatedDays((prev) => ({ ...prev, [ltId]: daysToAssign }));
+      setEditingAllocatedDays((prev) => {
+        const copy = { ...prev };
+        delete copy[ltId];
+        return copy;
+      });
+    }
+  };
+
   // Step 1 Validation
   const validateStep1 = () => {
     if (!selectedEmployee) {
@@ -1439,38 +1492,76 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const serviceEligibility = checkLeaveServiceEligibility(selectedEmployee, lt);
     const isServiceIneligible = !serviceEligibility.eligible;
     const hasEnteredValue = assignedNumber > 0;
+    const isSelected = assignedNumber > 0;
+    const isAvailable = !!selectedEmployee && !isServiceIneligible && (isUnlimited || remaining > 0);
 
     return (
       <div
         key={lt.leaveTypeId}
-        className={`p-3 rounded-2xl border transition ${
+        onClick={() => {
+          if (isAvailable) toggleCardLeave(lt);
+        }}
+        className={`p-3.5 rounded-2xl border transition relative select-none ${
           hasEnteredValue && isServiceIneligible
             ? 'bg-rose-50/80 border-rose-400 ring-2 ring-rose-400/40'
-            : assignedNumber > 0
-            ? 'bg-blue-50/70 border-blue-300 ring-1 ring-blue-400/30'
-            : 'bg-slate-50/80 border-slate-200/90 hover:bg-slate-100/70'
+            : isAvailable
+            ? isSelected
+              ? 'bg-blue-50/90 border-blue-500 ring-2 ring-blue-400/40 shadow-xs cursor-pointer'
+              : 'bg-white border-slate-200/90 hover:border-blue-300 hover:bg-blue-50/30 shadow-2xs cursor-pointer'
+            : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
         } space-y-2`}
       >
-        <div className="flex justify-between items-start">
-          <div>
-            <span className="font-bold text-slate-900 text-xs block leading-tight">{lt.leaveTypeName}</span>
-            <span className="text-[10px] text-slate-500 font-mono">{lt.leaveCode || lt.leaveTypeId}</span>
+        <div className="flex justify-between items-start gap-2">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            {isAvailable ? (
+              <input
+                type="checkbox"
+                checked={isSelected}
+                onChange={(e) => {
+                  e.stopPropagation();
+                  toggleCardLeave(lt);
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 mt-0.5 cursor-pointer shrink-0"
+                aria-label={`Select ${lt.leaveTypeName}`}
+              />
+            ) : (
+              <input
+                type="checkbox"
+                disabled
+                checked={false}
+                className="w-4 h-4 rounded text-slate-300 border-slate-300 mt-0.5 cursor-not-allowed shrink-0 opacity-50"
+                aria-label={`Select ${lt.leaveTypeName} (Disabled)`}
+              />
+            )}
+            <div className="min-w-0">
+              <span className="font-bold text-slate-900 text-xs block leading-tight truncate">{lt.leaveTypeName}</span>
+              <span className="text-[10px] text-slate-500 font-mono block">{lt.leaveCode || lt.leaveTypeId}</span>
+            </div>
           </div>
-          <span
-            className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-              isUnlimited
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : remaining > 0
-                ? 'bg-slate-100 text-slate-700 border-slate-300'
-                : 'bg-rose-50 text-rose-700 border-rose-200'
-            }`}
-          >
-            {isUnlimited ? 'Unlimited' : `Bal: ${remaining}d`}
-          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {isSelected && (
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-blue-100 text-blue-800 border-blue-300 flex items-center gap-0.5">
+                <CheckCircle2 className="w-3 h-3 text-blue-600" />
+                {assignedNumber}d
+              </span>
+            )}
+            <span
+              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                isUnlimited
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : remaining > 0
+                  ? 'bg-slate-100 text-slate-700 border-slate-300'
+                  : 'bg-rose-50 text-rose-700 border-rose-200'
+              }`}
+            >
+              {isUnlimited ? 'Unlimited' : `Bal: ${remaining}d`}
+            </span>
+          </div>
         </div>
 
         {/* Input Allocation & Quick Actions */}
-        <div className="space-y-1.5 pt-1 border-t border-slate-200/80">
+        <div onClick={(e) => e.stopPropagation()} className="space-y-1.5 pt-1 border-t border-slate-200/80">
           <div className="flex items-center gap-1.5">
             <label className="text-[10px] font-semibold text-slate-700 whitespace-nowrap">Assign:</label>
             <input
@@ -2042,9 +2133,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             {isAvailable && (
                               <input
                                 type="checkbox"
-                                readOnly
                                 checked={isSelected}
-                                className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4 mt-0.5 pointer-events-none"
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  toggleMonthlyOffToken(tokInfo.token);
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                className={`w-4 h-4 rounded text-blue-600 focus:ring-blue-500 mt-0.5 cursor-pointer shrink-0 ${
+                                  isSelected ? 'ring-2 ring-white/60' : ''
+                                }`}
+                                aria-label={`Select ${tokInfo.monthName} (${tokInfo.token})`}
                               />
                             )}
                           </div>
@@ -2251,11 +2349,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           {isAvailable && (
                             <input
                               type="checkbox"
-                              readOnly
                               checked={isSelected}
-                              className={`rounded focus:ring-2 w-4 h-4 mt-0.5 pointer-events-none shrink-0 ${
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                if (lt) toggleGazettedHoliday(lt, ent);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className={`w-4 h-4 rounded focus:ring-2 mt-0.5 shrink-0 cursor-pointer ${
                                 ent.isCarriedForward ? 'text-amber-600 focus:ring-amber-500' : 'text-indigo-600 focus:ring-indigo-500'
                               }`}
+                              aria-label={`Select ${ent.leaveTypeName} (${ent.token})`}
                             />
                           )}
                           {!isAvailable && ent.isFuture && (
@@ -2447,72 +2550,160 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     );
                   }
 
+                  const isSelected = assignedNum > 0;
+                  const isAvailable = ev.remainingDays > 0 && !isMissingCanonical && !!selectedEmployee;
+
                   return (
                     <div
                       key={ev.eventId}
-                      className={`p-4 rounded-2xl border transition space-y-2.5 ${
-                        assignedNum > 0
-                          ? 'bg-purple-50/90 border-purple-400 ring-2 ring-purple-300/40'
-                          : 'bg-white border-purple-200/80 hover:border-purple-300'
+                      onClick={() => {
+                        if (isAvailable && ltId) toggleIslamicHoliday(ltId, ev.remainingDays);
+                      }}
+                      className={`p-4 rounded-2xl border transition relative select-none space-y-2.5 ${
+                        isAvailable
+                          ? isSelected
+                            ? 'bg-purple-600 text-white border-purple-600 shadow-xs cursor-pointer ring-2 ring-purple-400/40'
+                            : 'bg-white hover:bg-purple-50/60 border-purple-200 text-slate-800 cursor-pointer'
+                          : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
                       }`}
                     >
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <span className="font-bold text-slate-900 text-xs block">{ev.eventName}</span>
-                          <span className="text-[10px] text-purple-700 font-mono font-semibold">
-                            Company Entitled: {ev.declaredDays} Day{ev.declaredDays === 1 ? '' : 's'}
-                          </span>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          {isAvailable ? (
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                toggleIslamicHoliday(ltId, ev.remainingDays);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className={`w-4 h-4 rounded text-purple-600 focus:ring-purple-500 mt-0.5 cursor-pointer shrink-0 ${
+                                isSelected ? 'ring-2 ring-white/60' : ''
+                              }`}
+                              aria-label={`Select ${ev.eventName}`}
+                            />
+                          ) : (
+                            <input
+                              type="checkbox"
+                              disabled
+                              checked={false}
+                              className="w-4 h-4 rounded text-slate-300 border-slate-300 mt-0.5 cursor-not-allowed shrink-0 opacity-50"
+                              aria-label={`Select ${ev.eventName} (Disabled)`}
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <span
+                              className={`font-bold block text-xs leading-tight truncate ${
+                                isSelected ? 'text-white' : 'text-slate-900'
+                              }`}
+                            >
+                              {ev.eventName}
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono font-semibold block ${
+                                isSelected ? 'text-purple-100' : 'text-purple-700'
+                              }`}
+                            >
+                              Company Entitled: {ev.declaredDays} Day{ev.declaredDays === 1 ? '' : 's'}
+                            </span>
+                          </div>
                         </div>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border ${
-                          ev.remainingDays > 0 ? 'bg-purple-100 text-purple-800 border-purple-200' : 'bg-slate-100 text-slate-500 border-slate-200'
-                        }`}>
+
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border shrink-0 ${
+                            isSelected
+                              ? 'bg-purple-800/80 text-purple-100 border-purple-400'
+                              : ev.remainingDays > 0
+                              ? 'bg-purple-100 text-purple-800 border-purple-200'
+                              : 'bg-slate-100 text-slate-500 border-slate-200'
+                          }`}
+                        >
                           Avail: {ev.remainingDays}d
                         </span>
                       </div>
 
                       {ev.eventDates && ev.eventDates.length > 0 && (
-                        <div className="p-2 bg-slate-50 border border-slate-200/80 rounded-xl text-[10px] font-mono text-slate-600 flex justify-between items-center">
+                        <div
+                          className={`p-2 rounded-xl text-[10px] font-mono flex justify-between items-center ${
+                            isSelected
+                              ? 'bg-purple-700/60 text-purple-100 border border-purple-500/50'
+                              : 'bg-slate-50 border border-slate-200/80 text-slate-600'
+                          }`}
+                        >
                           <span>Gregorian Dates:</span>
-                          <span className="font-bold text-slate-800">
+                          <span className={`font-bold ${isSelected ? 'text-white' : 'text-slate-800'}`}>
                             {ev.startDate} {ev.endDate && ev.endDate !== ev.startDate ? `→ ${ev.endDate}` : ''}
                           </span>
                         </div>
                       )}
 
-                      <div className="flex items-center gap-2 pt-1 border-t border-purple-100">
-                        <label className="text-xs font-bold text-slate-700 whitespace-nowrap">Assign Days:</label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={currentAlloc}
-                          placeholder={ev.remainingDays <= 0 ? '0 (Limit reached)' : '0'}
-                          disabled={ev.remainingDays <= 0}
-                          onChange={(e) => {
-                            const raw = e.target.value.replace(/[^0-9]/g, '');
-                            let cleaned = raw;
-                            if (raw.length > 1 && raw.startsWith('0')) {
-                              cleaned = raw.replace(/^0+/, '');
-                            }
-                            setEditingAllocatedDays({ ...editingAllocatedDays, [ltId]: cleaned });
-                            
-                            const parsed = parseInt(cleaned, 10) || 0;
-                            const clamped = Math.min(ev.remainingDays, parsed);
-                            setAllocatedDays({ ...allocatedDays, [ltId]: clamped });
-                          }}
-                          onBlur={() => {
-                            setEditingAllocatedDays((prev) => {
-                              const copy = { ...prev };
-                              delete copy[ltId];
-                              return copy;
-                            });
-                          }}
-                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-right text-purple-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 disabled:opacity-50 disabled:bg-slate-50"
-                        />
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className={`pt-2 border-t text-xs ${
+                          isSelected ? 'border-purple-500/50' : 'border-purple-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <label
+                            className={`text-xs font-bold whitespace-nowrap ${
+                              isSelected ? 'text-white' : 'text-slate-700'
+                            }`}
+                          >
+                            Assign Days:
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={currentAlloc}
+                            placeholder={ev.remainingDays <= 0 ? '0 (Limit reached)' : '0'}
+                            disabled={ev.remainingDays <= 0}
+                            onChange={(e) => {
+                              const raw = e.target.value.replace(/[^0-9]/g, '');
+                              let cleaned = raw;
+                              if (raw.length > 1 && raw.startsWith('0')) {
+                                cleaned = raw.replace(/^0+/, '');
+                              }
+                              setEditingAllocatedDays({ ...editingAllocatedDays, [ltId]: cleaned });
+                              
+                              const parsed = parseInt(cleaned, 10) || 0;
+                              const clamped = Math.min(ev.remainingDays, parsed);
+                              setAllocatedDays({ ...allocatedDays, [ltId]: clamped });
+                            }}
+                            onBlur={() => {
+                              setEditingAllocatedDays((prev) => {
+                                const copy = { ...prev };
+                                delete copy[ltId];
+                                return copy;
+                              });
+                            }}
+                            className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold text-right focus:outline-none focus:ring-2 disabled:opacity-50 ${
+                              isSelected
+                                ? 'bg-white text-purple-900 border-white focus:ring-white/40'
+                                : 'bg-white text-purple-800 border-slate-300 focus:ring-purple-500/20 focus:border-purple-500 disabled:bg-slate-50'
+                            }`}
+                          />
+                        </div>
                       </div>
 
-                      <div className="flex justify-between items-center text-[10px] font-mono text-slate-500 pt-0.5">
+                      <div
+                        className={`mt-2 pt-2 border-t flex justify-between items-center text-[10px] font-mono ${
+                          isSelected ? 'border-purple-500/50 text-purple-100' : 'border-slate-200/50 text-slate-500'
+                        }`}
+                      >
+                        {isAvailable ? (
+                          <span
+                            className={`font-semibold inline-flex items-center gap-1 ${
+                              isSelected ? 'text-white' : 'text-emerald-700'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            {isSelected ? `Selected (${assignedNum}d)` : `Available (${ev.remainingDays}d)`}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Exhausted</span>
+                        )}
                         <span>Used this FY: {ev.usedDays}d</span>
-                        <span>Rem after allocation: <strong className="text-emerald-700 font-bold">{remainingAfter}d</strong></span>
                       </div>
                     </div>
                   );
