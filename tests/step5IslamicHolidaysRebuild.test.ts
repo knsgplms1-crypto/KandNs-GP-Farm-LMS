@@ -19,9 +19,7 @@ const mockEmployee: Employee = {
   farm: 'Farm Alpha',
   designation: 'Supervisor',
   joiningDate: '2023-01-01',
-  serviceStatus: 'Active',
-  status: 'Active',
-  gender: 'Male',
+  employeeStatus: 'Present/Active',
   createdDate: '2023-01-01',
 };
 
@@ -40,6 +38,7 @@ const canonicalIslamicTypes: LeaveType[] = [
     allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 30,
+    createdDate: '2026-01-01',
   },
   {
     leaveTypeId: 'LT-ISL-EID_UL_ADHA',
@@ -55,6 +54,7 @@ const canonicalIslamicTypes: LeaveType[] = [
     allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 31,
+    createdDate: '2026-01-01',
   },
   {
     leaveTypeId: 'LT-ISL-MUHARRAM',
@@ -70,6 +70,7 @@ const canonicalIslamicTypes: LeaveType[] = [
     allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 32,
+    createdDate: '2026-01-01',
   },
   {
     leaveTypeId: 'LT-ISL-RABI_UL_AWWAL',
@@ -85,6 +86,7 @@ const canonicalIslamicTypes: LeaveType[] = [
     allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 33,
+    createdDate: '2026-01-01',
   },
 ];
 
@@ -124,6 +126,8 @@ console.log('\n[Test 1] Exactly one card per configured Islamic Leave Type (No d
       quotaType: 'Standard',
       maximumQuota: 37,
       status: 'Active',
+      displayOrder: 1,
+      createdDate: '2026-01-01',
     },
   ];
 
@@ -165,6 +169,7 @@ console.log('\n[Test 2] Dynamic adaptation to Leave Type Management changes (Add
     minimumServiceDays: 1,
     status: 'Active',
     displayOrder: 34,
+    createdDate: '2026-01-01',
   };
 
   const updatedTypes = [...canonicalIslamicTypes, customFifthType];
@@ -189,32 +194,46 @@ console.log('\n[Test 3] Authoritative Quotas, Balances, Usage, and Carry-Forward
   const targetFYId = 'FY-2026-27';
   const employeeFYQuotas: { [ltId: string]: EmployeeQuota } = {
     'LT-ISL-EID_UL_FITR': {
-      quotaId: 'Q-001',
+      id: `${mockEmployee.employeeId}_${targetFYId}_LT-ISL-EID_UL_FITR`,
       employeeId: mockEmployee.employeeId,
       employeeName: mockEmployee.employeeName,
+      farmId: 'Farm Alpha',
+      designation: 'Supervisor',
       leaveTypeId: 'LT-ISL-EID_UL_FITR',
       leaveTypeName: 'Eid-ul-Fitr',
       category: 'Islamic Holidays',
       financialYearId: targetFYId,
+      financialYearName: 'FY 2026-27',
       originalQuota: 5,
+      adjustments: 0,
       revisedQuota: 5,
       carryForward: 0,
+      used: 2,
+      remaining: 3,
       quotaType: 'Standard',
-      status: 'Active',
+      createdDate: '2026-07-01',
+      createdBy: 'Admin',
     },
     'LT-ISL-EID_UL_ADHA': {
-      quotaId: 'Q-002',
+      id: `${mockEmployee.employeeId}_${targetFYId}_LT-ISL-EID_UL_ADHA`,
       employeeId: mockEmployee.employeeId,
       employeeName: mockEmployee.employeeName,
+      farmId: 'Farm Alpha',
+      designation: 'Supervisor',
       leaveTypeId: 'LT-ISL-EID_UL_ADHA',
       leaveTypeName: 'Eid-ul-Adha',
       category: 'Islamic Holidays',
       financialYearId: targetFYId,
+      financialYearName: 'FY 2026-27',
       originalQuota: 5,
+      adjustments: 0,
       revisedQuota: 5,
       carryForward: 1, // 1 carried forward day
+      used: 0,
+      remaining: 6,
       quotaType: 'Standard',
-      status: 'Active',
+      createdDate: '2026-07-01',
+      createdBy: 'Admin',
     },
   };
 
@@ -240,6 +259,7 @@ console.log('\n[Test 3] Authoritative Quotas, Balances, Usage, and Carry-Forward
           remainingBalance: 3,
         },
       ],
+      createdBy: 'Admin',
       createdDate: '2026-08-01',
       transactionTime: '10:00 AM',
     },

@@ -1,9 +1,28 @@
-import { Employee, LeaveRecord, LeaveExtension, LeaveClosure, LeaveType } from '../types';
+import { Employee, LeaveRecord, LeaveExtension, LeaveClosure, LeaveType, CarryForwardRecord, EmployeeQuota } from '../types';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../constants';
 import { calculateEmployeeServiceDays } from './serviceCalculator';
 import { getFinancialYearDateRange } from './leaveCalculations';
 
 export type MonthlyOffTokenState = 'LOCKED' | 'EARNED_AVAILABLE' | 'CONSUMED' | 'CARRIED_FORWARD';
+
+export const getPreviousFinancialYearId = (currentFYId: string): string => {
+  const match = currentFYId.match(/FY-(\d{4})-(\d{2})/);
+  if (!match) return 'FY-2025-26';
+  const start = parseInt(match[1], 10);
+  const prevStart = start - 1;
+  const prevEnd = String(start).slice(-2);
+  return `FY-${prevStart}-${prevEnd}`;
+};
+
+export const getCarriedForwardMonthlyOffToken = (
+  sourceFinancialYearId: string,
+  targetFinancialYearId: string,
+  leaveTypeIdOrMonth: string,
+  index?: number
+): string => {
+  const suffix = index !== undefined ? `_${index}` : '';
+  return `CF_${sourceFinancialYearId}_${targetFinancialYearId}_${leaveTypeIdOrMonth}${suffix}`;
+};
 
 export interface MonthMappingInfo {
   monthName: string; // 'July', 'August', etc.
@@ -156,7 +175,7 @@ export const sortMonthlyOffLeaveTypes = (leaveTypes: LeaveType[]): LeaveType[] =
 };
 
 export interface MonthlyOffTokenInfo {
-  token: string; // "YYYY-MM", e.g. "2026-07"
+  token: string; // "YYYY-MM", e.g. "2026-07" or CF token
   monthName: string; // "July 2026"
   orderInFY: number; // 1 to 12
   state: MonthlyOffTokenState;
@@ -166,6 +185,10 @@ export interface MonthlyOffTokenInfo {
   leaveTypeName?: string; // Associated LeaveType Name (e.g. 'July Off')
   consumedInLeaveId?: string;
   lockReason?: string;
+  isCarriedForward?: boolean;
+  sourceFinancialYearId?: string;
+  targetFinancialYearId?: string;
+  sourceLabel?: string;
 }
 
 export interface MonthlyOffScheduleResult {
@@ -180,6 +203,7 @@ export interface MonthlyOffScheduleResult {
   totalAvailable: number;
   totalConsumed: number;
   totalLocked: number;
+  totalCarriedForward?: number;
 }
 
 /**
@@ -354,6 +378,8 @@ export interface CalculateMonthlyOffTokensParams {
   minimumServiceDays?: number;
   excludeLeaveId?: string;
   configuredMonths?: string[]; // Authoritative months selected in EmployeeQuotaSetup (YYYY-MM)
+  carryForwardRecords?: CarryForwardRecord[];
+  employeeQuotas?: EmployeeQuota[] | Record<string, EmployeeQuota>;
 }
 
 export const calculateEmployeeMonthlyOffTokens = ({
@@ -367,6 +393,8 @@ export const calculateEmployeeMonthlyOffTokens = ({
   minimumServiceDays = 1,
   excludeLeaveId,
   configuredMonths,
+  carryForwardRecords,
+  employeeQuotas,
 }: CalculateMonthlyOffTokensParams): MonthlyOffScheduleResult => {
   const currentMonthToken = getCurrentEntitlementMonth(referenceDate);
 
@@ -485,8 +513,111 @@ export const calculateEmployeeMonthlyOffTokens = ({
       leaveTypeName,
       consumedInLeaveId,
       lockReason,
+      isCarriedForward: false,
+      sourceFinancialYearId: financialYearId,
+      targetFinancialYearId: financialYearId,
+      sourceLabel: `Current FY (${financialYearId})`,
     });
   });
+
+  // 2. Carried-Forward Monthly Off Entitlements (strictly separated from previous FY)
+  let totalCarriedForward = 0;
+  if (employee?.employeeId && (employee as any).monthlyOffEligible !== false) {
+    const eligibleCfRecords = (carryForwardRecords || []).filter(
+      (r) =>
+        r.employeeId === employee.employeeId &&
+        r.newFinancialYearId === financialYearId &&
+        r.status === 'Completed' &&
+        r.actualCarryForward > 0 &&
+        (r.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID ||
+          r.leaveTypeId.startsWith('LT-MO') ||
+          isMonthlyOffCategory(r.leaveTypeName) ||
+          isMonthlyOffLeaveType({ leaveTypeId: r.leaveTypeId, leaveTypeName: r.leaveTypeName }))
+    );
+
+    const quotaList = Array.isArray(employeeQuotas)
+      ? employeeQuotas
+      : employeeQuotas
+      ? Object.values(employeeQuotas)
+      : [];
+    const moQuota = quotaList.find(
+      (q) =>
+        q.employeeId === employee.employeeId &&
+        q.financialYearId === financialYearId &&
+        (q.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || q.leaveTypeId.startsWith('LT-MO'))
+    );
+
+    const cfItemsToProcess: Array<{
+      sourceFYId: string;
+      leaveTypeId: string;
+      leaveTypeName: string;
+      actualCarryForward: number;
+    }> = [];
+
+    if (eligibleCfRecords.length > 0) {
+      eligibleCfRecords.forEach((r) => {
+        cfItemsToProcess.push({
+          sourceFYId: r.previousFinancialYearId || getPreviousFinancialYearId(financialYearId),
+          leaveTypeId: r.leaveTypeId,
+          leaveTypeName: r.leaveTypeName || 'Monthly Off',
+          actualCarryForward: r.actualCarryForward,
+        });
+      });
+    } else if (moQuota && (moQuota.carryForward || 0) > 0) {
+      cfItemsToProcess.push({
+        sourceFYId: getPreviousFinancialYearId(financialYearId),
+        leaveTypeId: moQuota.leaveTypeId || MONTHLY_OFF_LEAVE_TYPE_ID,
+        leaveTypeName: moQuota.leaveTypeName || 'Monthly Off',
+        actualCarryForward: Number(moQuota.carryForward),
+      });
+    }
+
+    cfItemsToProcess.forEach((cfItem) => {
+      totalCarriedForward += cfItem.actualCarryForward;
+      for (let i = 1; i <= cfItem.actualCarryForward; i++) {
+        const cfToken = cfItem.actualCarryForward === 1
+          ? getCarriedForwardMonthlyOffToken(cfItem.sourceFYId, financialYearId, cfItem.leaveTypeId)
+          : getCarriedForwardMonthlyOffToken(cfItem.sourceFYId, financialYearId, cfItem.leaveTypeId, i);
+
+        let isCfConsumed = false;
+        let cfConsumedInLeaveId: string | undefined;
+
+        if (consumedMap.has(cfToken)) {
+          isCfConsumed = true;
+          cfConsumedInLeaveId = consumedMap.get(cfToken);
+        } else if (consumedMap.has(`${cfItem.sourceFYId}_${cfItem.leaveTypeId}`)) {
+          isCfConsumed = true;
+          cfConsumedInLeaveId = consumedMap.get(`${cfItem.sourceFYId}_${cfItem.leaveTypeId}`);
+        }
+
+        const cfState: MonthlyOffTokenState = isCfConsumed ? 'CONSUMED' : 'EARNED_AVAILABLE';
+
+        if (isCfConsumed) {
+          consumedTokens.push(cfToken);
+          earnedTokens.push(cfToken);
+        } else {
+          availableTokens.push(cfToken);
+          earnedTokens.push(cfToken);
+        }
+
+        tokens.push({
+          token: cfToken,
+          monthName: cfItem.leaveTypeName || 'Monthly Off',
+          orderInFY: 0,
+          state: cfState,
+          isFuture: false,
+          isServiceEligible: true,
+          leaveTypeId: cfItem.leaveTypeId,
+          leaveTypeName: cfItem.leaveTypeName,
+          consumedInLeaveId: cfConsumedInLeaveId,
+          isCarriedForward: true,
+          sourceFinancialYearId: cfItem.sourceFYId,
+          targetFinancialYearId: financialYearId,
+          sourceLabel: `Carried Forward from ${cfItem.sourceFYId}`,
+        });
+      }
+    });
+  }
 
   return {
     financialYearId,
@@ -500,6 +631,7 @@ export const calculateEmployeeMonthlyOffTokens = ({
     totalAvailable: availableTokens.length,
     totalConsumed: consumedTokens.length,
     totalLocked: lockedTokens.length,
+    totalCarriedForward,
   };
 };
 

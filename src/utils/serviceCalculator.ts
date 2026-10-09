@@ -219,9 +219,10 @@ export const validateLeaveAllocationsServiceEligibility = (
 } => {
   const failedTypes: LeaveServiceEligibilityResult[] = [];
 
-  for (const [ltId, days] of Object.entries(allocations)) {
+  for (const [rawLtId, days] of Object.entries(allocations)) {
     if (days > 0) {
-      const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+      const baseLtId = rawLtId.startsWith('CF_') ? rawLtId.split('_').slice(3).join('_') : rawLtId;
+      const lt = leaveTypes.find((l) => l.leaveTypeId === rawLtId || l.leaveTypeId === baseLtId);
       if (lt) {
         const res = checkLeaveServiceEligibility(employee, lt, targetDate);
         if (!res.eligible) {

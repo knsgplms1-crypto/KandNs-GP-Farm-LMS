@@ -5,8 +5,65 @@ import {
   LeaveType,
   IslamicHolidayEvent,
   IslamicHolidayKey,
+  CarryForwardRecord,
+  EmployeeQuota,
+  EmployeeQuotaSetup,
 } from '../types';
 import { getFinancialYearDateRange } from './leaveCalculations';
+import { checkLeaveServiceEligibility } from './serviceCalculator';
+
+export const getPreviousFinancialYearId = (currentFYId: string): string => {
+  const match = currentFYId.match(/FY-(\d{4})-(\d{2})/);
+  if (!match) return 'FY-2025-26';
+  const start = parseInt(match[1], 10);
+  const prevStart = start - 1;
+  const prevEnd = String(start).slice(-2);
+  return `FY-${prevStart}-${prevEnd}`;
+};
+
+export const getCarriedForwardIslamicToken = (
+  sourceFinancialYearId: string,
+  targetFinancialYearId: string,
+  leaveTypeId: string
+): string => {
+  return `CF_${sourceFinancialYearId}_${targetFinancialYearId}_${leaveTypeId}`;
+};
+
+export interface IslamicEntitlementInfo {
+  token: string; // e.g. "FY-2026-27_LT-ISL-EID_UL_FITR" or "CF_FY-2025-26_FY-2026-27_LT-ISL-EID_UL_FITR"
+  leaveTypeId: string;
+  leaveTypeName: string;
+  leaveCode?: string;
+  category: string;
+  financialYearId: string;
+  isCarriedForward: boolean;
+  sourceFinancialYearId: string;
+  targetFinancialYearId: string;
+  sourceLabel: string;
+  entitledDays: number;
+  usedDays: number;
+  remainingDays: number;
+  state: 'EARNED_AVAILABLE' | 'CONSUMED' | 'LOCKED' | 'CARRIED_FORWARD';
+  isFuture: boolean;
+  isServiceEligible: boolean;
+  isEmployeeEligible: boolean;
+  isUnlimited?: boolean;
+  maxAllowedPerRequest?: number;
+  consumedInLeaveId?: string;
+  lockReason?: string;
+  matchingEvent?: IslamicHolidayEvent;
+  leaveType: LeaveType;
+}
+
+export interface IslamicHolidaysScheduleResult {
+  financialYearId: string;
+  entitlements: IslamicEntitlementInfo[];
+  cfEntitlements: IslamicEntitlementInfo[];
+  currentFyEntitlements: IslamicEntitlementInfo[];
+  totalAvailable: number;
+  totalConsumed: number;
+  totalCarriedForward: number;
+}
 
 export const HOLIDAY_KEY_DEFAULTS: Record<
   IslamicHolidayKey,
@@ -459,4 +516,372 @@ export const resolveCanonicalIslamicLeaveType = (
       return false;
     }) || null
   );
+};
+
+export interface CalculateIslamicScheduleParams {
+  employee?: { employeeId: string; joiningDate?: string; employeeName?: string; islamicEligible?: boolean } | null;
+  financialYearId?: string;
+  islamicLeaveTypes: LeaveType[];
+  holidayEvents?: IslamicHolidayEvent[];
+  leaveRecords?: LeaveRecord[];
+  extensions?: LeaveExtension[];
+  closures?: LeaveClosure[];
+  carryForwardRecords?: CarryForwardRecord[];
+  employeeQuotas?: EmployeeQuota[] | Record<string, EmployeeQuota>;
+  quotaSetup?: EmployeeQuotaSetup | null;
+  balances?: Record<string, any>;
+  excludeLeaveId?: string;
+}
+
+/**
+ * Calculates authoritative two-pool Islamic Holidays schedule for an employee:
+ * Pool 1: Carried-Forward Entitlements (from prior financial years)
+ * Pool 2: Current Financial Year Entitlements (strictly belonging to active financial year)
+ *
+ * Enforces complete mathematical and transactional separation between the two pools.
+ */
+export const calculateEmployeeIslamicSchedule = ({
+  employee,
+  financialYearId = 'FY-2026-27',
+  islamicLeaveTypes = [],
+  holidayEvents = [],
+  leaveRecords = [],
+  extensions = [],
+  closures = [],
+  carryForwardRecords = [],
+  employeeQuotas,
+  quotaSetup,
+  balances = {},
+  excludeLeaveId,
+}: CalculateIslamicScheduleParams): IslamicHolidaysScheduleResult => {
+  const isEmployeeEligible = (employee as any)?.islamicEligible !== false;
+  const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(financialYearId);
+
+  // 1. Gather valid leave records for this employee within target FY
+  const validRecords = (leaveRecords || []).filter((rec) => {
+    if (rec.employeeId !== employee?.employeeId) return false;
+    if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
+    const st = rec.status as string;
+    if (st === 'Cancelled' || st === 'Rejected') return false;
+    return rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd;
+  });
+
+  const validRecordIds = new Set(validRecords.map((r) => r.leaveId));
+
+  // 2. Track CF consumed days and Current FY consumed days separately
+  const cfUsedMap: Record<string, number> = {};
+  const currentFyUsedMap: Record<string, number> = {};
+  const consumedCfTokensMap = new Map<string, string>();
+
+  validRecords.forEach((rec) => {
+    if (!rec.selectedLeaveTypes || !Array.isArray(rec.selectedLeaveTypes)) return;
+
+    rec.selectedLeaveTypes.forEach((slt) => {
+      const isIsl =
+        isIslamicCategory(slt.leaveTypeName) ||
+        slt.leaveTypeId.includes('ISL') ||
+        slt.leaveTypeId.includes('EID') ||
+        islamicLeaveTypes.some((il) => il.leaveTypeId === slt.leaveTypeId);
+
+      if (!isIsl || slt.days <= 0) return;
+
+      const isCfConsumption =
+        (slt as any).isCarriedForward === true ||
+        (Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements.some((tok) => tok.startsWith('CF_')));
+
+      if (isCfConsumption) {
+        cfUsedMap[slt.leaveTypeId] = (cfUsedMap[slt.leaveTypeId] || 0) + Number(slt.days || 0);
+        if (Array.isArray(slt.consumedEntitlements)) {
+          slt.consumedEntitlements.forEach((tok) => {
+            if (tok.startsWith('CF_')) consumedCfTokensMap.set(tok, rec.leaveId);
+          });
+        }
+      } else {
+        currentFyUsedMap[slt.leaveTypeId] = (currentFyUsedMap[slt.leaveTypeId] || 0) + Number(slt.days || 0);
+      }
+    });
+  });
+
+  // Account for Extensions
+  if (extensions && Array.isArray(extensions)) {
+    extensions.forEach((ext) => {
+      if (ext.employeeId !== employee?.employeeId || !validRecordIds.has(ext.leaveId)) return;
+      const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
+      if (Array.isArray(list)) {
+        list.forEach((elt: any) => {
+          const isIsl =
+            isIslamicCategory(elt.leaveTypeName) ||
+            elt.leaveTypeId?.includes('ISL') ||
+            elt.leaveTypeId?.includes('EID') ||
+            islamicLeaveTypes.some((il) => il.leaveTypeId === elt.leaveTypeId);
+
+          if (!isIsl || elt.days <= 0) return;
+
+          const isCfConsumption =
+            elt.isCarriedForward === true ||
+            (Array.isArray(elt.consumedEntitlements) && elt.consumedEntitlements.some((tok: string) => tok.startsWith('CF_')));
+
+          if (isCfConsumption) {
+            cfUsedMap[elt.leaveTypeId] = (cfUsedMap[elt.leaveTypeId] || 0) + Number(elt.days || 0);
+          } else {
+            currentFyUsedMap[elt.leaveTypeId] = (currentFyUsedMap[elt.leaveTypeId] || 0) + Number(elt.days || 0);
+          }
+        });
+      }
+    });
+  }
+
+  // Account for Early Return Closures
+  if (closures && Array.isArray(closures)) {
+    closures.forEach((cls) => {
+      if (cls.employeeId !== employee?.employeeId || !validRecordIds.has(cls.leaveId)) return;
+      if (cls.unusedDaysRestored && cls.unusedDaysRestored > 0) {
+        const parentRec = validRecords.find((r) => r.leaveId === cls.leaveId);
+        if (parentRec && parentRec.selectedLeaveTypes) {
+          let remToRestore = cls.unusedDaysRestored;
+          for (let i = parentRec.selectedLeaveTypes.length - 1; i >= 0 && remToRestore > 0; i--) {
+            const slt = parentRec.selectedLeaveTypes[i];
+            const isIsl =
+              isIslamicCategory(slt.leaveTypeName) ||
+              slt.leaveTypeId.includes('ISL') ||
+              slt.leaveTypeId.includes('EID') ||
+              islamicLeaveTypes.some((il) => il.leaveTypeId === slt.leaveTypeId);
+
+            if (isIsl) {
+              const toRestore = Math.min(slt.days, remToRestore);
+              const isCfConsumption =
+                (slt as any).isCarriedForward === true ||
+                (Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements.some((tok) => tok.startsWith('CF_')));
+
+              if (isCfConsumption) {
+                cfUsedMap[slt.leaveTypeId] = Math.max(0, (cfUsedMap[slt.leaveTypeId] || 0) - toRestore);
+              } else {
+                currentFyUsedMap[slt.leaveTypeId] = Math.max(0, (currentFyUsedMap[slt.leaveTypeId] || 0) - toRestore);
+              }
+              remToRestore -= toRestore;
+            }
+          }
+        }
+      }
+    });
+  }
+
+  const quotaList: EmployeeQuota[] = Array.isArray(employeeQuotas)
+    ? employeeQuotas
+    : employeeQuotas
+    ? Object.values(employeeQuotas)
+    : [];
+
+  const cfEntitlements: IslamicEntitlementInfo[] = [];
+  const currentFyEntitlements: IslamicEntitlementInfo[] = [];
+
+  // -------------------------------------------------------------------------
+  // POOL 1: CARRIED-FORWARD ENTITLEMENTS (Top Section)
+  // -------------------------------------------------------------------------
+  if (employee?.employeeId && isEmployeeEligible) {
+    const eligibleCfRecords = (carryForwardRecords || []).filter(
+      (r) =>
+        r.employeeId === employee.employeeId &&
+        r.newFinancialYearId === financialYearId &&
+        r.status === 'Completed' &&
+        r.actualCarryForward > 0 &&
+        (isIslamicCategory(r.leaveTypeName) ||
+          r.leaveTypeId.includes('ISL') ||
+          r.leaveTypeId.includes('EID') ||
+          islamicLeaveTypes.some((il) => il.leaveTypeId === r.leaveTypeId))
+    );
+
+    const cfItemsToProcess: Array<{
+      sourceFYId: string;
+      leaveTypeId: string;
+      leaveTypeName: string;
+      actualCarryForward: number;
+      lt: LeaveType;
+    }> = [];
+
+    eligibleCfRecords.forEach((r) => {
+      const matchedLt = islamicLeaveTypes.find((il) => il.leaveTypeId === r.leaveTypeId) || ({
+        leaveTypeId: r.leaveTypeId,
+        leaveTypeName: r.leaveTypeName,
+        category: 'Islamic Holidays',
+        quotaType: 'Standard',
+        maximumQuota: r.actualCarryForward,
+        status: 'Active',
+        displayOrder: 99,
+        createdDate: '',
+      } as LeaveType);
+
+      cfItemsToProcess.push({
+        sourceFYId: r.previousFinancialYearId || getPreviousFinancialYearId(financialYearId),
+        leaveTypeId: r.leaveTypeId,
+        leaveTypeName: r.leaveTypeName,
+        actualCarryForward: r.actualCarryForward,
+        lt: matchedLt,
+      });
+    });
+
+    // Check quotaList for any Islamic leave type with carryForward > 0 if not already in cfItemsToProcess
+    quotaList.forEach((q) => {
+      if (
+        q.employeeId === employee.employeeId &&
+        q.financialYearId === financialYearId &&
+        (q.carryForward || 0) > 0 &&
+        (isIslamicCategory(q.leaveTypeName) ||
+          q.leaveTypeId.includes('ISL') ||
+          q.leaveTypeId.includes('EID') ||
+          islamicLeaveTypes.some((il) => il.leaveTypeId === q.leaveTypeId)) &&
+        !cfItemsToProcess.some((item) => item.leaveTypeId === q.leaveTypeId)
+      ) {
+        const matchedLt = islamicLeaveTypes.find((il) => il.leaveTypeId === q.leaveTypeId) || ({
+          leaveTypeId: q.leaveTypeId,
+          leaveTypeName: q.leaveTypeName,
+          category: 'Islamic Holidays',
+          quotaType: 'Standard',
+          maximumQuota: Number(q.carryForward),
+          status: 'Active',
+          displayOrder: 99,
+          createdDate: '',
+        } as LeaveType);
+
+        cfItemsToProcess.push({
+          sourceFYId: getPreviousFinancialYearId(financialYearId),
+          leaveTypeId: q.leaveTypeId,
+          leaveTypeName: q.leaveTypeName,
+          actualCarryForward: Number(q.carryForward),
+          lt: matchedLt,
+        });
+      }
+    });
+
+    cfItemsToProcess.forEach((cfItem) => {
+      const cfToken = getCarriedForwardIslamicToken(cfItem.sourceFYId, financialYearId, cfItem.leaveTypeId);
+      const cfUsed = cfUsedMap[cfItem.leaveTypeId] || (consumedCfTokensMap.has(cfToken) ? cfItem.actualCarryForward : 0);
+      const cfRemaining = Math.max(0, cfItem.actualCarryForward - cfUsed);
+
+      // Requirement 2.A: Show only eligible, unused carry-forward entitlements
+      if (cfRemaining > 0) {
+        const serviceCheck = checkLeaveServiceEligibility(employee, cfItem.lt);
+        const isServiceEligible = serviceCheck.eligible;
+
+        const matchingEvent = (holidayEvents || []).find(
+          (ev) =>
+            ev.eventId === cfItem.leaveTypeId ||
+            (cfItem.lt.leaveCode && ev.holidayKey === cfItem.lt.leaveCode.toUpperCase()) ||
+            (cfItem.leaveTypeId && cfItem.leaveTypeId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
+            (ev.eventName && ev.eventName.toLowerCase().includes(cfItem.leaveTypeName.toLowerCase())) ||
+            (cfItem.leaveTypeName && cfItem.leaveTypeName.toLowerCase().includes(ev.eventName?.toLowerCase()))
+        );
+
+        cfEntitlements.push({
+          token: cfToken,
+          leaveTypeId: cfItem.leaveTypeId,
+          leaveTypeName: cfItem.leaveTypeName,
+          leaveCode: cfItem.lt.leaveCode,
+          category: cfItem.lt.category || 'Islamic Holidays',
+          financialYearId,
+          isCarriedForward: true,
+          sourceFinancialYearId: cfItem.sourceFYId,
+          targetFinancialYearId: financialYearId,
+          sourceLabel: `Carried Forward from ${cfItem.sourceFYId}`,
+          entitledDays: cfItem.actualCarryForward,
+          usedDays: cfUsed,
+          remainingDays: cfRemaining,
+          state: isServiceEligible ? 'CARRIED_FORWARD' : 'LOCKED',
+          isFuture: false,
+          isServiceEligible,
+          isEmployeeEligible: true,
+          isUnlimited: false,
+          maxAllowedPerRequest: cfItem.lt.maxAllowedPerRequest || cfRemaining,
+          matchingEvent,
+          leaveType: cfItem.lt,
+        });
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // POOL 2: CURRENT FINANCIAL YEAR ENTITLEMENTS (Bottom Section)
+  // -------------------------------------------------------------------------
+  islamicLeaveTypes.forEach((lt) => {
+    const isUnlimited = lt.quotaType === 'Unlimited';
+    const qDoc = quotaList.find(
+      (q) => q.leaveTypeId === lt.leaveTypeId && q.financialYearId === financialYearId
+    );
+    const setupQuota = quotaSetup?.basicQuotas?.[lt.leaveTypeId];
+    const bal = balances[lt.leaveTypeId];
+
+    // Base quota strictly for current FY (not including CF!)
+    const baseQuota = isUnlimited
+      ? 999999
+      : qDoc
+      ? (qDoc.revisedQuota || qDoc.originalQuota || 0)
+      : setupQuota !== undefined
+      ? setupQuota
+      : (bal?.totalQuota ?? (lt.maximumQuota || 0));
+
+    const usedDays = currentFyUsedMap[lt.leaveTypeId] || 0;
+    const remainingDays = isUnlimited ? 999999 : Math.max(0, baseQuota - usedDays);
+
+    const serviceCheck = checkLeaveServiceEligibility(employee, lt);
+    const isServiceEligible = serviceCheck.eligible;
+
+    let state: 'EARNED_AVAILABLE' | 'CONSUMED' | 'LOCKED' | 'CARRIED_FORWARD' = 'EARNED_AVAILABLE';
+    let lockReason: string | undefined;
+
+    if (!isEmployeeEligible) {
+      state = 'LOCKED';
+      lockReason = 'Employee configured as Not Eligible for Islamic Holidays';
+    } else if (!isServiceEligible) {
+      state = 'LOCKED';
+      lockReason = `Service tenure requirement not met (requires ${serviceCheck.requiredDays}d service)`;
+    } else if (remainingDays <= 0 && !isUnlimited) {
+      state = 'CONSUMED';
+    }
+
+    const matchingEvent = (holidayEvents || []).find(
+      (ev) =>
+        ev.eventId === lt.leaveTypeId ||
+        (lt.leaveCode && ev.holidayKey === lt.leaveCode.toUpperCase()) ||
+        (lt.leaveTypeId && lt.leaveTypeId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
+        (ev.eventName && ev.eventName.toLowerCase().includes(lt.leaveTypeName.toLowerCase())) ||
+        (lt.leaveTypeName && lt.leaveTypeName.toLowerCase().includes(ev.eventName?.toLowerCase()))
+    );
+
+    currentFyEntitlements.push({
+      token: `${financialYearId}_${lt.leaveTypeId}`,
+      leaveTypeId: lt.leaveTypeId,
+      leaveTypeName: lt.leaveTypeName,
+      leaveCode: lt.leaveCode,
+      category: lt.category || 'Islamic Holidays',
+      financialYearId,
+      isCarriedForward: false,
+      sourceFinancialYearId: financialYearId,
+      targetFinancialYearId: financialYearId,
+      sourceLabel: `Current FY (${financialYearId})`,
+      entitledDays: isUnlimited ? 999999 : baseQuota,
+      usedDays,
+      remainingDays,
+      state,
+      isFuture: false,
+      isServiceEligible,
+      isEmployeeEligible,
+      isUnlimited,
+      maxAllowedPerRequest: lt.maxAllowedPerRequest,
+      lockReason,
+      matchingEvent,
+      leaveType: lt,
+    });
+  });
+
+  const allEntitlements = [...cfEntitlements, ...currentFyEntitlements];
+
+  return {
+    financialYearId,
+    entitlements: allEntitlements,
+    cfEntitlements,
+    currentFyEntitlements,
+    totalAvailable: allEntitlements.reduce((sum, e) => sum + (e.state === 'EARNED_AVAILABLE' || e.state === 'CARRIED_FORWARD' ? (e.isUnlimited ? 0 : e.remainingDays) : 0), 0),
+    totalConsumed: allEntitlements.reduce((sum, e) => sum + e.usedDays, 0),
+    totalCarriedForward: cfEntitlements.reduce((sum, e) => sum + e.entitledDays, 0),
+  };
 };
