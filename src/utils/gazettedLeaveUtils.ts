@@ -5,6 +5,8 @@ import {
   LeaveClosure,
   LeaveType,
   GazettedHolidayEvent,
+  CarryForwardRecord,
+  EmployeeQuota,
 } from '../types';
 import { calculateEmployeeServiceDays } from './serviceCalculator';
 import { getFinancialYearDateRange, getFinancialYearFromDate } from './leaveCalculations';
@@ -12,7 +14,7 @@ import { getFinancialYearDateRange, getFinancialYearFromDate } from './leaveCalc
 export type GazettedEntitlementState = 'LOCKED' | 'EARNED_AVAILABLE' | 'CONSUMED' | 'CARRIED_FORWARD';
 
 export interface GazettedEntitlementInfo {
-  token: string; // e.g. "FY-2026-27_LT-019" or "FY-2026-27_14AUG"
+  token: string; // e.g. "FY-2026-27_LT-019" or "CF_FY-2025-26_FY-2026-27_LT-019"
   leaveTypeId: string;
   leaveTypeName: string;
   category: string;
@@ -24,6 +26,10 @@ export interface GazettedEntitlementInfo {
   consumedInLeaveId?: string;
   lockReason?: string;
   isCustomConfigured?: boolean;
+  isCarriedForward?: boolean;
+  sourceFinancialYearId?: string;
+  targetFinancialYearId?: string;
+  sourceLabel?: string;
 }
 
 export interface GazettedScheduleResult {
@@ -38,6 +44,7 @@ export interface GazettedScheduleResult {
   totalAvailable: number;
   totalConsumed: number;
   totalLocked: number;
+  totalCarriedForward?: number;
 }
 
 /**
@@ -229,6 +236,39 @@ export const getGazettedEntitlementToken = (financialYearId: string, leaveTypeId
 };
 
 /**
+ * Returns deterministic unique token for a Carried-Forward Gazetted Entitlement.
+ * e.g. "CF_FY-2025-26_FY-2026-27_LT-019"
+ */
+export const getCarriedForwardGazettedToken = (
+  sourceFinancialYearId: string,
+  targetFinancialYearId: string,
+  leaveTypeId: string
+): string => {
+  const cleanSource = sourceFinancialYearId || 'FY-2025-26';
+  const cleanTarget = targetFinancialYearId || 'FY-2026-27';
+  return `CF_${cleanSource}_${cleanTarget}_${leaveTypeId}`;
+};
+
+/**
+ * Checks if a token is a Carried-Forward Gazetted Entitlement token.
+ */
+export const isCarriedForwardGazettedToken = (token: string): boolean => {
+  return typeof token === 'string' && token.startsWith('CF_');
+};
+
+/**
+ * Derives immediately previous financial year ID (e.g. "FY-2026-27" -> "FY-2025-26").
+ */
+export const getPreviousFinancialYearId = (currentFYId: string): string => {
+  const match = (currentFYId || 'FY-2026-27').match(/FY-(\d{4})/);
+  if (!match) return 'FY-2025-26';
+  const startYear = parseInt(match[1], 10);
+  const prevStart = startYear - 1;
+  const prevEndShort = String(startYear).slice(-2);
+  return `FY-${prevStart}-${prevEndShort}`;
+};
+
+/**
  * Extracts map of consumed Gazetted entitlement tokens for an employee in this FY,
  * accounting for valid leave records, extensions, and early-return restorations.
  */
@@ -278,32 +318,49 @@ export const extractConsumedGazettedTokens = ({
       const isGazetted = gazettedLeaveTypeIds.has(slt.leaveTypeId);
       if (!isGazetted || slt.days <= 0) return;
 
-      const token = getGazettedEntitlementToken(financialYearId, slt.leaveTypeId);
-      let isConsumed = true;
-
-      // Check if closure restored this Gazetted token
       const closure = closureByLeaveId.get(rec.leaveId);
-      if (closure && closure.unusedDaysRestored > 0) {
-        if (Array.isArray(closure.restoredEntitlements) && closure.restoredEntitlements.length > 0) {
-          if (closure.restoredEntitlements.includes(token)) {
-            isConsumed = false;
+      const restoredTokensSet = new Set(
+        closure && Array.isArray(closure.restoredEntitlements) ? closure.restoredEntitlements : []
+      );
+
+      // Check if explicit consumedEntitlements are present on slt
+      if (Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements.length > 0) {
+        slt.consumedEntitlements.forEach((tok) => {
+          if (!restoredTokensSet.has(tok)) {
+            tokenToLeaveIdMap.set(tok, rec.leaveId);
           }
-        } else {
-          // If restored count covers this item, mark as restored
-          let remainingToRestore = closure.unusedDaysRestored;
-          for (let i = rec.selectedLeaveTypes.length - 1; i >= 0 && remainingToRestore > 0; i--) {
-            const item = rec.selectedLeaveTypes[i];
-            const restoreAmt = Math.min(item.days, remainingToRestore);
-            if (item.leaveTypeId === slt.leaveTypeId && restoreAmt >= slt.days) {
-              isConsumed = false;
+        });
+      } else {
+        // Fallback for historical records: default token is current FY token
+        const defaultToken = getGazettedEntitlementToken(financialYearId, slt.leaveTypeId);
+        let isConsumed = true;
+
+        // Check if closure restored this Gazetted token
+        if (closure && closure.unusedDaysRestored > 0) {
+          if (restoredTokensSet.has(defaultToken)) {
+            isConsumed = false;
+          } else {
+            // If restored count covers this item, mark as restored
+            let remainingToRestore = closure.unusedDaysRestored;
+            for (let i = rec.selectedLeaveTypes.length - 1; i >= 0 && remainingToRestore > 0; i--) {
+              const item = rec.selectedLeaveTypes[i];
+              const restoreAmt = Math.min(item.days, remainingToRestore);
+              if (item.leaveTypeId === slt.leaveTypeId && restoreAmt >= slt.days) {
+                isConsumed = false;
+              }
+              remainingToRestore -= restoreAmt;
             }
-            remainingToRestore -= restoreAmt;
           }
         }
-      }
 
-      if (isConsumed) {
-        tokenToLeaveIdMap.set(token, rec.leaveId);
+        if (isConsumed) {
+          tokenToLeaveIdMap.set(defaultToken, rec.leaveId);
+          // If slt.days >= 2 in historical records without explicit tokens, also mark CF token as consumed
+          if (slt.days >= 2) {
+            const cfToken = getCarriedForwardGazettedToken(getPreviousFinancialYearId(financialYearId), financialYearId, slt.leaveTypeId);
+            tokenToLeaveIdMap.set(cfToken, rec.leaveId);
+          }
+        }
       }
     });
   });
@@ -314,11 +371,26 @@ export const extractConsumedGazettedTokens = ({
     if (excludeLeaveId && ext.leaveId === excludeLeaveId) return;
     if (!validRecordIds.has(ext.leaveId)) return;
 
+    const closure = closureByLeaveId.get(ext.leaveId);
+    const restoredTokensSet = new Set(
+      closure && Array.isArray(closure.restoredEntitlements) ? closure.restoredEntitlements : []
+    );
+
     const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
     list.forEach((elt: any) => {
       if (gazettedLeaveTypeIds.has(elt.leaveTypeId) && elt.days > 0) {
-        const token = getGazettedEntitlementToken(financialYearId, elt.leaveTypeId);
-        tokenToLeaveIdMap.set(token, `${ext.leaveId} (ext)`);
+        if (Array.isArray(elt.consumedEntitlements) && elt.consumedEntitlements.length > 0) {
+          elt.consumedEntitlements.forEach((tok: string) => {
+            if (!restoredTokensSet.has(tok)) {
+              tokenToLeaveIdMap.set(tok, `${ext.leaveId} (ext)`);
+            }
+          });
+        } else {
+          const token = getGazettedEntitlementToken(financialYearId, elt.leaveTypeId);
+          if (!restoredTokensSet.has(token)) {
+            tokenToLeaveIdMap.set(token, `${ext.leaveId} (ext)`);
+          }
+        }
       }
     });
   });
@@ -328,7 +400,8 @@ export const extractConsumedGazettedTokens = ({
 
 /**
  * Calculates canonical schedule of Gazetted holiday entitlements for an employee in a Financial Year.
- * Pure deterministic function: evaluates event dates, tenure eligibility, locked status, and consumed states.
+ * Pure deterministic function: evaluates event dates, tenure eligibility, locked status, consumed states,
+ * and carried-forward entitlements from previous financial years.
  */
 export const calculateEmployeeGazettedEntitlements = ({
   employee,
@@ -344,6 +417,8 @@ export const calculateEmployeeGazettedEntitlements = ({
   excludeLeaveId,
   minimumServiceDays,
   configuredHolidayIds,
+  carryForwardRecords = [],
+  employeeQuotas,
 }: {
   employee?: {
     employeeId: string;
@@ -363,6 +438,8 @@ export const calculateEmployeeGazettedEntitlements = ({
   excludeLeaveId?: string;
   minimumServiceDays?: number;
   configuredHolidayIds?: string[];
+  carryForwardRecords?: CarryForwardRecord[];
+  employeeQuotas?: EmployeeQuota[] | Record<string, EmployeeQuota>;
 }): GazettedScheduleResult => {
   const refDateStr = referenceDate
     ? typeof referenceDate === 'string'
@@ -406,6 +483,7 @@ export const calculateEmployeeGazettedEntitlements = ({
   const configuredSet = hasConfiguredSet ? new Set(configuredHolidayIds) : null;
 
   activeGazettedTypes.forEach((lt) => {
+    // 1. Current-Year Entitlement
     const { eventDate, isCustomConfigured } = deriveGazettedEventDate({
       leaveType: lt,
       financialYearId,
@@ -464,6 +542,10 @@ export const calculateEmployeeGazettedEntitlements = ({
       category: lt.category,
       eventDate,
       financialYearId,
+      sourceFinancialYearId: financialYearId,
+      targetFinancialYearId: financialYearId,
+      isCarriedForward: false,
+      sourceLabel: `Current FY (${financialYearId})`,
       state,
       isFuture: false, // In new architecture, FY boundary controls entitlement
       isServiceEligible,
@@ -471,10 +553,179 @@ export const calculateEmployeeGazettedEntitlements = ({
       lockReason,
       isCustomConfigured,
     });
+
+    // 2. Carried-Forward Entitlement (if employee has eligible carry forward for this holiday)
+    let cfAmount = 0;
+    let sourceFYId = getPreviousFinancialYearId(financialYearId);
+
+    // Look up in CarryForwardRecords first
+    if (carryForwardRecords && carryForwardRecords.length > 0 && employee?.employeeId) {
+      const matchedCF = carryForwardRecords.find(
+        (r) =>
+          r.employeeId === employee.employeeId &&
+          r.newFinancialYearId === financialYearId &&
+          r.leaveTypeId === lt.leaveTypeId &&
+          r.status === 'Completed'
+      );
+      if (matchedCF && matchedCF.actualCarryForward > 0) {
+        cfAmount = matchedCF.actualCarryForward;
+        if (matchedCF.previousFinancialYearId) {
+          sourceFYId = matchedCF.previousFinancialYearId;
+        }
+      }
+    }
+
+    // Look up in employeeQuotas if cfAmount not found from records
+    if (cfAmount <= 0 && employeeQuotas && employee?.employeeId) {
+      let quotaForLT: EmployeeQuota | undefined;
+      if (Array.isArray(employeeQuotas)) {
+        quotaForLT = employeeQuotas.find(
+          (q) =>
+            q.employeeId === employee.employeeId &&
+            q.financialYearId === financialYearId &&
+            q.leaveTypeId === lt.leaveTypeId
+        );
+      } else if (typeof employeeQuotas === 'object') {
+        quotaForLT = (employeeQuotas as Record<string, EmployeeQuota>)[lt.leaveTypeId];
+      }
+      if (quotaForLT && (quotaForLT.carryForward || 0) > 0) {
+        cfAmount = Number(quotaForLT.carryForward);
+      }
+    }
+
+    const maxCF = lt.maximumCarryForward !== undefined && lt.maximumCarryForward !== null
+      ? lt.maximumCarryForward
+      : 1;
+    const eligibleCF = Math.min(cfAmount, maxCF);
+
+    if (eligibleCF > 0) {
+      const cfToken = getCarriedForwardGazettedToken(sourceFYId, financialYearId, lt.leaveTypeId);
+      const cfDateInfo = deriveGazettedEventDate({
+        leaveType: lt,
+        financialYearId: sourceFYId,
+        eventsList: sourceEvents,
+      });
+
+      let isCfConsumed = false;
+      let cfConsumedInLeaveId: string | undefined;
+
+      if (consumedMap.has(cfToken)) {
+        isCfConsumed = true;
+        cfConsumedInLeaveId = consumedMap.get(cfToken);
+      } else if (consumedMap.has(`${sourceFYId}_${lt.leaveTypeId}`)) {
+        isCfConsumed = true;
+        cfConsumedInLeaveId = consumedMap.get(`${sourceFYId}_${lt.leaveTypeId}`);
+      } else {
+        // Check if total net consumed days for this leave type in this FY exceeds 1 (e.g. multi-day or extension usage)
+        const { startDate, endDate } = getFinancialYearDateRange(financialYearId);
+        const validRecords = leaveRecords.filter((rec) => {
+          if (rec.employeeId !== employee?.employeeId) return false;
+          if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
+          const st = rec.status as string;
+          if (st === 'Cancelled' || st === 'Rejected') return false;
+          return rec.leaveStartDate >= startDate && rec.leaveStartDate <= endDate;
+        });
+
+        const validRecordIds = new Set(validRecords.map((r) => r.leaveId));
+        let totalAssigned = 0;
+        let lastLeaveId = '';
+        validRecords.forEach((r) => {
+          const slt = r.selectedLeaveTypes?.find((s) => s.leaveTypeId === lt.leaveTypeId);
+          if (slt && slt.days > 0) {
+            totalAssigned += slt.days;
+            lastLeaveId = r.leaveId;
+          }
+        });
+
+        let totalExt = 0;
+        extensions.forEach((ext) => {
+          if (ext.employeeId !== employee?.employeeId) return;
+          if (excludeLeaveId && ext.leaveId === excludeLeaveId) return;
+          if (!validRecordIds.has(ext.leaveId)) return;
+          const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
+          list.forEach((elt: any) => {
+            if (elt.leaveTypeId === lt.leaveTypeId && elt.days > 0) {
+              totalExt += elt.days;
+              lastLeaveId = `${ext.leaveId} (ext)`;
+            }
+          });
+        });
+
+        let totalRestored = 0;
+        closures.forEach((cls) => {
+          if (cls.employeeId !== employee?.employeeId) return;
+          if (!validRecordIds.has(cls.leaveId)) return;
+          if (cls.unusedDaysRestored > 0) {
+            const parentRec = validRecords.find((r) => r.leaveId === cls.leaveId);
+            if (parentRec && parentRec.selectedLeaveTypes) {
+              let rem = cls.unusedDaysRestored;
+              for (let i = parentRec.selectedLeaveTypes.length - 1; i >= 0 && rem > 0; i--) {
+                const slt = parentRec.selectedLeaveTypes[i];
+                const amt = Math.min(slt.days, rem);
+                if (slt.leaveTypeId === lt.leaveTypeId) {
+                  totalRestored += amt;
+                }
+                rem -= amt;
+              }
+            }
+          }
+        });
+
+        const netUsed = Math.max(0, (totalAssigned + totalExt) - totalRestored);
+        if (netUsed >= 2) {
+          isCfConsumed = true;
+          cfConsumedInLeaveId = lastLeaveId;
+        }
+      }
+
+      let cfState: GazettedEntitlementState;
+      let cfLockReason: string | undefined;
+
+      if (employee && (employee as any).gazettedEligible === false) {
+        cfState = 'LOCKED';
+        cfLockReason = 'Employee is configured as Not Eligible for Gazetted Holidays in Employee Leave Setup';
+        lockedTokens.push(cfToken);
+      } else if (isCfConsumed) {
+        cfState = 'CONSUMED';
+        consumedTokens.push(cfToken);
+        earnedTokens.push(cfToken);
+      } else {
+        cfState = 'CARRIED_FORWARD';
+        availableTokens.push(cfToken);
+        earnedTokens.push(cfToken);
+      }
+
+      entitlements.push({
+        token: cfToken,
+        leaveTypeId: lt.leaveTypeId,
+        leaveTypeName: lt.leaveTypeName,
+        category: lt.category,
+        eventDate: cfDateInfo.eventDate,
+        financialYearId,
+        sourceFinancialYearId: sourceFYId,
+        targetFinancialYearId: financialYearId,
+        isCarriedForward: true,
+        sourceLabel: `Carried Forward from ${sourceFYId}`,
+        state: cfState,
+        isFuture: false,
+        isServiceEligible: employee ? (employee as any).gazettedEligible !== false : true,
+        consumedInLeaveId: cfConsumedInLeaveId,
+        lockReason: cfLockReason,
+        isCustomConfigured: cfDateInfo.isCustomConfigured,
+      });
+    }
   });
 
-  // Sort entitlements chronologically by eventDate
-  entitlements.sort((a, b) => a.eventDate.localeCompare(b.eventDate));
+  // Sort entitlements: carried-forward first for same leave type, then by eventDate
+  entitlements.sort((a, b) => {
+    if (a.leaveTypeId === b.leaveTypeId) {
+      if (a.isCarriedForward && !b.isCarriedForward) return -1;
+      if (!a.isCarriedForward && b.isCarriedForward) return 1;
+    }
+    return a.eventDate.localeCompare(b.eventDate);
+  });
+
+  const totalCarriedForward = entitlements.filter((e) => e.isCarriedForward).length;
 
   return {
     financialYearId,
@@ -488,6 +739,7 @@ export const calculateEmployeeGazettedEntitlements = ({
     totalAvailable: availableTokens.length,
     totalConsumed: consumedTokens.length,
     totalLocked: lockedTokens.length,
+    totalCarriedForward,
   };
 };
 

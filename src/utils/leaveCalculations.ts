@@ -9,6 +9,7 @@ import {
   Employee,
   LeaveBalance,
   GazettedHolidayEvent,
+  CarryForwardRecord,
 } from '../types';
 import { doc, WriteBatch, Firestore } from 'firebase/firestore';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../constants';
@@ -304,6 +305,7 @@ export const calculateAuthoritativeLeaveBalance = ({
   closures = [],
   holidayEvents = [],
   referenceDate,
+  carryForwardRecords = [],
 }: {
   employeeId: string;
   leaveTypeId: string;
@@ -316,6 +318,7 @@ export const calculateAuthoritativeLeaveBalance = ({
   closures?: LeaveClosure[];
   holidayEvents?: GazettedHolidayEvent[];
   referenceDate?: Date | string | null;
+  carryForwardRecords?: CarryForwardRecord[];
 }): AuthoritativeLeaveBalance => {
   const isMonthlyOff = leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID;
   const categoryStr = (leaveType?.category || quota?.category || '').toLowerCase();
@@ -378,20 +381,27 @@ export const calculateAuthoritativeLeaveBalance = ({
       extensions,
       closures,
       referenceDate,
+      employeeQuotas: quota ? [quota] : undefined,
+      carryForwardRecords,
     });
-    const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === leaveTypeId);
+    const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === leaveTypeId && !e.isCarriedForward);
     const earned = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') ? 1 : 0;
-    const available = ent && ent.state === 'EARNED_AVAILABLE' ? 1 : 0;
-    const consumed = ent && ent.state === 'CONSUMED' ? 1 : usage.netUsedDays;
-    const cf = quota?.carryForward ?? 0;
+    const matchedCF = carryForwardRecords?.find(
+      (r) => r.newFinancialYearId === financialYearId && r.leaveTypeId === leaveTypeId && r.status === 'Completed'
+    );
+    const cf = quota?.carryForward !== undefined && quota?.carryForward !== null && quota.carryForward > 0
+      ? quota.carryForward
+      : (matchedCF?.actualCarryForward ?? 0);
+    const totalEffective = earned + cf;
+    const netUsed = usage.netUsedDays;
 
     originalQuota = earned;
     adjustments = 0;
     revisedQuota = earned;
     carryForward = cf;
-    totalEffectiveQuota = revisedQuota + carryForward;
-    remainingDays = Math.max(0, available + carryForward);
-    usedDays = consumed;
+    totalEffectiveQuota = totalEffective;
+    remainingDays = Math.max(0, totalEffective - netUsed);
+    usedDays = netUsed;
   } else {
     originalQuota = isUnlimited ? 0 : (quota?.originalQuota ?? 0);
     adjustments = isUnlimited ? 0 : (quota?.adjustments ?? 0);
@@ -508,12 +518,13 @@ export const reconcileEmployeeQuotasList = ({
         leaveRecords,
         extensions,
         closures,
+        employeeQuotas: [q],
       });
-      const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === q.leaveTypeId);
+      const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === q.leaveTypeId && !e.isCarriedForward);
       const earned = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') ? 1 : 0;
-      const available = ent && ent.state === 'EARNED_AVAILABLE' ? 1 : 0;
-      const consumed = ent && ent.state === 'CONSUMED' ? 1 : usage.netUsedDays;
       const cf = Number(q.carryForward || 0);
+      const totalEffective = earned + cf;
+      const netUsed = usage.netUsedDays;
 
       return {
         ...q,
@@ -522,8 +533,8 @@ export const reconcileEmployeeQuotasList = ({
         adjustments: 0,
         revisedQuota: earned,
         carryForward: cf,
-        used: consumed,
-        remaining: Math.max(0, available + cf),
+        used: netUsed,
+        remaining: Math.max(0, totalEffective - netUsed),
       };
     }
 
@@ -633,24 +644,25 @@ export const syncAuthoritativeFirestoreLeaveData = ({
         leaveRecords,
         extensions,
         closures,
+        employeeQuotas: existingQ ? [existingQ] : undefined,
       });
-      const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId);
+      const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId && !e.isCarriedForward);
       const earned = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') ? 1 : 0;
-      const available = ent && ent.state === 'EARNED_AVAILABLE' ? 1 : 0;
-      const consumed = ent && ent.state === 'CONSUMED' ? 1 : usage.netUsedDays;
       const cf = existingQ?.carryForward ?? 0;
+      const totalEffective = earned + cf;
+      const netUsed = usage.netUsedDays;
 
       originalQuota = earned;
       adjustments = 0;
       revisedQuota = earned;
       carryForward = cf;
-      remaining = Math.max(0, available + cf);
-      usedDays = consumed;
+      remaining = Math.max(0, totalEffective - netUsed);
+      usedDays = netUsed;
     } else {
       const fallbackBal = balances?.find((b) => b.employeeId === employeeId && b.leaveTypeId === lt.leaveTypeId);
       originalQuota = isUnlimited
         ? 0
-        : (existingQ?.originalQuota ?? (quotaSetup?.basicQuotas?.[lt.leaveTypeId] ?? fallbackBal?.totalQuota ?? lt.maximumQuota ?? 0));
+        : (existingQ?.originalQuota ?? (quotaSetup?.basicQuotas?.[lt.leaveTypeId] ?? fallbackBal?.totalQuota ?? 0));
       adjustments = isUnlimited ? 0 : (existingQ?.adjustments ?? 0);
       revisedQuota = isUnlimited ? 0 : (existingQ?.revisedQuota ?? originalQuota + adjustments);
       carryForward = isUnlimited ? 0 : (existingQ?.carryForward ?? 0);

@@ -19,7 +19,9 @@ import {
   CheckCircle2,
   Clock,
   Filter,
+  RotateCcw,
 } from 'lucide-react';
+import { ResetQuotaModal } from './ResetQuotaModal';
 
 interface BalanceAndHistoryTabProps {
   employees: Employee[];
@@ -33,6 +35,8 @@ interface BalanceAndHistoryTabProps {
   leaveRecords: LeaveRecord[];
   isPM: boolean;
   userFarmId: string;
+  onRefreshData?: () => void;
+  userName?: string;
 }
 
 export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
@@ -47,11 +51,14 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
   leaveRecords,
   isPM,
   userFarmId,
+  onRefreshData,
+  userName = 'Production Manager',
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFarm, setSelectedFarm] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
   const [selectedLtId, setSelectedLtId] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Configured' | 'Pending'>('ALL');
+  const [resetEmployee, setResetEmployee] = useState<Employee | null>(null);
 
   // Active employees for this scope
   const activeEmployees = useMemo(() => {
@@ -296,6 +303,7 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
                 <th className="py-3 px-4 text-center">Used</th>
                 <th className="py-3 px-4 text-center">Available Balance</th>
                 <th className="py-3 px-4 text-center">Setup Status</th>
+                <th className="py-3 px-4 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -360,13 +368,31 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
                         </span>
                       )}
                     </td>
+                    <td className="py-3 px-4 text-center">
+                      {row.isConfigured ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const emp = employees.find((e) => e.employeeId === row.employeeId);
+                            if (emp) setResetEmployee(emp);
+                          }}
+                          title={`Reset assigned quota for ${row.employeeName}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[10px] font-bold transition shadow-2xs cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3 text-rose-600" />
+                          <span>Reset</span>
+                        </button>
+                      ) : (
+                        <span className="text-slate-300">-</span>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
 
               {balanceRows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={9} className="py-12 text-center text-slate-400">
                     No quota balance records found for the selected criteria in {selectedFYId}.
                   </td>
                 </tr>
@@ -375,6 +401,26 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Controlled Safe Reset Quota Modal */}
+      {resetEmployee && (
+        <ResetQuotaModal
+          isOpen={!!resetEmployee}
+          onClose={() => setResetEmployee(null)}
+          employee={resetEmployee}
+          financialYearId={selectedFYId}
+          financialYears={financialYears}
+          quotas={quotas}
+          quotaSetups={quotaSetups}
+          leaveTypes={leaveTypes}
+          userName={userName}
+          onSuccess={async () => {
+            if (onRefreshData) {
+              await onRefreshData();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

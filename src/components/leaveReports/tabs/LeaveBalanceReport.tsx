@@ -8,6 +8,7 @@ import {
   LeaveType,
   FinancialYear,
   EmployeeQuota,
+  CarryForwardRecord,
   LeaveRecord,
   LeaveExtension,
   LeaveClosure,
@@ -82,6 +83,7 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
 
   // Scoped employee transaction and quota data (loaded ON-DEMAND ONLY after employee selection)
   const [employeeQuotas, setEmployeeQuotas] = useState<EmployeeQuota[]>([]);
+  const [employeeCarryForwardRecords, setEmployeeCarryForwardRecords] = useState<CarryForwardRecord[]>([]);
   const [employeeLeaveRecords, setEmployeeLeaveRecords] = useState<LeaveRecord[]>([]);
   const [employeeExtensions, setEmployeeExtensions] = useState<LeaveExtension[]>([]);
   const [employeeClosures, setEmployeeClosures] = useState<LeaveClosure[]>([]);
@@ -121,11 +123,21 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
       const clSnap = await getDocs(clQuery);
       const cList = clSnap.docs.map((d) => d.data() as LeaveClosure);
 
+      // 4b. Carry Forward Records for this specific employee
+      const cfQuery = query(
+        collection(db, 'CarryForwardRecords'),
+        where('employeeId', '==', empId),
+        where('status', '==', 'Completed')
+      );
+      const cfSnap = await getDocs(cfQuery);
+      const cfList = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
+
       // 5. Gazetted Holiday Events
       const gazSnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
       const gList = gazSnap.docs.map((d) => d.data() as GazettedHolidayEvent);
 
       setEmployeeQuotas(qList);
+      setEmployeeCarryForwardRecords(cfList);
       setEmployeeLeaveRecords(rList);
       setEmployeeExtensions(eList);
       setEmployeeClosures(cList);
@@ -145,6 +157,7 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
     } else {
       // Clear data immediately when employee is cleared
       setEmployeeQuotas([]);
+      setEmployeeCarryForwardRecords([]);
       setEmployeeLeaveRecords([]);
       setEmployeeExtensions([]);
       setEmployeeClosures([]);
@@ -248,13 +261,22 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
           leaveTypes,
           gazettedHolidayEvents,
           minimumServiceDays: lt.minimumServiceDays ?? 1,
+          employeeQuotas,
+          carryForwardRecords: employeeCarryForwardRecords,
         });
-        const ent = gazSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId);
-        originalQuota = ent ? (ent.state === 'LOCKED' ? 0 : 1) : 0;
-        carryForward = ent && ent.state === 'CARRIED_FORWARD' ? 1 : (storedQ?.carryForward ?? 0);
+        const ent = gazSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId && !e.isCarriedForward);
+        const earned = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') ? 1 : 0;
+        const matchedCF = employeeCarryForwardRecords.find(
+          (r) => r.newFinancialYearId === filterFY && r.leaveTypeId === lt.leaveTypeId && r.status === 'Completed'
+        );
+        const cf = (storedQ?.carryForward !== undefined && storedQ?.carryForward !== null && storedQ.carryForward > 0)
+          ? storedQ.carryForward
+          : (matchedCF?.actualCarryForward ?? 0);
+        originalQuota = earned;
+        carryForward = cf;
         adjustments = 0;
-        totalEffectiveQuota = ent ? (ent.state === 'LOCKED' ? 0 : 1) : 0;
-        remainingDays = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CARRIED_FORWARD') ? 1 : 0;
+        totalEffectiveQuota = originalQuota + carryForward;
+        remainingDays = Math.max(0, totalEffectiveQuota - usage.netUsedDays);
       } else {
         originalQuota = isUnlimited ? 0 : (storedQ?.originalQuota ?? 0);
         carryForward = isUnlimited ? 0 : (storedQ?.carryForward ?? 0);

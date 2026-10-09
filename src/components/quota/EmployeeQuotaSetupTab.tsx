@@ -31,6 +31,7 @@ import {
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff, commitChunkedOperations } from '../../utils/firestoreUtils';
+import { ResetQuotaModal } from './ResetQuotaModal';
 import {
   Users,
   Search,
@@ -115,6 +116,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
   // State flags
   const [existingSetupFound, setExistingSetupFound] = useState<boolean>(false);
+  const [showResetModal, setShowResetModal] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -252,29 +254,31 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         setSelectedGazettedIds(gzIds);
         setIslamicConfig(isl);
       } else {
-        // Brand new setup - initialize with safe empty/defaults based on leave types
+        // Brand new setup - initialize all assigned quota fields to 0 (Requirement 1)
         setExistingSetupFound(false);
         const initBq: Record<string, number> = {};
         basicLeaveTypes.forEach((lt) => {
-          initBq[lt.leaveTypeId] = lt.quotaType === 'Unlimited' ? 0 : (lt.maximumQuota ?? 0);
+          initBq[lt.leaveTypeId] = 0;
         });
         setBasicQuotas(initBq);
+        setEditingBasicQuotas({});
 
-        // By default select all 12 months for Monthly Off
-        setSelectedMonthlyOffMonths(financialYearMonths.map((m) => m.id));
+        // Do not auto-populate monthly off; initialize to empty (0 assigned)
+        setSelectedMonthlyOffMonths([]);
 
-        // By default select all Gazetted Holidays
-        setSelectedGazettedIds(gazettedLeaveTypes.map((g) => g.leaveTypeId));
+        // Do not auto-populate gazetted holidays; initialize to empty (0 assigned)
+        setSelectedGazettedIds([]);
 
-        // By default select all Islamic Holidays with their default days
+        // Do not auto-populate Islamic holidays; initialize each to unselected with 0 days
         const initIsl: Record<string, { selected: boolean; days: number }> = {};
         islamicLeaveTypes.forEach((isl) => {
           initIsl[isl.leaveTypeId] = {
-            selected: true,
-            days: isl.maximumQuota ?? 1,
+            selected: false,
+            days: 0,
           };
         });
         setIslamicConfig(initIsl);
+        setEditingIslamicConfig({});
       }
     }
   }, [selectedEmpId, wizardFYId, quotaSetups, quotas]);
@@ -356,6 +360,31 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
   };
 
+  // Action: Reset Quota Callback
+  const handleResetSuccess = async () => {
+    setExistingSetupFound(false);
+    const zeroBq: Record<string, number> = {};
+    basicLeaveTypes.forEach((lt) => {
+      zeroBq[lt.leaveTypeId] = 0;
+    });
+    setBasicQuotas(zeroBq);
+    setEditingBasicQuotas({});
+    setSelectedMonthlyOffMonths([]);
+    setSelectedGazettedIds([]);
+    const zeroIsl: Record<string, { selected: boolean; days: number }> = {};
+    islamicLeaveTypes.forEach((isl) => {
+      zeroIsl[isl.leaveTypeId] = { selected: false, days: 0 };
+    });
+    setIslamicConfig(zeroIsl);
+    setEditingIslamicConfig({});
+    setNotification({
+      type: 'success',
+      text: `Assigned quota for ${selectedEmployee?.employeeName || selectedEmpId} in ${wizardFYId} has been successfully reset to 0.`,
+    });
+    await onRefreshData();
+    setCurrentStep(1);
+  };
+
   // Step 1 Validation
   const validateStep1 = () => {
     if (!wizardFYId) {
@@ -377,6 +406,12 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         const val = basicQuotas[lt.leaveTypeId];
         if (val === undefined || isNaN(val) || val < 0) {
           setStepError(`Please enter a valid non-negative quota for ${lt.leaveTypeName}.`);
+          return false;
+        }
+        if (lt.maximumQuota !== undefined && lt.maximumQuota !== null && lt.maximumQuota > 0 && val > lt.maximumQuota) {
+          setStepError(
+            `Assigned quota for ${lt.leaveTypeName} (${val} days) cannot exceed the policy limit of ${lt.maximumQuota} days.`
+          );
           return false;
         }
       }
@@ -404,6 +439,13 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       if (cfg && cfg.selected) {
         if (!cfg.days || cfg.days < 1) {
           setStepError(`Please enter at least 1 day for selected holiday "${lt.leaveTypeName}".`);
+          return false;
+        }
+        const maxLimit = lt.maximumQuota || 5;
+        if (cfg.days > maxLimit) {
+          setStepError(
+            `Assigned days for "${lt.leaveTypeName}" (${cfg.days} days) cannot exceed the policy limit of ${maxLimit} days.`
+          );
           return false;
         }
       }
@@ -1004,14 +1046,27 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleCopyPreviousFYSetup}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-blue-300 hover:bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer self-start sm:self-auto"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy Previous FY Setup</span>
-                </button>
+                <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleCopyPreviousFYSetup}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-blue-300 hover:bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Previous FY Setup</span>
+                  </button>
+
+                  {(existingSetupFound || quotas.some((q) => q.employeeId === selectedEmpId && q.financialYearId === wizardFYId)) && !isGuest && (
+                    <button
+                      type="button"
+                      onClick={() => setShowResetModal(true)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Quota</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1037,7 +1092,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               const isUnlimited = lt.quotaType === 'Unlimited';
               const currentVal = editingBasicQuotas[lt.leaveTypeId] !== undefined 
                 ? editingBasicQuotas[lt.leaveTypeId] 
-                : (basicQuotas[lt.leaveTypeId] !== undefined ? String(basicQuotas[lt.leaveTypeId]) : String(lt.maximumQuota ?? 0));
+                : (basicQuotas[lt.leaveTypeId] !== undefined ? String(basicQuotas[lt.leaveTypeId]) : '0');
 
               return (
                 <div
@@ -1508,6 +1563,22 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           </button>
         )}
       </div>
+
+      {/* Controlled Safe Reset Quota Modal */}
+      {selectedEmployee && (
+        <ResetQuotaModal
+          isOpen={showResetModal}
+          onClose={() => setShowResetModal(false)}
+          employee={selectedEmployee}
+          financialYearId={wizardFYId}
+          financialYears={financialYears}
+          quotas={quotas}
+          quotaSetups={quotaSetups}
+          leaveTypes={leaveTypes}
+          userName={userName}
+          onSuccess={handleResetSuccess}
+        />
+      )}
     </div>
   );
 };

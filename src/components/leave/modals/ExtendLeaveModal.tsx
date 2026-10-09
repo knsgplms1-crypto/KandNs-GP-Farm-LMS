@@ -2,8 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, Employee, EmployeeQuota, LeaveClosure } from '../../../types';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, Employee, EmployeeQuota, LeaveClosure, CarryForwardRecord } from '../../../types';
 import { getFinancialYearFromDate, calculateEmployeeMonthlyOffTokens, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
+import { calculateEmployeeGazettedEntitlements, isGazettedCategory } from '../../../utils/gazettedLeaveUtils';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../../constants';
 import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
 import { formatDate } from '../../../utils/dateUtils';
@@ -115,6 +116,39 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
       const now = new Date().toISOString();
       const extensionId = `EXT-${Date.now()}`;
       const batch = writeBatch(db);
+      const fyId = getFinancialYearFromDate(record.leaveStartDate);
+
+      const empRecordsSnap = await getDocs(
+        query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))
+      );
+      const empExtensionsSnap = await getDocs(
+        query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))
+      );
+      const empClosuresSnap = await getDocs(
+        query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))
+      );
+      const cfSnap = await getDocs(
+        query(
+          collection(db, 'CarryForwardRecords'),
+          where('employeeId', '==', record.employeeId),
+          where('newFinancialYearId', '==', fyId),
+          where('status', '==', 'Completed')
+        )
+      );
+      const employeeCFRecords = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
+
+      const qSnap = await getDocs(
+        query(
+          collection(db, 'EmployeeQuotas'),
+          where('employeeId', '==', record.employeeId),
+          where('financialYearId', '==', fyId)
+        )
+      );
+      const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+
+      const existingRecordsList = empRecordsSnap.docs.map((d) => d.data() as LeaveRecord);
+      const existingExtensionsList = empExtensionsSnap.docs.map((d) => d.data() as LeaveExtension);
+      const existingClosuresList = empClosuresSnap.docs.map((d) => d.data() as LeaveClosure);
 
       const extensionLeaveTypesList = Object.entries(extendAllocations)
         .filter(([_, days]) => days > 0)
@@ -122,14 +156,33 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
           const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
           let consumedTokens: string[] | undefined;
           if (ltId === MONTHLY_OFF_LEAVE_TYPE_ID) {
-            const fyId = getFinancialYearFromDate(record.leaveStartDate);
             const moSchedule = calculateEmployeeMonthlyOffTokens({
               employee: { employeeId: record.employeeId, employeeName: record.employeeName },
               financialYearId: fyId,
-              leaveRecords: [],
+              leaveRecords: existingRecordsList,
+              extensions: existingExtensionsList,
+              closures: existingClosuresList,
               minimumServiceDays: lt?.minimumServiceDays ?? 1,
             });
             consumedTokens = moSchedule.availableTokens.slice(0, days);
+            if (consumedTokens.length < days) {
+              throw new Error(`Insufficient Monthly Off entitlement tokens available to extend by ${days} day(s). Available tokens: ${consumedTokens.length}.`);
+            }
+          } else if (lt && isGazettedCategory(lt)) {
+            const gazSchedule = calculateEmployeeGazettedEntitlements({
+              employee: { employeeId: record.employeeId, employeeName: record.employeeName, joiningDate: employeeData?.joiningDate },
+              financialYearId: fyId,
+              gazettedLeaveTypes: [lt],
+              leaveRecords: existingRecordsList,
+              extensions: existingExtensionsList,
+              closures: existingClosuresList,
+              carryForwardRecords: employeeCFRecords,
+              employeeQuotas,
+            });
+            consumedTokens = gazSchedule.availableTokens.filter((t) => t.includes(ltId)).slice(0, days);
+            if (consumedTokens.length < days) {
+              throw new Error(`Insufficient Gazetted Holiday entitlement tokens available for "${lt.leaveTypeName}". Requested: ${days}, Available tokens: ${consumedTokens.length}.`);
+            }
           }
           const extItem: any = {
             leaveTypeId: ltId,
@@ -172,41 +225,19 @@ export const ExtendLeaveModal: React.FC<ExtendLeaveModalProps> = ({
       );
 
       // 3. Dynamically synchronize authoritative leave balances and quotas
-      const fyId = getFinancialYearFromDate(record.leaveStartDate);
-
-      const empRecordsSnap = await getDocs(
-        query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))
-      );
-      const empExtensionsSnap = await getDocs(
-        query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))
-      );
-      const empClosuresSnap = await getDocs(
-        query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))
-      );
-
       const updatedRecord: LeaveRecord = {
         ...record,
         expectedReturnDate: newExpectedReturnDate,
         totalLeaveDays: record.totalLeaveDays + totalExtensionDays,
       } as any;
 
-      const freshRecords = empRecordsSnap.docs
-        .map((d) => d.data() as LeaveRecord)
+      const freshRecords = existingRecordsList
         .map((r) => r.leaveId === record.leaveId ? updatedRecord : r);
 
       const freshExtensions = [
-        ...empExtensionsSnap.docs.map((d) => d.data() as LeaveExtension),
+        ...existingExtensionsList,
         extData,
       ];
-
-      const qSnap = await getDocs(
-        query(
-          collection(db, 'EmployeeQuotas'),
-          where('employeeId', '==', record.employeeId),
-          where('financialYearId', '==', fyId)
-        )
-      );
-      const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
 
       const balSnap = await getDocs(
         query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))

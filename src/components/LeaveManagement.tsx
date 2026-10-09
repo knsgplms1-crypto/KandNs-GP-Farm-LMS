@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   collection,
   getDocs,
-  updateDoc,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
@@ -10,17 +9,16 @@ import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
-  LeaveBalance,
   LeaveRecord,
   LeaveExtension,
   LeaveClosure,
-  CombinedLeaveTransaction,
   Farm,
 } from '../types';
 import { AssignLeaveWizard } from './leave/AssignLeaveWizard';
 import { ActiveLeavesTable } from './leave/ActiveLeavesTable';
-import { LeaveHistoryTable } from './leave/LeaveHistoryTable';
-import { LeaveClosureModule } from './leave/LeaveClosureModule';
+import { LeavesTransactionsTable } from './leave/LeavesTransactionsTable';
+import { LeaveBalanceTable } from './leave/LeaveBalanceTable';
+import { LeaveReturnClosureSubmodule } from './leave/LeaveReturnClosureSubmodule';
 import { ViewLeaveModal } from './leave/modals/ViewLeaveModal';
 import { EditLeaveModal } from './leave/modals/EditLeaveModal';
 import { ExtendLeaveModal } from './leave/modals/ExtendLeaveModal';
@@ -30,6 +28,7 @@ import {
   PlusCircle,
   Clock,
   History,
+  Scale,
   CheckSquare,
   RefreshCw,
   AlertCircle,
@@ -40,15 +39,12 @@ export const LeaveManagement: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;
-  const canAssignLeave = hasPermission(userProfile, 'leaves', 'assign');
-  const canEditLeave = hasPermission(userProfile, 'leaves', 'edit');
-  const canExtendLeave = hasPermission(userProfile, 'leaves', 'extend');
-  const canCloseLeave = hasPermission(userProfile, 'leaves', 'close');
-  const canDeleteLeave = hasPermission(userProfile, 'leaves', 'delete');
   const userFarmId = userProfile?.assignedFarmId || '';
 
-  // 4 Primary Operational Sub-Modules
-  const [activeTab, setActiveTab] = useState<'assign' | 'active_leaves' | 'history' | 'closure'>('assign');
+  // Exactly 5 Architectural Sub-Modules in exact required order
+  const [activeTab, setActiveTab] = useState<
+    'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure'
+  >('assign');
 
   // Master Data State
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -60,7 +56,10 @@ export const LeaveManagement: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   // Global Notification / Toast
-  const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
+  const [notification, setNotification] = useState<{
+    type: 'success' | 'error' | 'warning';
+    text: string;
+  } | null>(null);
 
   // Row-Level Modal States
   const [viewTarget, setViewTarget] = useState<LeaveRecord | null>(null);
@@ -89,7 +88,9 @@ export const LeaveManagement: React.FC = () => {
           lt.minimumServiceDays === null ||
           isNaN(lt.minimumServiceDays);
         const minDays = needsMinBackfill
-          ? (lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001' ? 365 : 1)
+          ? lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001'
+            ? 365
+            : 1
           : lt.minimumServiceDays;
 
         ltList.push({
@@ -126,7 +127,10 @@ export const LeaveManagement: React.FC = () => {
       setAllClosures(clsSnap.docs.map((d) => d.data() as LeaveClosure));
     } catch (err: any) {
       console.error('Error loading leave operations data:', err);
-      setNotification({ type: 'error', text: 'Error fetching database records: ' + (err.message || '') });
+      setNotification({
+        type: 'error',
+        text: 'Error fetching database records: ' + (err.message || ''),
+      });
     } finally {
       setLoading(false);
     }
@@ -146,6 +150,15 @@ export const LeaveManagement: React.FC = () => {
     setActiveTab('closure');
   };
 
+  // Submodule definitions in exact specified order
+  const SUBMODULES = [
+    { id: 'assign' as const, label: '1. Assign Leave', icon: PlusCircle },
+    { id: 'active_leaves' as const, label: '2. Active Leaves', icon: Clock },
+    { id: 'transactions' as const, label: '3. Leaves Transactions', icon: History },
+    { id: 'balance' as const, label: '4. Leave Balance', icon: Scale },
+    { id: 'closure' as const, label: '5. Leave Return Closure', icon: CheckSquare },
+  ];
+
   return (
     <div className="space-y-6">
       {/* Top Banner */}
@@ -159,7 +172,7 @@ export const LeaveManagement: React.FC = () => {
             Leave Operations Center
           </h1>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-            Unified operational workspace to create, monitor, extend, modify, and close employee leaves. Reporting & analytical views are located in Leave Reports.
+            Authoritative Leave Management system covering assignment wizards, active monitoring, historical transaction logs, live balances, and return closures.
           </p>
         </div>
 
@@ -205,74 +218,39 @@ export const LeaveManagement: React.FC = () => {
         </div>
       )}
 
-      {/* 4 Primary Sub-Modules Navigation Tabs */}
+      {/* Exactly 5 Primary Sub-Modules Navigation Tabs */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('assign');
-              setClosurePreselectId(undefined);
-            }}
-            className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === 'assign'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>1. Assign Leave</span>
-          </button>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+          {SUBMODULES.map((sub) => {
+            const Icon = sub.icon;
+            const isActive = activeTab === sub.id;
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('active_leaves');
-              setClosurePreselectId(undefined);
-            }}
-            className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === 'active_leaves'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>2. Active Leaves</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('history');
-              setClosurePreselectId(undefined);
-            }}
-            className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === 'history'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <History className="w-4 h-4" />
-            <span>3. Leave History</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('closure')}
-            className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === 'closure'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <CheckSquare className="w-4 h-4" />
-            <span>4. Leave Return / Closure</span>
-          </button>
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(sub.id);
+                  if (sub.id !== 'closure') {
+                    setClosurePreselectId(undefined);
+                  }
+                }}
+                className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  isActive
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{sub.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* ========================================================================= */}
-      {/* 1. ASSIGN LEAVE — MULTI-STEP WIZARD */}
+      {/* 1. SUBMODULE 1: ASSIGN LEAVE */}
       {/* ========================================================================= */}
       {activeTab === 'assign' && (
         <AssignLeaveWizard
@@ -287,7 +265,7 @@ export const LeaveManagement: React.FC = () => {
       )}
 
       {/* ========================================================================= */}
-      {/* 2. ACTIVE LEAVES TABLE (Row-level Actions: View, Edit, Extend, Return, Delete) */}
+      {/* 2. SUBMODULE 2: ACTIVE LEAVES */}
       {/* ========================================================================= */}
       {activeTab === 'active_leaves' && (
         <ActiveLeavesTable
@@ -309,10 +287,10 @@ export const LeaveManagement: React.FC = () => {
       )}
 
       {/* ========================================================================= */}
-      {/* 3. LEAVE HISTORY TABLE (Row-level Actions: View, Edit, Extend, Delete) */}
+      {/* 3. SUBMODULE 3: LEAVES TRANSACTIONS */}
       {/* ========================================================================= */}
-      {activeTab === 'history' && (
-        <LeaveHistoryTable
+      {activeTab === 'transactions' && (
+        <LeavesTransactionsTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
           allClosures={allClosures}
@@ -323,19 +301,37 @@ export const LeaveManagement: React.FC = () => {
           isGuest={isGuest}
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
-          onEdit={(rec) => setEditTarget(rec)}
-          onExtend={(rec) => setExtendTarget(rec)}
-          onDelete={(rec) => setDeleteTarget(rec)}
         />
       )}
 
       {/* ========================================================================= */}
-      {/* 4. LEAVE RETURN / CLOSURE WORKFLOW */}
+      {/* 4. SUBMODULE 4: LEAVE BALANCE */}
+      {/* ========================================================================= */}
+      {activeTab === 'balance' && (
+        <LeaveBalanceTable
+          employees={employees}
+          farms={farms}
+          leaveTypes={leaveTypes}
+          leaveRecords={leaveRecords}
+          allExtensions={allExtensions}
+          allClosures={allClosures}
+          isPM={isPM}
+          isGuest={isGuest}
+          userFarmId={userFarmId}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* 5. SUBMODULE 5: LEAVE RETURN CLOSURE */}
       {/* ========================================================================= */}
       {activeTab === 'closure' && (
-        <LeaveClosureModule
+        <LeaveReturnClosureSubmodule
           leaveRecords={leaveRecords}
+          allExtensions={allExtensions}
           allClosures={allClosures}
+          employees={employees}
+          farms={farms}
+          leaveTypes={leaveTypes}
           isPM={isPM}
           userFarmId={userFarmId}
           onSuccess={handleSuccess}

@@ -265,6 +265,7 @@ export const calculateEmployeeIslamicEntitlements = ({
   extensions = [],
   closures = [],
   configuredIslamicEntitlements,
+  leaveTypes = [],
 }: {
   employeeId: string;
   employee?: { employeeId: string; islamicEligible?: boolean } | null;
@@ -275,6 +276,7 @@ export const calculateEmployeeIslamicEntitlements = ({
   extensions?: LeaveExtension[];
   closures?: LeaveClosure[];
   configuredIslamicEntitlements?: Record<string, { selected: boolean; days: number }>;
+  leaveTypes?: LeaveType[];
 }): IslamicScheduleResult => {
   const isEmployeeEligible = isEligible !== undefined ? isEligible : employee?.islamicEligible !== false;
   const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(financialYearId);
@@ -376,9 +378,17 @@ export const calculateEmployeeIslamicEntitlements = ({
     const startDate = configuredEvent?.startDate || (eventDates[0] || '');
     const endDate = configuredEvent?.endDate || (eventDates[eventDates.length - 1] || '');
 
-    // Match used days by key or holidayKey
+    // Resolve matching canonical Leave Type from master if provided
+    const matchingLt = leaveTypes && leaveTypes.length > 0
+      ? resolveCanonicalIslamicLeaveType(hKey, eventName, leaveTypes)
+      : null;
+
+    // Match used days by key, holidayKey, eventId, or canonical leaveTypeId
     const matchingUsedKeys = Object.keys(usedDaysMap).filter((k) =>
-      k.includes(hKey) || k === eventId || (configuredEvent && k === configuredEvent.eventId)
+      k.includes(hKey) ||
+      k === eventId ||
+      (configuredEvent && k === configuredEvent.eventId) ||
+      (matchingLt && k === matchingLt.leaveTypeId)
     );
     const usedDays = matchingUsedKeys.reduce((sum, k) => sum + (usedDaysMap[k] || 0), 0);
     const remainingDays = Math.max(0, declaredDays - usedDays);
@@ -410,4 +420,43 @@ export const calculateEmployeeIslamicEntitlements = ({
     totalUsed,
     totalRemaining,
   };
+};
+
+/**
+ * Resolves an Islamic holiday event to its canonical, active Leave Type in the master configuration.
+ * Avoids any synthetic IDs or runtime guessing.
+ */
+export const resolveCanonicalIslamicLeaveType = (
+  holidayKey: string,
+  eventName: string,
+  availableLeaveTypes: LeaveType[]
+): LeaveType | null => {
+  if (!availableLeaveTypes || !Array.isArray(availableLeaveTypes)) return null;
+
+  const keyUpper = (holidayKey || '').toUpperCase().trim();
+  const nameLower = (eventName || '').toLowerCase().trim();
+
+  return (
+    availableLeaveTypes.find((lt) => {
+      if (lt.status !== 'Active') return false;
+      const cat = (lt.category || '').toLowerCase().trim();
+      if (!cat.includes('islamic') && !cat.includes('eid')) return false;
+
+      const idUpper = (lt.leaveTypeId || '').toUpperCase().trim();
+      const codeUpper = (lt.leaveCode || '').toUpperCase().trim();
+      const ltNameLower = (lt.leaveTypeName || '').toLowerCase().trim();
+
+      // 1. Exact canonical ID check e.g. "LT-ISL-EID_UL_FITR" or "LT-ISL-MUHARRAM"
+      if (idUpper === `LT-ISL-${keyUpper}` || idUpper.endsWith(`_${keyUpper}`)) return true;
+
+      // 2. Exact code match e.g. "EUF", "EUA", "MUH", "RABI"
+      if (codeUpper === keyUpper) return true;
+
+      // 3. Name containment e.g. "Eid-ul-Fitr" vs "Eid-ul-Fitr"
+      if (ltNameLower === nameLower) return true;
+      if (nameLower.includes(ltNameLower) || ltNameLower.includes(nameLower)) return true;
+
+      return false;
+    }) || null
+  );
 };

@@ -5,6 +5,9 @@ import { useAuth } from '../../../context/AuthContext';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveRecord, LeaveType, ReliefStatus, SanctionStatus, Employee, EmployeeQuota, LeaveExtension, LeaveClosure } from '../../../types';
 import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { checkLeaveServiceEligibility } from '../../../utils/serviceCalculator';
+import { calculateEmployeeMonthlyOffTokens } from '../../../utils/monthlyOffUtils';
+import { calculateEmployeeGazettedEntitlements, isGazettedCategory } from '../../../utils/gazettedLeaveUtils';
+import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../../constants';
 import { formatDate } from '../../../utils/dateUtils';
 import { DateInput } from '../../common/DateInput';
 import { removeUndefinedFields } from '../../../utils/formUtils';
@@ -107,6 +110,8 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       return;
     }
 
+    const targetEmployee = employeeData || employees?.find((e) => e.employeeId === record.employeeId);
+
     // Determine original days for each leave type in this record
     const originalAlloc: { [ltId: string]: number } = {};
     const existingList =
@@ -127,12 +132,11 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
         if (lt) {
           // Verify service tenure eligibility if newly assigning or expanding leave type
-          const emp = employeeData || employees?.find((e) => e.employeeId === record.employeeId);
-          if (emp) {
-            const serviceRes = checkLeaveServiceEligibility(emp, lt, leaveStartDate);
+          if (targetEmployee) {
+            const serviceRes = checkLeaveServiceEligibility(targetEmployee, lt, leaveStartDate);
             if (!serviceRes.eligible) {
               setError(
-                `Eligibility Block: Employee is not eligible for "${lt.leaveTypeName}". Minimum service required is ${serviceRes.requiredDays} days, but employee currently has ${serviceRes.currentServiceDays} day${serviceRes.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${formatDate(emp.joiningDate) || 'N/A'}).`
+                `Eligibility Block: Employee is not eligible for "${lt.leaveTypeName}". Minimum service required is ${serviceRes.requiredDays} days, but employee currently has ${serviceRes.currentServiceDays} day${serviceRes.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${formatDate(targetEmployee.joiningDate) || 'N/A'}).`
               );
               return;
             }
@@ -154,29 +158,6 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
     try {
       const now = new Date().toISOString();
       const batch = writeBatch(db);
-
-      // 1. Build updated selectedLeaveTypes
-      const updatedList = Object.entries(allocations)
-        .filter(([_, days]) => days > 0)
-        .map(([ltId, days]) => {
-          const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
-          const existingItem = existingList.find((item) => item.leaveTypeId === ltId);
-          let consumedTokens = existingItem?.consumedEntitlements;
-          if (consumedTokens && consumedTokens.length > days) {
-            consumedTokens = consumedTokens.slice(0, days);
-          }
-          const itemObj: any = {
-            leaveTypeId: ltId,
-            leaveTypeName: lt?.leaveTypeName || ltId,
-            days,
-          };
-          if (consumedTokens && consumedTokens.length > 0) {
-            itemObj.consumedEntitlements = consumedTokens;
-          }
-          return itemObj;
-        });
-
-      // 2. Dynamically synchronize authoritative leave balances and quotas
       const fyId = getFinancialYearFromDate(leaveStartDate);
 
       const empRecordsSnap = await getDocs(
@@ -188,6 +169,92 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       const empClosuresSnap = await getDocs(
         query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))
       );
+
+      const existingRecordsList = empRecordsSnap.docs.map((d) => d.data() as LeaveRecord);
+      const existingExtensionsList = empExtensionsSnap.docs.map((d) => d.data() as LeaveExtension);
+      const existingClosuresList = empClosuresSnap.docs.map((d) => d.data() as LeaveClosure);
+
+      const qSnap = await getDocs(
+        query(
+          collection(db, 'EmployeeQuotas'),
+          where('employeeId', '==', record.employeeId),
+          where('financialYearId', '==', fyId)
+        )
+      );
+      const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+
+      const cfSnap = await getDocs(
+        query(
+          collection(db, 'CarryForwardRecords'),
+          where('employeeId', '==', record.employeeId),
+          where('newFinancialYearId', '==', fyId),
+          where('status', '==', 'Completed')
+        )
+      );
+      const employeeCFRecords = cfSnap.docs.map((d) => d.data() as any);
+
+      // 1. Build updated selectedLeaveTypes with robust token preservation and orphan prevention
+      const updatedList = Object.entries(allocations)
+        .filter(([_, days]) => days > 0)
+        .map(([ltId, days]) => {
+          const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+          const existingItem = existingList.find((item) => item.leaveTypeId === ltId);
+          let consumedTokens = existingItem?.consumedEntitlements ? [...existingItem.consumedEntitlements] : [];
+
+          if (consumedTokens.length > days) {
+            // Trim excess tokens via LIFO, releasing them back to the employee's available pool
+            consumedTokens = consumedTokens.slice(0, days);
+          } else if (consumedTokens.length < days) {
+            const needed = days - consumedTokens.length;
+            if (ltId === MONTHLY_OFF_LEAVE_TYPE_ID) {
+              const moSchedule = calculateEmployeeMonthlyOffTokens({
+                employee: { employeeId: record.employeeId, employeeName: record.employeeName },
+                financialYearId: fyId,
+                leaveRecords: existingRecordsList,
+                extensions: existingExtensionsList,
+                closures: existingClosuresList,
+                minimumServiceDays: lt?.minimumServiceDays ?? 1,
+                excludeLeaveId: record.leaveId,
+              });
+              const heldSet = new Set(consumedTokens);
+              const extraTokens = moSchedule.availableTokens.filter((t) => !heldSet.has(t)).slice(0, needed);
+              if (extraTokens.length < needed) {
+                throw new Error(`Insufficient Monthly Off entitlement tokens available to increase allocation to ${days} day(s). Available: ${consumedTokens.length + extraTokens.length}.`);
+              }
+              consumedTokens.push(...extraTokens);
+            } else if (lt && isGazettedCategory(lt)) {
+              const gazSchedule = calculateEmployeeGazettedEntitlements({
+                employee: { employeeId: record.employeeId, employeeName: record.employeeName, joiningDate: targetEmployee?.joiningDate },
+                financialYearId: fyId,
+                gazettedLeaveTypes: [lt],
+                leaveRecords: existingRecordsList,
+                extensions: existingExtensionsList,
+                closures: existingClosuresList,
+                carryForwardRecords: employeeCFRecords,
+                employeeQuotas,
+                excludeLeaveId: record.leaveId,
+              });
+              const heldSet = new Set(consumedTokens);
+              const extraTokens = gazSchedule.availableTokens
+                .filter((t) => t.includes(ltId) && !heldSet.has(t))
+                .slice(0, needed);
+              if (extraTokens.length < needed) {
+                throw new Error(`Insufficient Gazetted Holiday entitlement tokens available for "${lt.leaveTypeName}". Requested: ${days}, Available: ${consumedTokens.length + extraTokens.length}.`);
+              }
+              consumedTokens.push(...extraTokens);
+            }
+          }
+
+          const itemObj: any = {
+            leaveTypeId: ltId,
+            leaveTypeName: lt?.leaveTypeName || ltId,
+            days,
+          };
+          if (consumedTokens && consumedTokens.length > 0) {
+            itemObj.consumedEntitlements = consumedTokens;
+          }
+          return itemObj;
+        });
 
       const editedRecord: LeaveRecord = {
         ...record,
@@ -201,15 +268,6 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       const freshRecords = empRecordsSnap.docs
         .map((d) => d.data() as LeaveRecord)
         .map((r) => r.leaveId === record.leaveId ? editedRecord : r);
-
-      const qSnap = await getDocs(
-        query(
-          collection(db, 'EmployeeQuotas'),
-          where('employeeId', '==', record.employeeId),
-          where('financialYearId', '==', fyId)
-        )
-      );
-      const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
 
       const balSnap = await getDocs(
         query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))

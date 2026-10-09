@@ -24,11 +24,13 @@ import {
   IslamicHolidayEvent,
   EmployeeQuotaSetup,
   EmployeeQuota,
+  CarryForwardRecord,
 } from '../../types';
 import {
   calculateEmployeeIslamicEntitlements,
   IslamicScheduleResult,
   HOLIDAY_KEY_DEFAULTS,
+  resolveCanonicalIslamicLeaveType,
 } from '../../utils/islamicLeaveUtils';
 import {
   getFinancialYearFromDate,
@@ -145,6 +147,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Quota Setup & FY Quotas for selected employee
   const [employeeQuotaSetup, setEmployeeQuotaSetup] = useState<EmployeeQuotaSetup | null>(null);
   const [employeeFYQuotas, setEmployeeFYQuotas] = useState<{ [ltId: string]: EmployeeQuota }>({});
+  const [employeeCarryForwardRecords, setEmployeeCarryForwardRecords] = useState<CarryForwardRecord[]>([]);
   const [quotaSetupChecked, setQuotaSetupChecked] = useState(false);
 
   // Fetch balances, quota setup, and history docs when selected employee or leaveStartDate changes
@@ -158,6 +161,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setEmployeeClosures([]);
       setEmployeeQuotaSetup(null);
       setEmployeeFYQuotas({});
+      setEmployeeCarryForwardRecords([]);
       setQuotaSetupChecked(false);
       return;
     }
@@ -203,6 +207,20 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           setEmployeeFYQuotas(qMap);
         })
         .catch(() => setEmployeeFYQuotas({}));
+
+      // 2b. Fetch CarryForwardRecords for this employee where newFinancialYearId == targetFYId
+      getDocs(
+        query(
+          collection(db, 'CarryForwardRecords'),
+          where('employeeId', '==', emp.employeeId),
+          where('newFinancialYearId', '==', targetFYId),
+          where('status', '==', 'Completed')
+        )
+      )
+        .then((cfSnap) => {
+          setEmployeeCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
+        })
+        .catch(() => setEmployeeCarryForwardRecords([]));
 
       // 3. Fallback / supplementary LeaveBalances
       getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', emp.employeeId))).then((snap) => {
@@ -258,8 +276,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       closures: employeeClosures,
       referenceDate: leaveStartDate,
       configuredHolidayIds: employeeQuotaSetup?.gazettedHolidayIds,
+      carryForwardRecords: employeeCarryForwardRecords,
+      employeeQuotas: Object.values(employeeFYQuotas),
     });
-  }, [selectedEmployee, leaveStartDate, leaveTypes, holidayEvents, allLeaveRecords, employeeExtensions, employeeClosures, employeeQuotaSetup]);
+  }, [
+    selectedEmployee,
+    leaveStartDate,
+    leaveTypes,
+    holidayEvents,
+    allLeaveRecords,
+    employeeExtensions,
+    employeeClosures,
+    employeeQuotaSetup,
+    employeeCarryForwardRecords,
+    employeeFYQuotas,
+  ]);
 
   // Authoritative dynamic Islamic Holidays schedule for selected employee & FY
   const islamicSchedule: IslamicScheduleResult | null = React.useMemo(() => {
@@ -273,8 +304,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       extensions: employeeExtensions,
       closures: employeeClosures,
       configuredIslamicEntitlements: employeeQuotaSetup?.islamicHolidays,
+      leaveTypes,
     });
-  }, [selectedEmployee, leaveStartDate, islamicHolidayEvents, allLeaveRecords, employeeExtensions, employeeClosures, employeeQuotaSetup]);
+  }, [selectedEmployee, leaveStartDate, islamicHolidayEvents, allLeaveRecords, employeeExtensions, employeeClosures, employeeQuotaSetup, leaveTypes]);
 
   // Authoritative balance calculation for card/standard leaves
   const getCardLeaveRemainingBalance = (lt?: LeaveType): number => {
@@ -393,7 +425,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         const isGaz = lt ? isGazettedCategory(lt) : false;
         const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID');
 
-        const gazEnt = isGaz && gazettedSchedule ? gazettedSchedule.entitlements.find((e) => e.leaveTypeId === ltId) : null;
+        const gazEnts = isGaz && gazettedSchedule ? gazettedSchedule.entitlements.filter((e) => e.leaveTypeId === ltId) : [];
+        const gazEarnedCount = gazEnts.filter((e) => e.state !== 'LOCKED').length;
+        const gazConsumedCount = gazEnts.filter((e) => e.state === 'CONSUMED').length;
+        const gazAvailableCount = gazEnts.filter((e) => e.state === 'EARNED_AVAILABLE' || e.state === 'CARRIED_FORWARD').length;
         const islEnt = isIsl && islamicSchedule ? islamicSchedule.events.find((e) => e.eventId === ltId || ltId.includes(e.holidayKey) || (lt && e.eventName.toLowerCase().includes(lt.leaveTypeName.toLowerCase()))) : null;
 
         const quotaDoc = employeeFYQuotas[ltId];
@@ -416,8 +451,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           ? 'Unlimited'
           : isMonthlyOff && monthlyOffSchedule
           ? monthlyOffSchedule.totalEarned
-          : isGaz && gazEnt
-          ? (gazEnt.state === 'EARNED_AVAILABLE' || gazEnt.state === 'CONSUMED' ? 1 : 0)
+          : isGaz && gazettedSchedule
+          ? gazEarnedCount
           : isIsl && islEnt
           ? islEnt.declaredDays
           : quotaDoc
@@ -429,8 +464,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         // 2. Previously Used (Net used days from central usage ledger)
         const previouslyUsed = isMonthlyOff && monthlyOffSchedule
           ? monthlyOffSchedule.totalConsumed
-          : isGaz && gazEnt
-          ? (gazEnt.state === 'CONSUMED' ? 1 : 0)
+          : isGaz && gazettedSchedule
+          ? gazConsumedCount
           : isIsl && islEnt
           ? islEnt.usedDays
           : (quotaDoc !== undefined || setupQuota !== undefined)
@@ -442,8 +477,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           ? 'Unlimited'
           : isMonthlyOff && monthlyOffSchedule
           ? monthlyOffSchedule.totalAvailable
-          : isGaz && gazEnt
-          ? (gazEnt.state === 'EARNED_AVAILABLE' ? 1 : 0)
+          : isGaz && gazettedSchedule
+          ? gazAvailableCount
           : isIsl && islEnt
           ? islEnt.remainingDays
           : typeof assignedEntitlement === 'number'
@@ -551,10 +586,20 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       }
       if (islamicSchedule) {
         for (const ev of islamicSchedule.events) {
-          const matchingLt = eidLeaves.find(
-            (l) => l.leaveTypeName.toLowerCase().includes(ev.eventName.toLowerCase()) || l.leaveTypeId.includes(ev.holidayKey)
-          );
-          const ltId = matchingLt?.leaveTypeId || `LT-ISL-${ev.holidayKey}`;
+          const matchingLt = resolveCanonicalIslamicLeaveType(ev.holidayKey, ev.eventName, leaveTypes);
+          if (!matchingLt) {
+            const hasAlloc = Object.entries(allocatedDays).some(
+              ([k, d]) => d > 0 && (k.includes(ev.holidayKey) || k === ev.eventId)
+            );
+            if (hasAlloc) {
+              return {
+                valid: false,
+                error: `Configuration Error: Canonical Leave Type for "${ev.eventName}" (${ev.holidayKey}) is not configured or inactive in Leave Types Master. Please set up the Leave Type in Leave Types module before assigning.`,
+              };
+            }
+            continue;
+          }
+          const ltId = matchingLt.leaveTypeId;
           const requested = allocatedDays[ltId] || 0;
           if (requested > ev.remainingDays) {
             return {
@@ -569,7 +614,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     // Available Balance sufficiency & Max Allowed Per Request rule check
     for (const alloc of leavePassAllocations) {
       if (!alloc.isUnlimited) {
-        if (alloc.maxAllowedPerRequest && alloc.requestedDays > alloc.maxAllowedPerRequest) {
+        const isGaz = gazettedLeaves.some((g) => g.leaveTypeId === alloc.ltId);
+        if (!isGaz && alloc.maxAllowedPerRequest && alloc.requestedDays > alloc.maxAllowedPerRequest) {
           return {
             valid: false,
             error: `Requested ${alloc.requestedDays} days for "${alloc.leaveTypeName}" exceeds Maximum Request rule of ${alloc.maxAllowedPerRequest} days.`,
@@ -625,19 +671,22 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     if (isCurrentlySelected) {
       current.delete(token);
-      setSelectedGazettedTokens(Array.from(current));
-      setAllocatedDays((prev) => ({
-        ...prev,
-        [lt.leaveTypeId]: 0,
-      }));
     } else {
       current.add(token);
-      setSelectedGazettedTokens(Array.from(current));
-      setAllocatedDays((prev) => ({
-        ...prev,
-        [lt.leaveTypeId]: 1,
-      }));
     }
+    const nextList = Array.from(current);
+    setSelectedGazettedTokens(nextList);
+
+    // Compute total selected tokens for this specific lt.leaveTypeId
+    const tokensForThisLT = nextList.filter((tok) => {
+      const e = gazettedSchedule?.entitlements.find((x) => x.token === tok);
+      return e ? e.leaveTypeId === lt.leaveTypeId : tok.includes(lt.leaveTypeId);
+    });
+
+    setAllocatedDays((prev) => ({
+      ...prev,
+      [lt.leaveTypeId]: tokensForThisLT.length,
+    }));
   };
 
   // Step 1 Validation
@@ -678,8 +727,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         const isUnlimited = lt.quotaType === 'Unlimited';
         const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID;
         const isGaz = isGazettedCategory(lt);
-        const gazEnt = isGaz && gazettedSchedule ? gazettedSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId) : null;
-        const gazAvailable = gazEnt && gazEnt.state === 'EARNED_AVAILABLE' ? 1 : 0;
+        const gazAvailable = isGaz && gazettedSchedule
+          ? gazettedSchedule.entitlements.filter(
+              (e) => e.leaveTypeId === lt.leaveTypeId && (e.state === 'EARNED_AVAILABLE' || e.state === 'CARRIED_FORWARD')
+            ).length
+          : 0;
 
         const remaining = isUnlimited
           ? 999999
@@ -693,7 +745,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           setStepError(`Requested days (${days}) for ${lt.leaveTypeName} exceed available balance (${remaining}).`);
           return false;
         }
-        if (!isUnlimited && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
+        if (!isUnlimited && !isGaz && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
           setStepError(`Maximum allowed days per request for ${lt.leaveTypeName} is ${lt.maxAllowedPerRequest} days.`);
           return false;
         }
@@ -710,6 +762,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (moDays > 0 || selectedMonthlyOffTokens.length > 0) {
         if (!monthlyOffSchedule) {
           setStepError('Monthly Off schedule could not be computed for this employee.');
+          return false;
+        }
+        if (selectedMonthlyOffTokens.length !== moDays) {
+          setStepError(`Monthly Off selection mismatch: requested ${moDays} day(s), but selected ${selectedMonthlyOffTokens.length} month entitlement(s). Please select the exact month(s).`);
           return false;
         }
         const tokenVal = validateMonthlyOffTokensSelection({
@@ -732,6 +788,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         setStepError('This employee is configured as Not Eligible for Gazetted Holidays in Employee Leave Setup.');
         return false;
       }
+      if (selectedGazettedTokens.length !== gazDays) {
+        setStepError(`Gazetted holiday selection mismatch: requested ${gazDays} day(s), but selected ${selectedGazettedTokens.length} entitlement token(s). Please select the exact holiday entitlement(s).`);
+        return false;
+      }
       const gazVal = validateGazettedEntitlementsSelection({
         requestedTokens: selectedGazettedTokens,
         schedule: gazettedSchedule,
@@ -752,10 +812,20 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         return false;
       }
       for (const ev of islamicSchedule.events) {
-        const matchingLt = eidLeaves.find(
-          (l) => l.leaveTypeName.toLowerCase().includes(ev.eventName.toLowerCase()) || l.leaveTypeId.includes(ev.holidayKey)
-        );
-        const ltId = matchingLt?.leaveTypeId || `LT-ISL-${ev.holidayKey}`;
+        const matchingLt = resolveCanonicalIslamicLeaveType(ev.holidayKey, ev.eventName, leaveTypes);
+        if (!matchingLt) {
+          const hasAlloc = Object.entries(allocatedDays).some(
+            ([k, d]) => d > 0 && (k.includes(ev.holidayKey) || k === ev.eventId)
+          );
+          if (hasAlloc) {
+            setStepError(
+              `Configuration Error: Canonical Leave Type for "${ev.eventName}" (${ev.holidayKey}) is not configured or inactive in Leave Types Master. Please set up the Leave Type in Leave Types module before assigning.`
+            );
+            return false;
+          }
+          continue;
+        }
+        const ltId = matchingLt.leaveTypeId;
         const requested = allocatedDays[ltId] || 0;
         if (requested > ev.remainingDays) {
           setStepError(
@@ -797,15 +867,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       return { ok: false, message: 'This employee is configured as Not Eligible for Monthly Off in Employee Leave Setup.' };
     }
     if (moDays > 0 || selectedMonthlyOffTokens.length > 0) {
-      if (monthlyOffSchedule) {
-        const tokenVal = validateMonthlyOffTokensSelection({
-          requestedTokens: selectedMonthlyOffTokens,
-          schedule: monthlyOffSchedule,
-          requestedDays: moDays,
-        });
-        if (!tokenVal.valid) {
-          return { ok: false, message: tokenVal.errorMessage };
-        }
+      if (!monthlyOffSchedule) {
+        return { ok: false, message: 'Monthly Off schedule is unavailable for this employee.' };
+      }
+      if (selectedMonthlyOffTokens.length !== moDays) {
+        return { ok: false, message: `Monthly Off selection mismatch: requested ${moDays} day(s), but selected ${selectedMonthlyOffTokens.length} month entitlement(s).` };
+      }
+      const tokenVal = validateMonthlyOffTokensSelection({
+        requestedTokens: selectedMonthlyOffTokens,
+        schedule: monthlyOffSchedule,
+        requestedDays: moDays,
+      });
+      if (!tokenVal.valid) {
+        return { ok: false, message: tokenVal.errorMessage };
       }
     }
 
@@ -814,7 +888,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if ((gazDays > 0 || selectedGazettedTokens.length > 0) && (selectedEmployee as any)?.gazettedEligible === false) {
       return { ok: false, message: 'This employee is configured as Not Eligible for Gazetted Holidays in Employee Leave Setup.' };
     }
-    if ((gazDays > 0 || selectedGazettedTokens.length > 0) && gazettedSchedule) {
+    if (gazDays > 0 || selectedGazettedTokens.length > 0) {
+      if (!gazettedSchedule) {
+        return { ok: false, message: 'Gazetted holiday schedule is unavailable.' };
+      }
+      if (selectedGazettedTokens.length !== gazDays) {
+        return { ok: false, message: `Gazetted holiday selection mismatch: requested ${gazDays} day(s), but selected ${selectedGazettedTokens.length} entitlement token(s).` };
+      }
       const gazVal = validateGazettedEntitlementsSelection({
         requestedTokens: selectedGazettedTokens,
         schedule: gazettedSchedule,
@@ -830,6 +910,31 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (eidDays > 0 && (selectedEmployee as any)?.islamicEligible === false) {
       return { ok: false, message: 'This employee is configured as Not Eligible for Islamic Holidays in Employee Leave Setup.' };
     }
+    if (eidDays > 0 && islamicSchedule) {
+      for (const ev of islamicSchedule.events) {
+        const matchingLt = resolveCanonicalIslamicLeaveType(ev.holidayKey, ev.eventName, leaveTypes);
+        if (!matchingLt) {
+          const hasAlloc = Object.entries(allocatedDays).some(
+            ([k, d]) => d > 0 && (k.includes(ev.holidayKey) || k === ev.eventId)
+          );
+          if (hasAlloc) {
+            return {
+              ok: false,
+              message: `Configuration Error: Canonical Leave Type for "${ev.eventName}" (${ev.holidayKey}) is not configured or inactive in Leave Types Master. Please set up the Leave Type in Leave Types module before assigning.`,
+            };
+          }
+          continue;
+        }
+        const ltId = matchingLt.leaveTypeId;
+        const requested = allocatedDays[ltId] || 0;
+        if (requested > ev.remainingDays) {
+          return {
+            ok: false,
+            message: `Requested ${requested} day(s) for "${ev.eventName}" exceeds remaining company-approved entitlement (${ev.remainingDays} days available).`,
+          };
+        }
+      }
+    }
 
     const activeAllocatedTypes = Object.entries(allocatedDays).filter(([_, days]) => days > 0);
     const isCombined = activeAllocatedTypes.length > 1;
@@ -842,7 +947,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           message: `Combined Leave is not permitted for leave type "${lt.leaveTypeName}".`,
         };
       }
-      if (lt && lt.quotaType !== 'Unlimited' && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
+      if (lt && lt.quotaType !== 'Unlimited' && !isGazettedCategory(lt) && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
         return {
           ok: false,
           message: `Maximum allowed per request for ${lt.leaveTypeName} is ${lt.maxAllowedPerRequest} days (requested: ${days}).`,
@@ -853,13 +958,17 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
         const isGaz = lt && isGazettedCategory(lt);
         const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID');
-        const gazEnt = isGaz ? gazettedSchedule?.entitlements.find((e) => e.leaveTypeId === ltId) : null;
+        const gazAvailable = isGaz && gazettedSchedule
+          ? gazettedSchedule.entitlements.filter(
+              (e) => e.leaveTypeId === ltId && (e.state === 'EARNED_AVAILABLE' || e.state === 'CARRIED_FORWARD')
+            ).length
+          : 0;
         const islEnt = isIsl && islamicSchedule ? islamicSchedule.events.find((e) => e.eventId === ltId || ltId.includes(e.holidayKey) || (lt && e.eventName.toLowerCase().includes(lt.leaveTypeName.toLowerCase()))) : null;
 
         const remaining = isMonthlyOff && monthlyOffSchedule
           ? monthlyOffSchedule.totalAvailable
-          : isGaz && gazEnt
-          ? (gazEnt.state === 'EARNED_AVAILABLE' ? 1 : 0)
+          : isGaz && gazettedSchedule
+          ? gazAvailable
           : isIsl && islEnt
           ? islEnt.remainingDays
           : getCardLeaveRemainingBalance(lt);
@@ -994,6 +1103,75 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const leaveStatus = isFuture ? 'Scheduled' : 'Active';
       const targetFYId = getFinancialYearFromDate(leaveStartDate);
 
+      // Re-validate gazetted entitlements against fresh database records to prevent duplicate consumption
+      const gazDaysTotal = calculateSubtotal(gazettedLeaves);
+      if (gazDaysTotal > 0 || selectedGazettedTokens.length > 0) {
+        if (selectedGazettedTokens.length !== gazDaysTotal) {
+          setStepError(`Gazetted holiday selection mismatch: requested ${gazDaysTotal} day(s), but selected ${selectedGazettedTokens.length} token(s).`);
+          setSubmitting(false);
+          return;
+        }
+
+        const freshGazSchedule = calculateEmployeeGazettedEntitlements({
+          employee: selectedEmployee,
+          financialYearId: targetFYId,
+          gazettedLeaveTypes: gazettedLeaves,
+          holidayEvents,
+          leaveRecords: freshExisting,
+          extensions: employeeExtensions,
+          closures: employeeClosures,
+          referenceDate: leaveStartDate,
+          configuredHolidayIds: employeeQuotaSetup?.gazettedHolidayIds,
+          carryForwardRecords: employeeCarryForwardRecords,
+          employeeQuotas: Object.values(employeeFYQuotas),
+        });
+
+        const freshGazVal = validateGazettedEntitlementsSelection({
+          requestedTokens: selectedGazettedTokens,
+          schedule: freshGazSchedule,
+          requestedDays: gazDaysTotal,
+        });
+
+        if (!freshGazVal.valid) {
+          setStepError(freshGazVal.errorMessage || 'Selected Gazetted entitlement is no longer available.');
+          setSubmitting(false);
+          return;
+        }
+      }
+
+      // Re-validate Monthly Off entitlements against fresh database records to prevent duplicate consumption
+      const moDaysTotal = allocatedDays[MONTHLY_OFF_LEAVE_TYPE_ID] || 0;
+      if (moDaysTotal > 0 || selectedMonthlyOffTokens.length > 0) {
+        if (selectedMonthlyOffTokens.length !== moDaysTotal) {
+          setStepError(`Monthly Off selection mismatch: requested ${moDaysTotal} day(s), but selected ${selectedMonthlyOffTokens.length} month(s).`);
+          setSubmitting(false);
+          return;
+        }
+
+        const moLt = leaveTypes.find((l) => l.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID);
+        const freshMoSchedule = calculateEmployeeMonthlyOffTokens({
+          employee: selectedEmployee,
+          financialYearId: targetFYId,
+          leaveRecords: freshExisting,
+          extensions: employeeExtensions,
+          closures: employeeClosures,
+          minimumServiceDays: moLt?.minimumServiceDays ?? 1,
+          configuredMonths: employeeQuotaSetup?.monthlyOffMonths,
+        });
+
+        const freshMoVal = validateMonthlyOffTokensSelection({
+          requestedTokens: selectedMonthlyOffTokens,
+          schedule: freshMoSchedule,
+          requestedDays: moDaysTotal,
+        });
+
+        if (!freshMoVal.valid) {
+          setStepError(freshMoVal.errorMessage || 'Selected Monthly Off entitlement is no longer available.');
+          setSubmitting(false);
+          return;
+        }
+      }
+
       const childLeaveDetails: ChildLeaveDetail[] = [];
       const selectedList: SelectedLeaveTypeAllocation[] = Object.entries(allocatedDays)
         .filter(([_, days]) => days > 0)
@@ -1003,12 +1181,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           const isUnlimited = lt?.quotaType === 'Unlimited';
           const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
           const isGaz = lt ? isGazettedCategory(lt) : false;
-          const gazEnt = isGaz && gazettedSchedule ? gazettedSchedule.entitlements.find((e) => e.leaveTypeId === ltId) : null;
+          const gazEnts = isGaz && gazettedSchedule ? gazettedSchedule.entitlements.filter((e) => e.leaveTypeId === ltId) : [];
+          const gazEarnedCount = gazEnts.filter((e) => e.state !== 'LOCKED').length;
+          const gazConsumedCount = gazEnts.filter((e) => e.state === 'CONSUMED').length;
+          const gazAvailableCount = gazEnts.filter((e) => e.state === 'EARNED_AVAILABLE' || e.state === 'CARRIED_FORWARD').length;
 
           const prevTotal = isMonthlyOff && monthlyOffSchedule
             ? monthlyOffSchedule.totalEarned
-            : isGaz && gazEnt
-            ? (gazEnt.state === 'EARNED_AVAILABLE' || gazEnt.state === 'CONSUMED' ? 1 : 0)
+            : isGaz && gazettedSchedule
+            ? gazEarnedCount
             : bal
             ? bal.totalQuota
             : 0;
@@ -1017,16 +1198,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             ? 'Unlimited'
             : isMonthlyOff && monthlyOffSchedule
             ? monthlyOffSchedule.totalAvailable
-            : isGaz && gazEnt
-            ? (gazEnt.state === 'EARNED_AVAILABLE' ? 1 : 0)
+            : isGaz && gazettedSchedule
+            ? gazAvailableCount
             : bal
             ? bal.remaining
             : 0;
 
           const prevUsed = isMonthlyOff && monthlyOffSchedule
             ? monthlyOffSchedule.totalConsumed
-            : isGaz && gazEnt
-            ? (gazEnt.state === 'CONSUMED' ? 1 : 0)
+            : isGaz && gazettedSchedule
+            ? gazConsumedCount
             : bal
             ? bal.used
             : 0;
@@ -1036,9 +1217,30 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             ? 'Unlimited'
             : isMonthlyOff && monthlyOffSchedule
             ? Math.max(0, monthlyOffSchedule.totalAvailable - days)
-            : isGaz
-            ? 0
+            : isGaz && gazettedSchedule
+            ? Math.max(0, gazAvailableCount - days)
             : Math.max(0, prevTotal - newUsed);
+
+          const gazTokensForThisLT = isGaz
+            ? selectedGazettedTokens.filter((tok) => {
+                const e = gazettedSchedule?.entitlements.find((x) => x.token === tok);
+                return e ? e.leaveTypeId === ltId : tok.includes(ltId);
+              })
+            : [];
+
+          if (isGaz && days > 0 && gazTokensForThisLT.length !== days) {
+            throw new Error(`Gazetted token mismatch for "${lt?.leaveTypeName || ltId}": requested ${days} day(s), but found ${gazTokensForThisLT.length} matching selected token(s).`);
+          }
+
+          if (isMonthlyOff && days > 0 && selectedMonthlyOffTokens.length !== days) {
+            throw new Error(`Monthly Off token mismatch: requested ${days} day(s), but found ${selectedMonthlyOffTokens.length} selected token(s).`);
+          }
+
+          const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID');
+          const islEvent = isIsl && islamicSchedule ? islamicSchedule.events.find(
+            (e) => e.eventId === ltId || ltId.includes(e.holidayKey) || (lt && e.eventName.toLowerCase().includes(lt.leaveTypeName.toLowerCase()))
+          ) : null;
+          const islTokens = isIsl && islEvent ? [islEvent.eventId || `ISL-${targetFYId}_${islEvent.holidayKey}`] : [];
 
           const detailObj: ChildLeaveDetail = {
             leaveTypeId: ltId,
@@ -1050,9 +1252,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           };
           if (isMonthlyOff && selectedMonthlyOffTokens.length > 0) {
             detailObj.consumedEntitlements = [...selectedMonthlyOffTokens];
-          } else if (isGaz) {
-            const token = getGazettedEntitlementToken(targetFYId, ltId);
-            detailObj.consumedEntitlements = [token];
+          } else if (isGaz && gazTokensForThisLT.length > 0) {
+            detailObj.consumedEntitlements = [...gazTokensForThisLT];
+          } else if (isIsl && islTokens.length > 0) {
+            detailObj.consumedEntitlements = [...islTokens];
           }
 
           childLeaveDetails.push(detailObj);
@@ -1067,9 +1270,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           };
           if (isMonthlyOff && selectedMonthlyOffTokens.length > 0) {
             allocObj.consumedEntitlements = [...selectedMonthlyOffTokens];
-          } else if (isGaz) {
-            const token = getGazettedEntitlementToken(targetFYId, ltId);
-            allocObj.consumedEntitlements = [token];
+          } else if (isGaz && gazTokensForThisLT.length > 0) {
+            allocObj.consumedEntitlements = [...gazTokensForThisLT];
+          } else if (isIsl && islTokens.length > 0) {
+            allocObj.consumedEntitlements = [...islTokens];
           }
 
           return allocObj;
@@ -1157,6 +1361,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setSelectedEmployee(null);
       setAllocatedDays({});
       setSelectedMonthlyOffTokens([]);
+      setSelectedGazettedTokens([]);
       setRemarks('');
       setPolicyWarning(null);
       setWarningConfirmed(false);
@@ -1264,44 +1469,111 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           </span>
         </div>
 
-        {/* Input Allocation */}
-        <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/80">
-          <label className="text-[10px] font-semibold text-slate-700 whitespace-nowrap">Assign:</label>
-          <input
-            type="text"
-            inputMode="numeric"
-            value={editingAllocatedDays[lt.leaveTypeId] !== undefined ? editingAllocatedDays[lt.leaveTypeId] : (allocatedDays[lt.leaveTypeId] !== undefined && allocatedDays[lt.leaveTypeId] !== 0 ? String(allocatedDays[lt.leaveTypeId]) : '')}
-            placeholder="0"
-            disabled={!selectedEmployee || (!isUnlimited && remaining <= 0)}
-            onChange={(e) => {
-              const raw = e.target.value.replace(/[^0-9]/g, '');
-              let cleaned = raw;
-              if (raw.length > 1 && raw.startsWith('0')) {
-                cleaned = raw.replace(/^0+/, '');
-              }
-              setEditingAllocatedDays({ ...editingAllocatedDays, [lt.leaveTypeId]: cleaned });
-              
-              const parsed = parseInt(cleaned, 10) || 0;
-              const maxVal = isUnlimited ? 365 : remaining;
-              const clamped = Math.min(maxVal, parsed);
-              setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: clamped });
-            }}
-            onBlur={() => {
-              setEditingAllocatedDays((prev) => {
-                const copy = { ...prev };
-                delete copy[lt.leaveTypeId];
-                return copy;
-              });
-              if (allocatedDays[lt.leaveTypeId] === undefined) {
-                setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: 0 });
-              }
-            }}
-            className={`w-full px-2 py-1 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
-              hasEnteredValue && isServiceIneligible
-                ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
-                : 'border-slate-300 text-blue-600 focus:ring-blue-500/20 focus:border-blue-500'
-            }`}
-          />
+        {/* Input Allocation & Quick Actions */}
+        <div className="space-y-1.5 pt-1 border-t border-slate-200/80">
+          <div className="flex items-center gap-1.5">
+            <label className="text-[10px] font-semibold text-slate-700 whitespace-nowrap">Assign:</label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={editingAllocatedDays[lt.leaveTypeId] !== undefined ? editingAllocatedDays[lt.leaveTypeId] : (allocatedDays[lt.leaveTypeId] !== undefined && allocatedDays[lt.leaveTypeId] !== 0 ? String(allocatedDays[lt.leaveTypeId]) : '')}
+              placeholder="0"
+              disabled={!selectedEmployee || (!isUnlimited && remaining <= 0)}
+              onChange={(e) => {
+                const raw = e.target.value.replace(/[^0-9]/g, '');
+                let cleaned = raw;
+                if (raw.length > 1 && raw.startsWith('0')) {
+                  cleaned = raw.replace(/^0+/, '');
+                }
+                setEditingAllocatedDays({ ...editingAllocatedDays, [lt.leaveTypeId]: cleaned });
+                
+                const parsed = parseInt(cleaned, 10) || 0;
+                const maxVal = isUnlimited ? 365 : (lt.maxAllowedPerRequest ? Math.min(remaining, lt.maxAllowedPerRequest) : remaining);
+                const clamped = Math.min(maxVal, parsed);
+                setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: clamped });
+              }}
+              onBlur={() => {
+                setEditingAllocatedDays((prev) => {
+                  const copy = { ...prev };
+                  delete copy[lt.leaveTypeId];
+                  return copy;
+                });
+                if (allocatedDays[lt.leaveTypeId] === undefined) {
+                  setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: 0 });
+                }
+              }}
+              className={`w-full px-2 py-1 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
+                hasEnteredValue && isServiceIneligible
+                  ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
+                  : 'border-slate-300 text-blue-600 focus:ring-blue-500/20 focus:border-blue-500'
+              }`}
+            />
+          </div>
+
+          {/* Quick-action buttons */}
+          {selectedEmployee && !isServiceIneligible && (
+            <div className="flex items-center gap-1 pt-0.5">
+              {(() => {
+                const maxVal = isUnlimited ? 365 : (lt.maxAllowedPerRequest ? Math.min(remaining, lt.maxAllowedPerRequest) : remaining);
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={remaining <= 0 || assignedNumber >= maxVal}
+                      onClick={() => {
+                        const next = Math.min(maxVal, assignedNumber + 1);
+                        setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: next });
+                      }}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer"
+                      title="Add 1 Day"
+                    >
+                      +1
+                    </button>
+                    <button
+                      type="button"
+                      disabled={remaining < 2 || assignedNumber + 2 > maxVal}
+                      onClick={() => {
+                        const next = Math.min(maxVal, assignedNumber + 2);
+                        setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: next });
+                      }}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer"
+                      title="Add 2 Days"
+                    >
+                      +2
+                    </button>
+                    <button
+                      type="button"
+                      disabled={remaining <= 0 || assignedNumber >= maxVal}
+                      onClick={() => {
+                        setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: maxVal });
+                      }}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-blue-100 hover:bg-blue-200 text-blue-800 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer"
+                      title={`Set to Maximum Permitted (${maxVal}d)`}
+                    >
+                      Max
+                    </button>
+                    {assignedNumber > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: 0 });
+                          setEditingAllocatedDays((prev) => {
+                            const copy = { ...prev };
+                            delete copy[lt.leaveTypeId];
+                            return copy;
+                          });
+                        }}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 transition ml-auto cursor-pointer"
+                        title="Clear allocation"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          )}
         </div>
 
         {/* Entry Feedback: Warning if user enters a value for a leave type where employee is not eligible */}
@@ -1322,8 +1594,48 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           </div>
         )}
 
-        {/* Real-time Balances & Minimum Service Info */}
+        {/* Real-time Balances, Carry-Forward & Minimum Service Info */}
         <div className="pt-1 border-t border-slate-200/60 space-y-1">
+          {/* Specific 4-metric breakdown for Annual Leave (AL) */}
+          {(() => {
+            const isAL = lt.leaveTypeName === 'AL' || lt.leaveTypeName.toLowerCase().includes('annual') || lt.leaveTypeId === 'LT-001';
+            if (isAL && selectedEmployee) {
+              const cfDays = quotaDoc?.carryForward || 0;
+              const curQuota = quotaDoc ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) : setupQuota !== undefined ? setupQuota : (bal?.totalQuota || 0);
+              const cfUsed = Math.min(cfDays, usedDays);
+              const curUsed = Math.max(0, usedDays - cfUsed);
+              const cfAvail = Math.max(0, cfDays - cfUsed);
+              const curAvail = Math.max(0, curQuota - curUsed);
+
+              return (
+                <div className="p-2 bg-blue-50/70 border border-blue-200/80 rounded-xl space-y-1 text-[10px] my-1">
+                  <div className="text-[9px] font-bold uppercase tracking-wider text-blue-900 border-b border-blue-200/60 pb-0.5">
+                    Annual Leave Entitlement Breakdown
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 font-mono">
+                    <div className="bg-white/80 p-1 rounded border border-blue-100">
+                      <span className="text-slate-500 block text-[9px]">Current FY Avail:</span>
+                      <strong className="text-blue-800 font-bold">{curAvail}d</strong>
+                    </div>
+                    <div className="bg-white/80 p-1 rounded border border-amber-100">
+                      <span className="text-amber-700 block text-[9px]">Prev FY CF Avail:</span>
+                      <strong className="text-amber-900 font-bold">{cfAvail}d</strong>
+                    </div>
+                    <div className="bg-white/80 p-1 rounded border border-emerald-100">
+                      <span className="text-emerald-700 block text-[9px]">Total Available:</span>
+                      <strong className="text-emerald-900 font-bold">{remaining}d</strong>
+                    </div>
+                    <div className="bg-white/80 p-1 rounded border border-slate-100">
+                      <span className="text-slate-500 block text-[9px]">Used Days:</span>
+                      <strong className="text-slate-800 font-bold">{usedDays}d</strong>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+            return null;
+          })()}
+
           <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono">
             <span>Used: {usedDays}</span>
             <span>
@@ -1345,6 +1657,20 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               {serviceEligibility.requiredDays}d {isServiceIneligible ? `(Emp: ${serviceEligibility.currentServiceDays}d)` : ''}
             </span>
           </div>
+          <div className="flex justify-between items-center text-[10px] pt-0.5 border-t border-slate-200/40">
+            <span className="text-slate-400">Carry Forward:</span>
+            <span className={`font-semibold ${lt.allowCarryForward ? 'text-amber-700' : 'text-slate-400'}`}>
+              {lt.allowCarryForward
+                ? `Allowed (Max ${lt.maximumCarryForward ?? 1}d)${quotaDoc?.carryForward ? ` • ${quotaDoc.carryForward}d active CF` : ''}`
+                : 'No Carry Forward'}
+            </span>
+          </div>
+          {lt.maxAllowedPerRequest ? (
+            <div className="flex justify-between items-center text-[10px]">
+              <span className="text-slate-400">Max / Request:</span>
+              <span className="font-semibold text-slate-600 font-mono">{lt.maxAllowedPerRequest} Days</span>
+            </div>
+          ) : null}
         </div>
       </div>
     );
@@ -1755,8 +2081,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </div>
           )}
 
-          {/* Legacy Monthly Off Leaves (Preserved Untouched) */}
-          {monthlyLeaves.filter((lt) => lt.leaveTypeId !== MONTHLY_OFF_LEAVE_TYPE_ID).length > 0 && (
+          {/* Legacy Monthly Off Leaves (Shown only when unified selector LT-MO is not configured) */}
+          {!monthlyLeaves.some((lt) => lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID) &&
+            monthlyLeaves.filter((lt) => lt.leaveTypeId !== MONTHLY_OFF_LEAVE_TYPE_ID).length > 0 && (
             <div className="space-y-3 pt-3 border-t border-slate-200">
               <div className="flex items-center justify-between">
                 <div>
@@ -1844,6 +2171,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 Select Gazetted Holiday(s) to Consume:
               </span>
 
+              {/* Gazetted Entitlement Pools: Carried-Forward Pool vs Current Financial Year Pool */}
               {!selectedEmployee ? (
                 <p className="text-xs text-slate-400 py-3 text-center italic">
                   Please select an employee in Step 1 to calculate Gazetted holiday entitlements.
@@ -1853,10 +2181,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   No Gazetted Leave Types configured in system.
                 </p>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                  {gazettedSchedule.entitlements.map((ent) => {
+                (() => {
+                  const cfEntitlements = gazettedSchedule.entitlements.filter((e) => e.isCarriedForward);
+                  const currentFyEntitlements = gazettedSchedule.entitlements.filter((e) => !e.isCarriedForward);
+
+                  const renderGazettedCard = (ent: GazettedEntitlementInfo) => {
                     const isSelected = selectedGazettedTokens.includes(ent.token);
-                    const isAvailable = ent.state === 'EARNED_AVAILABLE';
+                    const isAvailable = ent.state === 'EARNED_AVAILABLE' || ent.state === 'CARRIED_FORWARD';
                     const isConsumed = ent.state === 'CONSUMED';
                     const lt = gazettedLeaves.find((l) => l.leaveTypeId === ent.leaveTypeId);
 
@@ -1869,30 +2200,52 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         className={`p-3.5 rounded-2xl border text-xs transition relative select-none ${
                           isAvailable
                             ? isSelected
-                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs cursor-pointer ring-2 ring-indigo-400/40'
+                              ? ent.isCarriedForward
+                                ? 'bg-amber-600 text-white border-amber-600 shadow-xs cursor-pointer ring-2 ring-amber-400/40'
+                                : 'bg-indigo-600 text-white border-indigo-600 shadow-xs cursor-pointer ring-2 ring-indigo-400/40'
+                              : ent.isCarriedForward
+                              ? 'bg-white hover:bg-amber-50/60 border-amber-200 text-slate-800 cursor-pointer'
                               : 'bg-white hover:bg-indigo-50/60 border-indigo-200 text-slate-800 cursor-pointer'
                             : isConsumed
                             ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
-                            : 'bg-amber-50/60 border-amber-200 text-slate-400 cursor-not-allowed opacity-75'
+                            : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-1.5">
                           <div className="min-w-0 flex-1">
-                            <span
-                              className={`font-bold block text-xs leading-tight truncate ${
-                                isSelected ? 'text-white' : 'text-slate-900'
-                              }`}
-                              title={ent.leaveTypeName}
-                            >
-                              {ent.leaveTypeName}
-                            </span>
-                            <span
-                              className={`text-[10px] font-mono block mt-0.5 ${
-                                isSelected ? 'text-indigo-100' : 'text-slate-500'
-                              }`}
-                            >
-                              Date: {formatDate(ent.eventDate)}
-                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`font-bold block text-xs leading-tight truncate ${
+                                  isSelected ? 'text-white' : 'text-slate-900'
+                                }`}
+                                title={`${ent.leaveTypeName} (${ent.token})`}
+                              >
+                                {ent.leaveTypeName}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
+                                  ent.isCarriedForward
+                                    ? isSelected
+                                      ? 'bg-amber-800 text-amber-100 border border-amber-400'
+                                      : 'bg-amber-100 text-amber-800 border border-amber-300'
+                                    : isSelected
+                                    ? 'bg-indigo-800/80 text-indigo-100 border border-indigo-400'
+                                    : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                }`}
+                              >
+                                {ent.isCarriedForward
+                                  ? `Carried Forward from ${ent.sourceFinancialYearId || 'Prev FY'}`
+                                  : `Current FY ${ent.financialYearId}`}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 mt-1 text-[10px]">
+                              <span className={isSelected ? 'text-white/80' : 'text-slate-500'}>
+                                Date: <strong className="font-mono">{formatDate(ent.eventDate)}</strong>
+                              </span>
+                              <span className={`font-mono text-[9px] ${isSelected ? 'text-white/70' : 'text-slate-400'}`}>
+                                ({ent.token})
+                              </span>
+                            </div>
                           </div>
 
                           {isAvailable && (
@@ -1900,7 +2253,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               type="checkbox"
                               readOnly
                               checked={isSelected}
-                              className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5 pointer-events-none shrink-0"
+                              className={`rounded focus:ring-2 w-4 h-4 mt-0.5 pointer-events-none shrink-0 ${
+                                ent.isCarriedForward ? 'text-amber-600 focus:ring-amber-500' : 'text-indigo-600 focus:ring-indigo-500'
+                              }`}
                             />
                           )}
                           {!isAvailable && ent.isFuture && (
@@ -1912,14 +2267,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           {isAvailable ? (
                             <span
                               className={`font-semibold inline-flex items-center gap-1 ${
-                                isSelected ? 'text-indigo-100' : 'text-emerald-700'
+                                isSelected ? 'text-white' : 'text-emerald-700'
                               }`}
                             >
                               <CheckCircle2 className="w-3 h-3" />
-                              {isSelected ? 'Selected (1 Day)' : 'Available (1 Day)'}
+                              {isSelected
+                                ? ent.isCarriedForward ? 'Selected — Carried Forward (1 Day)' : 'Selected — Current FY (1 Day)'
+                                : ent.isCarriedForward ? 'Available — Carried Forward (1 Day)' : 'Available — Current FY (1 Day)'}
                             </span>
                           ) : isConsumed ? (
-                            <span className="text-slate-500 block truncate" title={`Consumed in ${ent.consumedInLeaveId || 'Leave'}`}>
+                            <span
+                              className="text-slate-500 block truncate"
+                              title={`Consumed in ${ent.consumedInLeaveId || 'Leave'}`}
+                            >
                               Consumed ({ent.consumedInLeaveId?.slice(0, 10) || 'Used'})
                             </span>
                           ) : (
@@ -1927,14 +2287,80 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               className="text-amber-800 block truncate font-medium"
                               title={ent.lockReason || 'Holiday Locked'}
                             >
-                              {ent.isFuture ? 'Future (Locked)' : 'Tenure Ineligible'}
+                              {ent.isFuture ? 'Future (Locked)' : (ent.lockReason || 'Tenure Ineligible')}
                             </span>
                           )}
                         </div>
                       </div>
                     );
-                  })}
-                </div>
+                  };
+
+                  return (
+                    <div className="space-y-5">
+                      {/* Pool 1: Carried-Forward Entitlements Pool */}
+                      <div className="space-y-2.5 p-3.5 rounded-2xl bg-amber-50/40 border border-amber-200/80">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <RotateCcw className="w-4 h-4 text-amber-700" />
+                            <h5 className="text-xs font-bold text-amber-950 uppercase tracking-wider">
+                              Pool 1: Carried-Forward Entitlements ({cfEntitlements.length})
+                            </h5>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                              Previous FY Pool
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-amber-800 font-mono font-semibold">
+                            Available: {cfEntitlements.filter((e) => e.state === 'CARRIED_FORWARD' || e.state === 'EARNED_AVAILABLE').length}d
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-amber-800/80">
+                          Holidays carried forward from prior financial years. These can be selected and consumed independently from current-year entitlements.
+                        </p>
+
+                        {cfEntitlements.length === 0 ? (
+                          <div className="p-3 bg-white/70 border border-dashed border-amber-200 rounded-xl text-center text-xs text-amber-800/70 italic">
+                            No carried-forward Gazetted holiday entitlements for this employee in {targetFYId}.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 pt-1">
+                            {cfEntitlements.map(renderGazettedCard)}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Pool 2: Current Financial Year Entitlements Pool */}
+                      <div className="space-y-2.5 p-3.5 rounded-2xl bg-indigo-50/40 border border-indigo-200/80">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <Sparkles className="w-4 h-4 text-indigo-700" />
+                            <h5 className="text-xs font-bold text-indigo-950 uppercase tracking-wider">
+                              Pool 2: Current Financial Year Entitlements ({targetFYId}) ({currentFyEntitlements.length})
+                            </h5>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
+                              Current FY
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-indigo-800 font-mono font-semibold">
+                            Available: {currentFyEntitlements.filter((e) => e.state === 'EARNED_AVAILABLE').length}d
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-indigo-800/80">
+                          Official Gazetted public holidays for the active financial year {targetFYId}. 1 day per eligible event.
+                        </p>
+
+                        {currentFyEntitlements.length === 0 ? (
+                          <div className="p-3 bg-white/70 border border-dashed border-indigo-200 rounded-xl text-center text-xs text-indigo-800/70 italic">
+                            No active current-year Gazetted holiday entitlements configured for {targetFYId}.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 pt-1">
+                            {currentFyEntitlements.map(renderGazettedCard)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()
               )}
             </div>
           </div>
@@ -1994,24 +2420,32 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 </p>
               ) : (
                 islamicSchedule.events.map((ev) => {
-                  // Find corresponding leaveType if exists
-                  const matchingLt = eidLeaves.find(
-                    (l) => l.leaveTypeName.toLowerCase().includes(ev.eventName.toLowerCase()) || l.leaveTypeId.includes(ev.holidayKey)
-                  ) || eidLeaves[0] || {
-                    leaveTypeId: `LT-ISL-${ev.holidayKey}`,
-                    leaveTypeName: ev.eventName,
-                    category: 'Islamic Holidays',
-                    quotaType: 'Standard',
-                    maximumQuota: ev.declaredDays,
-                    status: 'Active',
-                    createdDate: '',
-                    displayOrder: 1,
-                  };
-
-                  const ltId = matchingLt.leaveTypeId;
-                  const currentAlloc = editingAllocatedDays[ltId] !== undefined ? editingAllocatedDays[ltId] : (allocatedDays[ltId] !== undefined && allocatedDays[ltId] !== 0 ? String(allocatedDays[ltId]) : '');
-                  const assignedNum = allocatedDays[ltId] || 0;
+                  const matchingLt = resolveCanonicalIslamicLeaveType(ev.holidayKey, ev.eventName, leaveTypes);
+                  const isMissingCanonical = !matchingLt;
+                  const ltId = matchingLt?.leaveTypeId || '';
+                  const currentAlloc = ltId && editingAllocatedDays[ltId] !== undefined ? editingAllocatedDays[ltId] : (ltId && allocatedDays[ltId] !== undefined && allocatedDays[ltId] !== 0 ? String(allocatedDays[ltId]) : '');
+                  const assignedNum = ltId ? (allocatedDays[ltId] || 0) : 0;
                   const remainingAfter = Math.max(0, ev.remainingDays - assignedNum);
+
+                  if (isMissingCanonical) {
+                    return (
+                      <div
+                        key={ev.eventId}
+                        className="p-4 rounded-2xl border border-rose-300 bg-rose-50/70 space-y-2 text-xs"
+                      >
+                        <div className="flex items-center gap-1.5 font-bold text-rose-800">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>Configuration Error: Missing Canonical Leave Type</span>
+                        </div>
+                        <p className="text-[11px] text-rose-700 leading-relaxed">
+                          Canonical Leave Type for <strong>&ldquo;{ev.eventName}&rdquo;</strong> (Key: <code className="font-mono bg-rose-100 px-1 py-0.5 rounded text-rose-900">{ev.holidayKey}</code>) is not configured or inactive in Leave Types Master.
+                        </p>
+                        <p className="text-[10px] text-rose-600 italic">
+                          Please configure this Leave Type in the Leave Types module before assigning days.
+                        </p>
+                      </div>
+                    );
+                  }
 
                   return (
                     <div
@@ -2344,7 +2778,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               key={token}
                               className="px-2 py-0.5 bg-white border border-indigo-300 rounded-md text-[11px] font-medium text-indigo-800"
                             >
-                              {ent?.leaveTypeName || token} {ent?.eventDate ? `(${formatDate(ent.eventDate)})` : ''}
+                              {ent?.leaveTypeName || token} — {ent?.isCarriedForward ? `Carried Forward (${ent.sourceFinancialYearId})` : `Current FY (${ent?.financialYearId})`} {ent?.eventDate ? `(${formatDate(ent.eventDate)})` : ''}
                             </span>
                           );
                         })}

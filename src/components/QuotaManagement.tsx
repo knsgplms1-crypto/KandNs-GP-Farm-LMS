@@ -529,6 +529,8 @@ export const QuotaManagement: React.FC = () => {
           leaveRecords={leaveRecords}
           isPM={isPM}
           userFarmId={userFarmId}
+          onRefreshData={loadMasterData}
+          userName={userName}
         />
       )}
 
