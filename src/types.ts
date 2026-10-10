@@ -445,6 +445,7 @@ export interface CarryForwardRecord {
 export type MainNavModule =
   | 'Dashboard'
   | 'Employee Management'
+  | 'Employee Transfer'
   | 'Leave Management'
   | 'Quota Management'
   | 'Leave Types'

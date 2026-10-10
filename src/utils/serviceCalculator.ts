@@ -1,45 +1,72 @@
 import { parseDateToISO } from './dateUtils';
+import { FarmTransferRecord } from '../types';
 
-export const calculateTotalService = (joiningDateStr?: string, targetDateStr?: string): string => {
-  if (!joiningDateStr || typeof joiningDateStr !== 'string') return '0 Years, 0 Months, 0 Days';
-
-  const cleanStr = joiningDateStr.trim();
-  let startY: number, startM: number, startD: number;
-
-  if (cleanStr.includes('-')) {
-    const parts = cleanStr.split('-');
-    if (parts.length !== 3) return '0 Years, 0 Months, 0 Days';
-    if (parts[0].length === 4) {
-      startY = parseInt(parts[0], 10);
-      startM = parseInt(parts[1], 10) - 1;
-      startD = parseInt(parts[2], 10);
-    } else {
-      startD = parseInt(parts[0], 10);
-      startM = parseInt(parts[1], 10) - 1;
-      startY = parseInt(parts[2], 10);
-    }
-  } else if (cleanStr.includes('/')) {
-    const parts = cleanStr.split('/');
-    if (parts.length !== 3) return '0 Years, 0 Months, 0 Days';
-    if (parts[0].length === 4) {
-      startY = parseInt(parts[0], 10);
-      startM = parseInt(parts[1], 10) - 1;
-      startD = parseInt(parts[2], 10);
-    } else {
-      startD = parseInt(parts[0], 10);
-      startM = parseInt(parts[1], 10) - 1;
-      startY = parseInt(parts[2], 10);
-    }
-  } else {
-    return '0 Years, 0 Months, 0 Days';
+export const calculateCalendarDuration = (
+  startDateStr?: string | null,
+  targetDateInput?: Date | string | null,
+  options?: { isBirthDate?: boolean; fallbackInvalid?: string; fallbackFuture?: string }
+): string => {
+  const invalidFallback = options?.fallbackInvalid ?? (options?.isBirthDate ? 'Not Available' : 'N/A');
+  if (!startDateStr || typeof startDateStr !== 'string' || !startDateStr.trim()) {
+    return invalidFallback;
   }
 
-  if (isNaN(startY) || isNaN(startM) || isNaN(startD)) return '0 Years, 0 Months, 0 Days';
+  const isoStr = parseDateToISO(startDateStr);
+  if (!isoStr) return invalidFallback;
 
-  const endDate = targetDateStr ? new Date(targetDateStr) : new Date();
-  const endY = endDate.getFullYear();
-  const endM = endDate.getMonth();
-  const endD = endDate.getDate();
+  const parts = isoStr.split('-');
+  if (parts.length !== 3) return invalidFallback;
+
+  const startY = parseInt(parts[0], 10);
+  const startM = parseInt(parts[1], 10) - 1; // 0-indexed
+  const startD = parseInt(parts[2], 10);
+
+  if (isNaN(startY) || isNaN(startM) || isNaN(startD) || startM < 0 || startM > 11 || startD < 1 || startD > 31) {
+    return invalidFallback;
+  }
+
+  const startDate = new Date(startY, startM, startD, 0, 0, 0, 0);
+  if (isNaN(startDate.getTime())) return invalidFallback;
+
+  let endY: number;
+  let endM: number;
+  let endD: number;
+
+  if (targetDateInput instanceof Date) {
+    endY = targetDateInput.getFullYear();
+    endM = targetDateInput.getMonth();
+    endD = targetDateInput.getDate();
+  } else if (targetDateInput && typeof targetDateInput === 'string') {
+    const targetIso = parseDateToISO(targetDateInput) || targetDateInput;
+    const tParts = targetIso.split('-');
+    if (tParts.length === 3) {
+      endY = parseInt(tParts[0], 10);
+      endM = parseInt(tParts[1], 10) - 1;
+      endD = parseInt(tParts[2], 10);
+    } else {
+      const d = new Date(targetIso);
+      endY = d.getFullYear();
+      endM = d.getMonth();
+      endD = d.getDate();
+    }
+  } else {
+    const now = new Date();
+    endY = now.getFullYear();
+    endM = now.getMonth();
+    endD = now.getDate();
+  }
+
+  if (isNaN(endY) || isNaN(endM) || isNaN(endD)) return invalidFallback;
+
+  const startMidnight = new Date(startY, startM, startD, 0, 0, 0, 0);
+  const endMidnight = new Date(endY, endM, endD, 0, 0, 0, 0);
+
+  if (startMidnight.getTime() > endMidnight.getTime()) {
+    if (options?.fallbackFuture !== undefined) {
+      return options.fallbackFuture;
+    }
+    return options?.isBirthDate ? 'Not Available' : 'Not Started';
+  }
 
   let years = endY - startY;
   let months = endM - startM;
@@ -57,13 +84,390 @@ export const calculateTotalService = (joiningDateStr?: string, targetDateStr?: s
     months += 12;
   }
 
-  if (years < 0) return '0 Years, 0 Months, 0 Days';
+  if (years < 0) {
+    if (options?.fallbackFuture !== undefined) {
+      return options.fallbackFuture;
+    }
+    return options?.isBirthDate ? 'Not Available' : 'Not Started';
+  }
 
   const yLabel = years === 1 ? 'Year' : 'Years';
   const mLabel = months === 1 ? 'Month' : 'Months';
   const dLabel = days === 1 ? 'Day' : 'Days';
 
   return `${years} ${yLabel}, ${months} ${mLabel}, ${days} ${dLabel}`;
+};
+
+export const calculateTotalService = (joiningDateStr?: string, targetDateStr?: string): string => {
+  return calculateCalendarDuration(joiningDateStr, targetDateStr, {
+    isBirthDate: false,
+    fallbackInvalid: 'N/A',
+    fallbackFuture: 'Not Started',
+  });
+};
+
+export const calculateTotalAge = (dobStr?: string, targetDateStr?: string): string => {
+  return calculateCalendarDuration(dobStr, targetDateStr, {
+    isBirthDate: true,
+    fallbackInvalid: 'Not Available',
+    fallbackFuture: 'Not Available',
+  });
+};
+
+export interface CurrentFarmEffectiveDateResult {
+  effectiveDate: string | null;
+  source: 'transfer' | 'joining' | 'unknown';
+  transferRecord?: FarmTransferRecord;
+}
+
+/**
+ * Authoritatively determines the effective start date of the employee's current farm assignment.
+ * Rules:
+ * 1. Current farm is taken from the employee's authoritative current farm assignment (`employee.farm`).
+ * 2. If the employee has never been transferred, use their original company joining date.
+ * 3. If transferred multiple times, use the effective date of the latest transfer that established the current farm.
+ * 4. If current farm assignment or effective date cannot be established reliably, returns null / 'unknown'.
+ */
+export const getEffectiveCurrentFarmStartDate = (
+  employee: {
+    farm?: string;
+    joiningDate?: string;
+    lastTransferDate?: string;
+    transferDate?: string;
+    employeeId?: string;
+  } | null | undefined,
+  allTransfers?: FarmTransferRecord[]
+): CurrentFarmEffectiveDateResult => {
+  if (!employee) {
+    return { effectiveDate: null, source: 'unknown' };
+  }
+
+  const currentFarm = (employee.farm || '').trim();
+  if (!currentFarm) {
+    return { effectiveDate: null, source: 'unknown' };
+  }
+
+  const empId = (employee.employeeId || '').trim();
+  const empTransfers = (allTransfers || []).filter(
+    (t) => t.employeeId && empId && t.employeeId.trim().toLowerCase() === empId.toLowerCase()
+  );
+
+  if (empTransfers.length === 0) {
+    // 1. Check if employee creation specified a valid Last Transfer Date for current farm
+    if (employee.lastTransferDate || employee.transferDate) {
+      const lastTfIso = parseDateToISO(employee.lastTransferDate || employee.transferDate);
+      if (lastTfIso) {
+        return { effectiveDate: lastTfIso, source: 'transfer' };
+      }
+    }
+    // 2. Otherwise use original company joining date as initial farm-assignment date
+    const joinIso = parseDateToISO(employee.joiningDate);
+    if (joinIso) {
+      return { effectiveDate: joinIso, source: 'joining' };
+    }
+    return { effectiveDate: null, source: 'unknown' };
+  }
+
+  // Employee has transfer history.
+  // Sort transfers chronologically (most recent first) using parsed ISO dates
+  const sortedTransfers = [...empTransfers].sort((a, b) => {
+    const dateA = parseDateToISO(a.transferDate) || a.transferDate || a.createdDate || '';
+    const dateB = parseDateToISO(b.transferDate) || b.transferDate || b.createdDate || '';
+    return dateB.localeCompare(dateA);
+  });
+
+  // Find the latest transfer where newFarmId matches the employee's current farm
+  const transferToCurrentFarm = sortedTransfers.find(
+    (t) => (t.newFarmId || '').trim().toLowerCase() === currentFarm.toLowerCase()
+  );
+
+  if (transferToCurrentFarm) {
+    const tfIso = parseDateToISO(transferToCurrentFarm.transferDate);
+    if (tfIso) {
+      return {
+        effectiveDate: tfIso,
+        source: 'transfer',
+        transferRecord: transferToCurrentFarm,
+      };
+    }
+  }
+
+  // Fallback: If no transfer had newFarmId matching currentFarm,
+  // check if employee's lastTransferDate matches
+  if (employee.lastTransferDate || employee.transferDate) {
+    const fallbackTfDate = employee.lastTransferDate || employee.transferDate;
+    const fallbackIso = parseDateToISO(fallbackTfDate);
+    if (fallbackIso) {
+      return {
+        effectiveDate: fallbackIso,
+        source: 'transfer',
+        transferRecord: sortedTransfers[0],
+      };
+    }
+  }
+
+  return { effectiveDate: null, source: 'unknown' };
+};
+
+/**
+ * Calculates Time in Current Farm in "X Years, Y Months, Z Days" format.
+ * Returns "N/A" if effective date is missing or invalid.
+ * Returns "Not Started" if effective start date is in the future.
+ */
+export const calculateTimeInCurrentFarm = (
+  employee: {
+    farm?: string;
+    joiningDate?: string;
+    lastTransferDate?: string;
+    transferDate?: string;
+    employeeId?: string;
+  } | null | undefined,
+  allTransfers?: FarmTransferRecord[],
+  targetDateInput?: Date | string | null
+): string => {
+  const result = getEffectiveCurrentFarmStartDate(employee, allTransfers);
+  if (!result.effectiveDate) {
+    return 'N/A';
+  }
+
+  return calculateCalendarDuration(result.effectiveDate, targetDateInput, {
+    isBirthDate: false,
+    fallbackInvalid: 'N/A',
+    fallbackFuture: 'Not Started',
+  });
+};
+
+export interface TimeSpentAtFarmResult {
+  durationText: string;
+  startDate: string | null;
+  endDate: string | null;
+  isCurrent: boolean;
+}
+
+/**
+ * Calculates "Time Spent at Farm" for each farm assignment in Transfer History.
+ * - Ended assignments: duration from its effective start date to the effective start date of the NEXT assignment.
+ * - Current assignment: duration from its effective start date to the CURRENT date.
+ * - Returns "N/A" if dates are missing or invalid.
+ * - Returns "Not Started" if effective start date is in the future.
+ */
+export const calculateTimeSpentAtFarm = (
+  record: FarmTransferRecord,
+  allEmployeeTransfers: FarmTransferRecord[],
+  employee: {
+    farm?: string;
+    joiningDate?: string;
+    lastTransferDate?: string;
+    transferDate?: string;
+    employeeId?: string;
+  } | null | undefined,
+  targetDateInput?: Date | string | null
+): TimeSpentAtFarmResult => {
+  const startDate = parseDateToISO(record.transferDate);
+  if (!startDate) {
+    return { durationText: 'N/A', startDate: null, endDate: null, isCurrent: false };
+  }
+
+  // Sort chronologically ascending (oldest first)
+  const sortedAsc = [...allEmployeeTransfers].sort((a, b) => {
+    const dateA = parseDateToISO(a.transferDate) || a.transferDate || a.createdDate || '';
+    const dateB = parseDateToISO(b.transferDate) || b.transferDate || b.createdDate || '';
+    return dateA.localeCompare(dateB);
+  });
+
+  const recordIdx = sortedAsc.findIndex((r) => r.transferId === record.transferId);
+
+  // Determine if this assignment represents the employee's current active assignment
+  const currentEffective = getEffectiveCurrentFarmStartDate(employee, allEmployeeTransfers);
+  const isCurrent = Boolean(
+    (currentEffective.transferRecord && currentEffective.transferRecord.transferId === record.transferId) ||
+    (recordIdx === sortedAsc.length - 1 &&
+      (record.newFarmId || '').trim().toLowerCase() === (employee?.farm || '').trim().toLowerCase())
+  );
+
+  if (isCurrent) {
+    // Current assignment: calculate duration to the current date
+    const duration = calculateCalendarDuration(startDate, targetDateInput, {
+      isBirthDate: false,
+      fallbackInvalid: 'N/A',
+      fallbackFuture: 'Not Started',
+    });
+    return {
+      durationText: duration,
+      startDate,
+      endDate: null,
+      isCurrent: true,
+    };
+  }
+
+  // Historical assignment that has ended:
+  // Calculate duration between its effective start date and the next assignment's start date
+  if (recordIdx >= 0 && recordIdx < sortedAsc.length - 1) {
+    const nextRecord = sortedAsc[recordIdx + 1];
+    const endDate = parseDateToISO(nextRecord.transferDate);
+    if (!endDate) {
+      return { durationText: 'N/A', startDate, endDate: null, isCurrent: false };
+    }
+
+    const duration = calculateCalendarDuration(startDate, endDate, {
+      isBirthDate: false,
+      fallbackInvalid: 'N/A',
+      fallbackFuture: 'Not Started',
+    });
+    return {
+      durationText: duration,
+      startDate,
+      endDate,
+      isCurrent: false,
+    };
+  }
+
+  // Historical assignment without subsequent known assignment and not current
+  return { durationText: 'N/A', startDate, endDate: null, isCurrent: false };
+};
+
+export const getCalendarDurationParts = (
+  startDateStr?: string | null,
+  targetDateInput?: Date | string | null
+): { years: number; months: number; days: number; isValid: boolean; isFuture: boolean } => {
+  if (!startDateStr || typeof startDateStr !== 'string' || !startDateStr.trim()) {
+    return { years: 0, months: 0, days: 0, isValid: false, isFuture: false };
+  }
+
+  const isoStr = parseDateToISO(startDateStr);
+  if (!isoStr) return { years: 0, months: 0, days: 0, isValid: false, isFuture: false };
+
+  const parts = isoStr.split('-');
+  if (parts.length !== 3) return { years: 0, months: 0, days: 0, isValid: false, isFuture: false };
+
+  const startY = parseInt(parts[0], 10);
+  const startM = parseInt(parts[1], 10) - 1;
+  const startD = parseInt(parts[2], 10);
+
+  if (isNaN(startY) || isNaN(startM) || isNaN(startD) || startM < 0 || startM > 11 || startD < 1 || startD > 31) {
+    return { years: 0, months: 0, days: 0, isValid: false, isFuture: false };
+  }
+
+  const startDate = new Date(startY, startM, startD, 0, 0, 0, 0);
+  if (isNaN(startDate.getTime())) return { years: 0, months: 0, days: 0, isValid: false, isFuture: false };
+
+  let endY: number;
+  let endM: number;
+  let endD: number;
+
+  if (targetDateInput instanceof Date) {
+    endY = targetDateInput.getFullYear();
+    endM = targetDateInput.getMonth();
+    endD = targetDateInput.getDate();
+  } else if (targetDateInput && typeof targetDateInput === 'string') {
+    const targetIso = parseDateToISO(targetDateInput) || targetDateInput;
+    const tParts = targetIso.split('-');
+    if (tParts.length === 3) {
+      endY = parseInt(tParts[0], 10);
+      endM = parseInt(tParts[1], 10) - 1;
+      endD = parseInt(tParts[2], 10);
+    } else {
+      const d = new Date(targetIso);
+      endY = d.getFullYear();
+      endM = d.getMonth();
+      endD = d.getDate();
+    }
+  } else {
+    const now = new Date();
+    endY = now.getFullYear();
+    endM = now.getMonth();
+    endD = now.getDate();
+  }
+
+  if (isNaN(endY) || isNaN(endM) || isNaN(endD)) {
+    return { years: 0, months: 0, days: 0, isValid: false, isFuture: false };
+  }
+
+  const startMidnight = new Date(startY, startM, startD, 0, 0, 0, 0);
+  const endMidnight = new Date(endY, endM, endD, 0, 0, 0, 0);
+
+  if (startMidnight.getTime() > endMidnight.getTime()) {
+    return { years: 0, months: 0, days: 0, isValid: true, isFuture: true };
+  }
+
+  let years = endY - startY;
+  let months = endM - startM;
+  let days = endD - startD;
+
+  if (days < 0) {
+    months -= 1;
+    const prevMonthDate = new Date(endY, endM, 0);
+    days += prevMonthDate.getDate();
+  }
+
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+
+  if (years < 0) {
+    return { years: 0, months: 0, days: 0, isValid: true, isFuture: true };
+  }
+
+  return { years, months, days, isValid: true, isFuture: false };
+};
+
+/**
+ * Evaluates whether an employee matches the selected "Time in Current Farm" filter duration.
+ * Supported options:
+ * - 'ALL': All durations / clear filter
+ * - '<1M': Less than 1 month
+ * - '1M-6M': 1 month to less than 6 months
+ * - '6M-1Y': 6 months to less than 1 year
+ * - '1Y-3Y': 1 year to less than 3 years
+ * - '3Y-5Y': 3 years to less than 5 years
+ * - '>=5Y': 5 years or more
+ */
+export const matchesTimeInCurrentFarmFilter = (
+  employee: {
+    farm?: string;
+    joiningDate?: string;
+    lastTransferDate?: string;
+    transferDate?: string;
+    employeeId?: string;
+  } | null | undefined,
+  allTransfers?: FarmTransferRecord[],
+  filterValue: string = 'ALL'
+): boolean => {
+  if (!filterValue || filterValue === 'ALL') {
+    return true;
+  }
+
+  const result = getEffectiveCurrentFarmStartDate(employee, allTransfers);
+  if (!result.effectiveDate) {
+    // Missing or invalid current-farm assignment dates safely excluded from duration ranges
+    return false;
+  }
+
+  const parts = getCalendarDurationParts(result.effectiveDate);
+  if (!parts.isValid || parts.isFuture) {
+    // Invalid or future dates safely excluded from past duration ranges
+    return false;
+  }
+
+  const { years, months } = parts;
+
+  switch (filterValue) {
+    case '<1M':
+      return years === 0 && months === 0;
+    case '1M-6M':
+      return years === 0 && months >= 1 && months < 6;
+    case '6M-1Y':
+      return years === 0 && months >= 6;
+    case '1Y-3Y':
+      return years >= 1 && years < 3;
+    case '3Y-5Y':
+      return years >= 3 && years < 5;
+    case '>=5Y':
+      return years >= 5;
+    default:
+      return true;
+  }
 };
 
 export const getFinancialYearRange = (date: Date) => {

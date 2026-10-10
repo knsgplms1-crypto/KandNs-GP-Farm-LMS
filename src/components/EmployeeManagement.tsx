@@ -6,7 +6,14 @@ import { useAuth } from '../context/AuthContext';
 import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
 import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory, EmployeeRegistrationType } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
-import { calculateTotalService } from '../utils/serviceCalculator';
+import {
+  calculateTotalService,
+  calculateTotalAge,
+  calculateTimeInCurrentFarm,
+  calculateTimeSpentAtFarm,
+  getEffectiveCurrentFarmStartDate,
+  matchesTimeInCurrentFarmFilter,
+} from '../utils/serviceCalculator';
 import { calculateAuthoritativeLeaveBalance } from '../utils/leaveCalculations';
 import { selectOnFocus } from '../utils/formUtils';
 import {
@@ -22,12 +29,12 @@ import {
 import { AUTHORITATIVE_EMPLOYEE_FIELDS } from '../constants';
 import { withExponentialBackoff } from '../utils/firestoreUtils';
 import { DateInput } from './common/DateInput';
+import { parseDateToISO } from '../utils/dateUtils';
 import {
   Users,
   UserPlus,
   Search,
   Filter,
-  Eye,
   Edit2,
   Trash2,
   ArrowRightLeft,
@@ -43,6 +50,11 @@ import {
   History,
   Clock,
   Download,
+  Eye,
+  Shield,
+  User,
+  MapPin,
+  Check,
 } from 'lucide-react';
 
 export const EmployeeManagement: React.FC = () => {
@@ -59,6 +71,17 @@ export const EmployeeManagement: React.FC = () => {
 
   // Tabs / Views
   const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'delete'>('list');
+
+  // Selected Employee View State inside All Employees
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  const [detailsTab, setDetailsTab] = useState<'biodata' | 'transfer'>('biodata');
+
+  // Transfer Form State for Selected Employee
+  const [transferDestFarm, setTransferDestFarm] = useState('');
+  const [transferDestDesig, setTransferDestDesig] = useState('');
+  const [transferEffectiveDate, setTransferEffectiveDate] = useState(new Date().toISOString().split('T')[0]);
+  const [transferRemarksInput, setTransferRemarksInput] = useState('');
+  const [isTransferring, setIsTransferring] = useState(false);
 
   // Delete Sub-module State
   const [deleteSubSearch, setDeleteSubSearch] = useState('');
@@ -90,6 +113,7 @@ export const EmployeeManagement: React.FC = () => {
   const [filterFarm, setFilterFarm] = useState(isPM ? 'ALL' : userFarmId);
   const [filterDesignation, setFilterDesignation] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterTimeInFarm, setFilterTimeInFarm] = useState('ALL');
 
   // Date Range Filters
   const [dobFrom, setDobFrom] = useState('');
@@ -107,16 +131,7 @@ export const EmployeeManagement: React.FC = () => {
     return found ? found.farmName : farmIdOrName;
   };
 
-  // Selected Employee Details Modal
-  const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
-  const [detailTab, setDetailTab] = useState<'profile' | 'balances' | 'records' | 'extensions' | 'closures' | 'transfers'>('profile');
-  const [employeeBalances, setEmployeeBalances] = useState<LeaveBalance[]>([]);
-  const [employeeRecords, setEmployeeRecords] = useState<any[]>([]);
-  const [employeeExtensions, setEmployeeExtensions] = useState<any[]>([]);
-  const [employeeClosures, setEmployeeClosures] = useState<any[]>([]);
-  const [employeeTransfers, setEmployeeTransfers] = useState<FarmTransferRecord[]>([]);
-
-  // Add Employee Form State (12 Fields per specification)
+  // Add Employee Form State
   const [addForm, setAddForm] = useState<{
     registrationType: EmployeeRegistrationType | '';
     employeeId: string;
@@ -172,15 +187,6 @@ export const EmployeeManagement: React.FC = () => {
     employmentStatus: 'Active',
   });
 
-  // Farm Transfer State (Production Manager only)
-  const [transferringEmployee, setTransferringEmployee] = useState<Employee | null>(null);
-  const [transferForm, setTransferForm] = useState({
-    newFarmId: '',
-    newDesignation: '',
-    transferDate: new Date().toISOString().split('T')[0],
-    transferRemarks: '',
-  });
-
   // Delete Confirmation Modal
   const [employeeToDelete, setEmployeeToDelete] = useState<Employee | null>(null);
 
@@ -209,7 +215,6 @@ export const EmployeeManagement: React.FC = () => {
         .map((d) => d.data() as LeaveType)
         .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
       setLeaveTypes(ltList.filter((lt) => lt.status === 'Active'));
-
 
       // 4. Employees
       let empQuery = collection(db, 'Employees');
@@ -249,38 +254,14 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Retrieve employee's transfer date for their current farm from FarmTransferHistory
-  const getEmployeeTransferDate = (empId: string, currentFarm: string) => {
-    if (!empId || !currentFarm || !allTransfers || allTransfers.length === 0) return '—';
-
-    const matches = allTransfers.filter((t) => {
-      if (t.employeeId?.toLowerCase() !== empId.toLowerCase()) return false;
-      const destFarm = (t.newFarmId || (t as any).newFarm || (t as any).toFarm || '').toLowerCase();
-      return destFarm === currentFarm.toLowerCase();
-    });
-
-    if (matches.length === 0) return '—';
-
-    matches.sort((a, b) => {
-      const timeA = new Date(a.createdDate || a.transferDate || (a as any).effectiveDate || 0).getTime();
-      const timeB = new Date(b.createdDate || b.transferDate || (b as any).effectiveDate || 0).getTime();
-      return timeB - timeA;
-    });
-
-    const rawDate = matches[0].transferDate || (matches[0] as any).effectiveDate || (matches[0] as any).date || (matches[0] as any).transferredAt || '';
-    if (!rawDate) return '—';
-    return String(rawDate).split('T')[0];
-  };
-
   const handleClearFilters = () => {
     setSearchQuery('');
     setFilterFarm(isPM ? 'ALL' : userFarmId);
     setFilterDesignation('ALL');
     setFilterStatus('ALL');
+    setFilterTimeInFarm('ALL');
     setDobFrom('');
     setDobTo('');
-    setTransferFrom('');
-    setTransferTo('');
     setJoiningDateFrom('');
     setJoiningDateTo('');
   };
@@ -289,42 +270,7 @@ export const EmployeeManagement: React.FC = () => {
     loadAllData();
   }, [userProfile]);
 
-  // Load employee related data when opening details
-  const openEmployeeDetails = async (emp: Employee) => {
-    setSelectedEmployee(emp);
-    setDetailTab('profile');
-
-    try {
-      // 1. Balances
-      const balQuery = query(collection(db, 'LeaveBalances'), where('employeeId', '==', emp.employeeId));
-      const balSnap = await getDocs(balQuery);
-      setEmployeeBalances(balSnap.docs.map((d) => d.data() as LeaveBalance));
-
-      // 2. Records
-      const recQuery = query(collection(db, 'LeaveRecords'), where('employeeId', '==', emp.employeeId));
-      const recSnap = await getDocs(recQuery);
-      setEmployeeRecords(recSnap.docs.map((d) => d.data()));
-
-      // 3. Extensions
-      const extQuery = query(collection(db, 'LeaveExtensions'), where('employeeId', '==', emp.employeeId));
-      const extSnap = await getDocs(extQuery);
-      setEmployeeExtensions(extSnap.docs.map((d) => d.data()));
-
-      // 4. Closures
-      const clsQuery = query(collection(db, 'LeaveClosures'), where('employeeId', '==', emp.employeeId));
-      const clsSnap = await getDocs(clsQuery);
-      setEmployeeClosures(clsSnap.docs.map((d) => d.data()));
-
-      // 5. Transfer History
-      const tfQuery = query(collection(db, 'FarmTransferHistory'), where('employeeId', '==', emp.employeeId));
-      const tfSnap = await getDocs(tfQuery);
-      setEmployeeTransfers(tfSnap.docs.map((d) => d.data() as FarmTransferRecord));
-    } catch (err) {
-      console.error('Error fetching employee sub-records:', err);
-    }
-  };
-
-  // Add Employee Workflow (11 Fields per specification)
+  // Add Employee Workflow
   const handleCreateEmployee = async () => {
     setNotification(null);
 
@@ -344,7 +290,9 @@ export const EmployeeManagement: React.FC = () => {
 
     try {
       const now = new Date().toISOString();
-      const lastTf = addForm.registrationType === 'New Employee' ? '' : (addForm.lastTransferDate ? addForm.lastTransferDate.trim() : '');
+      const rawLastTf = addForm.lastTransferDate ? addForm.lastTransferDate.trim() : '';
+      const parsedLastTf = parseDateToISO(rawLastTf);
+      const lastTf = parsedLastTf || rawLastTf;
       const cnicExpParsed = parseFlexibleDate(addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
       const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
 
@@ -357,7 +305,7 @@ export const EmployeeManagement: React.FC = () => {
         joiningDate: addForm.joiningDate,
         dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
         lastTransferDate: lastTf,
-        transferDate: lastTf, // Preserved for backward compatibility
+        transferDate: lastTf,
         cnicNumber: addForm.cnicNumber ? addForm.cnicNumber.trim() : '',
         cnicExpiryDate: cnicExpVal,
         location: addForm.location ? addForm.location.trim() : '',
@@ -370,8 +318,26 @@ export const EmployeeManagement: React.FC = () => {
 
       await setDoc(doc(db, 'Employees', empId), newEmp);
 
+      // CHANGE 2: Initial Farm Assignment History Entry
+      // If a valid current farm and Last Transfer Date exist, create an initial history entry
+      if (parsedLastTf && addForm.farm) {
+        const initTransferRecord: FarmTransferRecord = {
+          transferId: `TF-INIT-${empId}`,
+          employeeId: empId,
+          employeeName: addForm.employeeName.trim(),
+          previousFarmId: '',
+          newFarmId: addForm.farm,
+          previousDesignation: '',
+          newDesignation: addForm.designation,
+          transferDate: parsedLastTf,
+          transferRemarks: 'Initial Farm Assignment - Initialized from employee creation data',
+          transferredBy: userProfile?.fullName || 'System Initialization',
+          createdDate: now,
+        };
+        await setDoc(doc(db, 'FarmTransferHistory', `TF-INIT-${empId}`), initTransferRecord, { merge: true });
+      }
+
       setNotification({ type: 'success', text: `Employee ${empId} created successfully.` });
-      // Reset form
       setAddForm({
         registrationType: '',
         employeeId: '',
@@ -395,7 +361,7 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Edit Employee Profile (Allow editing Name, Designation, Joining Date, Date of Birth, Transfer Date, Province/Region, District, City/Area, Employment Status)
+  // Edit Employee Profile
   const handleSaveEditProfile = async () => {
     if (!editingEmployee) return;
     try {
@@ -424,7 +390,7 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Permanent Delete Employee (Full Data Removal across all 9 collections)
+  // Permanent Delete Employee
   const handleConfirmDeleteEmployee = async () => {
     if (!employeeToDelete) return;
 
@@ -455,7 +421,6 @@ export const EmployeeManagement: React.FC = () => {
     try {
       const empId = targetId;
 
-      // 1. Fetch all documents belonging exclusively to empId
       const balSnap = await getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', empId)));
       const recSnap = await getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', empId)));
       const extSnap = await getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', empId)));
@@ -496,7 +461,6 @@ export const EmployeeManagement: React.FC = () => {
       for (const d of adjSnap.docs) await addToBatch(d.ref);
       for (const d of cfSnap.docs) await addToBatch(d.ref);
 
-      // Call backend API to delete linked Firebase Auth user account(s) if any
       const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
       for (const d of usrSnap.docs) {
         try {
@@ -516,7 +480,6 @@ export const EmployeeManagement: React.FC = () => {
         }
       }
 
-      // Delete Employee profile document itself
       await addToBatch(doc(db, 'Employees', empId));
 
       if (count > 0) {
@@ -540,26 +503,21 @@ export const EmployeeManagement: React.FC = () => {
 
       setNotification({
         type: 'success',
-        text: `Employee ${empId} (${employeeToDelete.employeeName}) and ALL ${totalDocs} associated database records (balances, leave history, extensions, closures, transactions, transfers) have been permanently deleted.`,
+        text: `Employee ${empId} (${employeeToDelete.employeeName}) and ALL ${totalDocs} associated database records have been permanently deleted.`,
       });
 
       setEmployeeToDelete(null);
       setConfirmDeleteIdInput('');
-      if (selectedEmployee?.employeeId === empId) {
-        setSelectedEmployee(null);
-      }
       await loadAllData();
     } catch (err: any) {
       setNotification({ type: 'error', text: 'Failed to permanently delete employee: ' + (err.message || '') });
     }
   };
 
-  // Dynamic columns generator for Excel bulk import (strictly matching the 12 Add New Employee form fields)
   const getExcelColumns = () => {
     return AUTHORITATIVE_EMPLOYEE_FIELDS.map((f) => f.excelHeader);
   };
 
-  // 1. Download Blank dynamically generated Excel Sample File with 2 demonstration rows
   const handleDownloadSampleFile = () => {
     try {
       const headers = getExcelColumns();
@@ -595,18 +553,18 @@ export const EmployeeManagement: React.FC = () => {
       const worksheet = XLSX.utils.aoa_to_sheet([headers, sampleRow1, sampleRow2]);
 
       worksheet['!cols'] = [
-        { wch: 28 }, // Employee Registration Type
-        { wch: 16 }, // Employee ID
-        { wch: 24 }, // Employee Name
-        { wch: 24 }, // Designation
-        { wch: 18 }, // Farm
-        { wch: 16 }, // Joining Date
-        { wch: 16 }, // Date of Birth
-        { wch: 20 }, // Last Transfer Date
-        { wch: 20 }, // CNIC Number
-        { wch: 18 }, // CNIC Expiry Date
-        { wch: 20 }, // Location
-        { wch: 18 }, // Mobile Number
+        { wch: 28 },
+        { wch: 16 },
+        { wch: 24 },
+        { wch: 24 },
+        { wch: 18 },
+        { wch: 16 },
+        { wch: 16 },
+        { wch: 20 },
+        { wch: 20 },
+        { wch: 18 },
+        { wch: 20 },
+        { wch: 18 },
       ];
 
       const workbook = XLSX.utils.book_new();
@@ -627,7 +585,6 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // 2. Validate function
   const runBulkValidation = (data: any[], headers: string[]) => {
     const errors: { row: number; empId?: string; message: string }[] = [];
     const seenEmpIdsInFile = new Set<string>();
@@ -645,7 +602,6 @@ export const EmployeeManagement: React.FC = () => {
       if (clean === 'CNIC Expiry Date' || clean === 'CNIC Expiry Date (Optional)') return true;
       if (clean === 'Location' || clean === 'Location (Optional)') return true;
       if (clean === 'Mobile Number' || clean === 'Mobile Number (Optional)') return true;
-      if (clean === 'Province' || clean === 'District' || clean === 'City / Area') return true;
       return false;
     };
 
@@ -653,7 +609,7 @@ export const EmployeeManagement: React.FC = () => {
     if (unexpectedCols.length > 0) {
       errors.push({
         row: 1,
-        message: `Extra unexpected or obsolete column(s) found: ${unexpectedCols.join(', ')}. Please use the updated sample template (Quota columns are not permitted in employee bulk import).`,
+        message: `Extra unexpected or obsolete column(s) found: ${unexpectedCols.join(', ')}.`,
       });
     }
 
@@ -683,7 +639,6 @@ export const EmployeeManagement: React.FC = () => {
         errors.push({ row: rowNum, empId, message: `Invalid CNIC Expiry Date "${cnicExpRaw}". Expected format: DD/MM/YYYY.` });
       }
 
-      // Check if sample row was left in the file
       const isSample =
         empId.toUpperCase().startsWith('SAMPLE') ||
         farmRaw.toUpperCase().includes('SAMPLE') ||
@@ -698,7 +653,6 @@ export const EmployeeManagement: React.FC = () => {
         return;
       }
 
-      // Check duplicates in uploaded file
       if (empId) {
         if (seenEmpIdsInFile.has(empId.toLowerCase())) {
           errors.push({ row: rowNum, empId, message: `Duplicate Employee ID "${empId}" inside the Excel file.` });
@@ -707,7 +661,6 @@ export const EmployeeManagement: React.FC = () => {
         }
       }
 
-      // Check date formats and values
       const joinParsed = parseFlexibleDate(joinDateRaw);
       const dobParsed = parseFlexibleDate(dobRaw);
       const tfParsed = parseFlexibleDate(tfRaw);
@@ -724,7 +677,6 @@ export const EmployeeManagement: React.FC = () => {
         errors.push({ row: rowNum, empId, message: `Invalid Last Transfer Date "${tfRaw}". Expected format: DD/MM/YYYY.` });
       }
 
-      // Authoritative unified employee validation
       const empVal = validateEmployeeData(
         {
           registrationType: regTypeRaw,
@@ -767,7 +719,6 @@ export const EmployeeManagement: React.FC = () => {
     });
   };
 
-  // Cancel and reset bulk import operation, clearing file, preview, and validation states
   const handleCancelBulkImport = () => {
     setUploadedFileName('');
     setValidationResults(null);
@@ -779,14 +730,12 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Ensure uncommitted bulk upload/preview state does not persist if user navigates to another subtab
   useEffect(() => {
     if (activeSubTab !== 'bulk' && (uploadedFileName || validationResults || parsedData.length > 0)) {
       handleCancelBulkImport();
     }
   }, [activeSubTab]);
 
-  // 3. File upload handler
   const handleUploadExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -794,8 +743,6 @@ export const EmployeeManagement: React.FC = () => {
     setUploadedFileName(file.name);
     setValidationResults(null);
     setParsedData([]);
-
-    // Clear input value so selecting the same file again properly triggers onChange
     e.target.value = '';
 
     const reader = new FileReader();
@@ -857,7 +804,6 @@ export const EmployeeManagement: React.FC = () => {
     reader.readAsArrayBuffer(file);
   };
 
-  // 4. Trigger bulk import on OK
   const handleConfirmBulkImport = async () => {
     if (!validationResults || parsedData.length === 0) {
       setNotification({ type: 'error', text: 'Please upload a valid Excel file first.' });
@@ -961,6 +907,26 @@ export const EmployeeManagement: React.FC = () => {
         count++;
         await commitBatchIfNeeded();
 
+        if (tfFormatted && farmId) {
+          const initTfRef = doc(db, 'FarmTransferHistory', `TF-INIT-${empId}`);
+          const initTransferRecord: FarmTransferRecord = {
+            transferId: `TF-INIT-${empId}`,
+            employeeId: empId,
+            employeeName: empName,
+            previousFarmId: '',
+            newFarmId: farmId,
+            previousDesignation: '',
+            newDesignation: designationName,
+            transferDate: tfFormatted,
+            transferRemarks: 'Initial Farm Assignment - Initialized from bulk import data',
+            transferredBy: userProfile?.fullName || 'System Bulk Import',
+            createdDate: now,
+          };
+          batch.set(initTfRef, initTransferRecord, { merge: true });
+          count++;
+          await commitBatchIfNeeded();
+        }
+
         successCount++;
       }
 
@@ -986,88 +952,27 @@ export const EmployeeManagement: React.FC = () => {
     }
   };
 
-  // Farm Transfer (Requirement 35: Production Manager only)
-  const handleConfirmFarmTransfer = async () => {
-    if (!transferringEmployee || !isPM) return;
-
-    if (!transferForm.newFarmId || transferForm.newFarmId === transferringEmployee.farm) {
-      setNotification({ type: 'error', text: 'Please select a different destination farm.' });
-      return;
-    }
-
-    if (!transferForm.transferDate) {
-      setNotification({ type: 'error', text: 'Please select a valid Transfer Date.' });
-      return;
-    }
-
-    try {
-      const now = new Date().toISOString();
-      const transferId = `TF-${Date.now()}`;
-
-      // 1. Save FarmTransferHistory with selected transferDate
-      await setDoc(doc(db, 'FarmTransferHistory', transferId), {
-        transferId,
-        employeeId: transferringEmployee.employeeId,
-        employeeName: transferringEmployee.employeeName,
-        previousFarmId: transferringEmployee.farm,
-        newFarmId: transferForm.newFarmId,
-        previousDesignation: transferringEmployee.designation,
-        newDesignation: transferForm.newDesignation || transferringEmployee.designation,
-        transferDate: transferForm.transferDate,
-        transferRemarks: transferForm.transferRemarks || 'Transferred by Production Manager',
-        transferredBy: userProfile?.fullName || 'Production Manager',
-        createdDate: now,
-      });
-
-      // 2. Update Employee profile farm & designation
-      await updateDoc(doc(db, 'Employees', transferringEmployee.employeeId), {
-        farm: transferForm.newFarmId,
-        designation: transferForm.newDesignation || transferringEmployee.designation,
-        transferDate: transferForm.transferDate,
-        lastUpdated: now,
-      });
-
-      setNotification({
-        type: 'success',
-        text: `Employee ${transferringEmployee.employeeId} successfully transferred to Farm ${transferForm.newFarmId} on ${transferForm.transferDate}.`,
-      });
-      setTransferringEmployee(null);
-      await loadAllData();
-    } catch (err: any) {
-      setNotification({ type: 'error', text: 'Failed to transfer employee: ' + (err.message || '') });
-    }
-  };
-
-  // Filtered employees list
   const dobValidationError = Boolean(dobFrom && dobTo && dobFrom > dobTo);
-  const transferValidationError = Boolean(transferFrom && transferTo && transferFrom > transferTo);
   const joiningValidationError = Boolean(joiningDateFrom && joiningDateTo && joiningDateFrom > joiningDateTo);
 
   const filteredEmployees = employees.filter((emp) => {
-    // 1. Search Query (Employee ID or Employee Name)
     const matchesSearch =
       !searchQuery.trim() ||
       emp.employeeId.toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
       emp.employeeName.toLowerCase().includes(searchQuery.trim().toLowerCase());
 
-    // 2. Farm Filter
     const matchesFarm = filterFarm === 'ALL' || emp.farm === filterFarm;
-
-    // 3. Designation Filter
     const matchesDesig = filterDesignation === 'ALL' || emp.designation === filterDesignation;
-
-    // 4. Status Filter
     const matchesStatus = filterStatus === 'ALL' || emp.employeeStatus === filterStatus;
 
-    // 5. Date of Birth Range Filter
     let matchesDob = true;
     if (dobFrom || dobTo) {
       if (dobValidationError) {
-        matchesDob = false; // Do not match invalid range
+        matchesDob = false;
       } else {
         const empDob = emp.dateOfBirth ? String(emp.dateOfBirth).trim().split('T')[0] : '';
         if (!empDob) {
-          matchesDob = false; // Empty DOB does not match date range filter
+          matchesDob = false;
         } else {
           if (dobFrom && empDob < dobFrom) matchesDob = false;
           if (dobTo && empDob > dobTo) matchesDob = false;
@@ -1075,297 +980,265 @@ export const EmployeeManagement: React.FC = () => {
       }
     }
 
-    // 6. Transfer Date Range Filter
-    let matchesTransfer = true;
-    if (transferFrom || transferTo) {
-      if (transferValidationError) {
-        matchesTransfer = false; // Do not match invalid range
-      } else {
-        const empTfDate = (emp.transferDate || emp.lastTransferDate) ? String(emp.transferDate || emp.lastTransferDate).trim().split('T')[0] : '';
-        if (!empTfDate) {
-          matchesTransfer = false; // Empty transfer date does not match filter
-        } else {
-          if (transferFrom && empTfDate < transferFrom) matchesTransfer = false;
-          if (transferTo && empTfDate > transferTo) matchesTransfer = false;
-        }
-      }
-    }
-
-    // 7. Joining Date Filter
     let matchesJoining = true;
     if (joiningDateFrom || joiningDateTo) {
       if (joiningValidationError) {
         matchesJoining = false;
       } else {
-        const empJoining = emp.joiningDate ? String(emp.joiningDate).trim().split('T')[0] : '';
-        if (!empJoining) {
+        const empJoin = emp.joiningDate ? String(emp.joiningDate).trim().split('T')[0] : '';
+        if (!empJoin) {
           matchesJoining = false;
         } else {
-          if (joiningDateFrom && empJoining < joiningDateFrom) matchesJoining = false;
-          if (joiningDateTo && empJoining > joiningDateTo) matchesJoining = false;
+          if (joiningDateFrom && empJoin < joiningDateFrom) matchesJoining = false;
+          if (joiningDateTo && empJoin > joiningDateTo) matchesJoining = false;
         }
       }
     }
 
-    return (
-      matchesSearch &&
-      matchesFarm &&
-      matchesDesig &&
-      matchesStatus &&
-      matchesDob &&
-      matchesTransfer &&
-      matchesJoining
-    );
+    const matchesTimeInFarm = matchesTimeInCurrentFarmFilter(emp, allTransfers, filterTimeInFarm);
+
+    return matchesSearch && matchesFarm && matchesDesig && matchesStatus && matchesDob && matchesJoining && matchesTimeInFarm;
   });
 
-  const hasActiveFilters =
-    Boolean(searchQuery.trim()) ||
-    filterFarm !== (isPM ? 'ALL' : userFarmId) ||
-    filterDesignation !== 'ALL' ||
-    filterStatus !== 'ALL' ||
-    Boolean(dobFrom) ||
-    Boolean(dobTo) ||
-    Boolean(transferFrom) ||
-    Boolean(transferTo) ||
-    Boolean(joiningDateFrom) ||
-    Boolean(joiningDateTo);
+  const selectedEmployee = selectedEmployeeId
+    ? employees.find((e) => e.employeeId === selectedEmployeeId) || null
+    : null;
 
-  // Export Filtered Employees Data Table to Excel
-  const handleExportAllEmployeesExcel = () => {
-    if (filteredEmployees.length === 0) {
-      setNotification({
-        type: 'warning',
-        text: 'No employee records match the active filters to export.',
-      });
+  const handleSelectEmployee = (emp: Employee) => {
+    setSelectedEmployeeId(emp.employeeId);
+    setDetailsTab('biodata');
+    setTransferDestFarm('');
+    setTransferDestDesig(emp.designation);
+    setTransferEffectiveDate(new Date().toISOString().split('T')[0]);
+    setTransferRemarksInput('');
+  };
+
+  const handleBackToEmployeeList = () => {
+    setSelectedEmployeeId(null);
+    setEditingEmployee(null);
+  };
+
+  const handleExecuteTransfer = async (emp: Employee) => {
+    setNotification(null);
+
+    if (!canTransferEmployee) {
+      setNotification({ type: 'error', text: 'You do not have permission to execute employee farm transfers.' });
       return;
     }
 
-    const exportData = filteredEmployees.map((emp) => {
-      const totalService = calculateTotalService(emp.joiningDate);
-      const transferDate = (emp.transferDate || emp.lastTransferDate)
-        ? String(emp.transferDate || emp.lastTransferDate).trim().split('T')[0]
-        : '—';
-      const employmentStatus = emp.employmentStatus || 'Active';
+    if (!transferDestFarm) {
+      setNotification({ type: 'error', text: 'Please select a destination GP Farm.' });
+      return;
+    }
 
-      return {
-        'Employee ID': emp.employeeId,
-        'Employee Name': emp.employeeName,
-        'Farm Name': getFarmDisplayName(emp.farm),
-        'Designation': emp.designation,
-        'Employee Joining Date': formatDate(emp.joiningDate),
-        'Total Service': totalService,
-        'Date of Birth': formatDate(emp.dateOfBirth),
-        'Transfer Date': formatDate(emp.transferDate || emp.lastTransferDate),
-        'Province/Region': emp.provinceRegion || '—',
-        'District': emp.district || '—',
-        'City/Area': emp.cityArea || '—',
-        'Employment Status': employmentStatus,
-        'Leave Status': emp.employeeStatus || 'Present/Active',
+    if (transferDestFarm === emp.farm) {
+      setNotification({ type: 'error', text: 'Destination farm must be different from the employee\'s current farm.' });
+      return;
+    }
+
+    if (!transferEffectiveDate) {
+      setNotification({ type: 'error', text: 'Please specify a valid transfer date.' });
+      return;
+    }
+
+    setIsTransferring(true);
+    try {
+      const now = new Date().toISOString();
+      const transferId = `TF-${Date.now()}`;
+      const targetDesig = transferDestDesig || emp.designation;
+
+      // 1. Create FarmTransferRecord
+      const transferRecord: FarmTransferRecord = {
+        transferId,
+        employeeId: emp.employeeId,
+        employeeName: emp.employeeName,
+        previousFarmId: emp.farm,
+        newFarmId: transferDestFarm,
+        previousDesignation: emp.designation,
+        newDesignation: targetDesig,
+        transferDate: transferEffectiveDate,
+        transferRemarks: transferRemarksInput.trim() || 'Employee farm transfer',
+        transferredBy: userProfile?.fullName || userProfile?.email || 'Authorized User',
+        createdDate: now,
       };
-    });
 
-    const worksheet = XLSX.utils.json_to_sheet(exportData);
-    const max_widths = Object.keys(exportData[0] || {}).map((key) => {
-      let max = key.length;
-      exportData.forEach((row: any) => {
-        const val = String(row[key] || '');
-        if (val.length > max) max = val.length;
+      // 2. Evaluate chronological timeline for historical integrity & backdated transfers
+      const existingEmpTransfers = allTransfers.filter((t) => t.employeeId === emp.employeeId);
+      const combinedTransfers = [...existingEmpTransfers, transferRecord];
+      combinedTransfers.sort((a, b) => (a.transferDate || '').localeCompare(b.transferDate || ''));
+
+      const latestChronologicalTransfer = combinedTransfers[combinedTransfers.length - 1];
+      const isLatestOrFuture = latestChronologicalTransfer.transferId === transferId;
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'FarmTransferHistory', transferId), transferRecord);
+
+      if (isLatestOrFuture) {
+        batch.update(doc(db, 'Employees', emp.employeeId), {
+          farm: transferDestFarm,
+          designation: targetDesig,
+          transferDate: transferEffectiveDate,
+          lastTransferDate: transferEffectiveDate,
+          lastUpdated: now,
+        });
+      } else {
+        batch.update(doc(db, 'Employees', emp.employeeId), {
+          lastTransferDate: latestChronologicalTransfer.transferDate,
+          transferDate: latestChronologicalTransfer.transferDate,
+          lastUpdated: now,
+        });
+      }
+
+      await withExponentialBackoff(() => batch.commit());
+
+      setNotification({
+        type: 'success',
+        text: `Success: Transfer recorded for ${emp.employeeName} (${emp.employeeId}) to ${getFarmDisplayName(transferDestFarm)} effective ${transferEffectiveDate}.${
+          !isLatestOrFuture ? ' (Archived as backdated transfer in history; current farm remains unchanged)' : ''
+        }`,
       });
-      return { wch: Math.min(Math.max(max + 2, 10), 40) };
-    });
-    worksheet['!cols'] = max_widths;
 
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Filtered Employees');
+      setTransferDestFarm('');
+      setTransferRemarksInput('');
+      setTransferEffectiveDate(new Date().toISOString().split('T')[0]);
 
-    const todayStr = new Date().toISOString().split('T')[0];
-    XLSX.writeFile(workbook, `All_Employees_Export_${todayStr}.xlsx`);
-
-    setNotification({
-      type: 'success',
-      text: `Successfully exported ${filteredEmployees.length} employee record(s) to Excel.`,
-    });
+      await loadAllData();
+    } catch (err: any) {
+      console.error('Error executing farm transfer:', err);
+      setNotification({ type: 'error', text: 'Failed to execute transfer: ' + (err.message || '') });
+    } finally {
+      setIsTransferring(false);
+    }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner & Module Navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Users className="w-5 h-5 text-blue-600" />
-            Employee Management
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage employee profiles, farm transfers, and bio records.
-          </p>
+    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {/* Header Banner */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shadow-sm">
+            <Users className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">Employee Management Module</h1>
+            <p className="text-xs text-slate-500">
+              Manage K&N's Grand Parent poultry farm staff records, profiles, and employment statuses.
+            </p>
+          </div>
         </div>
 
-        {/* Action Tabs */}
-        {!isGuest && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setActiveSubTab('list');
-                setEditingEmployee(null);
-              }}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                activeSubTab === 'list' && !editingEmployee
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              All Employees
-            </button>
-            <button
-              onClick={() => {
-                setActiveSubTab('add');
-                setAddStep('info');
-                setEditingEmployee(null);
-              }}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                activeSubTab === 'add'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              Add New Employee
-            </button>
-            <button
-              onClick={() => {
-                setActiveSubTab('bulk');
-                setEditingEmployee(null);
-              }}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                activeSubTab === 'bulk'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" />
-              Bulk Import
-            </button>
-          </div>
-        )}
+        {/* Action Tabs Switcher */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('list')}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+              activeSubTab === 'list'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>All Employees</span>
+          </button>
+
+          {canAddEmployee && !isGuest && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('add')}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                  activeSubTab === 'add'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Add Employee</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('bulk')}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                  activeSubTab === 'bulk'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Bulk Import</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Global Notification Banner */}
+      {/* Notification Banner */}
       {notification && (
         <div
-          className={`p-4 rounded-xl border flex items-center justify-between shadow-sm animate-fadeIn text-xs ${
+          className={`p-4 rounded-xl border text-xs flex items-center justify-between gap-3 shadow-sm ${
             notification.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-semibold'
-              : notification.type === 'error'
-              ? 'bg-rose-50 border-rose-200 text-rose-800 font-semibold'
-              : 'bg-amber-50 border-amber-200 text-amber-800 font-semibold'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
           }`}
         >
           <div className="flex items-center gap-2">
-            {notification.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />}
-            {notification.type === 'error' && <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />}
-            {notification.type === 'warning' && <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />}
-            <span>{notification.text}</span>
+            {notification.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span className="font-medium">{notification.text}</span>
           </div>
           <button
-            type="button"
             onClick={() => setNotification(null)}
-            className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+            className="text-slate-400 hover:text-slate-700 text-xs font-bold px-2 py-1 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            ✕
           </button>
         </div>
       )}
 
-      {/* SUB-VIEW 1: EMPLOYEE LIST */}
-      {activeSubTab === 'list' && !editingEmployee && (
+      {/* SUB-VIEW 1: ALL EMPLOYEES DIRECTORY LIST */}
+      {activeSubTab === 'list' && !selectedEmployee && !editingEmployee && (
         <div className="space-y-4">
-          {/* Comprehensive Filter Panel */}
-          <div className="bg-white border border-slate-200 p-4 rounded-2xl space-y-4 shadow-sm">
-            {/* Header, Download Excel & Clear Button */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Filter className="w-4 h-4 text-blue-600" />
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  Filter Employees
-                </h3>
-                {hasActiveFilters && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                    Filters Active
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleExportAllEmployeesExcel}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition cursor-pointer"
-                  title="Export currently filtered employee records to Excel"
-                >
-                  <Download className="w-3.5 h-3.5 text-white" />
-                  Download in Excel
-                </button>
-
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    onClick={handleClearFilters}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition cursor-pointer w-fit"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    Clear Filters
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Validation Alerts for Invalid Ranges */}
-            {(dobValidationError || transferValidationError || joiningValidationError) && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-1 text-xs text-rose-800">
-                {dobValidationError && (
-                  <p className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                    Invalid Date of Birth range: "Date of Birth From" cannot be after "Date of Birth To".
-                  </p>
-                )}
-                {transferValidationError && (
-                  <p className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                    Invalid Transfer Date range: "Transfer Date From" cannot be after "Transfer Date To".
-                  </p>
-                )}
-                {joiningValidationError && (
-                  <p className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                    Invalid Joining Date range: "Joining Date From" cannot be after "Joining Date To".
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Row 1: Basic Filters */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {/* Search */}
-              <div className="relative">
+          {/* Filters Bar */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search ID or Name..."
-                  className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  placeholder="Search by Employee ID or Name..."
+                  className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
               </div>
 
-              {/* Farm Filter */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  <span>Clear Filters</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Row 1: Selectors */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
               <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Farm</label>
                 <select
                   value={filterFarm}
                   onChange={(e) => setFilterFarm(e.target.value)}
                   disabled={!isPM}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:opacity-60"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100"
                 >
-                  {isPM && <option value="ALL">All GP Farms</option>}
+                  {isPM && <option value="ALL">All Farms</option>}
                   {farms.map((f) => (
                     <option key={f.farmId} value={f.farmId}>
                       {f.farmName} ({f.farmId})
@@ -1374,8 +1247,8 @@ export const EmployeeManagement: React.FC = () => {
                 </select>
               </div>
 
-              {/* Designation Filter */}
               <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Designation</label>
                 <select
                   value={filterDesignation}
                   onChange={(e) => setFilterDesignation(e.target.value)}
@@ -1384,14 +1257,14 @@ export const EmployeeManagement: React.FC = () => {
                   <option value="ALL">All Designations</option>
                   {allDesignations.map((d) => (
                     <option key={d.designationId} value={d.designationName}>
-                      {d.designationName} {d.status === 'Inactive' ? '(Inactive)' : ''}
+                      {d.designationName}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* Employee Status Filter */}
               <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Employment Status</label>
                 <select
                   value={filterStatus}
                   onChange={(e) => setFilterStatus(e.target.value)}
@@ -1404,11 +1277,27 @@ export const EmployeeManagement: React.FC = () => {
                   <option value="Inactive">Inactive</option>
                 </select>
               </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Time in Current Farm</label>
+                <select
+                  value={filterTimeInFarm}
+                  onChange={(e) => setFilterTimeInFarm(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                >
+                  <option value="ALL">All Durations (Clear)</option>
+                  <option value="<1M">Less than 1 month</option>
+                  <option value="1M-6M">1 month to less than 6 months</option>
+                  <option value="6M-1Y">6 months to less than 1 year</option>
+                  <option value="1Y-3Y">1 year to less than 3 years</option>
+                  <option value="3Y-5Y">3 years to less than 5 years</option>
+                  <option value=">=5Y">5 years or more</option>
+                </select>
+              </div>
             </div>
 
-            {/* Row 2: Date Range Filters (DOB, Transfer Date, Joining Date) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
-              {/* Date of Birth Range */}
+            {/* Row 2: Date Range Filters (Transfer Date Range Filter completely removed) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
               <div className="space-y-1">
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
                   Date of Birth Range
@@ -1435,34 +1324,6 @@ export const EmployeeManagement: React.FC = () => {
                 </div>
               </div>
 
-              {/* Transfer Date Range */}
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                  Transfer Date Range
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">From</label>
-                    <DateInput
-                      value={transferFrom}
-                      onChange={(e) => setTransferFrom(e.target.value)}
-                      title="Transfer Date From"
-                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-[11px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">To</label>
-                    <DateInput
-                      value={transferTo}
-                      onChange={(e) => setTransferTo(e.target.value)}
-                      title="Transfer Date To"
-                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-[11px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Joining Date Range */}
               <div className="space-y-1">
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
                   Joining Date Range
@@ -1491,7 +1352,7 @@ export const EmployeeManagement: React.FC = () => {
             </div>
           </div>
 
-          {/* Table (11 Columns: ID, Name, Farm Name, Designation, Joining Date, Total Service, Date of Birth, Employment Status, Leave Status, Transfer Date, Actions) */}
+          {/* Table without row-level Edit/Delete buttons; rows are selectable */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-700">
@@ -1503,159 +1364,62 @@ export const EmployeeManagement: React.FC = () => {
                     <th className="px-4 py-3 font-semibold">Designation</th>
                     <th className="px-4 py-3 font-semibold">Employee Joining Date</th>
                     <th className="px-4 py-3 font-semibold">Total Service</th>
-                    <th className="px-4 py-3 font-semibold">Date of Birth</th>
-                    <th className="px-4 py-3 font-semibold">Employment Status</th>
-                    <th className="px-4 py-3 font-semibold">Leave Status</th>
-                    <th className="px-4 py-3 font-semibold">Transfer Date</th>
-                    <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                    <th className="px-4 py-3 font-semibold">Time in Current Farm</th>
+                    <th className="px-4 py-3 font-semibold">Employee Location</th>
+                    <th className="px-4 py-3 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                         Loading employee records...
                       </td>
                     </tr>
                   ) : filteredEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                         No employees found matching the specified filters.
                       </td>
                     </tr>
                   ) : (
                     filteredEmployees.map((emp) => (
-                      <tr key={emp.employeeId} className="hover:bg-slate-50/80 transition">
-                        {/* 1. Employee ID */}
-                        <td className="px-4 py-3 font-mono font-bold text-blue-600">{emp.employeeId}</td>
-
-                        {/* 2. Employee Name */}
-                        <td className="px-4 py-3 font-medium text-slate-900">{emp.employeeName}</td>
-
-                        {/* 3. Farm Name */}
+                      <tr
+                        key={emp.employeeId}
+                        onClick={() => handleSelectEmployee(emp)}
+                        className="hover:bg-blue-50/50 transition cursor-pointer group"
+                      >
+                        <td className="px-4 py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
+                          {emp.employeeId}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          {emp.employeeName}
+                        </td>
                         <td className="px-4 py-3">
                           <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] text-slate-700 font-medium">
                             {getFarmDisplayName(emp.farm)}
                           </span>
                         </td>
-
-                        {/* 4. Designation */}
                         <td className="px-4 py-3 text-slate-600">{emp.designation}</td>
-
-                        {/* 5. Employee Joining Date */}
                         <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{formatDate(emp.joiningDate)}</td>
-
-                        {/* 6. Total Service (Dynamic Years, Months, Days) */}
-                        <td className="px-4 py-3 text-slate-800 font-medium text-[11px] whitespace-nowrap">
+                        <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
                           {calculateTotalService(emp.joiningDate)}
                         </td>
-
-                        {/* 7. Date of Birth */}
-                        <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{formatDate(emp.dateOfBirth)}</td>
-
-                        {/* 8. Employment Status (Overall Record Status) */}
-                        <td className="px-4 py-3">
-                          <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
-                              (emp.employmentStatus || 'Active') === 'Active'
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                                : 'bg-slate-100 border-slate-300 text-slate-600'
-                            }`}
+                        <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
+                          {calculateTimeInCurrentFarm(emp, allTransfers)}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700 font-medium text-[11px]">
+                          {emp.location || getFarmDisplayName(emp.farm) || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectEmployee(emp)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-blue-200 hover:border-blue-600"
                           >
-                            {emp.employmentStatus || 'Active'}
-                          </span>
-                        </td>
-
-                        {/* 10. Leave Status (Duty/Leave Status) */}
-                        <td className="px-4 py-3">
-                          <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
-                              emp.employeeStatus === 'Present/Active'
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                                : emp.employeeStatus === 'On Leave'
-                                ? 'bg-amber-50 border-amber-200 text-amber-700'
-                                : emp.employeeStatus === 'Overdue'
-                                ? 'bg-rose-50 border-rose-200 text-rose-700'
-                                : 'bg-slate-100 border-slate-200 text-slate-600'
-                            }`}
-                          >
-                            {emp.employeeStatus}
-                          </span>
-                        </td>
-
-                        {/* 11. Transfer Date */}
-                        <td className="px-4 py-3 text-slate-600 font-mono text-[11px] font-medium">
-                          {(emp.transferDate || emp.lastTransferDate) ? String(emp.transferDate || emp.lastTransferDate).trim().split('T')[0] : '—'}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* View Details */}
-                            <button
-                              onClick={() => openEmployeeDetails(emp)}
-                              title="View Details"
-                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition cursor-pointer"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
-
-                            {/* Edit Profile */}
-                            {!isGuest && (
-                              <button
-                                onClick={() => {
-                                  setEditingEmployee(emp);
-                                  setEditForm({
-                                    employeeName: emp.employeeName || '',
-                                    designation: emp.designation || '',
-                                    joiningDate: emp.joiningDate || '',
-                                    dateOfBirth: emp.dateOfBirth || '',
-                                    transferDate: emp.transferDate || emp.lastTransferDate || '',
-                                    cnicNumber: emp.cnicNumber || '',
-                                    cnicExpiryDate: emp.cnicExpiryDate || '',
-                                    location: emp.location || '',
-                                    mobileNumber: emp.mobileNumber || '',
-                                    employmentStatus: emp.employmentStatus || 'Active',
-                                  });
-                                }}
-                                title="Edit Profile"
-                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition cursor-pointer"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
-                            {/* Farm Transfer (PM Only) */}
-                            {isPM && (
-                              <button
-                                onClick={() => {
-                                  setTransferringEmployee(emp);
-                                  setTransferForm({
-                                    newFarmId: '',
-                                    newDesignation: emp.designation,
-                                    transferDate: new Date().toISOString().split('T')[0],
-                                    transferRemarks: '',
-                                  });
-                                }}
-                                title="Farm Transfer"
-                                className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-600 transition cursor-pointer"
-                              >
-                                <ArrowRightLeft className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
-                            {/* Delete Employee (PM, Farm Manager, Office Clerk) */}
-                            {!isGuest && (
-                              <button
-                                onClick={() => {
-                                  setEmployeeToDelete(emp);
-                                  setConfirmDeleteIdInput('');
-                                }}
-                                title="Delete Employee"
-                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View Profile</span>
+                          </button>
                         </td>
                       </tr>
                     ))
@@ -1664,17 +1428,635 @@ export const EmployeeManagement: React.FC = () => {
               </table>
             </div>
             <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500 flex items-center justify-between">
-              <span>Showing {filteredEmployees.length} of {employees.length} employees</span>
+              <span>Showing {filteredEmployees.length} of {employees.length} employees (Click any row to view profile)</span>
               <span>K&N's GP Poultry Farm Record System</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* SUB-VIEW: EDIT EMPLOYEE PROFILE (Page-level Dedicated Scrollable Form) */}
+      {/* SUB-VIEW 1B: SELECTED EMPLOYEE PROFILE (BIO DATA & TRANSFER TABS) */}
+      {activeSubTab === 'list' && selectedEmployee && !editingEmployee && (
+        <div className="space-y-5 animate-fadeIn">
+          {/* Top Breadcrumb & Back Button */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2">
+            <button
+              type="button"
+              onClick={handleBackToEmployeeList}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer w-fit"
+            >
+              <ArrowLeft className="w-4 h-4 text-slate-500" />
+              <span>Back to Employee Directory</span>
+            </button>
+
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span>Employee Directory</span>
+              <span>/</span>
+              <span className="font-semibold text-slate-900">{selectedEmployee.employeeName} ({selectedEmployee.employeeId})</span>
+            </div>
+          </div>
+
+          {/* Selected Employee Summary Card */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-bold text-xl shadow-xs">
+                  {selectedEmployee.employeeName ? selectedEmployee.employeeName.charAt(0).toUpperCase() : 'E'}
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-extrabold text-slate-900">{selectedEmployee.employeeName}</h2>
+                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+                      {selectedEmployee.employeeId}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                      selectedEmployee.employmentStatus === 'Inactive'
+                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    }`}>
+                      {selectedEmployee.employmentStatus || 'Active'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                      {selectedEmployee.employeeStatus}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 mt-1">
+                    <span className="flex items-center gap-1 font-medium text-slate-700">
+                      <Briefcase className="w-3.5 h-3.5 text-slate-400" />
+                      {selectedEmployee.designation || 'Unassigned Designation'}
+                    </span>
+                    <span className="flex items-center gap-1 font-medium text-slate-700">
+                      <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                      {getFarmDisplayName(selectedEmployee.farm)} ({selectedEmployee.farm})
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Two Tabs Navigation */}
+              <div className="flex items-center gap-1.5 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setDetailsTab('biodata')}
+                  className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    detailsTab === 'biodata'
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>Employee Bio Data</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailsTab('transfer')}
+                  className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    detailsTab === 'transfer'
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  <span>Transfer History</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* TAB 1: EMPLOYEE BIO DATA */}
+          {detailsTab === 'biodata' && (
+            <div className="space-y-5 animate-fadeIn">
+              {/* Bio Data Action Bar (Edit Employee & Delete Employee inside Bio Data tab) */}
+              <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Employee Master Bio Data</h3>
+                  <p className="text-xs text-slate-500">Authoritative personal, employment, and farm location records.</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {canEditEmployee && !isGuest && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingEmployee(selectedEmployee);
+                        setEditForm({
+                          employeeName: selectedEmployee.employeeName || '',
+                          designation: selectedEmployee.designation || '',
+                          joiningDate: selectedEmployee.joiningDate || '',
+                          dateOfBirth: selectedEmployee.dateOfBirth || '',
+                          transferDate: selectedEmployee.transferDate || selectedEmployee.lastTransferDate || '',
+                          cnicNumber: selectedEmployee.cnicNumber || '',
+                          cnicExpiryDate: selectedEmployee.cnicExpiryDate || '',
+                          location: selectedEmployee.location || '',
+                          mobileNumber: selectedEmployee.mobileNumber || '',
+                          employmentStatus: selectedEmployee.employmentStatus || 'Active',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-2xs transition cursor-pointer"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>Edit Employee</span>
+                    </button>
+                  )}
+                  {canDeleteEmployee && !isGuest && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmployeeToDelete(selectedEmployee);
+                        setConfirmDeleteIdInput('');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-xs shadow-2xs transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Employee</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Calculated Information: Total Service & Total Age */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-4 bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-blue-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-blue-600" />
+                      Total Service
+                    </span>
+                    <span className="text-[10px] text-blue-600 bg-blue-100/60 px-2 py-0.5 rounded-md font-mono">
+                      From {formatDate(selectedEmployee.joiningDate)}
+                    </span>
+                  </div>
+                  <div className="mt-2 text-xl font-extrabold text-slate-900 tracking-tight">
+                    {calculateTotalService(selectedEmployee.joiningDate)}
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Calculated dynamically using calendar years, months, and days to current date.
+                  </p>
+                </div>
+
+                <div className="p-4 bg-gradient-to-br from-purple-50 to-pink-50 border border-purple-200 rounded-2xl shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-purple-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-purple-600" />
+                      Total Age
+                    </span>
+                    <span className="text-[10px] text-purple-600 bg-purple-100/60 px-2 py-0.5 rounded-md font-mono">
+                      DOB: {formatDate(selectedEmployee.dateOfBirth)}
+                    </span>
+                  </div>
+                  <div className="mt-2 text-xl font-extrabold text-slate-900 tracking-tight">
+                    {calculateTotalAge(selectedEmployee.dateOfBirth)}
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Calculated dynamically using actual calendar birth dates to current date.
+                  </p>
+                </div>
+              </div>
+
+              {/* Detailed Bio Data Cards Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {/* Card 1: Personal & Identification Information */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3.5">
+                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-100 flex items-center gap-1.5">
+                    <User className="w-4 h-4 text-blue-600" />
+                    Personal & Identification Information
+                  </h4>
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Employee ID</dt>
+                      <dd className="font-mono font-bold text-blue-600 mt-0.5">{selectedEmployee.employeeId}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Full Name</dt>
+                      <dd className="font-semibold text-slate-900 mt-0.5">{selectedEmployee.employeeName}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Registration Type</dt>
+                      <dd className="text-slate-800 font-medium mt-0.5">{selectedEmployee.registrationType || 'Not Available'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Date of Birth</dt>
+                      <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.dateOfBirth, 'Not Available')}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">CNIC Number</dt>
+                      <dd className="font-mono text-slate-800 mt-0.5">{selectedEmployee.cnicNumber || 'Not Available'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">CNIC Expiry Date</dt>
+                      <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.cnicExpiryDate, 'Not Available')}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Mobile Number</dt>
+                      <dd className="font-mono text-slate-800 mt-0.5">{selectedEmployee.mobileNumber || 'Not Available'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Personal Location / Residence</dt>
+                      <dd className="text-slate-800 mt-0.5">{selectedEmployee.location || 'Not Available'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Province / Region</dt>
+                      <dd className="text-slate-800 mt-0.5">{selectedEmployee.province || selectedEmployee.provinceRegion || 'Not Available'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">District / City Area</dt>
+                      <dd className="text-slate-800 mt-0.5">
+                        {[selectedEmployee.district, selectedEmployee.cityArea].filter(Boolean).join(', ') || 'Not Available'}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+
+                {/* Card 2: Employment & Current Farm Assignment */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3.5">
+                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-100 flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-emerald-600" />
+                    Employment & Current Farm Assignment
+                  </h4>
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Current Assigned Farm</dt>
+                      <dd className="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                        {getFarmDisplayName(selectedEmployee.farm)}
+                        <span className="font-mono text-[10px] text-slate-500">({selectedEmployee.farm})</span>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Farm Geographic Location</dt>
+                      <dd className="text-slate-800 mt-0.5">
+                        {farms.find((f) => f.farmId?.toLowerCase() === selectedEmployee.farm?.toLowerCase())?.farmLocation || 'Not Available'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Designation</dt>
+                      <dd className="font-semibold text-slate-900 mt-0.5">{selectedEmployee.designation || 'Not Available'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Employee Joining Date</dt>
+                      <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.joiningDate, 'Not Available')}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Daily Wages Hire Date</dt>
+                      <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.dailyWagesHireDate, 'Not Available')}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Last Farm Transfer Date</dt>
+                      <dd className="font-mono text-slate-800 mt-0.5">
+                        {formatDate(selectedEmployee.lastTransferDate || selectedEmployee.transferDate, 'No Transfers Recorded')}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Employment Status</dt>
+                      <dd className="font-semibold text-slate-800 mt-0.5">{selectedEmployee.employmentStatus || 'Active'}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Duty / Leave Status</dt>
+                      <dd className="font-semibold text-slate-800 mt-0.5">{selectedEmployee.employeeStatus}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Record Created</dt>
+                      <dd className="font-mono text-slate-500 text-[11px] mt-0.5">{formatDate(selectedEmployee.createdDate, 'Not Available')}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Last Updated</dt>
+                      <dd className="font-mono text-slate-500 text-[11px] mt-0.5">{formatDate(selectedEmployee.lastUpdated, 'Not Available')}</dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
+
+              {/* Card 3: Leave Entitlement Eligibility */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-100 flex items-center gap-1.5">
+                  <Shield className="w-4 h-4 text-purple-600" />
+                  Leave Entitlement Setup Eligibility
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-800 block">Monthly Off Leaves</span>
+                      <span className="text-[10px] text-slate-500">12 Monthly recurring off entitlement</span>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                      selectedEmployee.monthlyOffEligible !== false
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}>
+                      {selectedEmployee.monthlyOffEligible !== false ? 'Eligible' : 'Not Eligible'}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-800 block">Gazetted Leaves</span>
+                      <span className="text-[10px] text-slate-500">Official National holidays entitlement</span>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                      selectedEmployee.gazettedEligible !== false
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}>
+                      {selectedEmployee.gazettedEligible !== false ? 'Eligible' : 'Not Eligible'}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-800 block">Islamic Holidays</span>
+                      <span className="text-[10px] text-slate-500">Eid & Islamic festival entitlement</span>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                      selectedEmployee.islamicEligible !== false
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}>
+                      {selectedEmployee.islamicEligible !== false ? 'Eligible' : 'Not Eligible'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: TRANSFER (TRANSFER FORM + COMPLETE TRANSFER HISTORY) */}
+          {detailsTab === 'transfer' && (
+            <div className="space-y-6 animate-fadeIn">
+              {/* Transfer Form Card */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs space-y-5">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <ArrowRightLeft className="w-4 h-4 text-blue-600" />
+                      Employee Farm Transfer Form
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Transfer <span className="font-semibold text-slate-900">{selectedEmployee.employeeName}</span> ({selectedEmployee.employeeId}) to another Grand Parent poultry farm.
+                    </p>
+                  </div>
+                  <span className="px-3 py-1 rounded-xl bg-blue-50 text-blue-700 font-mono text-xs font-bold border border-blue-200">
+                    {selectedEmployee.employeeId}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4 p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                  <div>
+                    <span className="text-slate-400 font-medium block text-[10px] uppercase">Selected Employee</span>
+                    <span className="font-bold text-slate-900">{selectedEmployee.employeeName}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-medium block text-[10px] uppercase">Employee ID</span>
+                    <span className="font-mono font-bold text-blue-600">{selectedEmployee.employeeId}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-medium block text-[10px] uppercase">Current Source Farm</span>
+                    <span className="font-bold text-slate-900">
+                      {getFarmDisplayName(selectedEmployee.farm)} ({selectedEmployee.farm})
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-medium block text-[10px] uppercase">Current Designation</span>
+                    <span className="font-medium text-slate-800">{selectedEmployee.designation}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-medium block text-[10px] uppercase">Time in Current Farm</span>
+                    <span className="font-bold text-blue-700">
+                      {calculateTimeInCurrentFarm(selectedEmployee, allTransfers)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {/* Field A: Destination Farm */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Destination Farm <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={transferDestFarm}
+                      onChange={(e) => setTransferDestFarm(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    >
+                      <option value="">-- Select Destination Farm --</option>
+                      {farms
+                        .filter((f) => f.farmId?.toLowerCase() !== selectedEmployee.farm?.toLowerCase())
+                        .map((f) => (
+                          <option key={f.farmId} value={f.farmId}>
+                            {f.farmName} ({f.farmId})
+                          </option>
+                        ))}
+                    </select>
+                    <p className="text-[10px] text-slate-400 mt-0.5">Current farm is automatically excluded.</p>
+                  </div>
+
+                  {/* Field B: Transfer Date */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Effective Transfer Date <span className="text-rose-500">*</span>
+                    </label>
+                    <DateInput
+                      required
+                      value={transferEffectiveDate}
+                      onChange={(e) => setTransferEffectiveDate(e.target.value)}
+                      title="Effective Transfer Date"
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                    <p className="text-[10px] text-slate-400 mt-0.5">Past, present, and future dates are accepted.</p>
+                  </div>
+
+                  {/* Field C: Destination Designation */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Destination Designation
+                    </label>
+                    <select
+                      value={transferDestDesig || selectedEmployee.designation}
+                      onChange={(e) => setTransferDestDesig(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    >
+                      {allDesignations.map((d) => (
+                        <option key={d.designationId} value={d.designationName}>
+                          {d.designationName}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[10px] text-slate-400 mt-0.5">Retains current designation by default.</p>
+                  </div>
+                </div>
+
+                {/* Field D: Transfer Remarks */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Transfer Remarks / Reason <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={transferRemarksInput}
+                    onChange={(e) => setTransferRemarksInput(e.target.value)}
+                    placeholder="Enter reason for farm transfer, administrative authorization, or relevant notes..."
+                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                </div>
+
+                {/* Field E: Transfer Button */}
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTransferDestFarm('');
+                      setTransferRemarksInput('');
+                    }}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    Reset Form
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isTransferring || !transferDestFarm || !transferEffectiveDate}
+                    onClick={() => handleExecuteTransfer(selectedEmployee)}
+                    className="flex items-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-xs rounded-xl shadow-2xs transition cursor-pointer"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    <span>{isTransferring ? 'Processing Transfer...' : 'Transfer Employee'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Complete Transfer History Table */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2">
+                    <History className="w-4 h-4 text-blue-600" />
+                    <h3 className="text-sm font-bold text-slate-900">Complete Transfer History</h3>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                      {allTransfers.filter((t) => t.employeeId === selectedEmployee.employeeId).length} Records
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Chronological audit log for {selectedEmployee.employeeId}
+                  </span>
+                </div>
+
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
+                        <tr>
+                          <th className="px-3.5 py-2.5 font-bold">Transfer ID</th>
+                          <th className="px-3 py-2.5 font-bold">Previous Farm</th>
+                          <th className="px-3 py-2.5 font-bold">Destination Farm</th>
+                          <th className="px-3 py-2.5 font-bold">Effective Transfer Date</th>
+                          <th className="px-3 py-2.5 font-bold">Time Spent at Farm</th>
+                          <th className="px-3 py-2.5 font-bold">Remarks</th>
+                          <th className="px-3 py-2.5 font-bold">Transferred By</th>
+                          <th className="px-3.5 py-2.5 font-bold text-right">Recorded At</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(() => {
+                          const empTfs = allTransfers.filter((t) => t.employeeId === selectedEmployee.employeeId);
+                          if (empTfs.length === 0) {
+                            return (
+                              <tr>
+                                <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                                  <div className="space-y-1">
+                                    <p className="font-medium text-slate-600">No transfer history records found for this employee.</p>
+                                    <p className="text-[11px] text-slate-500">
+                                      Employee has remained at initial assigned farm <span className="font-semibold text-slate-700">{getFarmDisplayName(selectedEmployee.farm)}</span> since joining ({formatDate(selectedEmployee.joiningDate)}). Time Spent at Farm: <span className="font-bold text-blue-700">{calculateTimeInCurrentFarm(selectedEmployee, allTransfers)}</span>.
+                                    </p>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          const currentEffective = getEffectiveCurrentFarmStartDate(selectedEmployee, allTransfers);
+                          const sortedRecords = [...empTfs].sort((a, b) => {
+                            const dateA = a.transferDate || a.createdDate || '';
+                            const dateB = b.transferDate || b.createdDate || '';
+                            return dateB.localeCompare(dateA);
+                          });
+
+                          return sortedRecords.map((record) => {
+                            const isCurrentAssignment = Boolean(
+                              (currentEffective.transferRecord &&
+                                currentEffective.transferRecord.transferId === record.transferId) ||
+                              (!currentEffective.transferRecord &&
+                                (record.newFarmId || '').trim().toLowerCase() === (selectedEmployee.farm || '').trim().toLowerCase())
+                            );
+                            const spent = calculateTimeSpentAtFarm(record, empTfs, selectedEmployee);
+                            const isInitialAssignment = !record.previousFarmId || record.transferRemarks?.includes('Initial Farm Assignment');
+
+                            return (
+                              <tr
+                                key={record.transferId}
+                                className={`transition ${isCurrentAssignment ? 'bg-blue-50/50 hover:bg-blue-50/80' : 'hover:bg-slate-50/80'}`}
+                              >
+                                <td className="px-3.5 py-2.5 font-mono text-[11px] font-bold text-blue-600">
+                                  <div className="flex items-center gap-1.5">
+                                    <span>{record.transferId}</span>
+                                    {isCurrentAssignment && (
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-100 text-blue-700 border border-blue-200 uppercase">
+                                        Current
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  {isInitialAssignment ? (
+                                    <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 font-medium text-[11px] italic">
+                                      Initial Assignment
+                                    </span>
+                                  ) : (
+                                    <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[11px]">
+                                      {getFarmDisplayName(record.previousFarmId)} ({record.previousFarmId})
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[11px]">
+                                    {getFarmDisplayName(record.newFarmId)} ({record.newFarmId})
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 font-mono font-bold text-slate-900 text-[11px]">
+                                  {formatDate(record.transferDate)}
+                                </td>
+                                <td className="px-3 py-2.5 font-medium text-[11px] whitespace-nowrap">
+                                  {spent.isCurrent ? (
+                                    <span className="font-bold text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded-md border border-blue-200">
+                                      {spent.durationText}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-700 font-medium">
+                                      {spent.durationText}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 text-slate-600 max-w-xs truncate" title={record.transferRemarks || ''}>
+                                  {record.transferRemarks || '—'}
+                                </td>
+                                <td className="px-3 py-2.5 text-slate-600">
+                                  {record.transferredBy || '—'}
+                                </td>
+                                <td className="px-3.5 py-2.5 text-right font-mono text-[10px] text-slate-400">
+                                  {record.createdDate ? new Date(record.createdDate).toLocaleString() : '—'}
+                                </td>
+                              </tr>
+                            );
+                          });
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUB-VIEW: EDIT EMPLOYEE PROFILE */}
       {activeSubTab === 'list' && editingEmployee && (
         <div className="max-w-4xl mx-auto space-y-6">
-          {/* Header Card / Navigation */}
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
@@ -1719,7 +2101,6 @@ export const EmployeeManagement: React.FC = () => {
               </div>
             </div>
 
-            {/* Employee Identity Summary strip */}
             <div className="mt-4 p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex flex-wrap items-center gap-4 sm:gap-6">
                 <div>
@@ -1737,16 +2118,11 @@ export const EmployeeManagement: React.FC = () => {
                   <span className="text-slate-800 font-medium">{getFarmDisplayName(editingEmployee.farm)} ({editingEmployee.farm})</span>
                 </div>
               </div>
-              <p className="text-xs text-slate-500">
-                Only Name, Designation, Joining Date, Date of Birth, Transfer Date, Region, and Employment Status are editable here per Master Blueprint.
-              </p>
             </div>
           </div>
 
-          {/* Form Card */}
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {/* 1. Employee ID (Read-only) */}
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-1">
                   Employee ID (Read-only)
@@ -1754,15 +2130,11 @@ export const EmployeeManagement: React.FC = () => {
                 <input
                   type="text"
                   disabled
-                  autoComplete="off"
-                  data-lpignore="true"
                   value={editingEmployee.employeeId}
                   className="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-500 cursor-not-allowed font-mono"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Immutable employee identifier.</p>
               </div>
 
-              {/* 2. Employee Name */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Employee Name <span className="text-rose-500">*</span>
@@ -1771,13 +2143,10 @@ export const EmployeeManagement: React.FC = () => {
                   type="text"
                   value={editForm.employeeName}
                   onChange={(e) => setEditForm({ ...editForm, employeeName: e.target.value })}
-                  placeholder="e.g. Muhammad Ali"
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Full official name of the employee.</p>
               </div>
 
-              {/* 3. Designation */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Designation <span className="text-rose-500">*</span>
@@ -1787,7 +2156,6 @@ export const EmployeeManagement: React.FC = () => {
                   onChange={(e) => setEditForm({ ...editForm, designation: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 >
-                  {/* If employee's current designation is inactive, preserve it in options */}
                   {editForm.designation && !designations.some((d) => d.designationName === editForm.designation) && (
                     <option value={editForm.designation}>{editForm.designation} (Current - Inactive)</option>
                   )}
@@ -1797,10 +2165,8 @@ export const EmployeeManagement: React.FC = () => {
                     </option>
                   ))}
                 </select>
-                <p className="text-[10px] text-slate-400 mt-1">Role or designation assigned to employee.</p>
               </div>
 
-              {/* 4. Joining Date */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Joining Date <span className="text-rose-500">*</span>
@@ -1811,10 +2177,8 @@ export const EmployeeManagement: React.FC = () => {
                   onChange={(e) => setEditForm({ ...editForm, joiningDate: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Date employee joined K&N's GP Farm.</p>
               </div>
 
-              {/* 5. Date of Birth */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -1824,10 +2188,8 @@ export const EmployeeManagement: React.FC = () => {
                   onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Official date of birth.</p>
               </div>
 
-              {/* 6. Transfer Date */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -1837,10 +2199,8 @@ export const EmployeeManagement: React.FC = () => {
                   onChange={(e) => setEditForm({ ...editForm, transferDate: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Date of last farm transfer (if applicable).</p>
               </div>
 
-              {/* CNIC Number */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   CNIC Number <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -1852,10 +2212,8 @@ export const EmployeeManagement: React.FC = () => {
                   placeholder="e.g. 12345-6789012-3"
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Optional CNIC number.</p>
               </div>
 
-              {/* CNIC Expiry Date */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   CNIC Expiry Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -1865,10 +2223,8 @@ export const EmployeeManagement: React.FC = () => {
                   onChange={(e) => setEditForm({ ...editForm, cnicExpiryDate: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Optional CNIC expiry date.</p>
               </div>
 
-              {/* Location */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Location <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -1880,10 +2236,8 @@ export const EmployeeManagement: React.FC = () => {
                   placeholder="e.g. Rawalpindi"
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Location of employee.</p>
               </div>
 
-              {/* Mobile Number */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Mobile Number <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -1895,10 +2249,8 @@ export const EmployeeManagement: React.FC = () => {
                   placeholder="e.g. 03001234567"
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">Mobile contact number.</p>
               </div>
 
-              {/* 10. Employment Status */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Employment Status <span className="text-rose-500">*</span>
@@ -1911,13 +2263,9 @@ export const EmployeeManagement: React.FC = () => {
                   <option value="Active">Active (Company Employee Record Active)</option>
                   <option value="Inactive">Inactive (Company Employee Record Retained / Discontinued)</option>
                 </select>
-                <p className="text-[10px] text-slate-500 mt-1">
-                  Note: Employment Status controls company record retention and is completely separate from Leave Status.
-                </p>
               </div>
             </div>
 
-            {/* Form Footer Controls */}
             <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3 pt-6 border-t border-slate-200">
               <button
                 type="button"
@@ -1953,7 +2301,6 @@ export const EmployeeManagement: React.FC = () => {
       {/* SUB-VIEW 2: ADD NEW EMPLOYEE WORKFLOW */}
       {activeSubTab === 'add' && !isGuest && (
         <div className="max-w-4xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-          {/* Stepper Header */}
           <div className="flex items-center justify-between border-b border-slate-200 pb-4 mb-6">
             <div className="flex items-center gap-3">
               <span
@@ -1982,9 +2329,7 @@ export const EmployeeManagement: React.FC = () => {
             </div>
             <span className="text-slate-300">→</span>
             <div className="flex items-center gap-3">
-              <span
-                className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold bg-slate-100 text-slate-500"
-              >
+              <span className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold bg-slate-100 text-slate-500">
                 3
               </span>
               <span className="text-xs font-semibold text-slate-400">
@@ -1993,16 +2338,13 @@ export const EmployeeManagement: React.FC = () => {
             </div>
           </div>
 
-          {/* STEP 1: EMPLOYEE INFORMATION (Exact 11-field order) */}
           {addStep === 'info' && (
             <div className="space-y-4">
               <p className="text-xs text-slate-500 leading-relaxed">
-                Step 1: Enter employee information. Fields 1 to 6 are required; Date of Birth, Last Transfer Date (conditional), Province, District, and City / Area are optional. Employee status starts automatically as{' '}
-                <span className="text-emerald-600 font-semibold">Present/Active</span>.
+                Step 1: Enter employee information. Fields 1 to 6 are required; Date of Birth, Last Transfer Date (conditional), CNIC, Location, and Mobile are optional.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* 1. Employee Registration Type — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     1. Employee Registration Type <span className="text-rose-500">*</span>
@@ -2023,10 +2365,8 @@ export const EmployeeManagement: React.FC = () => {
                     <option value="New Employee">New Employee</option>
                     <option value="Already in Service">Already in Service</option>
                   </select>
-                  <p className="text-[10px] text-slate-400 mt-1">Select registration status (New Employee or Already in Service).</p>
                 </div>
 
-                {/* 2. Employee ID — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     2. Employee ID <span className="text-rose-500">*</span>
@@ -2034,18 +2374,14 @@ export const EmployeeManagement: React.FC = () => {
                   <input
                     type="text"
                     required
-                    autoComplete="off"
-                    data-lpignore="true"
                     value={addForm.employeeId}
                     onFocus={selectOnFocus}
                     onChange={(e) => setAddForm({ ...addForm, employeeId: e.target.value.toUpperCase() })}
                     placeholder="e.g. EMP-101"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Unique, permanent, immutable Employee ID.</p>
                 </div>
 
-                {/* 3. Employee Name — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     3. Employee Name <span className="text-rose-500">*</span>
@@ -2061,7 +2397,6 @@ export const EmployeeManagement: React.FC = () => {
                   />
                 </div>
 
-                {/* 4. Designation — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     4. Designation <span className="text-rose-500">*</span>
@@ -2080,7 +2415,6 @@ export const EmployeeManagement: React.FC = () => {
                   </select>
                 </div>
 
-                {/* 5. Farm — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     5. Farm <span className="text-rose-500">*</span>
@@ -2100,7 +2434,6 @@ export const EmployeeManagement: React.FC = () => {
                   </select>
                 </div>
 
-                {/* 6. Joining Date — Required */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     6. Joining Date <span className="text-rose-500">*</span>
@@ -2111,10 +2444,8 @@ export const EmployeeManagement: React.FC = () => {
                     onChange={(e) => setAddForm({ ...addForm, joiningDate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Official joining date.</p>
                 </div>
 
-                {/* 7. Date of Birth — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     7. Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -2124,10 +2455,8 @@ export const EmployeeManagement: React.FC = () => {
                     onChange={(e) => setAddForm({ ...addForm, dateOfBirth: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional. Can be entered or updated later.</p>
                 </div>
 
-                {/* 8. Last Transfer Date — Optional / Conditional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     8. Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -2142,16 +2471,8 @@ export const EmployeeManagement: React.FC = () => {
                         : 'bg-white border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'
                     }`}
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">
-                    {addForm.registrationType === 'New Employee'
-                      ? 'Disabled for New Employee. User cannot enter a Last Transfer Date.'
-                      : addForm.registrationType === 'Already in Service'
-                      ? 'Optional. Enter employee’s latest transfer date if applicable.'
-                      : 'Disabled. Select Employee Registration Type first.'}
-                  </p>
                 </div>
 
-                {/* 9. CNIC Number — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     9. CNIC Number <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -2164,10 +2485,8 @@ export const EmployeeManagement: React.FC = () => {
                     placeholder="e.g. 12345-6789012-3"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional CNIC number.</p>
                 </div>
 
-                {/* 10. CNIC Expiry Date — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     10. CNIC Expiry Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -2177,10 +2496,8 @@ export const EmployeeManagement: React.FC = () => {
                     onChange={(e) => setAddForm({ ...addForm, cnicExpiryDate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional CNIC expiry date.</p>
                 </div>
 
-                {/* 11. Location — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     11. Location <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -2193,10 +2510,8 @@ export const EmployeeManagement: React.FC = () => {
                     placeholder="e.g. Rawalpindi"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional location name.</p>
                 </div>
 
-                {/* 12. Mobile Number — Optional */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     12. Mobile Number <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
@@ -2209,7 +2524,6 @@ export const EmployeeManagement: React.FC = () => {
                     placeholder="e.g. 03001234567"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">Optional mobile contact number.</p>
                 </div>
               </div>
 
@@ -2244,7 +2558,6 @@ export const EmployeeManagement: React.FC = () => {
             </div>
           )}
 
-          {/* STEP 2: EMPLOYEE SUMMARY */}
           {addStep === 'summary' && (
             <div className="space-y-4">
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
@@ -2252,92 +2565,68 @@ export const EmployeeManagement: React.FC = () => {
                   Employee Information Summary
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
-                  {/* 1. Employee Registration Type */}
                   <div>
                     <span className="text-slate-500">1. Registration Type:</span>
                     <p className="font-semibold text-blue-700">{addForm.registrationType}</p>
                   </div>
-
-                  {/* 2. Employee ID */}
                   <div>
                     <span className="text-slate-500">2. Employee ID:</span>
                     <p className="font-mono font-bold text-slate-900">{addForm.employeeId}</p>
                   </div>
-
-                  {/* 3. Employee Name */}
                   <div>
                     <span className="text-slate-500">3. Employee Name:</span>
                     <p className="font-semibold text-slate-900">{addForm.employeeName}</p>
                   </div>
-
-                  {/* 4. Designation */}
                   <div>
                     <span className="text-slate-500">4. Designation:</span>
                     <p className="text-slate-800 font-medium">{addForm.designation}</p>
                   </div>
-
-                  {/* 5. Farm */}
                   <div>
                     <span className="text-slate-500">5. Farm:</span>
                     <p className="text-slate-800 font-medium">
                       {getFarmDisplayName(addForm.farm)} ({addForm.farm})
                     </p>
                   </div>
-
-                  {/* 6. Joining Date */}
                   <div>
                     <span className="text-slate-500">6. Joining Date:</span>
                     <p className="text-slate-800 font-medium">{formatDate(addForm.joiningDate)}</p>
                   </div>
-
-                  {/* 7. Date of Birth — Optional */}
                   {addForm.dateOfBirth && addForm.dateOfBirth.trim() !== '' && (
                     <div>
                       <span className="text-slate-500">7. Date of Birth:</span>
                       <p className="text-slate-800">{formatDate(addForm.dateOfBirth)}</p>
                     </div>
                   )}
-
-                  {/* 8. Last Transfer Date — Conditional */}
                   {addForm.registrationType === 'Already in Service' && addForm.lastTransferDate && addForm.lastTransferDate.trim() !== '' && (
                     <div>
                       <span className="text-slate-500">8. Last Transfer Date:</span>
                       <p className="text-slate-800">{formatDate(addForm.lastTransferDate)}</p>
                     </div>
                   )}
-
-                  {/* 9. CNIC Number — Optional */}
                   {addForm.cnicNumber && addForm.cnicNumber.trim() !== '' && (
                     <div>
                       <span className="text-slate-500">9. CNIC Number:</span>
                       <p className="text-slate-800 font-medium">{addForm.cnicNumber}</p>
                     </div>
                   )}
-
-                  {/* 10. CNIC Expiry Date — Optional */}
                   {addForm.cnicExpiryDate && addForm.cnicExpiryDate.trim() !== '' && (
                     <div>
                       <span className="text-slate-500">10. CNIC Expiry Date:</span>
                       <p className="text-slate-800">{formatDate(addForm.cnicExpiryDate)}</p>
                     </div>
                   )}
-
-                  {/* 11. Location — Optional */}
                   {addForm.location && addForm.location.trim() !== '' && (
                     <div>
                       <span className="text-slate-500">11. Location:</span>
                       <p className="text-slate-800">{addForm.location}</p>
                     </div>
                   )}
-
-                  {/* 12. Mobile Number — Optional */}
                   {addForm.mobileNumber && addForm.mobileNumber.trim() !== '' && (
                     <div>
                       <span className="text-slate-500">12. Mobile Number:</span>
                       <p className="text-slate-800">{addForm.mobileNumber}</p>
                     </div>
                   )}
-
                   <div>
                     <span className="text-slate-500">Initial Status:</span>
                     <p className="text-emerald-600 font-semibold">Present/Active</p>
@@ -2381,32 +2670,18 @@ export const EmployeeManagement: React.FC = () => {
             </div>
           </div>
 
-          {/* Bulk Import Guidance Card */}
           <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2 text-xs text-slate-700">
             <div className="font-semibold text-blue-900 flex items-center gap-1.5 text-xs">
               <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>Bulk Import Guidelines (Synchronized with Add New Employee Form):</span>
+              <span>Bulk Import Guidelines:</span>
             </div>
             <ul className="space-y-1 list-disc list-inside text-[11px] text-slate-600 leading-relaxed">
-              <li>
-                <span className="font-medium text-slate-800">12 Form Fields:</span> Registration Type, Employee ID, Employee Name, Designation, Farm, Joining Date, Date of Birth, Last Transfer Date, CNIC Number, CNIC Expiry Date, Location, Mobile Number.
-              </li>
-              <li>
-                <span className="font-medium text-slate-800">Standard Date Format:</span> Use <span className="font-mono font-semibold text-blue-800">DD/MM/YYYY</span> (e.g. <span className="font-mono text-slate-800">01/10/2026</span>, <span className="font-mono text-slate-800">15/05/1995</span>).
-              </li>
-              <li>
-                <span className="font-medium text-slate-800">Two Sample Rows:</span> The template includes 2 example rows (<span className="font-mono font-semibold">SAMPLE-001</span> & <span className="font-mono font-semibold">SAMPLE-002</span>) for demonstration. Please remove or replace them before importing.
-              </li>
-              <li>
-                <span className="font-medium text-slate-800">Last Transfer Date:</span> Must be blank for <span className="italic">New Employee</span>; optional for <span className="italic">Already in Service</span>.
-              </li>
-              <li>
-                <span className="font-medium text-slate-800">No Leave Quotas:</span> Leave quotas and balances are managed separately under Quota Management and must NOT be added to this import template.
-              </li>
+              <li>Use the synchronized 12-field template.</li>
+              <li>Standard Date format: <span className="font-mono font-semibold text-blue-800">DD/MM/YYYY</span>.</li>
+              <li>Remove sample rows before importing.</li>
             </ul>
           </div>
 
-          {/* Action Buttons in exact sequence */}
           <div className={`grid grid-cols-1 ${uploadedFileName ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3`}>
             <button
               type="button"
@@ -2452,7 +2727,6 @@ export const EmployeeManagement: React.FC = () => {
             </button>
           </div>
 
-          {/* Hidden File Input */}
           <input
             type="file"
             id="bulkExcelFileInput"
@@ -2461,7 +2735,6 @@ export const EmployeeManagement: React.FC = () => {
             onChange={handleUploadExcelFile}
           />
 
-          {/* Upload Status Area */}
           {uploadedFileName && (
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 text-xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2">
@@ -2486,8 +2759,7 @@ export const EmployeeManagement: React.FC = () => {
                     type="button"
                     onClick={handleCancelBulkImport}
                     disabled={isImporting}
-                    title="Cancel and close preview"
-                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 rounded-lg transition cursor-pointer shadow-2xs disabled:opacity-50"
+                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 rounded-lg transition cursor-pointer disabled:opacity-50"
                   >
                     <X className="w-3.5 h-3.5" />
                     <span>Cancel / Close</span>
@@ -2529,7 +2801,6 @@ export const EmployeeManagement: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Action Bar inside Preview */}
                   <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
                     <button
                       type="button"
@@ -2560,381 +2831,6 @@ export const EmployeeManagement: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL 1: VIEW EMPLOYEE DETAILS (6 Authoritative Tabs: Profile, Leave Balance, Leave History, Active Leave-Return, Extensions, Transfer History) */}
-      {selectedEmployee && (
-        <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Modal Header */}
-            <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <span className="font-mono text-blue-600">{selectedEmployee.employeeId}</span>
-                  <span>-</span>
-                  <span>{selectedEmployee.employeeName}</span>
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {selectedEmployee.designation} · Farm {selectedEmployee.farm} · Status:{' '}
-                  <span className="font-semibold text-emerald-600">{selectedEmployee.employeeStatus}</span>
-                </p>
-              </div>
-              <button
-                onClick={() => setSelectedEmployee(null)}
-                className="p-1.5 rounded-lg bg-slate-200 text-slate-500 hover:text-slate-900 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* 6 Authoritative Tabs per Requirement 8 */}
-            <div className="flex border-b border-slate-200 bg-slate-50/50 overflow-x-auto px-4">
-              {[
-                { id: 'profile', label: '1. Profile' },
-                { id: 'balances', label: '2. Leave Balance' },
-                { id: 'records', label: '3. Leave History' },
-                { id: 'closures', label: '4. Active Leave-Return' },
-                { id: 'extensions', label: '5. Extensions' },
-                { id: 'transfers', label: '6. Transfer History' },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setDetailTab(tab.id as any)}
-                  className={`px-4 py-3 text-xs font-semibold whitespace-nowrap border-b-2 transition cursor-pointer ${
-                    detailTab === tab.id
-                      ? 'border-blue-600 text-blue-600 bg-white'
-                      : 'border-transparent text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Modal Tab Content */}
-            <div className="p-6 overflow-y-auto flex-1 text-xs text-slate-700">
-              {/* Tab 1: Profile */}
-              {detailTab === 'profile' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                    <div>
-                      <span className="text-slate-500 block">Registration Type:</span>
-                      <span className="font-semibold text-blue-700">{selectedEmployee.registrationType || <span className="text-slate-400 italic">—</span>}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">1. Employee ID:</span>
-                      <span className="font-mono font-bold text-blue-600 text-sm">{selectedEmployee.employeeId}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">2. Employee Name:</span>
-                      <span className="font-semibold text-slate-900 text-sm">{selectedEmployee.employeeName}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">3. Farm:</span>
-                      <span className="text-slate-800 font-medium">{getFarmDisplayName(selectedEmployee.farm)} ({selectedEmployee.farm})</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">4. Designation:</span>
-                      <span className="text-slate-800 font-medium">{selectedEmployee.designation}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">5. Joining Date:</span>
-                      <span className="text-slate-800 font-medium">{formatDate(selectedEmployee.joiningDate)}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">6. Date of Birth:</span>
-                      <span className="text-slate-800">{formatDate(selectedEmployee.dateOfBirth, 'Not Specified')}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">7. Last Transfer Date:</span>
-                      <span className="text-slate-800 font-medium">
-                        {formatDate(selectedEmployee.lastTransferDate || selectedEmployee.transferDate, '—')}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">8. CNIC Number:</span>
-                      <span className="text-slate-800">{selectedEmployee.cnicNumber || <span className="text-slate-400 italic">Not Specified</span>}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">9. CNIC Expiry Date:</span>
-                      <span className="text-slate-800">{formatDate(selectedEmployee.cnicExpiryDate, 'Not Specified')}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">10. Location:</span>
-                      <span className="text-slate-800">{selectedEmployee.location || <span className="text-slate-400 italic">Not Specified</span>}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">11. Mobile Number:</span>
-                      <span className="text-slate-800">{selectedEmployee.mobileNumber || <span className="text-slate-400 italic">Not Specified</span>}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Total Service:</span>
-                      <span className="font-semibold text-blue-700">{calculateTotalService(selectedEmployee.joiningDate)}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Employment Status:</span>
-                      <span className={`font-bold ${(selectedEmployee.employmentStatus || 'Active') === 'Active' ? 'text-emerald-600' : 'text-slate-600'}`}>
-                        {selectedEmployee.employmentStatus || 'Active'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Leave Status:</span>
-                      <span className="font-bold text-emerald-600">{selectedEmployee.employeeStatus}</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Tab 2: Leave Balance */}
-              {detailTab === 'balances' && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                    {leaveTypes.map((lt) => {
-                      const b = employeeBalances.find((x) => x.leaveTypeId === lt.leaveTypeId);
-                      const authBal = calculateAuthoritativeLeaveBalance({
-                        employeeId: selectedEmployee.employeeId,
-                        leaveTypeId: lt.leaveTypeId,
-                        leaveType: lt,
-                        leaveRecords: employeeRecords as any[],
-                        extensions: employeeExtensions as any[],
-                        closures: employeeClosures as any[],
-                      });
-
-                      const isUnlimited = lt.quotaType === 'Unlimited';
-                      const assigned = isUnlimited ? 'Unlimited' : (b ? b.totalQuota : authBal.totalEffectiveQuota);
-                      const used = authBal.usedDays;
-                      const remaining = isUnlimited ? 'Unlimited' : (typeof assigned === 'number' ? Math.max(0, assigned - used) : authBal.remainingDays);
-                      const maxLimit = isUnlimited ? 'Unlimited' : (lt.maximumQuota ?? lt.totalQuota ?? 0);
-                      return (
-                        <div key={lt.leaveTypeId} className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm">
-                          <div className="flex justify-between items-start">
-                            <span className="font-semibold text-slate-900">{lt.leaveTypeName}</span>
-                            <span className="text-[10px] text-slate-500">{lt.category}</span>
-                          </div>
-                          <div className="mt-2 flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
-                            <span className="text-slate-500">Assigned: <strong className="text-slate-800 font-mono">{assigned}</strong></span>
-                            <span className="text-amber-600 font-medium">Used: <strong className="font-mono">{used}</strong></span>
-                            <span className="font-bold text-emerald-600">Rem: <strong className="font-mono">{remaining}</strong></span>
-                          </div>
-                          <div className="mt-1 text-[10px] text-slate-400 font-mono">
-                            Max Allowed: {maxLimit}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Tab 3: Leave History */}
-              {detailTab === 'records' && (
-                <div className="space-y-2">
-                  {employeeRecords.map((r) => (
-                    <div key={r.leaveId} className="p-3 bg-white border border-slate-200 rounded-xl space-y-1 shadow-sm">
-                      <div className="flex justify-between items-center">
-                        <span className="font-mono font-bold text-blue-600">{r.leaveId}</span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">
-                          {r.status}
-                        </span>
-                      </div>
-                      <p className="text-slate-700">
-                        From: <span className="font-semibold text-slate-900">{formatDate(r.leaveStartDate)}</span> → Expected Return:{' '}
-                        <span className="font-semibold text-slate-900">{formatDate(r.expectedReturnDate)}</span> ({r.totalLeaveDays} calendar days)
-                      </p>
-                      <div className="pt-2">
-                        <LeaveBreakdownTable
-                          selectedLeaveTypes={r.selectedLeaveTypes}
-                          extensions={employeeExtensions.filter((e) => e.leaveId === r.leaveId)}
-                          leaveTypes={leaveTypes}
-                          employeeBalances={employeeBalances}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                  {employeeRecords.length === 0 && (
-                    <p className="text-center text-slate-400 py-6">No historical leave records found.</p>
-                  )}
-                </div>
-              )}
-
-              {/* Tab 4: Active Leave-Return */}
-              {detailTab === 'closures' && (
-                <div className="space-y-2">
-                  {employeeClosures.map((c) => (
-                    <div key={c.returnId} className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm">
-                      <div className="flex justify-between">
-                        <span className="font-mono font-bold text-emerald-600">{c.returnId}</span>
-                        <span className="font-semibold text-slate-700">Status: {c.returnStatus}</span>
-                      </div>
-                      <p className="text-slate-600 mt-1">
-                        Actual Return Date: <span className="text-slate-900 font-semibold">{c.actualReturnDate}</span> |
-                        Overdue: {c.overdueDays} days | Restored: {c.unusedDaysRestored} days
-                      </p>
-                    </div>
-                  ))}
-                  {employeeClosures.length === 0 && (
-                    <p className="text-center text-slate-400 py-6">No return/closure records logged.</p>
-                  )}
-                </div>
-              )}
-
-              {/* Tab 5: Extensions */}
-              {detailTab === 'extensions' && (
-                <div className="space-y-2">
-                  {employeeExtensions.map((ext) => (
-                    <div key={ext.extensionId} className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm">
-                      <div className="flex justify-between">
-                        <span className="font-mono font-bold text-amber-600">{ext.extensionId}</span>
-                        <span className="font-semibold text-slate-800">+{ext.extensionDays} Extension Days</span>
-                      </div>
-                      <p className="text-slate-600 mt-1">
-                        Prev Return: {ext.previousExpectedReturnDate} → New Return: {ext.newExpectedReturnDate}
-                      </p>
-                      {ext.extensionRemarks && (
-                        <p className="text-[11px] text-slate-500 italic mt-0.5">Remarks: {ext.extensionRemarks}</p>
-                      )}
-                    </div>
-                  ))}
-                  {employeeExtensions.length === 0 && (
-                    <p className="text-center text-slate-400 py-6">No leave extension records found.</p>
-                  )}
-                </div>
-              )}
-
-              {/* Tab 6: Transfer History */}
-              {detailTab === 'transfers' && (
-                <div className="space-y-2">
-                  {employeeTransfers.map((tf) => (
-                    <div key={tf.transferId} className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm">
-                      <div className="flex justify-between">
-                        <span className="font-mono text-slate-500">{tf.transferId}</span>
-                        <span className="text-slate-400">{tf.transferDate}</span>
-                      </div>
-                      <p className="text-slate-900 font-medium mt-1">
-                        Transferred from <span className="text-amber-600 font-semibold">{tf.previousFarmId}</span> →{' '}
-                        <span className="text-emerald-600 font-semibold">{tf.newFarmId}</span>
-                      </p>
-                      <p className="text-[11px] text-slate-500">Transferred By: {tf.transferredBy}</p>
-                    </div>
-                  ))}
-                  {employeeTransfers.length === 0 && (
-                    <p className="text-center text-slate-400 py-6">No farm transfer history for this employee.</p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
-              <button
-                onClick={() => setSelectedEmployee(null)}
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-semibold cursor-pointer transition"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-
-
-      {/* MODAL 3: FARM TRANSFER (Production Manager Only, Requirement 35) */}
-      {transferringEmployee && isPM && (
-        <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <ArrowRightLeft className="w-4 h-4 text-amber-600" />
-              Transfer Employee to Another GP Farm
-            </h3>
-            <p className="text-xs text-slate-500">
-              Transferring <span className="text-slate-900 font-semibold">{transferringEmployee.employeeName}</span> (ID:{' '}
-              <span className="font-mono text-blue-600">{transferringEmployee.employeeId}</span>) from Current Farm:{' '}
-              <span className="text-slate-900 font-bold">{transferringEmployee.farm}</span>.
-            </p>
-
-            {/* 1. Destination Farm */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Select Destination Farm <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={transferForm.newFarmId}
-                onChange={(e) => setTransferForm({ ...transferForm, newFarmId: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              >
-                <option value="">Select Destination Farm...</option>
-                {farms
-                  .filter((f) => f.farmId !== transferringEmployee.farm)
-                  .map((f) => (
-                    <option key={f.farmId} value={f.farmId}>
-                      {f.farmName} ({f.farmId}) - {f.farmLocation}
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            {/* 2. Designation at New Farm */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Designation at New Farm</label>
-              <select
-                value={transferForm.newDesignation}
-                onChange={(e) => setTransferForm({ ...transferForm, newDesignation: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              >
-                {designations.map((d) => (
-                  <option key={d.designationId} value={d.designationName}>
-                    {d.designationName}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 3. Transfer Date */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Transfer Date <span className="text-rose-500">*</span>
-              </label>
-              <DateInput
-                required
-                value={transferForm.transferDate}
-                onChange={(e) => setTransferForm({ ...transferForm, transferDate: e.target.value })}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-              <p className="text-[10px] text-slate-400 mt-1">
-                Defaults to today ({formatDate(new Date())}), but you can select an effective transfer date in the past or future.
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Transfer Remarks</label>
-              <textarea
-                rows={2}
-                value={transferForm.transferRemarks}
-                onChange={(e) => setTransferForm({ ...transferForm, transferRemarks: e.target.value })}
-                placeholder="Reason for transfer / Administrative order reference..."
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
-            </div>
-
-            <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setTransferringEmployee(null)}
-                className="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmFarmTransfer}
-                className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
-              >
-                Confirm Farm Transfer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* SUB-VIEW 5: PERMANENT DELETE EMPLOYEE SUB-MODULE */}
       {activeSubTab === 'delete' && (
         <div className="space-y-5 animate-fadeIn">
@@ -2951,7 +2847,6 @@ export const EmployeeManagement: React.FC = () => {
               </div>
             </div>
 
-            {/* Search Input */}
             <div className="relative max-w-md">
               <input
                 type="text"
@@ -2962,7 +2857,6 @@ export const EmployeeManagement: React.FC = () => {
               />
             </div>
 
-            {/* Employee Selection List */}
             <div className="border border-slate-200 rounded-xl overflow-hidden max-h-80 overflow-y-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
@@ -2971,7 +2865,6 @@ export const EmployeeManagement: React.FC = () => {
                     <th className="px-3 py-2.5 font-bold">Name</th>
                     <th className="px-3 py-2.5 font-bold">Designation</th>
                     <th className="px-3 py-2.5 font-bold">Farm Name</th>
-                    <th className="px-3 py-2.5 font-bold">Status</th>
                     <th className="px-3.5 py-2.5 text-right font-bold">Action</th>
                   </tr>
                 </thead>
@@ -2990,7 +2883,6 @@ export const EmployeeManagement: React.FC = () => {
                         <td className="px-3 py-2.5 font-semibold text-slate-900">{emp.employeeName}</td>
                         <td className="px-3 py-2.5 text-slate-600">{emp.designation}</td>
                         <td className="px-3 py-2.5 text-slate-600">{getFarmDisplayName(emp.farm)}</td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-700">{emp.employeeStatus}</td>
                         <td className="px-3.5 py-2.5 text-right">
                           <button
                             type="button"
@@ -3012,64 +2904,36 @@ export const EmployeeManagement: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL 5: DELETE EMPLOYEE CONFIRMATION */}
-      {employeeToDelete && !isGuest && (
+      {/* CONFIRMATION MODAL FOR DELETION */}
+      {employeeToDelete && (
         <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-white border border-rose-200 rounded-2xl p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-3 pb-3 border-b border-rose-100">
-              <div className="w-10 h-10 rounded-xl bg-rose-100 border border-rose-200 flex items-center justify-center text-rose-600 shrink-0">
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Permanent Delete Employee</h3>
-                <p className="text-xs text-rose-700 font-semibold">Complete Database & Transaction Data Removal</p>
-              </div>
+            <div className="flex items-center gap-3 text-rose-600">
+              <AlertTriangle className="w-6 h-6 shrink-0" />
+              <h3 className="text-base font-bold text-slate-900">
+                Permanently Delete Employee ({employeeToDelete.employeeId})
+              </h3>
             </div>
 
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Employee ID:</span>
-                <span className="font-mono font-bold text-blue-600">{employeeToDelete.employeeId}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Employee Name:</span>
-                <span className="font-bold text-slate-900">{employeeToDelete.employeeName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Designation & Farm:</span>
-                <span className="font-medium text-slate-800">{employeeToDelete.designation} · Farm {employeeToDelete.farm}</span>
-              </div>
-            </div>
-
-            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-950 space-y-2">
-              <p className="font-bold text-rose-900">
-                This action will permanently delete the employee and ALL of their historical data, including leave transactions, leave history, leave extensions, returns, balances, transfer history, and employee-related records. This action cannot be undone.
+            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-950 space-y-1.5 leading-relaxed">
+              <p className="font-semibold">
+                Warning: This action will permanently remove employee <span className="underline">{employeeToDelete.employeeName}</span> ({employeeToDelete.employeeId}) and ALL associated database records across 12 collections (Leave balances, leave history, extensions, closures, transactions, farm transfers, user accounts, quotas, adjustments, and carry forward records).
               </p>
-              <ul className="list-disc list-inside space-y-0.5 text-[11px] text-rose-800 font-medium">
-                <li>Employee Profile document (`Employees`)</li>
-                <li>All Employee Quota records & Multi-Year History (`EmployeeQuotas`)</li>
-                <li>All Quota Adjustments audit records (`QuotaAdjustments`)</li>
-                <li>All Carry-Forward transactions (`CarryForwardRecords`)</li>
-                <li>All Leave Balances for all leave types (`LeaveBalances`)</li>
-                <li>All Active, Scheduled, Overdue & Returned Leave Records (`LeaveRecords`)</li>
-                <li>All Leave Extensions (`LeaveExtensions`) & Return Closures (`LeaveClosures`)</li>
-                <li>All Leave Transaction Logs (`LeavesTransactions` & `LeaveTransactions`)</li>
-                <li>Farm Transfer History (`FarmTransferHistory`) & User Login (`Users`)</li>
-              </ul>
+              <p className="text-[11px] text-rose-900">
+                This operation is irreversible. To confirm, please type the exact Employee ID below:
+              </p>
             </div>
 
-            <div className="space-y-1.5 pt-1">
-              <label className="block text-xs font-semibold text-slate-700">
-                To confirm deletion, type employee ID <strong className="font-mono text-rose-700 font-bold">{employeeToDelete.employeeId}</strong> below:
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Type Employee ID to Confirm: <span className="font-mono font-bold text-rose-600">{employeeToDelete.employeeId}</span>
               </label>
               <input
                 type="text"
-                autoComplete="off"
-                data-lpignore="true"
                 value={confirmDeleteIdInput}
                 onChange={(e) => setConfirmDeleteIdInput(e.target.value)}
-                placeholder={`Type ${employeeToDelete.employeeId} here...`}
-                className="w-full px-3 py-2 bg-white border border-rose-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                placeholder={`Type "${employeeToDelete.employeeId}" here...`}
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-rose-500/25 focus:border-rose-500"
               />
             </div>
 
@@ -3080,7 +2944,7 @@ export const EmployeeManagement: React.FC = () => {
                   setEmployeeToDelete(null);
                   setConfirmDeleteIdInput('');
                 }}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
               >
                 Cancel
               </button>
@@ -3088,14 +2952,14 @@ export const EmployeeManagement: React.FC = () => {
                 type="button"
                 disabled={confirmDeleteIdInput.trim() !== employeeToDelete.employeeId.trim()}
                 onClick={handleConfirmDeleteEmployee}
-                className={`px-5 py-2 text-white font-semibold text-xs rounded-xl shadow-sm transition flex items-center gap-1.5 ${
+                className={`px-5 py-2 font-semibold text-xs rounded-xl shadow-xs transition flex items-center gap-1.5 ${
                   confirmDeleteIdInput.trim() === employeeToDelete.employeeId.trim()
-                    ? 'bg-rose-600 hover:bg-rose-700 cursor-pointer'
-                    : 'bg-rose-300 cursor-not-allowed'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white cursor-pointer'
+                    : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                 }`}
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Permanent Delete Employee</span>
+                <span>Confirm Permanent Deletion</span>
               </button>
             </div>
           </div>
@@ -3104,4 +2968,3 @@ export const EmployeeManagement: React.FC = () => {
     </div>
   );
 };
-

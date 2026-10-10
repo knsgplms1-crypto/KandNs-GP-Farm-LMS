@@ -20,6 +20,7 @@ import {
   Layers,
   Globe,
   Coins,
+  ArrowRightLeft,
 } from 'lucide-react';
 
 export interface NavCardGroupItem {
@@ -101,6 +102,13 @@ export const NAV_CARD_GROUPS: NavCardGroup[] = [
         moduleId: 'employees',
         action: 'view',
         description: 'Staff directory, joining dates, DOB, and transfers',
+      },
+      {
+        label: 'Employee Transfer',
+        icon: ArrowRightLeft,
+        moduleId: 'employees',
+        action: 'transfer',
+        description: 'Cross-farm employee transfers and audit history',
       },
       {
         label: 'Designations',
