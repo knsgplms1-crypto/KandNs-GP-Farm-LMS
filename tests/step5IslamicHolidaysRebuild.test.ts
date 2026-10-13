@@ -9,6 +9,7 @@ import {
 } from '../src/types';
 import { calculateAuthoritativeLeaveUsage } from '../src/utils/leaveCalculations';
 import { checkLeaveServiceEligibility } from '../src/utils/serviceCalculator';
+import { calculateEmployeeIslamicSchedule } from '../src/utils/islamicLeaveUtils';
 
 console.log('--- Running Step 5 Islamic Holidays Rebuild Test Suite ---');
 
@@ -269,7 +270,7 @@ console.log('\n[Test 3] Authoritative Quotas, Balances, Usage, and Carry-Forward
   const computeIslamicRemaining = (lt: LeaveType): number => {
     if (lt.quotaType === 'Unlimited') return 999999;
     const qDoc = employeeFYQuotas[lt.leaveTypeId];
-    const baseQuota = qDoc?.revisedQuota ?? qDoc?.originalQuota ?? lt.maximumQuota ?? 0;
+    const baseQuota = qDoc?.revisedQuota ?? qDoc?.originalQuota ?? 0;
     const cf = qDoc?.carryForward ?? 0;
     const totalEffective = baseQuota + cf;
 
@@ -293,11 +294,37 @@ console.log('\n[Test 3] Authoritative Quotas, Balances, Usage, and Carry-Forward
   const remEidAdha = computeIslamicRemaining(canonicalIslamicTypes[1]);
   assert.strictEqual(remEidAdha, 6, 'Eid-ul-Adha remaining balance should be 6 days (including CF)');
 
-  // Muharram: no quotaDoc, fallback to canonical maximumQuota (2) - 0 used = 2 remaining
+  // Muharram: no quotaDoc in Firestore -> must NOT fall back to maximumQuota (2). Must be 0 remaining!
   const remMuharram = computeIslamicRemaining(canonicalIslamicTypes[2]);
-  assert.strictEqual(remMuharram, 2, 'Muharram remaining balance should default to canonical maximumQuota 2 days');
+  assert.strictEqual(remMuharram, 0, 'Muharram remaining balance should be 0 days when not allocated in Firestore');
 
-  console.log('✓ Test 3 Passed: Authoritative quotas, CF, and usage deducted with complete mathematical accuracy.');
+  // 12 Rabi-ul-Awwal: no quotaDoc in Firestore -> must be 0 remaining!
+  const remRabi = computeIslamicRemaining(canonicalIslamicTypes[3]);
+  assert.strictEqual(remRabi, 0, '12 Rabi-ul-Awwal remaining balance should be 0 days when not allocated in Firestore');
+
+  // Also test calculateEmployeeIslamicSchedule directly
+  const schedResult = calculateEmployeeIslamicSchedule({
+    employee: mockEmployee,
+    financialYearId: targetFYId,
+    islamicLeaveTypes: canonicalIslamicTypes,
+    leaveRecords: pastRecords,
+    employeeQuotas: Object.values(employeeFYQuotas),
+  });
+
+  const fitrEnt = schedResult.currentFyEntitlements.find((e) => e.leaveTypeId === 'LT-ISL-EID_UL_FITR');
+  assert.strictEqual(fitrEnt?.remainingDays, 3, 'calculateEmployeeIslamicSchedule Eid-ul-Fitr remaining must be 3');
+  assert.strictEqual(fitrEnt?.state, 'EARNED_AVAILABLE');
+
+  const muharramEnt = schedResult.currentFyEntitlements.find((e) => e.leaveTypeId === 'LT-ISL-MUHARRAM');
+  assert.strictEqual(muharramEnt?.remainingDays, 0, 'calculateEmployeeIslamicSchedule Muharram remaining must be 0');
+  assert.strictEqual(muharramEnt?.entitledDays, 0, 'calculateEmployeeIslamicSchedule Muharram entitledDays must be 0');
+  assert.strictEqual(muharramEnt?.state, 'CONSUMED');
+
+  const rabiEnt = schedResult.currentFyEntitlements.find((e) => e.leaveTypeId === 'LT-ISL-RABI_UL_AWWAL');
+  assert.strictEqual(rabiEnt?.remainingDays, 0, 'calculateEmployeeIslamicSchedule 12 Rabi-ul-Awwal remaining must be 0');
+  assert.strictEqual(rabiEnt?.state, 'CONSUMED');
+
+  console.log('✓ Test 3 Passed: Authoritative quotas from Firestore used strictly; unallocated holidays correctly show 0 without maximumQuota fallback.');
 }
 
 // [Test 4] Checkbox toggle, card click, subtotal calculation, and Leave Pass propagation

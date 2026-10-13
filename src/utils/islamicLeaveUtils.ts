@@ -805,19 +805,33 @@ export const calculateEmployeeIslamicSchedule = ({
   islamicLeaveTypes.forEach((lt) => {
     const isUnlimited = lt.quotaType === 'Unlimited';
     const qDoc = quotaList.find(
-      (q) => q.leaveTypeId === lt.leaveTypeId && q.financialYearId === financialYearId
+      (q) => (q.leaveTypeId === lt.leaveTypeId || (lt.leaveCode && q.leaveTypeId === lt.leaveCode)) && q.financialYearId === financialYearId
     );
-    const setupQuota = quotaSetup?.basicQuotas?.[lt.leaveTypeId];
+    const islSetup = quotaSetup?.islamicHolidays?.[lt.leaveTypeId] || (
+      quotaSetup?.islamicHolidays ? Object.entries(quotaSetup.islamicHolidays).find(([k]) => k.includes(lt.leaveTypeId) || (lt.leaveCode && k.includes(lt.leaveCode)))?.[1] : undefined
+    );
+    const setupQuota = islSetup !== undefined
+      ? (islSetup.selected ? (islSetup.days || 0) : 0)
+      : quotaSetup?.basicQuotas?.[lt.leaveTypeId];
     const bal = balances[lt.leaveTypeId];
 
-    // Base quota strictly for current FY (not including CF!)
-    const baseQuota = isUnlimited
-      ? 999999
-      : qDoc
-      ? (qDoc.revisedQuota || qDoc.originalQuota || 0)
-      : setupQuota !== undefined
-      ? setupQuota
-      : (bal?.totalQuota ?? (lt.maximumQuota || 0));
+    // Base quota strictly for current FY from authoritative Firestore data only - NEVER fall back to lt.maximumQuota
+    let baseQuota = 0;
+    if (isUnlimited) {
+      baseQuota = 999999;
+    } else if (qDoc) {
+      baseQuota = qDoc.revisedQuota !== undefined && qDoc.revisedQuota !== null
+        ? qDoc.revisedQuota
+        : (qDoc.originalQuota ?? 0);
+    } else if (islSetup !== undefined) {
+      baseQuota = islSetup.selected ? (islSetup.days || 0) : 0;
+    } else if (setupQuota !== undefined) {
+      baseQuota = setupQuota;
+    } else if (bal && bal.totalQuota !== undefined && bal.totalQuota !== null) {
+      baseQuota = bal.totalQuota;
+    } else {
+      baseQuota = 0;
+    }
 
     const usedDays = currentFyUsedMap[lt.leaveTypeId] || 0;
     const remainingDays = isUnlimited ? 999999 : Math.max(0, baseQuota - usedDays);
@@ -834,8 +848,12 @@ export const calculateEmployeeIslamicSchedule = ({
     } else if (!isServiceEligible) {
       state = 'LOCKED';
       lockReason = `Service tenure requirement not met (requires ${serviceCheck.requiredDays}d service)`;
+    } else if (baseQuota === 0) {
+      state = 'CONSUMED';
+      lockReason = 'No balance allocated for this Islamic Holiday';
     } else if (remainingDays <= 0 && !isUnlimited) {
       state = 'CONSUMED';
+      lockReason = 'All allocated quota has been used';
     }
 
     const matchingEvent = (holidayEvents || []).find(

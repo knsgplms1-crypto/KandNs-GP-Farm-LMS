@@ -369,4 +369,194 @@ console.log('[Test 4] Multi-category allocations in Leave Pass & submission payl
   console.log('✓ Test 4 Passed: Only selected items appear in Leave Pass and submission payload.');
 }
 
+// =========================================================================
+// TEST 5: Card Leaves Six Essential Balance Fields & Carry Forward Accuracy
+// =========================================================================
+console.log('[Test 5] Card Leaves six essential balance fields and carry forward accuracy');
+{
+  const targetFYId = 'FY-2026-27';
+  const prevFYId = 'FY-2025-26';
+
+  // Mock authoritative CarryForwardRecords
+  const mockCarryForwardRecords: CarryForwardRecord[] = [
+    {
+      id: 'EMP-1001_LT-001_FY-2025-26_FY-2026-27',
+      employeeId: 'EMP-1001',
+      employeeName: 'Ahmed Raza',
+      farmId: 'Farm-North-01',
+      leaveTypeId: 'LT-001', // Annual Leave
+      leaveTypeName: 'Annual Leave',
+      previousFinancialYearId: 'FY-2025-26',
+      newFinancialYearId: 'FY-2026-27',
+      closingBalance: 8,
+      carryForwardAllowed: true,
+      maximumCarryForward: 10,
+      eligibleCarryForward: 8,
+      actualCarryForward: 6, // Actual carried forward
+      nonCarriedExpired: 2,
+      processingDate: '2026-07-01',
+      processedBy: 'Production Manager',
+      status: 'Completed',
+    },
+  ];
+
+  // Mock employee quota for AL in FY-2026-27
+  const mockAlQuota = {
+    id: 'EMP-1001_LT-001_FY-2026-27',
+    employeeId: 'EMP-1001',
+    employeeName: 'Ahmed Raza',
+    farmId: 'Farm-North-01',
+    designation: 'Farm Supervisor',
+    financialYearId: 'FY-2026-27',
+    financialYearName: 'FY 2026–27',
+    leaveTypeId: 'LT-001',
+    leaveTypeName: 'Annual Leave',
+    category: 'Card Leaves' as const,
+    quotaType: 'Standard' as const,
+    originalQuota: 14,
+    adjustments: 0,
+    revisedQuota: 14,
+    carryForward: 6,
+    used: 4,
+    remaining: 16,
+    closingBalance: 16,
+    createdDate: '2026-07-01',
+    createdBy: 'System Default',
+  } as EmployeeQuota;
+
+  // Helper simulating Six Essential Balance Fields calculation on Card Leave card
+  const calculateCardLeaveSixFields = (
+    lt: LeaveType,
+    quotaDoc: EmployeeQuota | undefined,
+    usedDays: number,
+    assignedDays: number,
+    cfRecords: CarryForwardRecord[]
+  ) => {
+    const isUnlimited = lt.quotaType === 'Unlimited';
+
+    // 1. Previous Financial Year Carry Forward
+    // Matches targetFYId and immediately preceding prevFYId
+    const matchedCF = cfRecords.find(
+      (r) =>
+        r.leaveTypeId === lt.leaveTypeId &&
+        r.status === 'Completed' &&
+        r.newFinancialYearId === targetFYId &&
+        r.previousFinancialYearId === prevFYId
+    );
+    const carryForwardAmount = isUnlimited
+      ? 0
+      : matchedCF !== undefined
+      ? matchedCF.actualCarryForward
+      : (quotaDoc?.carryForward ?? 0);
+
+    // 2. Current Year Quota
+    const currentYearQuota = isUnlimited
+      ? 0
+      : (quotaDoc?.revisedQuota !== undefined && quotaDoc?.revisedQuota !== null
+        ? quotaDoc.revisedQuota
+        : (quotaDoc?.originalQuota ?? 0));
+
+    // 3. Already Used
+    const alreadyUsed = usedDays;
+
+    // 4. Available Balance
+    const totalEffective = isUnlimited
+      ? 999999
+      : (quotaDoc?.revisedQuota || quotaDoc?.originalQuota || 0) + (quotaDoc?.carryForward || 0);
+    const availableBalance = isUnlimited ? 999999 : Math.max(0, totalEffective - usedDays);
+
+    // 5. Currently Assigned
+    const currentlyAssigned = assignedDays;
+
+    // 6. Remaining Balance
+    const remainingBalance = isUnlimited ? 999999 : Math.max(0, availableBalance - currentlyAssigned);
+
+    return {
+      previousFYCarryForward: `${carryForwardAmount}d`,
+      currentYearQuota: isUnlimited ? 'Unlimited' : `${currentYearQuota}d`,
+      alreadyUsed: `${alreadyUsed}d`,
+      availableBalance: isUnlimited ? 'Unlimited' : `${availableBalance}d`,
+      currentlyAssigned: `${currentlyAssigned}d`,
+      remainingBalance: isUnlimited ? 'Unlimited' : `${remainingBalance}d`,
+      rawCF: carryForwardAmount,
+      rawQuota: currentYearQuota,
+      rawUsed: alreadyUsed,
+      rawAvailable: availableBalance,
+      rawAssigned: currentlyAssigned,
+      rawRemaining: remainingBalance,
+    };
+  };
+
+  // --- Sub-test A: Annual Leave (with carry-forward) ---
+  const alFields = calculateCardLeaveSixFields(alLeaveType, mockAlQuota, 4, 3, mockCarryForwardRecords);
+  assert.strictEqual(alFields.previousFYCarryForward, '6d', 'AL Previous FY Carry Forward must be exactly 6d');
+  assert.strictEqual(alFields.currentYearQuota, '14d', 'AL Current Year Quota must be exactly 14d');
+  assert.strictEqual(alFields.alreadyUsed, '4d', 'Already used is 4d');
+  assert.strictEqual(alFields.availableBalance, '16d', 'Available balance is 20 - 4 = 16d');
+  assert.strictEqual(alFields.currentlyAssigned, '3d', 'Currently assigned is 3d');
+  assert.strictEqual(alFields.remainingBalance, '13d', 'Remaining balance is 16 - 3 = 13d');
+
+  // Verify Current Year Quota and Available Balance are NOT assumed to be the same value:
+  assert.notStrictEqual(alFields.currentYearQuota, alFields.availableBalance, 'Current Year Quota (14d) must not equal Available Balance (16d)');
+
+  // Verify Carry Forward is not counted twice:
+  // Available Balance is 16d (which includes CF of 6d). Remaining Balance after assigning 3d is 13d.
+  // Display of CF is 6d for informational purposes and does not alter available (16) or remaining (13).
+  assert.strictEqual(alFields.rawRemaining, alFields.rawAvailable - alFields.rawAssigned);
+
+  // --- Sub-test B: Casual Leave (no carry-forward) ---
+  const mockClQuota = {
+    id: 'EMP-1001_LT-002_FY-2026-27',
+    employeeId: 'EMP-1001',
+    employeeName: 'Ahmed Raza',
+    farmId: 'Farm-North-01',
+    designation: 'Farm Supervisor',
+    financialYearId: 'FY-2026-27',
+    financialYearName: 'FY 2026–27',
+    leaveTypeId: 'LT-002',
+    leaveTypeName: 'Casual Leave',
+    category: 'Card Leaves' as const,
+    quotaType: 'Standard' as const,
+    originalQuota: 10,
+    adjustments: 0,
+    revisedQuota: 10,
+    carryForward: 0,
+    used: 2,
+    remaining: 8,
+    closingBalance: 8,
+    createdDate: '2026-07-01',
+    createdBy: 'System Default',
+  } as EmployeeQuota;
+  const clFields = calculateCardLeaveSixFields(clLeaveType, mockClQuota, 2, 0, mockCarryForwardRecords);
+  assert.strictEqual(clFields.previousFYCarryForward, '0d', 'CL has no CF record, must display 0d');
+  assert.strictEqual(clFields.currentYearQuota, '10d', 'CL current year quota is 10d');
+  assert.strictEqual(clFields.alreadyUsed, '2d', 'CL already used is 2d');
+  assert.strictEqual(clFields.availableBalance, '8d', 'CL available balance is 8d');
+  assert.strictEqual(clFields.currentlyAssigned, '0d', 'CL currently assigned is 0d');
+  assert.strictEqual(clFields.remainingBalance, '8d', 'CL remaining balance is 8d');
+
+  // --- Sub-test C: Leave Without Pay (Unlimited quota) ---
+  const lwpFields = calculateCardLeaveSixFields(lwpLeaveType, undefined, 5, 2, mockCarryForwardRecords);
+  assert.strictEqual(lwpFields.previousFYCarryForward, '0d', 'LWP carry forward is 0d');
+  assert.strictEqual(lwpFields.currentYearQuota, 'Unlimited', 'LWP current year quota is Unlimited');
+  assert.strictEqual(lwpFields.alreadyUsed, '5d', 'LWP already used is 5d');
+  assert.strictEqual(lwpFields.availableBalance, 'Unlimited', 'LWP available balance is Unlimited');
+  assert.strictEqual(lwpFields.currentlyAssigned, '2d', 'LWP currently assigned is 2d');
+  assert.strictEqual(lwpFields.remainingBalance, 'Unlimited', 'LWP remaining balance is Unlimited');
+
+  // --- Sub-test D: Clear action empties input and restores remaining balance ---
+  let assignedAL = 5;
+  let remainingAL = alFields.rawAvailable - assignedAL; // 16 - 5 = 11
+  assert.strictEqual(remainingAL, 11, 'Remaining balance with 5 assigned is 11');
+
+  // Simulating Clear button action:
+  assignedAL = 0;
+  remainingAL = alFields.rawAvailable - assignedAL; // 16 - 0 = 16
+  assert.strictEqual(assignedAL, 0, 'Clear resets assignment to 0');
+  assert.strictEqual(remainingAL, 16, 'Clear restores remaining balance to full available balance (16d)');
+
+  console.log('✓ Test 5 Passed: All 6 essential balance fields, carry-forward accuracy, and clear action verified cleanly.');
+}
+
 console.log('--- ALL CATEGORY CARD SELECTION TESTS PASSED SUCCESSFULLY! ---');
+

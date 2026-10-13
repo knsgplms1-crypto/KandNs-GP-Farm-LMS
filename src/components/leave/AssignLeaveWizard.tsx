@@ -352,19 +352,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const isUnlimited = lt.quotaType === 'Unlimited';
     if (isUnlimited) return 999999;
 
+    // Check if we have the authoritative schedule entitlement calculated
+    const schedEnt = islamicSchedule?.currentFyEntitlements?.find((e) => e.leaveTypeId === lt.leaveTypeId);
+    if (schedEnt) {
+      return schedEnt.remainingDays;
+    }
+
     const quotaDoc = employeeFYQuotas[lt.leaveTypeId];
-    const setupQuota = employeeQuotaSetup?.basicQuotas?.[lt.leaveTypeId];
+    const islSetup = employeeQuotaSetup?.islamicHolidays?.[lt.leaveTypeId] || (
+      employeeQuotaSetup?.islamicHolidays ? Object.entries(employeeQuotaSetup.islamicHolidays).find(([k]) => k.includes(lt.leaveTypeId) || (lt.leaveCode && k.includes(lt.leaveCode)))?.[1] : undefined
+    );
+    const setupQuota = islSetup !== undefined
+      ? (islSetup.selected ? (islSetup.days || 0) : 0)
+      : employeeQuotaSetup?.basicQuotas?.[lt.leaveTypeId];
     const bal = employeeBalances[lt.leaveTypeId];
 
     const targetFYId = getFinancialYearFromDate(leaveStartDate);
     const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(targetFYId);
-
-    const matchedCF = employeeCarryForwardRecords.find(
-      (r) => r.leaveTypeId === lt.leaveTypeId && r.status === 'Completed' && r.newFinancialYearId === targetFYId
-    );
-    const cf = quotaDoc?.carryForward !== undefined && quotaDoc.carryForward !== null
-      ? quotaDoc.carryForward
-      : (matchedCF?.actualCarryForward ?? 0);
 
     const usage = selectedEmployee
       ? calculateAuthoritativeLeaveUsage({
@@ -379,13 +383,22 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
       : { netUsedDays: 0 };
 
-    const totalEffectiveQuota = quotaDoc
-      ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) + (quotaDoc.carryForward || 0)
-      : setupQuota !== undefined
-      ? setupQuota + cf
-      : (bal?.totalQuota ?? (lt.maximumQuota || 0)) + cf;
+    let baseQuota = 0;
+    if (quotaDoc) {
+      baseQuota = quotaDoc.revisedQuota !== undefined && quotaDoc.revisedQuota !== null
+        ? quotaDoc.revisedQuota
+        : (quotaDoc.originalQuota ?? 0);
+    } else if (islSetup !== undefined) {
+      baseQuota = islSetup.selected ? (islSetup.days || 0) : 0;
+    } else if (setupQuota !== undefined) {
+      baseQuota = setupQuota;
+    } else if (bal && bal.totalQuota !== undefined && bal.totalQuota !== null) {
+      baseQuota = bal.totalQuota;
+    } else {
+      baseQuota = 0;
+    }
 
-    return Math.max(0, totalEffectiveQuota - usage.netUsedDays);
+    return Math.max(0, baseQuota - usage.netUsedDays);
   };
 
   // Dynamic Categorization of Leave Types
@@ -560,7 +573,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           : isGaz && gazettedSchedule
           ? gazEarnedCount
           : isIsl
-          ? (quotaDoc ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) : setupQuota !== undefined ? setupQuota : (bal?.totalQuota ?? (lt?.maximumQuota || 0)))
+          ? (quotaDoc ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) : (employeeQuotaSetup?.islamicHolidays?.[ltId]?.selected ? (employeeQuotaSetup.islamicHolidays[ltId].days || 0) : (setupQuota !== undefined ? setupQuota : (bal?.totalQuota ?? 0))))
           : quotaDoc
           ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) + (quotaDoc.carryForward || 0)
           : setupQuota !== undefined
@@ -859,7 +872,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         : ent?.maxAllowedPerRequest || lt.maxAllowedPerRequest
         ? Math.min(remaining, (ent?.maxAllowedPerRequest || lt.maxAllowedPerRequest)!)
         : remaining;
-      const defaultDays = Math.min(maxVal, remaining > 0 ? remaining : 1);
+      const defaultDays = Math.min(maxVal, 1);
       setAllocatedDays((prev) => ({ ...prev, [key]: defaultDays }));
       setEditingAllocatedDays((prev) => {
         const copy = { ...prev };
@@ -1708,24 +1721,73 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const isSelected = assignedNumber > 0;
     const isAvailable = !!selectedEmployee && !isServiceIneligible && (isUnlimited || remaining > 0);
 
+    // Retrieve actual carry-forward amount from authoritative CarryForwardRecords & EmployeeQuotas
+    // Match the selected financial year and its immediately preceding financial year
+    const match = targetFYId.match(/FY-(\d{4})/);
+    const prevStartYear = match ? parseInt(match[1], 10) - 1 : null;
+    const prevFYId = prevStartYear ? `FY-${prevStartYear}-${String(prevStartYear + 1).slice(-2)}` : null;
+
+    const matchedCF = employeeCarryForwardRecords.find(
+      (r) =>
+        r.leaveTypeId === lt.leaveTypeId &&
+        r.status === 'Completed' &&
+        r.newFinancialYearId === targetFYId &&
+        (prevFYId ? r.previousFinancialYearId === prevFYId : true)
+    ) || employeeCarryForwardRecords.find(
+      (r) =>
+        r.leaveTypeId === lt.leaveTypeId &&
+        r.status === 'Completed' &&
+        r.newFinancialYearId === targetFYId
+    );
+
+    const carryForwardDays = isUnlimited
+      ? 0
+      : matchedCF !== undefined
+      ? Math.max(0, matchedCF.actualCarryForward ?? 0)
+      : Math.max(0, quotaDoc?.carryForward ?? 0);
+
+    // Retrieve Current Year Quota:
+    // Actual quota assigned to employee for selected FY and Card Leave type
+    let currentYearQuota = 0;
+    if (quotaDoc) {
+      currentYearQuota = quotaDoc.revisedQuota !== undefined && quotaDoc.revisedQuota !== null
+        ? quotaDoc.revisedQuota
+        : (quotaDoc.originalQuota ?? 0);
+    } else if (setupQuota !== undefined) {
+      currentYearQuota = setupQuota;
+    } else if (bal && bal.totalQuota !== undefined) {
+      currentYearQuota = Math.max(0, bal.totalQuota - carryForwardDays);
+    } else {
+      currentYearQuota = 0;
+    }
+
+    // Display values for the Six Essential Balance Fields
+    const cfDisplay = !selectedEmployee ? '—' : isUnlimited ? '0d' : `${carryForwardDays}d`;
+    const quotaDisplay = !selectedEmployee ? '—' : isUnlimited ? 'Unlimited' : `${currentYearQuota}d`;
+    const usedDisplay = !selectedEmployee ? '—' : `${usedDays}d`;
+    const availableDisplay = !selectedEmployee ? '—' : isUnlimited ? 'Unlimited' : `${remaining}d`;
+    const assignedDisplay = !selectedEmployee ? '—' : `${assignedNumber}d`;
+    const remainingDisplay = !selectedEmployee ? '—' : isUnlimited ? 'Unlimited' : `${remainingAfterAlloc}d`;
+
     return (
       <div
         key={lt.leaveTypeId}
         onClick={() => {
           if (isAvailable) toggleCardLeave(lt);
         }}
-        className={`p-3.5 rounded-2xl border transition relative select-none ${
+        className={`p-4 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
           hasEnteredValue && isServiceIneligible
-            ? 'bg-rose-50/80 border-rose-400 ring-2 ring-rose-400/40'
+            ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-400/30 shadow-sm'
             : isAvailable
             ? isSelected
-              ? 'bg-blue-50/90 border-blue-500 ring-2 ring-blue-400/40 shadow-xs cursor-pointer'
-              : 'bg-white border-slate-200/90 hover:border-blue-300 hover:bg-blue-50/30 shadow-2xs cursor-pointer'
+              ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-md cursor-pointer'
+              : 'bg-white border-slate-300 hover:border-blue-400 hover:shadow-md shadow-xs cursor-pointer'
             : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
-        } space-y-2`}
+        } space-y-3.5`}
       >
-        <div className="flex justify-between items-start gap-2">
-          <div className="flex items-start gap-2 min-w-0 flex-1">
+        {/* Card Header */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
             {isAvailable ? (
               <input
                 type="checkbox"
@@ -1748,136 +1810,30 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               />
             )}
             <div className="min-w-0">
-              <span className="font-bold text-slate-900 text-xs block leading-tight truncate">{lt.leaveTypeName}</span>
-              <span className="text-[10px] text-slate-500 font-mono block">{lt.leaveCode || lt.leaveTypeId}</span>
+              <span className="font-bold text-slate-900 text-sm block leading-snug truncate" title={lt.leaveTypeName}>
+                {lt.leaveTypeName}
+              </span>
+              <span className="text-[11px] text-slate-500 font-mono font-medium block">
+                {lt.leaveCode || lt.leaveTypeId}
+              </span>
             </div>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
-            {isSelected && (
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-blue-100 text-blue-800 border-blue-300 flex items-center gap-0.5">
+          <div className="shrink-0">
+            {isSelected ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-300 font-mono">
                 <CheckCircle2 className="w-3 h-3 text-blue-600" />
                 {assignedNumber}d
               </span>
-            )}
-            <span
-              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                isUnlimited
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : remaining > 0
-                  ? 'bg-slate-100 text-slate-700 border-slate-300'
-                  : 'bg-rose-50 text-rose-700 border-rose-200'
-              }`}
-            >
-              {isUnlimited ? 'Unlimited' : `Bal: ${remaining}d`}
-            </span>
+            ) : isServiceIneligible && selectedEmployee ? (
+              <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300">
+                Ineligible
+              </span>
+            ) : !isUnlimited && remaining <= 0 && selectedEmployee ? (
+              <span className="inline-block text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-200 text-slate-600">
+                0 Balance
+              </span>
+            ) : null}
           </div>
-        </div>
-
-        {/* Input Allocation & Quick Actions */}
-        <div onClick={(e) => e.stopPropagation()} className="space-y-1.5 pt-1 border-t border-slate-200/80">
-          <div className="flex items-center gap-1.5">
-            <label className="text-[10px] font-semibold text-slate-700 whitespace-nowrap">Assign:</label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={editingAllocatedDays[lt.leaveTypeId] !== undefined ? editingAllocatedDays[lt.leaveTypeId] : (allocatedDays[lt.leaveTypeId] !== undefined && allocatedDays[lt.leaveTypeId] !== 0 ? String(allocatedDays[lt.leaveTypeId]) : '')}
-              placeholder="0"
-              disabled={!selectedEmployee || (!isUnlimited && remaining <= 0)}
-              onChange={(e) => {
-                const raw = e.target.value.replace(/[^0-9]/g, '');
-                let cleaned = raw;
-                if (raw.length > 1 && raw.startsWith('0')) {
-                  cleaned = raw.replace(/^0+/, '');
-                }
-                setEditingAllocatedDays({ ...editingAllocatedDays, [lt.leaveTypeId]: cleaned });
-                
-                const parsed = parseInt(cleaned, 10) || 0;
-                const maxVal = isUnlimited ? 365 : (lt.maxAllowedPerRequest ? Math.min(remaining, lt.maxAllowedPerRequest) : remaining);
-                const clamped = Math.min(maxVal, parsed);
-                setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: clamped });
-              }}
-              onBlur={() => {
-                setEditingAllocatedDays((prev) => {
-                  const copy = { ...prev };
-                  delete copy[lt.leaveTypeId];
-                  return copy;
-                });
-                if (allocatedDays[lt.leaveTypeId] === undefined) {
-                  setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: 0 });
-                }
-              }}
-              className={`w-full px-2 py-1 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
-                hasEnteredValue && isServiceIneligible
-                  ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
-                  : 'border-slate-300 text-blue-600 focus:ring-blue-500/20 focus:border-blue-500'
-              }`}
-            />
-          </div>
-
-          {/* Quick-action buttons */}
-          {selectedEmployee && !isServiceIneligible && (
-            <div className="flex items-center gap-1 pt-0.5">
-              {(() => {
-                const maxVal = isUnlimited ? 365 : (lt.maxAllowedPerRequest ? Math.min(remaining, lt.maxAllowedPerRequest) : remaining);
-                return (
-                  <>
-                    <button
-                      type="button"
-                      disabled={remaining <= 0 || assignedNumber >= maxVal}
-                      onClick={() => {
-                        const next = Math.min(maxVal, assignedNumber + 1);
-                        setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: next });
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer"
-                      title="Add 1 Day"
-                    >
-                      +1
-                    </button>
-                    <button
-                      type="button"
-                      disabled={remaining < 2 || assignedNumber + 2 > maxVal}
-                      onClick={() => {
-                        const next = Math.min(maxVal, assignedNumber + 2);
-                        setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: next });
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer"
-                      title="Add 2 Days"
-                    >
-                      +2
-                    </button>
-                    <button
-                      type="button"
-                      disabled={remaining <= 0 || assignedNumber >= maxVal}
-                      onClick={() => {
-                        setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: maxVal });
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-blue-100 hover:bg-blue-200 text-blue-800 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer"
-                      title={`Set to Maximum Permitted (${maxVal}d)`}
-                    >
-                      Max
-                    </button>
-                    {assignedNumber > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: 0 });
-                          setEditingAllocatedDays((prev) => {
-                            const copy = { ...prev };
-                            delete copy[lt.leaveTypeId];
-                            return copy;
-                          });
-                        }}
-                        className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 transition ml-auto cursor-pointer"
-                        title="Clear allocation"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </>
-                );
-              })()}
-            </div>
-          )}
         </div>
 
         {/* Entry Feedback: Warning if user enters a value for a leave type where employee is not eligible */}
@@ -1898,83 +1854,196 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           </div>
         )}
 
-        {/* Real-time Balances, Carry-Forward & Minimum Service Info */}
-        <div className="pt-1 border-t border-slate-200/60 space-y-1">
-          {/* Specific 4-metric breakdown for Annual Leave (AL) */}
-          {(() => {
-            const isAL = lt.leaveTypeName === 'AL' || lt.leaveTypeName.toLowerCase().includes('annual') || lt.leaveTypeId === 'LT-001';
-            if (isAL && selectedEmployee) {
-              const cfDays = quotaDoc?.carryForward || 0;
-              const curQuota = quotaDoc ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) : setupQuota !== undefined ? setupQuota : (bal?.totalQuota || 0);
-              const cfUsed = Math.min(cfDays, usedDays);
-              const curUsed = Math.max(0, usedDays - cfUsed);
-              const cfAvail = Math.max(0, cfDays - cfUsed);
-              const curAvail = Math.max(0, curQuota - curUsed);
-
-              return (
-                <div className="p-2 bg-blue-50/70 border border-blue-200/80 rounded-xl space-y-1 text-[10px] my-1">
-                  <div className="text-[9px] font-bold uppercase tracking-wider text-blue-900 border-b border-blue-200/60 pb-0.5">
-                    Annual Leave Entitlement Breakdown
-                  </div>
-                  <div className="grid grid-cols-2 gap-1 font-mono">
-                    <div className="bg-white/80 p-1 rounded border border-blue-100">
-                      <span className="text-slate-500 block text-[9px]">Current FY Avail:</span>
-                      <strong className="text-blue-800 font-bold">{curAvail}d</strong>
-                    </div>
-                    <div className="bg-white/80 p-1 rounded border border-amber-100">
-                      <span className="text-amber-700 block text-[9px]">Prev FY CF Avail:</span>
-                      <strong className="text-amber-900 font-bold">{cfAvail}d</strong>
-                    </div>
-                    <div className="bg-white/80 p-1 rounded border border-emerald-100">
-                      <span className="text-emerald-700 block text-[9px]">Total Available:</span>
-                      <strong className="text-emerald-900 font-bold">{remaining}d</strong>
-                    </div>
-                    <div className="bg-white/80 p-1 rounded border border-slate-100">
-                      <span className="text-slate-500 block text-[9px]">Used Days:</span>
-                      <strong className="text-slate-800 font-bold">{usedDays}d</strong>
-                    </div>
-                  </div>
-                </div>
-              );
-            }
-            return null;
-          })()}
-
-          <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono">
-            <span>Used: {usedDays}</span>
-            <span>
-              Rem:{' '}
-              <strong className={isUnlimited ? 'text-emerald-700' : Number(remainingAfterAlloc) > 0 ? 'text-emerald-700' : 'text-slate-500'}>
-                {remainingAfterAlloc}
-              </strong>
+        {/* The Essential Balance Fields (Consistent order across all Card Leaves) */}
+        <div
+          className={`p-3 rounded-xl border space-y-2 text-xs transition-colors ${
+            isSelected ? 'bg-white border-blue-200 shadow-2xs' : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          {/* 1. Previous Financial Year Carry Forward */}
+          <div className="flex justify-between items-center gap-2 text-slate-600">
+            <span className="text-slate-600 font-medium text-[11px] leading-tight">
+              Previous Financial Year Carry Forward
             </span>
-          </div>
-          <div className="flex justify-between items-center text-[10px]">
-            <span className="text-slate-400">Min Service:</span>
             <span
-              className={`font-semibold font-mono text-[10px] px-1.5 py-0.2 rounded ${
-                isServiceIneligible
-                  ? 'text-amber-800 bg-amber-50 border border-amber-200'
-                  : 'text-slate-600 bg-slate-100 border border-slate-200'
+              className={`font-mono font-semibold tabular-nums text-xs shrink-0 ${
+                !selectedEmployee
+                  ? 'text-slate-400'
+                  : carryForwardDays > 0
+                  ? 'text-blue-700 font-bold'
+                  : 'text-slate-600'
               }`}
             >
-              {serviceEligibility.requiredDays}d {isServiceIneligible ? `(Emp: ${serviceEligibility.currentServiceDays}d)` : ''}
+              {cfDisplay}
             </span>
           </div>
-          <div className="flex justify-between items-center text-[10px] pt-0.5 border-t border-slate-200/40">
-            <span className="text-slate-400">Carry Forward:</span>
-            <span className={`font-semibold ${lt.allowCarryForward ? 'text-amber-700' : 'text-slate-400'}`}>
-              {lt.allowCarryForward
-                ? `Allowed (Max ${lt.maximumCarryForward ?? 1}d)${quotaDoc?.carryForward ? ` • ${quotaDoc.carryForward}d active CF` : ''}`
-                : 'No Carry Forward'}
+
+          {/* 2. Current Year Quota */}
+          <div className="flex justify-between items-center gap-2 text-slate-600">
+            <span className="text-slate-600 font-medium text-[11px] leading-tight">
+              Current Year Quota
+            </span>
+            <span
+              className={`font-mono font-semibold tabular-nums text-xs shrink-0 ${
+                !selectedEmployee
+                  ? 'text-slate-400'
+                  : isUnlimited
+                  ? 'text-emerald-700 font-bold'
+                  : currentYearQuota > 0
+                  ? 'text-slate-900 font-bold'
+                  : 'text-slate-600'
+              }`}
+            >
+              {quotaDisplay}
             </span>
           </div>
-          {lt.maxAllowedPerRequest ? (
-            <div className="flex justify-between items-center text-[10px]">
-              <span className="text-slate-400">Max / Request:</span>
-              <span className="font-semibold text-slate-600 font-mono">{lt.maxAllowedPerRequest} Days</span>
+
+          {/* 3. Already Used */}
+          <div className="flex justify-between items-center gap-2 text-slate-600">
+            <span className="text-slate-600 font-medium text-[11px]">Already Used</span>
+            <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">
+              {usedDisplay}
+            </span>
+          </div>
+
+          {/* 4. Available Balance */}
+          <div className="flex justify-between items-center gap-2 text-slate-600">
+            <span className="text-slate-600 font-medium text-[11px]">Available Balance</span>
+            <span
+              className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
+                isUnlimited
+                  ? 'text-emerald-700'
+                  : !selectedEmployee
+                  ? 'text-slate-400'
+                  : remaining > 0
+                  ? 'text-slate-900'
+                  : 'text-slate-400'
+              }`}
+            >
+              {availableDisplay}
+            </span>
+          </div>
+
+          {/* 5. Currently Assigned */}
+          <div className="flex justify-between items-center gap-2 text-slate-600">
+            <span className="text-slate-600 font-medium text-[11px]">Currently Assigned</span>
+            <span
+              className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
+                assignedNumber > 0 ? 'text-blue-700' : 'text-slate-500'
+              }`}
+            >
+              {assignedDisplay}
+            </span>
+          </div>
+        </div>
+
+        {/* Input Allocation Section with Remaining Balance Prominently Positioned Directly Above Quantity Input */}
+        <div onClick={(e) => e.stopPropagation()} className="pt-2 border-t border-slate-200 space-y-2">
+          {/* 6. Remaining Balance - Displayed Prominently Immediately ABOVE the Leave Quantity Input */}
+          <div
+            className={`p-2.5 rounded-xl border flex items-center justify-between transition-colors ${
+              isUnlimited
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : !selectedEmployee
+                ? 'bg-slate-100 border-slate-200 text-slate-500'
+                : Number(remainingAfterAlloc) > 0
+                ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-400/30 text-emerald-950 shadow-2xs'
+                : 'bg-slate-100 border-slate-200 text-slate-600'
+            }`}
+          >
+            <div className="min-w-0 pr-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-900 block">
+                Remaining Balance
+              </span>
+              <span className="text-[10px] text-slate-500 block leading-tight">
+                After proposed assignment
+              </span>
             </div>
-          ) : null}
+            <div className="shrink-0 text-right">
+              <span
+                className={`font-mono text-base font-extrabold tabular-nums ${
+                  isUnlimited
+                    ? 'text-emerald-700'
+                    : !selectedEmployee
+                    ? 'text-slate-400'
+                    : Number(remainingAfterAlloc) > 0
+                    ? 'text-emerald-700'
+                    : 'text-slate-500'
+                }`}
+              >
+                {remainingDisplay}
+              </span>
+            </div>
+          </div>
+
+          {/* Quantity Input Allocation & Clear Action (Manual entry only - no +1, +2, or Maximum controls) */}
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">Assign:</label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={
+                editingAllocatedDays[lt.leaveTypeId] !== undefined
+                  ? editingAllocatedDays[lt.leaveTypeId]
+                  : allocatedDays[lt.leaveTypeId] !== undefined && allocatedDays[lt.leaveTypeId] !== 0
+                  ? String(allocatedDays[lt.leaveTypeId])
+                  : ''
+              }
+              placeholder="0"
+              disabled={!selectedEmployee || (!isUnlimited && remaining <= 0) || isServiceIneligible}
+              onChange={(e) => {
+                const raw = e.target.value.replace(/[^0-9]/g, '');
+                let cleaned = raw;
+                if (raw.length > 1 && raw.startsWith('0')) {
+                  cleaned = raw.replace(/^0+/, '');
+                }
+                setEditingAllocatedDays({ ...editingAllocatedDays, [lt.leaveTypeId]: cleaned });
+
+                const parsed = parseInt(cleaned, 10) || 0;
+                const maxVal = isUnlimited ? 365 : (lt.maxAllowedPerRequest ? Math.min(remaining, lt.maxAllowedPerRequest) : remaining);
+                const clamped = Math.min(maxVal, parsed);
+                setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: clamped });
+              }}
+              onBlur={() => {
+                setEditingAllocatedDays((prev) => {
+                  const copy = { ...prev };
+                  delete copy[lt.leaveTypeId];
+                  return copy;
+                });
+                if (allocatedDays[lt.leaveTypeId] === undefined) {
+                  setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: 0 });
+                }
+              }}
+              className={`flex-1 min-w-0 px-2.5 py-1.5 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
+                hasEnteredValue && isServiceIneligible
+                  ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
+                  : 'border-slate-300 text-blue-700 focus:ring-blue-500/20 focus:border-blue-500'
+              }`}
+              aria-label={`Assigned days for ${lt.leaveTypeName}`}
+            />
+            {selectedEmployee && !isServiceIneligible && (assignedNumber > 0 || Boolean(editingAllocatedDays[lt.leaveTypeId])) && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAllocatedDays((prev) => {
+                    const copy = { ...prev };
+                    delete copy[lt.leaveTypeId];
+                    return copy;
+                  });
+                  setEditingAllocatedDays((prev) => {
+                    const copy = { ...prev };
+                    delete copy[lt.leaveTypeId];
+                    return copy;
+                  });
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer shrink-0"
+                title="Clear allocation"
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -1989,35 +2058,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const key = ent ? (isCF ? ent.token : ent.leaveTypeId) : lt.leaveTypeId;
 
     const isUnlimited = ent ? !!ent.isUnlimited : lt.quotaType === 'Unlimited';
-    const quotaDoc = employeeFYQuotas[lt.leaveTypeId];
-    const setupQuota = employeeQuotaSetup?.basicQuotas?.[lt.leaveTypeId];
-    const bal = employeeBalances[lt.leaveTypeId];
 
-    const targetFYId = getFinancialYearFromDate(leaveStartDate);
-    const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(targetFYId);
-
-    const matchedCF = employeeCarryForwardRecords.find(
-      (r) => r.leaveTypeId === lt.leaveTypeId && r.status === 'Completed' && r.newFinancialYearId === targetFYId
-    );
-    const cfDays = isEnt
-      ? isCF
-        ? ent!.entitledDays
-        : 0
-      : quotaDoc?.carryForward !== undefined && quotaDoc.carryForward !== null
-      ? quotaDoc.carryForward
-      : (matchedCF?.actualCarryForward ?? 0);
-
-    const baseQuota = isEnt
+    const baseQuota = isUnlimited
+      ? 999999
+      : isEnt
       ? ent!.entitledDays
-      : quotaDoc
-      ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0)
-      : setupQuota !== undefined
-      ? setupQuota
-      : (bal?.totalQuota ?? (lt.maximumQuota || 0));
+      : getIslamicLeaveRemainingBalance(lt);
 
     const totalEffectiveQuota = isUnlimited ? 999999 : baseQuota;
     const usedDays = isEnt ? ent!.usedDays : (employeeBalances[lt.leaveTypeId]?.used ?? 0);
-    const remaining = isEnt ? ent!.remainingDays : getIslamicLeaveRemainingBalance(lt);
+    const remaining = isUnlimited ? 999999 : (isEnt ? ent!.remainingDays : getIslamicLeaveRemainingBalance(lt));
 
     const currentAlloc = editingAllocatedDays[key] !== undefined
       ? editingAllocatedDays[key]
@@ -2032,7 +2082,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const hasEnteredValue = assignedNumber > 0;
     const isSelected = assignedNumber > 0;
     const isAvailable = isEnt
-      ? (ent!.state === 'CARRIED_FORWARD' || ent!.state === 'EARNED_AVAILABLE') && !isEmpIslamicIneligible
+      ? (ent!.state === 'CARRIED_FORWARD' || ent!.state === 'EARNED_AVAILABLE') && !isEmpIslamicIneligible && (isUnlimited || remaining > 0)
       : !!selectedEmployee && !isEmpIslamicIneligible && !isServiceIneligible && (isUnlimited || remaining > 0);
 
     // Optional Gregorian Dates from configured IslamicHolidayEvents
@@ -2109,7 +2159,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 </span>
               </div>
               <span className={`text-[10px] font-mono font-semibold block ${isCF ? 'text-amber-800' : 'text-purple-700'}`}>
-                {lt.leaveCode || lt.leaveTypeId} • Entitlement: {isUnlimited ? 'Unlimited' : `${totalEffectiveQuota}d${isCF ? ' (CF)' : ''}`}
+                {lt.leaveCode || lt.leaveTypeId}
               </span>
             </div>
           </div>
@@ -2126,19 +2176,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 {assignedNumber}d
               </span>
             )}
-            <span
-              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                isUnlimited
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : remaining > 0
-                  ? isCF
-                    ? 'bg-amber-50 text-amber-800 border-amber-200'
-                    : 'bg-purple-50 text-purple-800 border-purple-200'
-                  : 'bg-rose-50 text-rose-700 border-rose-200'
-              }`}
-            >
-              {isUnlimited ? 'Unlimited' : remaining > 0 ? `Avail: ${remaining}d` : 'Exhausted'}
-            </span>
           </div>
         </div>
 
@@ -2151,121 +2188,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </span>
           </div>
         )}
-
-        {/* Input Allocation & Quick Actions */}
-        <div onClick={(e) => e.stopPropagation()} className="space-y-1.5 pt-1 border-t border-slate-200/80">
-          <div className="flex items-center gap-1.5">
-            <label className="text-[10px] font-semibold text-slate-700 whitespace-nowrap">Assign:</label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={currentAlloc}
-              placeholder={!selectedEmployee ? '0' : remaining <= 0 && !isUnlimited ? '0 (Limit reached)' : '0'}
-              disabled={!selectedEmployee || (!isUnlimited && remaining <= 0) || isServiceIneligible || isEmpIslamicIneligible}
-              onChange={(e) => {
-                const raw = e.target.value.replace(/[^0-9]/g, '');
-                let cleaned = raw;
-                if (raw.length > 1 && raw.startsWith('0')) {
-                  cleaned = raw.replace(/^0+/, '');
-                }
-                setEditingAllocatedDays({ ...editingAllocatedDays, [key]: cleaned });
-
-                const parsed = parseInt(cleaned, 10) || 0;
-                const maxAllowed = ent?.maxAllowedPerRequest || lt.maxAllowedPerRequest;
-                const maxVal = isUnlimited ? 365 : maxAllowed ? Math.min(remaining, maxAllowed) : remaining;
-                const clamped = Math.min(maxVal, parsed);
-                setAllocatedDays({ ...allocatedDays, [key]: clamped });
-              }}
-              onBlur={() => {
-                setEditingAllocatedDays((prev) => {
-                  const copy = { ...prev };
-                  delete copy[key];
-                  return copy;
-                });
-                if (allocatedDays[key] === undefined) {
-                  setAllocatedDays({ ...allocatedDays, [key]: 0 });
-                }
-              }}
-              className={`w-full px-2 py-1 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
-                hasEnteredValue && isServiceIneligible
-                  ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
-                  : isCF
-                  ? 'border-slate-300 text-amber-700 focus:ring-amber-500/20 focus:border-amber-500'
-                  : 'border-slate-300 text-purple-700 focus:ring-purple-500/20 focus:border-purple-500'
-              }`}
-            />
-          </div>
-
-          {/* Quick-action buttons */}
-          {selectedEmployee && !isServiceIneligible && !isEmpIslamicIneligible && (
-            <div className="flex items-center gap-1 pt-0.5">
-              {(() => {
-                const maxAllowed = ent?.maxAllowedPerRequest || lt.maxAllowedPerRequest;
-                const maxVal = isUnlimited ? 365 : maxAllowed ? Math.min(remaining, maxAllowed) : remaining;
-                return (
-                  <>
-                    <button
-                      type="button"
-                      disabled={remaining <= 0 || assignedNumber >= maxVal}
-                      onClick={() => {
-                        const next = Math.min(maxVal, assignedNumber + 1);
-                        setAllocatedDays({ ...allocatedDays, [key]: next });
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer"
-                      title="Add 1 Day"
-                    >
-                      +1
-                    </button>
-                    <button
-                      type="button"
-                      disabled={remaining < 2 || assignedNumber + 2 > maxVal}
-                      onClick={() => {
-                        const next = Math.min(maxVal, assignedNumber + 2);
-                        setAllocatedDays({ ...allocatedDays, [key]: next });
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer"
-                      title="Add 2 Days"
-                    >
-                      +2
-                    </button>
-                    <button
-                      type="button"
-                      disabled={remaining <= 0 || assignedNumber >= maxVal}
-                      onClick={() => {
-                        setAllocatedDays({ ...allocatedDays, [key]: maxVal });
-                      }}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition cursor-pointer disabled:opacity-30 disabled:pointer-events-none ${
-                        isCF
-                          ? 'bg-amber-100 hover:bg-amber-200 text-amber-800'
-                          : 'bg-purple-100 hover:bg-purple-200 text-purple-800'
-                      }`}
-                      title={`Set to Maximum Permitted (${maxVal}d)`}
-                    >
-                      Max
-                    </button>
-                    {assignedNumber > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAllocatedDays({ ...allocatedDays, [key]: 0 });
-                          setEditingAllocatedDays((prev) => {
-                            const copy = { ...prev };
-                            delete copy[key];
-                            return copy;
-                          });
-                        }}
-                        className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 transition ml-auto cursor-pointer"
-                        title="Clear allocation"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </>
-                );
-              })()}
-            </div>
-          )}
-        </div>
 
         {/* Service Warning Feedback */}
         {hasEnteredValue && isServiceIneligible && (
@@ -2282,59 +2204,157 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           </div>
         )}
 
-        {/* Real-time Balances, Quota, Carry-Forward & Service Info */}
-        <div className="pt-1 border-t border-slate-200/60 space-y-1 text-[10px]">
-          <div className="flex justify-between items-center text-slate-500 font-mono">
-            <span>{isCF ? 'Used CF:' : 'Used this FY:'} {usedDays}d</span>
-            <span>
-              Rem:{' '}
-              <strong className={isUnlimited ? 'text-emerald-700' : Number(remainingAfterAlloc) > 0 ? 'text-emerald-700' : 'text-slate-500'}>
-                {remainingAfterAlloc}
-              </strong>
+        {/* Balance Information (Strict Order: 1. Already Used, 2. Available Balance, 3. Currently Assigned) */}
+        <div
+          className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors ${
+            isSelected
+              ? isCF
+                ? 'bg-amber-50/50 border-amber-200'
+                : 'bg-purple-50/50 border-purple-200'
+              : 'bg-slate-50/80 border-slate-200'
+          }`}
+        >
+          {/* 1. Already Used */}
+          <div className="flex justify-between items-center text-slate-600">
+            <span className="text-slate-600 font-medium text-[11px]">Already Used</span>
+            <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">
+              {!selectedEmployee ? '—' : `${usedDays}d`}
             </span>
           </div>
 
-          <div className="flex justify-between items-center">
-            <span className="text-slate-400">{isCF ? 'Source FY:' : 'Total Quota:'}</span>
-            <span className="font-semibold text-slate-700 font-mono">
-              {isCF ? (ent?.sourceFinancialYearId || 'Previous FY') : (isUnlimited ? 'Unlimited' : `${totalEffectiveQuota} Days`)}
+          {/* 2. Available Balance */}
+          <div className="flex justify-between items-center text-slate-600">
+            <span className="text-slate-600 font-medium text-[11px]">Available Balance</span>
+            <span
+              className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
+                isUnlimited
+                  ? 'text-emerald-700'
+                  : !selectedEmployee
+                  ? 'text-slate-400'
+                  : remaining > 0
+                  ? (isCF ? 'text-amber-800' : 'text-purple-800')
+                  : 'text-slate-400'
+              }`}
+            >
+              {!selectedEmployee ? '—' : isUnlimited ? 'Unlimited' : `${remaining}d`}
             </span>
           </div>
 
-          <div className="flex justify-between items-center">
-            <span className="text-slate-400">{isCF ? 'Original CF Quota:' : 'Min Service:'}</span>
-            {isCF ? (
-              <span className="font-semibold text-amber-800 font-mono">{ent?.entitledDays} Days</span>
-            ) : (
+          {/* 3. Currently Assigned */}
+          <div className="flex justify-between items-center text-slate-600">
+            <span className="text-slate-600 font-medium text-[11px]">Currently Assigned</span>
+            <span
+              className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
+                assignedNumber > 0 ? (isCF ? 'text-amber-700' : 'text-purple-700') : 'text-slate-500'
+              }`}
+            >
+              {!selectedEmployee ? '—' : `${assignedNumber}d`}
+            </span>
+          </div>
+        </div>
+
+        {/* Assignment Controls Area with Remaining Balance Prominently Positioned Directly Above Quantity Input Textbox */}
+        <div onClick={(e) => e.stopPropagation()} className="pt-2 border-t border-slate-200/80 space-y-2">
+          {/* 4. Remaining Balance - Displayed Prominently Immediately ABOVE the Assign Quantity Input Textbox */}
+          <div
+            className={`p-2.5 rounded-xl border flex items-center justify-between transition-colors ${
+              isUnlimited
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : !selectedEmployee
+                ? 'bg-slate-100 border-slate-200 text-slate-500'
+                : Number(remainingAfterAlloc) > 0
+                ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-400/30 text-emerald-950 shadow-2xs'
+                : 'bg-slate-100 border-slate-200 text-slate-600'
+            }`}
+          >
+            <div className="min-w-0 pr-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-900 block">
+                Remaining Balance
+              </span>
+              <span className="text-[10px] text-slate-500 block leading-tight">
+                After proposed assignment
+              </span>
+            </div>
+            <div className="shrink-0 text-right">
               <span
-                className={`font-semibold font-mono text-[10px] px-1.5 py-0.2 rounded ${
-                  isServiceIneligible
-                    ? 'text-amber-800 bg-amber-50 border border-amber-200'
-                    : 'text-slate-600 bg-slate-100 border border-slate-200'
+                className={`font-mono text-sm sm:text-base font-extrabold tabular-nums ${
+                  isUnlimited
+                    ? 'text-emerald-700'
+                    : !selectedEmployee
+                    ? 'text-slate-400'
+                    : Number(remainingAfterAlloc) > 0
+                    ? 'text-emerald-700'
+                    : 'text-slate-500'
                 }`}
               >
-                {serviceEligibility.requiredDays}d {isServiceIneligible ? `(Emp: ${serviceEligibility.currentServiceDays}d)` : ''}
+                {!selectedEmployee ? '—' : isUnlimited ? 'Unlimited' : `${remainingAfterAlloc}d`}
               </span>
+            </div>
+          </div>
+
+          {/* 5. Assign: Quantity Input Textbox & Clear Action */}
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">Assign:</label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={currentAlloc}
+              placeholder="0"
+              disabled={!selectedEmployee || (!isUnlimited && remaining <= 0) || isServiceIneligible || isEmpIslamicIneligible}
+              onChange={(e) => {
+                const raw = e.target.value.replace(/[^0-9]/g, '');
+                let cleaned = raw;
+                if (raw.length > 1 && raw.startsWith('0')) {
+                  cleaned = raw.replace(/^0+/, '');
+                }
+                setEditingAllocatedDays({ ...editingAllocatedDays, [key]: cleaned });
+
+                const parsed = parseInt(cleaned, 10) || 0;
+                const maxVal = isUnlimited ? 365 : remaining;
+                const clamped = Math.min(maxVal, parsed);
+                setAllocatedDays({ ...allocatedDays, [key]: clamped });
+              }}
+              onBlur={() => {
+                setEditingAllocatedDays((prev) => {
+                  const copy = { ...prev };
+                  delete copy[key];
+                  return copy;
+                });
+                if (allocatedDays[key] === undefined) {
+                  setAllocatedDays({ ...allocatedDays, [key]: 0 });
+                }
+              }}
+              className={`flex-1 min-w-0 px-2.5 py-1.5 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
+                hasEnteredValue && isServiceIneligible
+                  ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
+                  : isCF
+                  ? 'border-slate-300 text-amber-700 focus:ring-amber-500/20 focus:border-amber-500'
+                  : 'border-slate-300 text-purple-700 focus:ring-purple-500/20 focus:border-purple-500'
+              }`}
+              aria-label={`Assigned days for ${lt.leaveTypeName}`}
+            />
+            {selectedEmployee && !isServiceIneligible && !isEmpIslamicIneligible && (assignedNumber > 0 || Boolean(editingAllocatedDays[key])) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAllocatedDays((prev) => {
+                    const copy = { ...prev };
+                    delete copy[key];
+                    return copy;
+                  });
+                  setEditingAllocatedDays((prev) => {
+                    const copy = { ...prev };
+                    delete copy[key];
+                    return copy;
+                  });
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer shrink-0"
+                title="Clear allocation"
+              >
+                Clear
+              </button>
             )}
           </div>
-
-          <div className="flex justify-between items-center pt-0.5 border-t border-slate-200/40">
-            <span className="text-slate-400">{isCF ? 'Pool:' : 'Carry Forward:'}</span>
-            <span className={`font-semibold ${isCF ? 'text-amber-700' : lt.allowCarryForward ? 'text-amber-700' : 'text-slate-400'}`}>
-              {isCF
-                ? 'Carried Forward Pool'
-                : lt.allowCarryForward
-                ? `Allowed (Max ${lt.maximumCarryForward ?? 1}d)${cfDays > 0 ? ` • ${cfDays}d active CF` : ''}`
-                : 'No Carry Forward'}
-            </span>
-          </div>
-
-          {lt.maxAllowedPerRequest ? (
-            <div className="flex justify-between items-center">
-              <span className="text-slate-400">Max / Request:</span>
-              <span className="font-semibold text-slate-600 font-mono">{lt.maxAllowedPerRequest} Days</span>
-            </div>
-          ) : null}
         </div>
       </div>
     );
@@ -2581,7 +2601,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           {cardLeaves.length === 0 ? (
             <p className="text-xs text-slate-400 py-6 text-center italic">No Leave Types configured under Card category.</p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4 gap-4 p-4 bg-slate-50/70 border border-slate-200/80 rounded-2xl">
               {cardLeaves.map(renderLeaveTypeCard)}
             </div>
           )}
@@ -3172,16 +3192,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
               return (
                 <div className="space-y-5">
-                  {/* Pool 1: Carried-Forward Islamic Holidays Pool (Top Section) */}
+                  {/* Previous Financial Year Carry Forward Section (Top Section) */}
                   <div className="space-y-2.5 p-3.5 rounded-2xl bg-amber-50/40 border border-amber-200/80">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <RotateCcw className="w-4 h-4 text-amber-700" />
                         <h5 className="text-xs font-bold text-amber-950 uppercase tracking-wider">
-                          Pool 1: Carried-Forward Islamic Holidays ({cfEntitlements.length})
+                          Previous Financial Year Carry Forward ({cfEntitlements.length})
                         </h5>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                          Previous FY Pool
+                          Previous FY Carry Forward
                         </span>
                       </div>
                       <span className="text-[11px] text-amber-800 font-mono font-semibold">
@@ -3203,13 +3223,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     )}
                   </div>
 
-                  {/* Pool 2: Current Financial Year Islamic Holidays Pool (Bottom Section) */}
+                  {/* Current Financial Year Islamic Holidays Section (Bottom Section) */}
                   <div className="space-y-2.5 p-3.5 rounded-2xl bg-purple-50/40 border border-purple-200/80">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-purple-700" />
                         <h5 className="text-xs font-bold text-purple-950 uppercase tracking-wider">
-                          Pool 2: Current Financial Year Islamic Holidays ({targetFYId}) ({currentFyEntitlements.length})
+                          Current Financial Year Islamic Holidays ({targetFYId}) ({currentFyEntitlements.length})
                         </h5>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300">
                           Current FY
