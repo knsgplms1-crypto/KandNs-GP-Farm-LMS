@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, EmployeeQuota, LeaveClosure } from '../../../types';
+import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, EmployeeQuota, LeaveClosure, CarryForwardRecord, EmployeeQuotaSetup, Employee } from '../../../types';
 import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { formatDateRange } from '../../../utils/dateUtils';
 import { withExponentialBackoff } from '../../../utils/firestoreUtils';
@@ -48,8 +48,8 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
 
   if (!record) return null;
 
-  // Build restoration breakdown map (Original + Extensions)
-  const restorationMap: Record<string, { leaveTypeId: string; leaveTypeName: string; totalDays: number }> = {};
+  // Build restoration breakdown map (Original + Extensions) with pool separation
+  const restorationMap: Record<string, { leaveTypeId: string; leaveTypeName: string; totalDays: number; isCarriedForward?: boolean }> = {};
 
   const originalList =
     'selectedLeaveTypes' in record && record.selectedLeaveTypes
@@ -60,10 +60,17 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
 
   originalList.forEach((slt) => {
     if (slt.days > 0) {
-      restorationMap[slt.leaveTypeId] = {
-        leaveTypeId: slt.leaveTypeId,
-        leaveTypeName: slt.leaveTypeName || slt.leaveTypeId,
-        totalDays: (restorationMap[slt.leaveTypeId]?.totalDays || 0) + slt.days,
+      const isCF = (slt as any).isCarriedForward === true ||
+        (Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements.some((tok) => String(tok).startsWith('CF_'))) ||
+        slt.leaveTypeName?.includes('Carried Forward');
+      const key = isCF ? `CF_${slt.leaveTypeId}` : slt.leaveTypeId;
+      const label = slt.leaveTypeName || (isCF ? `${slt.leaveTypeId} (Carried Forward)` : slt.leaveTypeId);
+
+      restorationMap[key] = {
+        leaveTypeId: key,
+        leaveTypeName: label,
+        totalDays: (restorationMap[key]?.totalDays || 0) + slt.days,
+        isCarriedForward: isCF,
       };
     }
   });
@@ -151,10 +158,22 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       const holidaySnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
       const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
 
+      const cfSnap = await getDocs(
+        query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', record.employeeId))
+      );
+      const employeeCFRecords = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
+
+      const setupSnap = await getDoc(doc(db, 'EmployeeQuotaSetups', `${record.employeeId}_${fyId}`));
+      const employeeQuotaSetup = setupSnap.exists() ? (setupSnap.data() as EmployeeQuotaSetup) : null;
+
+      const empSnap = await getDoc(doc(db, 'Employees', record.employeeId));
+      const empData = empSnap.exists() ? (empSnap.data() as Employee) : undefined;
+
       syncAuthoritativeFirestoreLeaveData({
         batch,
         db,
         employeeId: record.employeeId,
+        employee: empData,
         financialYearId: fyId,
         leaveRecords: remainingRecords,
         extensions: remainingExtensions,
@@ -164,6 +183,8 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         quotas: employeeQuotas,
         userName: userProfile?.fullName || 'Staff',
         balances: employeeBalances,
+        quotaSetup: employeeQuotaSetup,
+        carryForwardRecords: employeeCFRecords,
       });
 
       // 4. Delete linked LeaveExtensions

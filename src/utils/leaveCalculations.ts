@@ -577,6 +577,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   userName = 'System',
   quotaSetup = null,
   balances = [],
+  carryForwardRecords = [],
 }: {
   batch: WriteBatch;
   db: Firestore;
@@ -592,6 +593,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   userName?: string;
   quotaSetup?: any | null;
   balances?: LeaveBalance[];
+  carryForwardRecords?: CarryForwardRecord[];
 }) => {
   const now = new Date().toISOString();
 
@@ -603,6 +605,11 @@ export const syncAuthoritativeFirestoreLeaveData = ({
     const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID;
     const catStr = (lt.category || '').toLowerCase();
     const isGazetted = !isMonthlyOff && (catStr.includes('gazetted') || catStr === 'gazetted leaves');
+    const isIslamic = !isMonthlyOff && !isGazetted && (
+      catStr.includes('islamic') ||
+      lt.leaveTypeId.includes('ISL') ||
+      lt.leaveTypeId.includes('EID')
+    );
     const isUnlimited = !isMonthlyOff && !isGazetted && (lt.quotaType === 'Unlimited' || existingQ?.quotaType === 'Unlimited');
 
     const usage = calculateAuthoritativeLeaveUsage({
@@ -613,6 +620,14 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       extensions,
       closures,
     });
+
+    const matchedCF = carryForwardRecords?.find(
+      (r) =>
+        r.employeeId === employeeId &&
+        (r.leaveTypeId === lt.leaveTypeId || (lt.leaveCode && r.leaveTypeId.includes(lt.leaveCode))) &&
+        (r.newFinancialYearId === financialYearId || !r.newFinancialYearId) &&
+        (!r.status || r.status === 'Completed' || String(r.status).toLowerCase() === 'completed')
+    );
 
     let originalQuota: number;
     let adjustments: number;
@@ -648,7 +663,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       });
       const ent = gazettedSchedule.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId && !e.isCarriedForward);
       const earned = ent && (ent.state === 'EARNED_AVAILABLE' || ent.state === 'CONSUMED') ? 1 : 0;
-      const cf = existingQ?.carryForward ?? 0;
+      const cf = existingQ?.carryForward ?? (matchedCF?.actualCarryForward ?? matchedCF?.eligibleCarryForward ?? 0);
       const totalEffective = earned + cf;
       const netUsed = usage.netUsedDays;
 
@@ -660,12 +675,28 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       usedDays = netUsed;
     } else {
       const fallbackBal = balances?.find((b) => b.employeeId === employeeId && b.leaveTypeId === lt.leaveTypeId);
+      const islSetup = isIslamic
+        ? (quotaSetup?.islamicHolidays?.[lt.leaveTypeId] || (
+            quotaSetup?.islamicHolidays
+              ? Object.entries(quotaSetup.islamicHolidays).find(([k]) => k.includes(lt.leaveTypeId) || (lt.leaveCode && k.includes(lt.leaveCode)))?.[1]
+              : undefined
+          ))
+        : undefined;
+
+      const setupQuota = islSetup !== undefined
+        ? (islSetup.selected ? (islSetup.days || 0) : 0)
+        : (quotaSetup?.basicQuotas?.[lt.leaveTypeId] ?? fallbackBal?.totalQuota ?? 0);
+
       originalQuota = isUnlimited
         ? 0
-        : (existingQ?.originalQuota ?? (quotaSetup?.basicQuotas?.[lt.leaveTypeId] ?? fallbackBal?.totalQuota ?? 0));
+        : (existingQ?.originalQuota ?? (setupQuota ?? 0));
       adjustments = isUnlimited ? 0 : (existingQ?.adjustments ?? 0);
-      revisedQuota = isUnlimited ? 0 : (existingQ?.revisedQuota ?? originalQuota + adjustments);
-      carryForward = isUnlimited ? 0 : (existingQ?.carryForward ?? 0);
+      revisedQuota = isUnlimited ? 0 : (existingQ?.revisedQuota ?? (originalQuota + adjustments));
+      carryForward = isUnlimited
+        ? 0
+        : (existingQ?.carryForward !== undefined && existingQ?.carryForward !== null
+          ? existingQ.carryForward
+          : (matchedCF?.actualCarryForward ?? matchedCF?.eligibleCarryForward ?? 0));
       const totalEffective = isUnlimited ? 999999 : revisedQuota + carryForward;
       remaining = isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays);
     }

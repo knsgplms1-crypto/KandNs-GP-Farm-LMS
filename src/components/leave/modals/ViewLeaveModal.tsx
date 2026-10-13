@@ -1,5 +1,7 @@
-import React from 'react';
-import { CombinedLeaveTransaction, Employee, LeaveExtension, LeaveRecord, LeaveType } from '../../../types';
+import React, { useState, useEffect } from 'react';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { db } from '../../../firebase';
+import { CombinedLeaveTransaction, Employee, LeaveBalance, LeaveRecord, LeaveType } from '../../../types';
 import { LeaveBreakdownTable } from '../../LeaveBreakdownTable';
 import { formatDate } from '../../../utils/dateUtils';
 import {
@@ -8,21 +10,13 @@ import {
   Printer,
   Copy,
   Check,
-  Calendar,
-  Building2,
-  User,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  RotateCcw,
-  ShieldCheck,
 } from 'lucide-react';
 
 interface ViewLeaveModalProps {
   record: LeaveRecord | CombinedLeaveTransaction | null;
   employees: Employee[];
   leaveTypes: LeaveType[];
-  allExtensions: LeaveExtension[];
+  allExtensions?: any[];
   onClose: () => void;
 }
 
@@ -30,10 +24,41 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
   record,
   employees,
   leaveTypes,
-  allExtensions,
   onClose,
 }) => {
-  const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [employeeBalances, setEmployeeBalances] = useState<Record<string, LeaveBalance>>({});
+  const [loadingBalances, setLoadingBalances] = useState(false);
+
+  useEffect(() => {
+    if (!record?.employeeId) return;
+
+    let isMounted = true;
+    setLoadingBalances(true);
+
+    getDocs(
+      query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))
+    )
+      .then((snap) => {
+        if (!isMounted) return;
+        const map: Record<string, LeaveBalance> = {};
+        snap.docs.forEach((d) => {
+          const b = d.data() as LeaveBalance;
+          map[b.leaveTypeId] = b;
+        });
+        setEmployeeBalances(map);
+      })
+      .catch((err) => {
+        console.warn('Could not fetch employee leave balances:', err);
+      })
+      .finally(() => {
+        if (isMounted) setLoadingBalances(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [record?.employeeId]);
 
   if (!record) return null;
 
@@ -44,7 +69,22 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
   };
 
   const emp = employees.find((e) => e.employeeId === record.employeeId);
-  const linkedExtensions = allExtensions.filter((e) => e.leaveId === record.leaveId);
+
+  // Extract allocations
+  const allocationsList =
+    'selectedLeaveTypes' in record && record.selectedLeaveTypes
+      ? record.selectedLeaveTypes
+      : 'leaveTypes' in record && record.leaveTypes
+      ? record.leaveTypes.map((c) => ({
+          leaveTypeId: c.leaveTypeId,
+          leaveTypeName: c.leaveTypeName,
+          days: c.days,
+          previousBalance: c.previousBalance,
+          deductedDays: c.deductedDays,
+          remainingBalance: c.remainingBalance,
+          consumedEntitlements: (c as any).consumedEntitlements,
+        }))
+      : [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs overflow-y-auto">
@@ -166,7 +206,9 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
               </div>
               <div className="flex justify-between py-1 border-b border-blue-200/60">
                 <span className="text-slate-600">Actual Return:</span>
-                <span className="font-mono font-bold text-slate-900">{record.actualReturnDate ? formatDate(record.actualReturnDate) : '— (Active/Pending)'}</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {record.actualReturnDate ? formatDate(record.actualReturnDate) : '— (Active/Pending)'}
+                </span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-slate-600">Created / Assigned By:</span>
@@ -177,61 +219,32 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
             </div>
           </div>
 
-          {/* Leave Type Allocations Breakdown */}
+          {/* Leave Type Allocations Breakdown with Authoritative Balances */}
           <div className="space-y-2">
-            <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
-              Leave Types Breakdown & Quota Impact
-            </span>
+            <div className="flex justify-between items-center">
+              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                Leave Types Breakdown & Quota Impact
+              </span>
+              {loadingBalances && (
+                <span className="text-[10px] text-blue-600 animate-pulse font-medium">
+                  Refreshing live balance ledger...
+                </span>
+              )}
+            </div>
+
             <LeaveBreakdownTable
-              selectedLeaveTypes={
-                'selectedLeaveTypes' in record && record.selectedLeaveTypes
-                  ? record.selectedLeaveTypes
-                  : ('leaveTypes' in record && record.leaveTypes
-                  ? record.leaveTypes.map((c) => ({
-                      leaveTypeId: c.leaveTypeId,
-                      leaveTypeName: c.leaveTypeName,
-                      days: c.days,
-                      previousBalance: c.previousBalance,
-                      deductedDays: c.deductedDays,
-                      remainingBalance: c.remainingBalance,
-                    }))
-                  : [])
-              }
-              extensions={linkedExtensions}
+              selectedLeaveTypes={allocationsList}
               leaveTypes={leaveTypes}
+              employeeBalances={employeeBalances}
             />
           </div>
-
-          {/* Extension Timeline if any */}
-          {linkedExtensions.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-slate-200">
-              <span className="text-xs font-bold text-amber-900 uppercase tracking-wider block">
-                Leave Extensions History ({linkedExtensions.length})
-              </span>
-              <div className="space-y-2">
-                {linkedExtensions.map((ext, idx) => (
-                  <div key={ext.extensionId || idx} className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-xs space-y-1">
-                    <div className="flex justify-between items-center font-semibold">
-                      <span className="font-mono text-amber-900">{ext.extensionId}</span>
-                      <span className="text-amber-800 font-bold">+{ext.extensionDays || ext.totalExtensionDays} Days</span>
-                    </div>
-                    <div className="text-[11px] text-slate-600 flex justify-between">
-                      <span>Prev Return: {ext.previousExpectedReturnDate} → New Return: {ext.newExpectedReturnDate}</span>
-                      <span>By: {ext.createdBy || 'Staff'}</span>
-                    </div>
-                    {ext.extensionRemarks && (
-                      <p className="text-[11px] text-slate-600 italic">"{ext.extensionRemarks}"</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Remarks */}
           {record.remarks && (
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Transaction Remarks</span>
+              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                Transaction Remarks
+              </span>
               <p className="text-slate-800">{record.remarks}</p>
             </div>
           )}

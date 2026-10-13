@@ -22,6 +22,17 @@ import { Loader2 } from 'lucide-react';
 const MainApp: React.FC = () => {
   const { currentUser, userProfile, loading } = useAuth();
   const [currentModule, setCurrentModule] = useState<MainNavModule>('Dashboard');
+  const [leaveInitialTab, setLeaveInitialTab] = useState<'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure'>('assign');
+  const [employeeInitialStatus, setEmployeeInitialStatus] = useState<string>('ALL');
+
+  const handleNavigate = (mod: MainNavModule, param?: string) => {
+    setCurrentModule(mod);
+    if (mod === 'Leave Management') {
+      setLeaveInitialTab((param as any) || 'assign');
+    } else if (mod === 'Employee Management') {
+      setEmployeeInitialStatus(param || 'ALL');
+    }
+  };
 
   if (loading) {
     return (
@@ -40,11 +51,11 @@ const MainApp: React.FC = () => {
   }
 
   return (
-    <AppLayout currentModule={currentModule} onNavigate={(mod) => setCurrentModule(mod)}>
-      {currentModule === 'Dashboard' && <Dashboard onNavigate={(mod) => setCurrentModule(mod)} />}
-      {currentModule === 'Employee Management' && <EmployeeManagement />}
+    <AppLayout currentModule={currentModule} onNavigate={(mod, param) => handleNavigate(mod, param)}>
+      {currentModule === 'Dashboard' && <Dashboard onNavigate={(mod, param) => handleNavigate(mod, param)} />}
+      {currentModule === 'Employee Management' && <EmployeeManagement initialStatusFilter={employeeInitialStatus} />}
       {currentModule === 'Employee Transfer' && <EmployeeTransferModule />}
-      {currentModule === 'Leave Management' && <LeaveManagement />}
+      {currentModule === 'Leave Management' && <LeaveManagement initialTab={leaveInitialTab} />}
       {currentModule === 'Quota Management' && <QuotaManagement />}
       {currentModule === 'Leave Types' && <LeaveTypesModule />}
       {currentModule === 'Calculators' && <Calculators />}

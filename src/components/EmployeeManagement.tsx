@@ -57,7 +57,11 @@ import {
   Check,
 } from 'lucide-react';
 
-export const EmployeeManagement: React.FC = () => {
+interface EmployeeManagementProps {
+  initialStatusFilter?: string;
+}
+
+export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialStatusFilter = 'ALL' }) => {
   const { userProfile, assignedFarm } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;
@@ -112,8 +116,14 @@ export const EmployeeManagement: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterFarm, setFilterFarm] = useState(isPM ? 'ALL' : userFarmId);
   const [filterDesignation, setFilterDesignation] = useState('ALL');
-  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterStatus, setFilterStatus] = useState(initialStatusFilter);
   const [filterTimeInFarm, setFilterTimeInFarm] = useState('ALL');
+
+  useEffect(() => {
+    if (initialStatusFilter) {
+      setFilterStatus(initialStatusFilter);
+    }
+  }, [initialStatusFilter]);
 
   // Date Range Filters
   const [dobFrom, setDobFrom] = useState('');

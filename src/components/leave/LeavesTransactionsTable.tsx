@@ -23,6 +23,7 @@ import {
   ArrowUpDown,
   CheckCircle2,
   AlertCircle,
+  Trash2,
 } from 'lucide-react';
 
 interface LeavesTransactionsTableProps {
@@ -36,6 +37,7 @@ interface LeavesTransactionsTableProps {
   isGuest: boolean;
   userFarmId: string;
   onView: (record: LeaveRecord) => void;
+  onDelete: (record: LeaveRecord) => void;
 }
 
 export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = ({
@@ -49,6 +51,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   isGuest,
   userFarmId,
   onView,
+  onDelete,
 }) => {
   // Search and filter states
   const [searchTerm, setSearchTerm] = useState('');
@@ -604,7 +607,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                         </td>
 
                         {/* 11. Actions */}
-                        <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                        <td className="px-3.5 py-2.5 text-right whitespace-nowrap space-x-1.5">
                           <button
                             type="button"
                             onClick={() => {
@@ -617,6 +620,17 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                             <Eye className="w-3.5 h-3.5" />
                             <span>Inspect</span>
                           </button>
+
+                          {!isGuest && (
+                            <button
+                              type="button"
+                              onClick={() => onDelete(rec)}
+                              className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
+                              title="Delete Transaction & Restore Balance"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );

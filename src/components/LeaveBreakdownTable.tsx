@@ -6,9 +6,9 @@ export interface LeaveBreakdownRow {
   leaveTypeId: string;
   leaveTypeName: string;
   assignedDays: number;
-  extendedDays: number;
-  totalDays: number;
-  availableBalance: number | 'Unlimited' | string;
+  openingBalance: number | 'Unlimited' | string;
+  closingBalance: number | 'Unlimited' | string;
+  currentAvailableBalance: number | 'Unlimited' | string;
   consumedEntitlements?: string[];
 }
 
@@ -21,86 +21,88 @@ export interface LeaveBreakdownTableProps {
 
 export function computeLeaveBreakdownRows(
   selectedLeaveTypes: SelectedLeaveTypeAllocation[] = [],
-  extensions: any[] = [],
+  _extensions: any[] = [],
   leaveTypes: LeaveType[] = [],
   employeeBalances: LeaveBalance[] | { [ltId: string]: LeaveBalance } = []
 ): LeaveBreakdownRow[] {
-  const map: Record<string, { leaveTypeId: string; leaveTypeName: string; assignedDays: number; extendedDays: number; consumedEntitlements?: string[] }> = {};
+  const rows: LeaveBreakdownRow[] = [];
 
-  // 1. Process original assigned leave types
-  if (selectedLeaveTypes && Array.isArray(selectedLeaveTypes)) {
-    for (const slt of selectedLeaveTypes) {
-      if (slt.days > 0) {
-        map[slt.leaveTypeId] = {
-          leaveTypeId: slt.leaveTypeId,
-          leaveTypeName: slt.leaveTypeName || slt.leaveTypeId,
-          assignedDays: slt.days,
-          extendedDays: 0,
-          consumedEntitlements: Array.isArray(slt.consumedEntitlements) ? slt.consumedEntitlements : undefined,
-        };
-      }
-    }
+  if (!selectedLeaveTypes || !Array.isArray(selectedLeaveTypes)) {
+    return rows;
   }
 
-  // 2. Process all extension records
-  if (extensions && Array.isArray(extensions)) {
-    for (const ext of extensions) {
-      const list = ext.extensionLeaveTypes || ext.selectedLeaveTypes || [];
-      if (Array.isArray(list)) {
-        for (const elt of list) {
-          if (elt.days > 0) {
-            const existing = map[elt.leaveTypeId];
-            if (existing) {
-              existing.extendedDays += elt.days;
-              if (Array.isArray(elt.consumedEntitlements) && elt.consumedEntitlements.length > 0) {
-                existing.consumedEntitlements = [
-                  ...(existing.consumedEntitlements || []),
-                  ...elt.consumedEntitlements,
-                ];
-              }
-            } else {
-              map[elt.leaveTypeId] = {
-                leaveTypeId: elt.leaveTypeId,
-                leaveTypeName: elt.leaveTypeName || elt.leaveTypeId,
-                assignedDays: 0,
-                extendedDays: elt.days,
-                consumedEntitlements: Array.isArray(elt.consumedEntitlements) ? elt.consumedEntitlements : undefined,
-              };
-            }
-          }
-        }
-      }
-    }
-  }
+  for (const slt of selectedLeaveTypes) {
+    if (!slt || slt.days <= 0) continue;
 
-  // 3. Map to final LeaveBreakdownRow array with balance lookup
-  const rows: LeaveBreakdownRow[] = Object.values(map).map((item) => {
-    const ltConfig = leaveTypes.find((l) => l.leaveTypeId === item.leaveTypeId);
+    const ltConfig = leaveTypes.find((l) => l.leaveTypeId === slt.leaveTypeId);
     let balObj: LeaveBalance | undefined;
 
     if (Array.isArray(employeeBalances)) {
-      balObj = employeeBalances.find((b) => b.leaveTypeId === item.leaveTypeId);
+      balObj = employeeBalances.find((b) => b.leaveTypeId === slt.leaveTypeId);
     } else if (employeeBalances && typeof employeeBalances === 'object') {
-      balObj = employeeBalances[item.leaveTypeId];
+      balObj = employeeBalances[slt.leaveTypeId];
     }
 
-    const isUnlimited = ltConfig?.quotaType === 'Unlimited' || (balObj && balObj.totalQuota >= 999999);
-    const availableBalance = isUnlimited
+    const isUnlimited =
+      ltConfig?.quotaType === 'Unlimited' ||
+      (balObj && balObj.totalQuota >= 999999) ||
+      slt.previousBalance === 'Unlimited' ||
+      slt.remainingBalance === 'Unlimited';
+
+    // Current live available balance
+    const currentAvailableBalance: number | 'Unlimited' | string = isUnlimited
       ? 'Unlimited'
       : balObj
       ? balObj.remaining
-      : 0;
+      : '—';
 
-    return {
-      leaveTypeId: item.leaveTypeId,
-      leaveTypeName: item.leaveTypeName,
-      assignedDays: item.assignedDays,
-      extendedDays: item.extendedDays,
-      totalDays: item.assignedDays + item.extendedDays,
-      availableBalance,
-      consumedEntitlements: item.consumedEntitlements,
-    };
-  });
+    // Opening Balance (Prior to this leave deduction)
+    let openingBalance: number | 'Unlimited' | string;
+    if (isUnlimited) {
+      openingBalance = 'Unlimited';
+    } else if (
+      slt.previousBalance !== undefined &&
+      slt.previousBalance !== null &&
+      slt.previousBalance !== '—' &&
+      !isNaN(Number(slt.previousBalance))
+    ) {
+      openingBalance = Number(slt.previousBalance);
+    } else if (balObj !== undefined) {
+      // Reconstruct Opening Balance from live remaining + assigned days
+      openingBalance = balObj.remaining + slt.days;
+    } else {
+      openingBalance = '—';
+    }
+
+    // Closing Balance (Authoritative balance remaining immediately following this deduction)
+    let closingBalance: number | 'Unlimited' | string;
+    if (isUnlimited) {
+      closingBalance = 'Unlimited';
+    } else if (
+      slt.remainingBalance !== undefined &&
+      slt.remainingBalance !== null &&
+      slt.remainingBalance !== '—' &&
+      !isNaN(Number(slt.remainingBalance))
+    ) {
+      closingBalance = Number(slt.remainingBalance);
+    } else if (typeof openingBalance === 'number') {
+      closingBalance = Math.max(0, openingBalance - slt.days);
+    } else if (balObj !== undefined) {
+      closingBalance = balObj.remaining;
+    } else {
+      closingBalance = '—';
+    }
+
+    rows.push({
+      leaveTypeId: slt.leaveTypeId,
+      leaveTypeName: slt.leaveTypeName || ltConfig?.leaveTypeName || slt.leaveTypeId,
+      assignedDays: slt.days,
+      openingBalance,
+      closingBalance,
+      currentAvailableBalance,
+      consumedEntitlements: Array.isArray(slt.consumedEntitlements) ? slt.consumedEntitlements : undefined,
+    });
+  }
 
   return rows;
 }
@@ -114,32 +116,34 @@ export const LeaveBreakdownTable: React.FC<LeaveBreakdownTableProps> = ({
   const rows = computeLeaveBreakdownRows(selectedLeaveTypes, extensions, leaveTypes, employeeBalances);
 
   if (rows.length === 0) {
-    return <div className="text-xs text-slate-400 italic py-1">No leave type allocations recorded.</div>;
+    return <div className="text-xs text-slate-400 italic py-2">No leave type allocations recorded.</div>;
   }
 
+  const totalAssignedDays = rows.reduce((acc, r) => acc + r.assignedDays, 0);
+
   return (
-    <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white shadow-2xs">
+    <div className="overflow-x-auto border border-slate-200 rounded-2xl bg-white shadow-2xs">
       <table className="w-full text-left text-xs">
         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[10px]">
           <tr>
-            <th className="px-3 py-2 font-bold">Leave Type</th>
-            <th className="px-3 py-2 text-right font-bold">Assigned Leave</th>
-            <th className="px-3 py-2 text-right font-bold text-amber-700">Extended Leave</th>
-            <th className="px-3 py-2 text-right font-bold text-blue-700">Total Leave</th>
-            <th className="px-3 py-2 text-right font-bold text-emerald-700">Available Balance</th>
+            <th className="px-3.5 py-2.5 font-bold">Leave Type</th>
+            <th className="px-3.5 py-2.5 text-right font-bold text-slate-700">Opening Balance</th>
+            <th className="px-3.5 py-2.5 text-right font-bold text-blue-700">Assigned Days</th>
+            <th className="px-3.5 py-2.5 text-right font-bold text-emerald-700">Closing Balance</th>
+            <th className="px-3.5 py-2.5 text-right font-bold text-slate-500">Current Live Balance</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 font-sans">
           {rows.map((row) => (
             <tr key={row.leaveTypeId} className="hover:bg-slate-50/80 transition">
-              <td className="px-3 py-2">
+              <td className="px-3.5 py-2.5">
                 <span className="font-semibold text-slate-900 block">{row.leaveTypeName}</span>
                 {row.consumedEntitlements && row.consumedEntitlements.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-0.5">
+                  <div className="flex flex-wrap gap-1 mt-1">
                     {row.consumedEntitlements.map((tok) => (
                       <span
                         key={tok}
-                        className="inline-block px-1.5 py-0.2 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                        className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 font-mono"
                       >
                         {getMonthTokenDisplayName(tok)}
                       </span>
@@ -147,17 +151,46 @@ export const LeaveBreakdownTable: React.FC<LeaveBreakdownTableProps> = ({
                   </div>
                 )}
               </td>
-              <td className="px-3 py-2 text-right font-mono font-medium text-slate-700">{row.assignedDays}d</td>
-              <td className="px-3 py-2 text-right font-mono font-bold text-amber-700">
-                {row.extendedDays > 0 ? `+${row.extendedDays}d` : '0d'}
+
+              {/* Opening Balance */}
+              <td className="px-3.5 py-2.5 text-right font-mono font-medium text-slate-700">
+                {typeof row.openingBalance === 'number'
+                  ? `${row.openingBalance}d`
+                  : row.openingBalance}
               </td>
-              <td className="px-3 py-2 text-right font-mono font-bold text-blue-700">{row.totalDays}d</td>
-              <td className="px-3 py-2 text-right font-mono font-bold text-emerald-700">
-                {typeof row.availableBalance === 'number' ? `${row.availableBalance}d` : row.availableBalance}
+
+              {/* Assigned Days */}
+              <td className="px-3.5 py-2.5 text-right font-mono font-bold text-blue-700">
+                {row.assignedDays}d
+              </td>
+
+              {/* Closing Balance */}
+              <td className="px-3.5 py-2.5 text-right font-mono font-bold text-emerald-700 bg-emerald-50/30">
+                {typeof row.closingBalance === 'number'
+                  ? `${row.closingBalance}d`
+                  : row.closingBalance}
+              </td>
+
+              {/* Current Live Balance */}
+              <td className="px-3.5 py-2.5 text-right font-mono text-slate-500">
+                {typeof row.currentAvailableBalance === 'number'
+                  ? `${row.currentAvailableBalance}d`
+                  : row.currentAvailableBalance}
               </td>
             </tr>
           ))}
         </tbody>
+        <tfoot className="bg-slate-50/80 border-t border-slate-200 text-xs font-bold text-slate-800">
+          <tr>
+            <td className="px-3.5 py-2 text-slate-600">Total Assigned</td>
+            <td className="px-3.5 py-2 text-right">—</td>
+            <td className="px-3.5 py-2 text-right font-mono text-blue-700 text-sm">
+              {totalAssignedDays} Days
+            </td>
+            <td className="px-3.5 py-2 text-right">—</td>
+            <td className="px-3.5 py-2 text-right">—</td>
+          </tr>
+        </tfoot>
       </table>
     </div>
   );

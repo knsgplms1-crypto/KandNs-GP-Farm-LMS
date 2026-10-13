@@ -9,7 +9,6 @@ import {
   Copy,
   Check,
   Eye,
-  Edit3,
   RotateCcw,
   Trash2,
   CheckSquare,
@@ -34,8 +33,7 @@ interface ActiveLeavesTableProps {
   isGuest: boolean;
   userFarmId: string;
   onView: (record: LeaveRecord) => void;
-  onEdit: (record: LeaveRecord) => void;
-  onExtend: (record: LeaveRecord) => void;
+  onEdit?: (record: LeaveRecord) => void;
   onReturn: (record: LeaveRecord) => void;
   onDelete: (record: LeaveRecord) => void;
 }
@@ -52,7 +50,6 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
   userFarmId,
   onView,
   onEdit,
-  onExtend,
   onReturn,
   onDelete,
 }) => {
@@ -417,11 +414,6 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                         {/* 7. Assigned Days */}
                         <td className="px-3 py-2.5 font-mono font-bold text-right whitespace-nowrap">
                           <div>{rec.totalLeaveDays}d</div>
-                          {linkedExts.length > 0 && (
-                            <span className="text-[10px] text-amber-700 font-normal">
-                              +{linkedExts.reduce((s, e) => s + (e.extensionDays || e.totalExtensionDays || 0), 0)}d ext
-                            </span>
-                          )}
                         </td>
 
                         {/* 8. Status */}
@@ -481,24 +473,6 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
 
                           {!isGuest && (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => onEdit(rec)}
-                                className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition cursor-pointer"
-                                title="Edit / Update Leave"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => onExtend(rec)}
-                                className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-semibold transition cursor-pointer"
-                                title="Extend Leave"
-                              >
-                                Extend
-                              </button>
-
                               <button
                                 type="button"
                                 onClick={() => onReturn(rec)}

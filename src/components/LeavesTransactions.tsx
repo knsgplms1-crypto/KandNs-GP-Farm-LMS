@@ -1075,6 +1075,10 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
                     leaveTypeId: c.leaveTypeId,
                     leaveTypeName: c.leaveTypeName,
                     days: c.days,
+                    previousBalance: c.previousBalance,
+                    deductedDays: c.deductedDays,
+                    remainingBalance: c.remainingBalance,
+                    consumedEntitlements: (c as any).consumedEntitlements,
                   }))}
                   extensions={selectedTxn.extensionDetails}
                   leaveTypes={leaveTypes}

@@ -21,7 +21,6 @@ import { LeaveBalanceTable } from './leave/LeaveBalanceTable';
 import { LeaveReturnClosureSubmodule } from './leave/LeaveReturnClosureSubmodule';
 import { ViewLeaveModal } from './leave/modals/ViewLeaveModal';
 import { EditLeaveModal } from './leave/modals/EditLeaveModal';
-import { ExtendLeaveModal } from './leave/modals/ExtendLeaveModal';
 import { DeleteLeaveModal } from './leave/modals/DeleteLeaveModal';
 import {
   CalendarCheck,
@@ -35,7 +34,11 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 
-export const LeaveManagement: React.FC = () => {
+interface LeaveManagementProps {
+  initialTab?: 'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure';
+}
+
+export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'assign' }) => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;
@@ -44,7 +47,13 @@ export const LeaveManagement: React.FC = () => {
   // Exactly 5 Architectural Sub-Modules in exact required order
   const [activeTab, setActiveTab] = useState<
     'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure'
-  >('assign');
+  >(initialTab);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Master Data State
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -64,7 +73,6 @@ export const LeaveManagement: React.FC = () => {
   // Row-Level Modal States
   const [viewTarget, setViewTarget] = useState<LeaveRecord | null>(null);
   const [editTarget, setEditTarget] = useState<LeaveRecord | null>(null);
-  const [extendTarget, setExtendTarget] = useState<LeaveRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LeaveRecord | null>(null);
 
   // Closure pre-selection state
@@ -280,7 +288,6 @@ export const LeaveManagement: React.FC = () => {
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
           onEdit={(rec) => setEditTarget(rec)}
-          onExtend={(rec) => setExtendTarget(rec)}
           onReturn={handleOpenReturnFromRow}
           onDelete={(rec) => setDeleteTarget(rec)}
         />
@@ -301,6 +308,7 @@ export const LeaveManagement: React.FC = () => {
           isGuest={isGuest}
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
+          onDelete={(rec) => setDeleteTarget(rec)}
         />
       )}
 
@@ -365,18 +373,7 @@ export const LeaveManagement: React.FC = () => {
         />
       )}
 
-      {/* 3. Extend Leave Modal */}
-      {extendTarget && (
-        <ExtendLeaveModal
-          record={extendTarget}
-          leaveTypes={leaveTypes}
-          employees={employees}
-          onClose={() => setExtendTarget(null)}
-          onSuccess={handleSuccess}
-        />
-      )}
-
-      {/* 4. Delete Leave Modal */}
+      {/* 3. Delete Leave Modal */}
       {deleteTarget && (
         <DeleteLeaveModal
           record={deleteTarget}

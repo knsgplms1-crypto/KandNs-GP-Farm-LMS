@@ -47,6 +47,7 @@ import {
 } from '../../utils/monthlyOffUtils';
 import {
   calculateEmployeeIslamicSchedule,
+  getPreviousFinancialYearId,
   IslamicEntitlementInfo,
   IslamicHolidaysScheduleResult,
 } from '../../utils/islamicLeaveUtils';
@@ -80,6 +81,7 @@ import {
   Lock,
   Ticket,
   FileText,
+  Printer,
 } from 'lucide-react';
 
 interface AssignLeaveWizardProps {
@@ -208,17 +210,24 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch(() => setEmployeeFYQuotas({}));
 
-      // 2b. Fetch CarryForwardRecords for this employee where newFinancialYearId == targetFYId
+      // 2b. Fetch CarryForwardRecords for this employee
       getDocs(
         query(
           collection(db, 'CarryForwardRecords'),
-          where('employeeId', '==', emp.employeeId),
-          where('newFinancialYearId', '==', targetFYId),
-          where('status', '==', 'Completed')
+          where('employeeId', '==', emp.employeeId)
         )
       )
         .then((cfSnap) => {
-          setEmployeeCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
+          const allCf = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
+          const prevFYId = getPreviousFinancialYearId(targetFYId);
+          const relevant = allCf.filter(
+            (r) =>
+              (r.newFinancialYearId === targetFYId ||
+               r.previousFinancialYearId === prevFYId ||
+               !r.newFinancialYearId) &&
+              (!r.status || r.status === 'Completed' || String(r.status).toLowerCase() === 'completed')
+          );
+          setEmployeeCarryForwardRecords(relevant);
         })
         .catch(() => setEmployeeCarryForwardRecords([]));
 
@@ -914,6 +923,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     // 2. Validate Quota and Max Allowed Per Request
     for (const lt of typesList) {
+      if (isEidIslamicCategory(lt)) continue; // Validated in Section 5 with two-pool support
       const days = allocatedDays[lt.leaveTypeId] || 0;
       if (days > 0) {
         const bal = employeeBalances[lt.leaveTypeId];
@@ -1008,7 +1018,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         const requested = allocatedDays[lt.leaveTypeId] || 0;
         if (requested > 0) {
           const isUnlimited = lt.quotaType === 'Unlimited';
-          const remaining = getIslamicLeaveRemainingBalance(lt);
+          const curEnt = islamicSchedule?.currentFyEntitlements?.find((e) => e.leaveTypeId === lt.leaveTypeId);
+          const remaining = curEnt ? curEnt.remainingDays : getIslamicLeaveRemainingBalance(lt);
           if (!isUnlimited && requested > remaining) {
             setStepError(
               `Requested ${requested} day(s) for "${lt.leaveTypeName}" exceeds remaining available entitlement (${remaining} days available).`
@@ -1162,45 +1173,57 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const activeAllocatedTypes = Object.entries(allocatedDays).filter(([_, days]) => days > 0);
     const isCombined = activeAllocatedTypes.length > 1;
 
-    for (const [ltId, days] of activeAllocatedTypes) {
+    for (const [rawLtId, days] of activeAllocatedTypes) {
+      const isCF = rawLtId.startsWith('CF_');
+      const ltId = isCF ? rawLtId.split('_').slice(3).join('_') : rawLtId;
       const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+      const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
+      const isGaz = lt ? isGazettedCategory(lt) : false;
+      const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID') || rawLtId.includes('ISL') || rawLtId.includes('EID');
+
       if (isCombined && lt && lt.allowCombinedLeave === false) {
         return {
           ok: false,
           message: `Combined Leave is not permitted for leave type "${lt.leaveTypeName}".`,
         };
       }
-      if (lt && lt.quotaType !== 'Unlimited' && !isGazettedCategory(lt) && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
+      if (lt && lt.quotaType !== 'Unlimited' && !isGaz && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
         return {
           ok: false,
           message: `Maximum allowed per request for ${lt.leaveTypeName} is ${lt.maxAllowedPerRequest} days (requested: ${days}).`,
         };
       }
-      if (lt?.quotaType !== 'Unlimited') {
-        const bal = employeeBalances[ltId];
-        const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
-        const isGaz = lt && isGazettedCategory(lt);
-        const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID');
-        const gazAvailable = isGaz && gazettedSchedule
-          ? gazettedSchedule.entitlements.filter(
-              (e) => e.leaveTypeId === ltId && (e.state === 'EARNED_AVAILABLE' || e.state === 'CARRIED_FORWARD')
-            ).length
-          : 0;
 
-        const remaining = isMonthlyOff && monthlyOffSchedule
-          ? monthlyOffSchedule.totalAvailable
-          : isGaz && gazettedSchedule
-          ? gazAvailable
-          : isIsl
-          ? getIslamicLeaveRemainingBalance(lt)
-          : getCardLeaveRemainingBalance(lt);
+      if (!isCF && lt?.quotaType === 'Unlimited') {
+        continue;
+      }
 
-        if (days > remaining) {
-          return {
-            ok: false,
-            message: `Insufficient leave balance for ${lt?.leaveTypeName || ltId}. Available: ${remaining}, Requested: ${days}.`,
-          };
-        }
+      // Check balance per pool
+      let remaining = 0;
+      if (isCF && isIsl) {
+        const cfEnt = islamicSchedule?.cfEntitlements?.find((e) => e.token === rawLtId);
+        remaining = cfEnt ? cfEnt.remainingDays : 0;
+      } else if (isIsl) {
+        const curEnt = islamicSchedule?.currentFyEntitlements?.find((e) => e.leaveTypeId === ltId);
+        remaining = curEnt ? curEnt.remainingDays : getIslamicLeaveRemainingBalance(lt);
+      } else if (isMonthlyOff && monthlyOffSchedule) {
+        remaining = monthlyOffSchedule.totalAvailable;
+      } else if (isGaz && gazettedSchedule) {
+        remaining = gazettedSchedule.entitlements.filter(
+          (e) => e.leaveTypeId === ltId && (e.state === 'EARNED_AVAILABLE' || e.state === 'CARRIED_FORWARD')
+        ).length;
+      } else {
+        remaining = getCardLeaveRemainingBalance(lt);
+      }
+
+      if (days > remaining) {
+        const displayName = isCF && isIsl
+          ? (islamicSchedule?.cfEntitlements?.find((e) => e.token === rawLtId)?.leaveTypeName || lt?.leaveTypeName || ltId) + ` (Carried Forward)`
+          : (lt?.leaveTypeName || ltId);
+        return {
+          ok: false,
+          message: `Insufficient leave balance for ${displayName}. Available: ${remaining}, Requested: ${days}.`,
+        };
       }
     }
 
@@ -1465,16 +1488,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             : isGaz && gazettedSchedule
             ? gazConsumedCount
             : isIsl
-            ? calculateAuthoritativeLeaveUsage({
-                employeeId: selectedEmployee.employeeId,
-                leaveTypeId: ltId,
-                financialYearId: targetFYId,
-                fyStartDate: getFinancialYearDateRange(targetFYId).startDate,
-                fyEndDate: getFinancialYearDateRange(targetFYId).endDate,
-                leaveRecords: freshExisting,
-                extensions: employeeExtensions,
-                closures: employeeClosures,
-              }).netUsedDays
+            ? (currentFyIslamicEnt ? currentFyIslamicEnt.usedDays : 0)
             : bal
             ? bal.used
             : 0;
@@ -1619,6 +1633,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         userName: userProfile?.fullName || 'Staff',
         quotaSetup: employeeQuotaSetup,
         balances: Object.values(employeeBalances),
+        carryForwardRecords: employeeCarryForwardRecords,
       });
 
       // 4. Update employee duty status if active today or past
@@ -3339,20 +3354,20 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   <span className="font-mono font-bold text-blue-900 mt-0.5 block">{targetFYId}</span>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Leave Date / Dates</span>
-                  <span className="font-mono font-bold text-slate-900 mt-0.5 block">
-                    {formatDate(leaveStartDate)} → {formatDate(expectedReturnDate)}
+                  <span className="text-[10px] uppercase font-bold text-blue-700 block tracking-wider">Leave Start Date</span>
+                  <span className="font-mono font-bold text-blue-800 bg-blue-100/70 px-2 py-0.5 rounded-md border border-blue-200 mt-0.5 inline-block">
+                    {formatDate(leaveStartDate)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-emerald-700 block tracking-wider">Expected Return Date</span>
+                  <span className="font-mono font-bold text-emerald-800 bg-emerald-100/70 px-2 py-0.5 rounded-md border border-emerald-200 mt-0.5 inline-block">
+                    {formatDate(expectedReturnDate)}
                   </span>
                 </div>
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Number of Days</span>
                   <span className="font-mono font-bold text-emerald-700 text-sm mt-0.5 block">{totalAssignedDays} Day(s)</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Requested Amount</span>
-                  <span className="font-semibold text-slate-800 mt-0.5 block">
-                    {leavePassAllocations.length} Type(s) ({totalAssignedDays}d Total)
-                  </span>
                 </div>
                 {remarks && (
                   <div className="sm:col-span-2 lg:col-span-4 pt-2 border-t border-blue-200/60">

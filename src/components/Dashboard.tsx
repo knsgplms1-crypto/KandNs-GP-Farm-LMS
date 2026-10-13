@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 
 interface DashboardProps {
-  onNavigate: (module: MainNavModule) => void;
+  onNavigate: (module: MainNavModule, subTab?: string) => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
@@ -141,7 +141,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
         {/* On Duty */}
         <div
-          onClick={() => onNavigate('Leave Reports')}
+          onClick={() => onNavigate('Employee Management', 'Present/Active')}
           className="bg-white border border-slate-200 hover:border-slate-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
         >
           <div className="flex items-center justify-between">
@@ -158,7 +158,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
         {/* On Leave */}
         <div
-          onClick={() => onNavigate('Leave Management')}
+          onClick={() => onNavigate('Leave Management', 'active_leaves')}
           className="bg-white border border-slate-200 hover:border-slate-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
         >
           <div className="flex items-center justify-between">
@@ -175,7 +175,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
         {/* Overdue */}
         <div
-          onClick={() => onNavigate('Leave Reports')}
+          onClick={() => onNavigate('Leave Management', 'closure')}
           className="bg-white border border-slate-200 hover:border-slate-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
         >
           <div className="flex items-center justify-between">
@@ -228,12 +228,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             <Building2 className="w-4 h-4 text-blue-600" />
             GP Farm-Wise Operational Strength
           </h2>
-          <button
-            onClick={() => onNavigate('Leave Reports')}
-            className="text-xs text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1"
-          >
-            Detailed Quantity Report <ArrowRight className="w-3 h-3" />
-          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -279,8 +273,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               Active & Overdue Leaves Overview
             </h2>
             <button
-              onClick={() => onNavigate('Leave Management')}
-              className="text-xs text-blue-600 hover:text-blue-700 font-semibold"
+              onClick={() => onNavigate('Leave Management', 'active_leaves')}
+              className="text-xs text-blue-600 hover:text-blue-700 font-semibold cursor-pointer"
             >
               View All
             </button>
@@ -321,12 +315,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               <RotateCcw className="w-4 h-4 text-emerald-600" />
               Recently Returned Overview
             </h2>
-            <button
-              onClick={() => onNavigate('Leave Reports')}
-              className="text-xs text-blue-600 hover:text-blue-700 font-semibold"
-            >
-              View Reports
-            </button>
           </div>
 
           <div className="divide-y divide-slate-100">
