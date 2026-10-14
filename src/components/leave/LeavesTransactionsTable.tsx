@@ -5,7 +5,6 @@ import { getAuthoritativeLeaveStatus, getFinancialYearFromDate } from '../../uti
 import { DateInput } from '../common/DateInput';
 import {
   History,
-  Search,
   Printer,
   Copy,
   Check,
@@ -270,13 +269,14 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               <div className="relative">
                 <input
                   type="text"
+                  data-search-box="true"
                   value={searchTerm}
                   onChange={(e) => {
                     setSearchTerm(e.target.value);
                     setCurrentPage(1);
                   }}
                   placeholder="ID, Name, Leave ID, Closure..."
-                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
               </div>
             </div>

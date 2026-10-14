@@ -12,9 +12,7 @@ import {
   ArrowRight,
   Calendar,
   Sparkles,
-  ArrowUpRight,
   Clock,
-  ShieldCheck,
 } from 'lucide-react';
 
 interface QuotaDashboardTabProps {
@@ -249,70 +247,6 @@ export const QuotaDashboardTab: React.FC<QuotaDashboardTabProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Actionable List: Pending Employees Table */}
-      {pendingEmployees.length > 0 && (
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Users className="w-4 h-4 text-amber-600" />
-                <span>Employees Pending Quota Setup ({pendingEmployees.length})</span>
-              </h3>
-              <p className="text-xs text-slate-500">
-                These staff members cannot take quota-based leave in {selectedFYId} until their quota package is configured.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('setup')}
-              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
-            >
-              Launch Setup Wizard
-            </button>
-          </div>
-
-          <div className="overflow-x-auto max-h-72">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-slate-50 sticky top-0 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                <tr>
-                  <th className="py-2.5 px-4">Employee ID</th>
-                  <th className="py-2.5 px-4">Name</th>
-                  <th className="py-2.5 px-4">Farm</th>
-                  <th className="py-2.5 px-4">Designation</th>
-                  <th className="py-2.5 px-4">Joining Date</th>
-                  <th className="py-2.5 px-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {pendingEmployees.slice(0, 10).map((emp) => (
-                  <tr key={emp.employeeId} className="hover:bg-slate-50 transition">
-                    <td className="py-2.5 px-4 font-mono font-bold text-slate-900">{emp.employeeId}</td>
-                    <td className="py-2.5 px-4 font-semibold text-slate-800">{emp.employeeName}</td>
-                    <td className="py-2.5 px-4 text-slate-600">{emp.farm}</td>
-                    <td className="py-2.5 px-4 text-slate-600">{emp.designation}</td>
-                    <td className="py-2.5 px-4 text-slate-500">{emp.joiningDate}</td>
-                    <td className="py-2.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onNavigateTab('setup', { empId: emp.employeeId })}
-                        className="px-3 py-1 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg text-xs font-bold transition cursor-pointer"
-                      >
-                        Setup Quota →
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {pendingEmployees.length > 10 && (
-            <div className="p-2.5 text-center bg-slate-50 border-t border-slate-100 text-xs text-slate-500">
-              Showing 10 of {pendingEmployees.length} pending staff. Open Employee Quota Setup for all.
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 };

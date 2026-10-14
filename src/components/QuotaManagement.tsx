@@ -336,21 +336,17 @@ export const QuotaManagement: React.FC = () => {
         </button>
       </div>
 
-      {/* Cleanup Notification Banner */}
-      {isPM && cleanupResult?.hasRun && (
-        <div className={`p-4 rounded-2xl border transition-all ${
-          cleanupResult.success
-            ? 'bg-emerald-50/50 border-emerald-200 text-emerald-800'
-            : 'bg-rose-50/50 border-rose-200 text-rose-800'
-        } space-y-2`}>
+      {/* Cleanup Notification Banner - Hidden when Successful so it does not clutter the UI */}
+      {isPM && cleanupResult?.hasRun && !cleanupResult.success && (
+        <div className="p-4 rounded-2xl border transition-all bg-rose-50/50 border-rose-200 text-rose-800 space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="flex h-2.5 w-2.5 relative">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
               </span>
               <h3 className="text-xs font-bold uppercase tracking-wider">
-                Orphaned Quota Cleanup Status: {cleanupResult.success ? 'Successful' : 'Failed'}
+                Orphaned Quota Cleanup Status: Failed
               </h3>
             </div>
             <button
@@ -362,40 +358,8 @@ export const QuotaManagement: React.FC = () => {
             </button>
           </div>
           <p className="text-xs text-slate-600">
-            Automated guard checks resolved. Non-existent employees' quota documents have been purged to prevent configuration desynchronization.
+            Automated guard checks encountered an error during orphaned quota cleanup.
           </p>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px] font-mono pt-1">
-            <div className="bg-white p-2 rounded-xl border border-slate-200/60 shadow-xs">
-              <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">EmployeeQuotas</span>
-              <span className={`font-bold ${cleanupResult.eqDeleted > 0 ? 'text-emerald-600' : 'text-slate-600'}`}>
-                {cleanupResult.eqDeleted} deleted
-              </span>
-            </div>
-            <div className="bg-white p-2 rounded-xl border border-slate-200/60 shadow-xs">
-              <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">EmployeeQuotaSetups</span>
-              <span className={`font-bold ${cleanupResult.eqsDeleted > 0 ? 'text-emerald-600' : 'text-slate-600'}`}>
-                {cleanupResult.eqsDeleted} deleted
-              </span>
-            </div>
-            <div className="bg-white p-2 rounded-xl border border-slate-200/60 shadow-xs">
-              <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">QuotaAdjustments</span>
-              <span className={`font-bold ${cleanupResult.qaDeleted > 0 ? 'text-emerald-600' : 'text-slate-600'}`}>
-                {cleanupResult.qaDeleted} deleted
-              </span>
-            </div>
-            <div className="bg-white p-2 rounded-xl border border-slate-200/60 shadow-xs">
-              <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">CarryForwardRecords</span>
-              <span className={`font-bold ${cleanupResult.cfDeleted > 0 ? 'text-emerald-600' : 'text-slate-600'}`}>
-                {cleanupResult.cfDeleted} deleted
-              </span>
-            </div>
-            <div className="bg-white p-2 rounded-xl border border-slate-200/60 shadow-xs">
-              <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">LeaveBalances</span>
-              <span className={`font-bold ${cleanupResult.lbDeleted > 0 ? 'text-emerald-600' : 'text-slate-600'}`}>
-                {cleanupResult.lbDeleted} deleted
-              </span>
-            </div>
-          </div>
         </div>
       )}
 

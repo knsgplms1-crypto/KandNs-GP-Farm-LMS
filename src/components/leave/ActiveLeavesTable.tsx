@@ -4,7 +4,6 @@ import { formatDate } from '../../utils/dateUtils';
 import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
 import {
   Clock,
-  Search,
   Printer,
   Copy,
   Check,
@@ -215,16 +214,19 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Search Staff / Leave ID</label>
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Search by ID, Name, Leave ID..."
-              className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-            />
+            <div className="relative">
+              <input
+                type="text"
+                data-search-box="true"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Search by ID, Name, Leave ID..."
+                className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              />
+            </div>
           </div>
 
           <div>

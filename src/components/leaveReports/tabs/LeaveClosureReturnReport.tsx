@@ -14,7 +14,6 @@ import { formatDate } from '../../../utils/dateUtils';
 import { DateInput } from '../../common/DateInput';
 import {
   CheckCircle2,
-  Search,
   Download,
   RotateCcw,
   Filter,
@@ -463,10 +462,11 @@ export const LeaveClosureReturnReport: React.FC<LeaveClosureReturnReportProps> =
             <div className="relative">
               <input
                 type="text"
+                data-search-box="true"
                 value={filterEmpQuery}
                 onChange={(e) => setFilterEmpQuery(e.target.value)}
                 placeholder="Search..."
-                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
           </div>

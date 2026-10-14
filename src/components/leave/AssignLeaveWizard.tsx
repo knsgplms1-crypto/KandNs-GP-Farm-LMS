@@ -2474,13 +2474,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Search & Select Employee <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="text"
-                  value={empSearchFilter}
-                  onChange={(e) => setEmpSearchFilter(e.target.value)}
-                  placeholder="Filter by Name, ID, Farm..."
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 mb-2 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                />
+                <div className="relative mb-2">
+                  <input
+                    type="text"
+                    data-search-box="true"
+                    value={empSearchFilter}
+                    onChange={(e) => setEmpSearchFilter(e.target.value)}
+                    placeholder="Filter by Name, ID, Farm..."
+                    className="w-full pl-3 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                </div>
 
                 <select
                   value={selectedEmpId}

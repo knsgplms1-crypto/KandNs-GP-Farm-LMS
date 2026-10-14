@@ -11,7 +11,6 @@ import {
 import { exportReportToExcel } from '../leaveReportUtils';
 import {
   Building2,
-  Search,
   Download,
   RotateCcw,
   Filter,

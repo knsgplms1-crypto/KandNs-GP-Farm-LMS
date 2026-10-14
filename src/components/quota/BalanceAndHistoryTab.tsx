@@ -10,7 +10,6 @@ import {
 } from '../../types';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
 import {
-  Search,
   Calendar,
   Layers,
   Building2,
@@ -224,13 +223,13 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
           {/* Search */}
           <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
             <input
               type="text"
+              data-search-box="true"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search employee name or ID..."
-              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+              className="w-full pl-3 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
             />
           </div>
 

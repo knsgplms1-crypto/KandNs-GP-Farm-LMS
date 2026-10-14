@@ -33,7 +33,6 @@ import { parseDateToISO } from '../utils/dateUtils';
 import {
   Users,
   UserPlus,
-  Search,
   Filter,
   Edit2,
   Trash2,
@@ -1216,13 +1215,13 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                 <input
                   type="text"
+                  data-search-box="true"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search by Employee ID or Name..."
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  className="w-full pl-3.5 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
               </div>
 
@@ -2860,10 +2859,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             <div className="relative max-w-md">
               <input
                 type="text"
+                data-search-box="true"
                 value={deleteSubSearch}
                 onChange={(e) => setDeleteSubSearch(e.target.value)}
                 placeholder="Search employee by ID or Name..."
-                className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                className="w-full pl-3.5 pr-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
               />
             </div>
 

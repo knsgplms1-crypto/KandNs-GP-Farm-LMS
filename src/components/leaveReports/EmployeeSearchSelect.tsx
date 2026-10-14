@@ -197,6 +197,7 @@ export const EmployeeSearchSelect: React.FC<EmployeeSearchSelectProps> = ({
               <input
                 ref={inputRef}
                 type="text"
+                data-search-box="true"
                 value={searchTerm}
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
@@ -205,7 +206,7 @@ export const EmployeeSearchSelect: React.FC<EmployeeSearchSelectProps> = ({
                 onFocus={() => setIsOpen(true)}
                 onKeyDown={handleKeyDown}
                 placeholder={placeholder}
-                className="w-full px-3.5 pr-10 py-2 bg-slate-50 hover:bg-white focus:bg-white border border-slate-300 focus:border-blue-500 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 shadow-inner transition focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full pl-3 pr-10 py-2 bg-slate-50 hover:bg-white focus:bg-white border border-slate-300 focus:border-blue-500 rounded-xl text-xs text-slate-900 font-medium placeholder-slate-400 shadow-inner transition focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
               {searchTerm && (
                 <button

@@ -27,7 +27,7 @@ import { exportReportToExcel } from '../leaveReportUtils';
 import { EmployeeSearchSelect } from '../EmployeeSearchSelect';
 import {
   Layers,
-  Search,
+  UserCheck,
   Download,
   RotateCcw,
   Filter,
@@ -809,7 +809,7 @@ export const LeaveBalanceReport: React.FC<LeaveBalanceReportProps> = ({
         /* Empty State when no employee is selected */
         <div className="bg-white border border-slate-200 rounded-2xl p-16 text-center text-slate-400 shadow-sm space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto border border-blue-100">
-            <Search className="w-6 h-6" />
+            <UserCheck className="w-6 h-6" />
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-800">

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   collection,
   doc,
@@ -20,12 +20,14 @@ import {
   CheckCircle2,
   AlertTriangle,
   X,
-  Search,
   Sparkles,
   RefreshCw,
   Clock,
   History,
   Check,
+  ChevronDown,
+  User,
+  AlertCircle,
 } from 'lucide-react';
 import { removeUndefinedFields } from '../../utils/formUtils';
 
@@ -43,6 +45,89 @@ interface CarryForwardTabProps {
   userName: string;
   onRefreshData: () => Promise<void>;
 }
+
+export interface CheckPendingCarryForwardParams {
+  employee: Employee;
+  sourceFYId: string;
+  targetFYId: string;
+  eligibleLeaveTypes: LeaveType[];
+  carryForwardRecords: CarryForwardRecord[];
+  quotas: EmployeeQuota[];
+}
+
+/**
+ * Determine whether an employee has at least one Leave Type with an actual pending carry-forward record.
+ * An employee is included if at least one eligible Leave Type has a valid outstanding balance that has not yet
+ * been fully processed (Completed).
+ */
+export const hasEmployeePendingCarryForward = ({
+  employee,
+  sourceFYId,
+  targetFYId,
+  eligibleLeaveTypes,
+  carryForwardRecords,
+  quotas,
+}: CheckPendingCarryForwardParams): boolean => {
+  if (!sourceFYId || !targetFYId || !employee) return false;
+
+  return eligibleLeaveTypes.some((lt) => {
+    const recId = `${employee.employeeId}_${lt.leaveTypeId}_${sourceFYId}_${targetFYId}`;
+
+    // 1. If an existing record is already Completed, this leave type is fully processed
+    const isAlreadyProcessed = carryForwardRecords.some(
+      (r) =>
+        (r.id === recId ||
+          (r.employeeId === employee.employeeId &&
+            r.leaveTypeId === lt.leaveTypeId &&
+            r.newFinancialYearId === targetFYId &&
+            r.previousFinancialYearId === sourceFYId)) &&
+        r.status === 'Completed'
+    );
+    if (isAlreadyProcessed) return false;
+
+    // 2. Check if an explicit Pending record exists with outstanding days
+    const explicitPending = carryForwardRecords.find(
+      (r) =>
+        (r.id === recId ||
+          (r.employeeId === employee.employeeId &&
+            r.leaveTypeId === lt.leaveTypeId &&
+            r.newFinancialYearId === targetFYId &&
+            r.previousFinancialYearId === sourceFYId)) &&
+        r.status === 'Pending'
+    );
+    if (
+      explicitPending &&
+      ((explicitPending.eligibleCarryForward || 0) > 0 ||
+        (explicitPending.actualCarryForward || 0) > 0 ||
+        (explicitPending.closingBalance || 0) > 0)
+    ) {
+      return true;
+    }
+
+    // 3. Check authoritative source FY quota closing balance and limit
+    const sourceQuota = quotas.find(
+      (q) =>
+        q.employeeId === employee.employeeId &&
+        q.financialYearId === sourceFYId &&
+        q.leaveTypeId === lt.leaveTypeId
+    );
+
+    let closingBalance = 0;
+    if (sourceQuota) {
+      closingBalance = Math.max(
+        0,
+        (sourceQuota.revisedQuota || 0) +
+          (sourceQuota.carryForward || 0) -
+          (sourceQuota.used || 0)
+      );
+    }
+
+    const maxLimit = lt.maximumCarryForward ?? (lt.leaveTypeName === 'AL' ? 10 : 0);
+    const eligibleAmount = Math.min(closingBalance, maxLimit);
+
+    return eligibleAmount > 0;
+  });
+};
 
 export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   employees,
@@ -103,24 +188,93 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     if (computedTargetFY?.id) {
       setTargetFYId(computedTargetFY.id);
     }
+    setSelectedEmpId('');
+    setSelectedRecordIds([]);
+    setCarryForwardAmounts({});
   }, [computedSourceFY, computedTargetFY]);
 
-  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedEmpId, setSelectedEmpId] = useState<string>('');
+  const [empSearchQuery, setEmpSearchQuery] = useState<string>('');
+  const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
-  // Selected items to carry forward: map recordId -> actual carry forward amount
-  const [carryForwardAmounts, setCarryForwardAmounts] = useState<Record<string, number>>({});
-  const [editingCarryForwardAmounts, setEditingCarryForwardAmounts] = useState<Record<string, string>>({});
-  const [selectedRecordIds, setSelectedRecordIds] = useState<string[]>([]);
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Selected employee object
+  const selectedEmployee = useMemo(() => {
+    return employees.find((e) => e.employeeId === selectedEmpId) || null;
+  }, [employees, selectedEmpId]);
 
   // Leave types eligible for carry forward from Leave Types master
   const eligibleLeaveTypes = useMemo(() => {
     return leaveTypes.filter((lt) => lt.status === 'Active' && lt.allowCarryForward);
   }, [leaveTypes]);
 
-  // Compute actual closing balances from source Financial Year
+  // Available employees scoped by permissions and filtered strictly to those with pending carry forward
+  const availableEmployees = useMemo(() => {
+    return employees
+      .filter((emp) => {
+        if ((emp.employmentStatus as string) === 'Inactive') return false;
+        if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
+        return hasEmployeePendingCarryForward({
+          employee: emp,
+          sourceFYId,
+          targetFYId,
+          eligibleLeaveTypes,
+          carryForwardRecords,
+          quotas,
+        });
+      })
+      .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+  }, [employees, isPM, userFarmId, sourceFYId, targetFYId, eligibleLeaveTypes, carryForwardRecords, quotas]);
+
+  // Dynamically filter matching employees by complete or partial ID or Name (case-insensitive)
+  const matchingEmployees = useMemo(() => {
+    const q = empSearchQuery.toLowerCase().trim();
+    if (!q) return availableEmployees;
+    return availableEmployees.filter((emp) => {
+      const matchName = (emp.employeeName || '').toLowerCase().includes(q);
+      const matchId = (emp.employeeId || '').toLowerCase().includes(q);
+      return matchName || matchId;
+    });
+  }, [availableEmployees, empSearchQuery]);
+
+  const handleSelectEmployee = (emp: Employee) => {
+    setSelectedEmpId(emp.employeeId);
+    setEmpSearchQuery('');
+    setIsDropdownOpen(false);
+    setSelectedRecordIds([]);
+    setCarryForwardAmounts({});
+  };
+
+  const handleClearEmployee = () => {
+    setSelectedEmpId('');
+    setEmpSearchQuery('');
+    setIsDropdownOpen(false);
+    setSelectedRecordIds([]);
+    setCarryForwardAmounts({});
+  };
+
+  // Selected items to carry forward: map recordId -> actual carry forward amount
+  const [carryForwardAmounts, setCarryForwardAmounts] = useState<Record<string, number>>({});
+  const [editingCarryForwardAmounts, setEditingCarryForwardAmounts] = useState<Record<string, string>>({});
+  const [selectedRecordIds, setSelectedRecordIds] = useState<string[]>([]);
+
+  // Compute actual closing balances from source Financial Year ONLY for selected employee
   const candidateItems = useMemo(() => {
+    if (!selectedEmployee) return [];
+
     const list: {
       id: string; // ${employeeId}_${leaveTypeId}_${sourceFYId}_${targetFYId}
       employee: Employee;
@@ -132,52 +286,38 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
       existingRecord?: CarryForwardRecord;
     }[] = [];
 
-    employees
-      .filter((emp) => {
-        if ((emp.employmentStatus as string) === 'Inactive') return false;
-        if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase().trim();
-          const matchName = emp.employeeName.toLowerCase().includes(q);
-          const matchId = emp.employeeId.toLowerCase().includes(q);
-          if (!matchName && !matchId) return false;
-        }
-        return true;
-      })
-      .forEach((emp) => {
-        eligibleLeaveTypes.forEach((lt) => {
-          const recId = `${emp.employeeId}_${lt.leaveTypeId}_${sourceFYId}_${targetFYId}`;
-          const existing = carryForwardRecords.find((r) => r.id === recId && r.status === 'Completed');
+    eligibleLeaveTypes.forEach((lt) => {
+      const recId = `${selectedEmployee.employeeId}_${lt.leaveTypeId}_${sourceFYId}_${targetFYId}`;
+      const existing = carryForwardRecords.find((r) => r.id === recId && r.status === 'Completed');
 
-          // Find source FY quota
-          const sourceQuota = quotas.find(
-            (q) => q.employeeId === emp.employeeId && q.financialYearId === sourceFYId && q.leaveTypeId === lt.leaveTypeId
-          );
+      // Find source FY quota
+      const sourceQuota = quotas.find(
+        (q) => q.employeeId === selectedEmployee.employeeId && q.financialYearId === sourceFYId && q.leaveTypeId === lt.leaveTypeId
+      );
 
-          // Actual closing balance = revisedQuota + carryForward - used
-          let closingBalance = 0;
-          if (sourceQuota) {
-            closingBalance = Math.max(0, (sourceQuota.revisedQuota || 0) + (sourceQuota.carryForward || 0) - (sourceQuota.used || 0));
-          }
+      // Actual closing balance = revisedQuota + carryForward - used
+      let closingBalance = 0;
+      if (sourceQuota) {
+        closingBalance = Math.max(0, (sourceQuota.revisedQuota || 0) + (sourceQuota.carryForward || 0) - (sourceQuota.used || 0));
+      }
 
-          const maxLimit = lt.maximumCarryForward ?? (lt.leaveTypeName === 'AL' ? 10 : 0);
-          const eligibleAmount = Math.min(closingBalance, maxLimit);
+      const maxLimit = lt.maximumCarryForward ?? (lt.leaveTypeName === 'AL' ? 10 : 0);
+      const eligibleAmount = Math.min(closingBalance, maxLimit);
 
-          list.push({
-            id: recId,
-            employee: emp,
-            leaveType: lt,
-            closingBalance,
-            maxLimit,
-            eligibleAmount,
-            isAlreadyProcessed: !!existing,
-            existingRecord: existing,
-          });
-        });
+      list.push({
+        id: recId,
+        employee: selectedEmployee,
+        leaveType: lt,
+        closingBalance,
+        maxLimit,
+        eligibleAmount,
+        isAlreadyProcessed: !!existing,
+        existingRecord: existing,
       });
+    });
 
     return list;
-  }, [employees, eligibleLeaveTypes, sourceFYId, targetFYId, quotas, carryForwardRecords, isPM, userFarmId, searchQuery]);
+  }, [selectedEmployee, eligibleLeaveTypes, sourceFYId, targetFYId, quotas, carryForwardRecords]);
 
   // Initial selection of records that have eligible amount > 0 and not already processed
   const pendingEligibleItems = useMemo(() => {
@@ -451,131 +591,262 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                 </div>
               )}
 
-              {/* Selection Summary and Actions */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="relative w-full sm:w-72">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search name or ID..."
-                    disabled={hasFYError}
-                    className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs disabled:opacity-50"
-                  />
-                </div>
+              {/* Searchable Employee Dropdown */}
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div className="relative w-full sm:w-96" ref={dropdownRef}>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Select Employee <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <div
+                      onClick={() => {
+                        if (!hasFYError) setIsDropdownOpen((prev) => !prev);
+                      }}
+                      className={`w-full px-3.5 py-2.5 bg-slate-50 border rounded-xl text-xs flex items-center justify-between cursor-pointer transition ${
+                        isDropdownOpen ? 'border-blue-500 ring-2 ring-blue-500/20 bg-white' : 'border-slate-200 hover:border-slate-300'
+                      } ${hasFYError ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    >
+                      <div className="flex items-center gap-2 flex-1 min-w-0 pr-2">
+                        <User className="w-4 h-4 text-slate-400 shrink-0" />
+                        {selectedEmployee ? (
+                          <div className="flex items-center gap-2 truncate">
+                            <span className="font-bold text-slate-900 truncate">
+                              {selectedEmployee.employeeName}
+                            </span>
+                            <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 shrink-0">
+                              {selectedEmployee.employeeId}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 font-medium truncate">
+                            Select employee...
+                          </span>
+                        )}
+                      </div>
 
-                <div className="flex items-center gap-2 self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={handleSelectAllPending}
-                    disabled={hasFYError || pendingEligibleItems.length === 0}
-                    className="px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-40"
-                  >
-                    Select All Pending ({pendingEligibleItems.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeselectAll}
-                    disabled={hasFYError}
-                    className="px-3 py-1.5 bg-slate-100 text-slate-600 hover:bg-slate-200 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-40"
-                  >
-                    Deselect All
-                  </button>
-                </div>
-              </div>
-
-              {/* Table of Candidate Items */}
-              <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-96 overflow-y-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-50 sticky top-0 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
-                    <tr>
-                      <th className="py-2.5 px-3 w-8"></th>
-                      <th className="py-2.5 px-3">Employee</th>
-                      <th className="py-2.5 px-3">Leave Type</th>
-                      <th className="py-2.5 px-3 text-center">{sourceFYId || 'Source FY'} Closing</th>
-                      <th className="py-2.5 px-3 text-center">CF Limit</th>
-                      <th className="py-2.5 px-3 text-center">Eligible Amount</th>
-                      <th className="py-2.5 px-3 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {candidateItems.map((item) => {
-                      const isSelected = selectedRecordIds.includes(item.id);
-                      return (
-                        <tr
-                          key={item.id}
-                          className={`transition ${
-                            isSelected ? 'bg-blue-50/70 font-semibold' : 'hover:bg-slate-50'
+                      <div className="flex items-center gap-1 shrink-0">
+                        {selectedEmployee && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleClearEmployee();
+                            }}
+                            className="p-1 hover:bg-slate-200 text-slate-400 hover:text-slate-600 rounded-md transition cursor-pointer"
+                            title="Clear selection"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <ChevronDown
+                          className={`w-4 h-4 text-slate-400 transition-transform ${
+                            isDropdownOpen ? 'rotate-180 text-blue-600' : ''
                           }`}
-                        >
-                          <td className="py-2.5 px-3 text-center">
+                        />
+                      </div>
+                    </div>
+
+                    {/* Dropdown Options */}
+                    {isDropdownOpen && !hasFYError && (
+                      <div className="absolute z-30 left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden animate-in fade-in slide-in-from-top-1 duration-150">
+                        <div className="p-2.5 border-b border-slate-100 bg-slate-50">
+                          <div className="relative">
                             <input
-                              type="checkbox"
-                              checked={isSelected}
-                              disabled={hasFYError || item.isAlreadyProcessed || item.eligibleAmount <= 0}
-                              onChange={() => toggleSelectRecord(item)}
-                              className="w-3.5 h-3.5 text-blue-600 rounded cursor-pointer disabled:opacity-40"
+                              type="text"
+                              autoFocus
+                              data-search-box="true"
+                              value={empSearchQuery}
+                              onChange={(e) => setEmpSearchQuery(e.target.value)}
+                              placeholder="Type Employee ID or Name..."
+                              className="w-full pl-3 pr-8 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                              onClick={(e) => e.stopPropagation()}
                             />
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="font-bold text-slate-900">{item.employee.employeeName}</div>
-                            <span className="font-mono text-[10px] text-slate-400">{item.employee.employeeId}</span>
-                          </td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-800">{item.leaveType.leaveTypeName}</td>
-                          <td className="py-2.5 px-3 text-center font-bold text-slate-800">
-                            {item.closingBalance} days
-                          </td>
-                          <td className="py-2.5 px-3 text-center text-slate-500">
-                            Max {item.maxLimit}d
-                          </td>
-                          <td className="py-2.5 px-3 text-center font-extrabold text-blue-700">
-                            {item.eligibleAmount} days
-                          </td>
-                          <td className="py-2.5 px-3 text-center">
-                            {item.isAlreadyProcessed ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                                Already Processed
-                              </span>
-                            ) : item.eligibleAmount > 0 ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                Eligible
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-50 text-slate-400">
-                                0 Balance
-                              </span>
+                            {empSearchQuery && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEmpSearchQuery('');
+                                }}
+                                className="absolute right-2.5 top-2 p-0.5 text-slate-400 hover:text-slate-600 rounded"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
                             )}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                          </div>
+                        </div>
 
-                    {candidateItems.length === 0 && (
-                      <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-400">
-                          No eligible employees or leave types found.
-                        </td>
-                      </tr>
+                        <div className="max-h-60 overflow-y-auto divide-y divide-slate-50">
+                          {matchingEmployees.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-slate-500">
+                              <AlertCircle className="w-4 h-4 text-amber-500 mx-auto mb-1" />
+                              <span>
+                                {empSearchQuery ? (
+                                  <>No employees found matching &ldquo;{empSearchQuery}&rdquo;</>
+                                ) : (
+                                  'No employees with pending carry forward found.'
+                                )}
+                              </span>
+                            </div>
+                          ) : (
+                            matchingEmployees.map((emp) => {
+                              const isSelected = selectedEmpId === emp.employeeId;
+                              return (
+                                <button
+                                  key={emp.employeeId}
+                                  type="button"
+                                  onClick={() => handleSelectEmployee(emp)}
+                                  className={`w-full text-left px-3.5 py-2.5 hover:bg-blue-50/80 transition flex items-center justify-between gap-3 cursor-pointer ${
+                                    isSelected ? 'bg-blue-50 font-semibold text-blue-900' : 'text-slate-700'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-bold text-slate-900">{emp.employeeName}</span>
+                                      <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                        {emp.employeeId}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                      {emp.farm} • {emp.designation}
+                                    </div>
+                                  </div>
+                                  {isSelected && <Check className="w-4 h-4 text-blue-600 shrink-0" />}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
                     )}
-                  </tbody>
-                </table>
+                  </div>
+                </div>
+
+                {selectedEmployee && (
+                  <div className="flex items-center gap-2 self-start sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllPending}
+                      disabled={hasFYError || pendingEligibleItems.length === 0}
+                      className="px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                    >
+                      Select All Pending ({pendingEligibleItems.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeselectAll}
+                      disabled={hasFYError}
+                      className="px-3 py-1.5 bg-slate-100 text-slate-600 hover:bg-slate-200 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                    >
+                      Deselect All
+                    </button>
+                  </div>
+                )}
               </div>
 
-              <div className="flex items-center justify-between pt-2">
-                <span className="text-xs text-slate-500">
-                  Selected <strong className="text-slate-900">{selectedRecordIds.length}</strong> record(s) for carry forward.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setWizardStep(2)}
-                  disabled={hasFYError || selectedRecordIds.length === 0}
-                  className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition disabled:opacity-40 cursor-pointer"
-                >
-                  <span>Review Amounts</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              {/* Candidate Items Content */}
+              {!selectedEmployee ? (
+                <div className="p-12 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50 space-y-2">
+                  <User className="w-8 h-8 text-slate-400 mx-auto" />
+                  <h4 className="text-sm font-bold text-slate-700">No Employee Selected</h4>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Please select an employee to view carry forward records.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-96 overflow-y-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-50 sticky top-0 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2.5 px-3 w-8"></th>
+                          <th className="py-2.5 px-3">Employee</th>
+                          <th className="py-2.5 px-3">Leave Type</th>
+                          <th className="py-2.5 px-3 text-center">{sourceFYId || 'Source FY'} Closing</th>
+                          <th className="py-2.5 px-3 text-center">CF Limit</th>
+                          <th className="py-2.5 px-3 text-center">Eligible Amount</th>
+                          <th className="py-2.5 px-3 text-center">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {candidateItems.map((item) => {
+                          const isSelected = selectedRecordIds.includes(item.id);
+                          return (
+                            <tr
+                              key={item.id}
+                              className={`transition ${
+                                isSelected ? 'bg-blue-50/70 font-semibold' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <td className="py-2.5 px-3 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  disabled={hasFYError || item.isAlreadyProcessed || item.eligibleAmount <= 0}
+                                  onChange={() => toggleSelectRecord(item)}
+                                  className="w-3.5 h-3.5 text-blue-600 rounded cursor-pointer disabled:opacity-40"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-slate-900">{item.employee.employeeName}</div>
+                                <span className="font-mono text-[10px] text-slate-400">{item.employee.employeeId}</span>
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-slate-800">{item.leaveType.leaveTypeName}</td>
+                              <td className="py-2.5 px-3 text-center font-bold text-slate-800">
+                                {item.closingBalance} days
+                              </td>
+                              <td className="py-2.5 px-3 text-center text-slate-500">
+                                Max {item.maxLimit}d
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-extrabold text-blue-700">
+                                {item.eligibleAmount} days
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                {item.isAlreadyProcessed ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                    Already Processed
+                                  </span>
+                                ) : item.eligibleAmount > 0 ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    Eligible
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-50 text-slate-400">
+                                    0 Balance
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+
+                        {candidateItems.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="py-8 text-center text-slate-400">
+                              No carry forward records found for this employee.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2">
+                    <span className="text-xs text-slate-500">
+                      Selected <strong className="text-slate-900">{selectedRecordIds.length}</strong> record(s) for carry forward.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWizardStep(2)}
+                      disabled={hasFYError || selectedRecordIds.length === 0}
+                      className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition disabled:opacity-40 cursor-pointer"
+                    >
+                      <span>Review Amounts</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 

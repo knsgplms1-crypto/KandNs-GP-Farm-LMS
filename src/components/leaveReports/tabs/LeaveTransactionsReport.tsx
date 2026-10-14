@@ -13,7 +13,6 @@ import { formatDate } from '../../../utils/dateUtils';
 import { DateInput } from '../../common/DateInput';
 import {
   FileText,
-  Search,
   Download,
   RotateCcw,
   Calendar,
@@ -417,10 +416,11 @@ export const LeaveTransactionsReport: React.FC<LeaveTransactionsReportProps> = (
             <div className="relative">
               <input
                 type="text"
+                data-search-box="true"
                 value={filterEmpQuery}
                 onChange={(e) => setFilterEmpQuery(e.target.value)}
                 placeholder="Search EMP or LV..."
-                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
           </div>

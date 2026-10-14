@@ -11,7 +11,6 @@ import {
   Briefcase,
   History,
   Calendar,
-  Search,
   Filter,
   ArrowLeft,
   CheckCircle2,
@@ -466,13 +465,13 @@ export const EmployeeTransferModule: React.FC = () => {
             {/* Search & Filter */}
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
+                  data-search-box="true"
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
                   placeholder="Search ID, Name..."
-                  className="pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
               </div>
 

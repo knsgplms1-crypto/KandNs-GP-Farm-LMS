@@ -13,7 +13,6 @@ import { calculateEmployeeMonthlyOffTokens } from '../../../utils/leaveCalculati
 import { exportReportToExcel } from '../leaveReportUtils';
 import {
   Users,
-  Search,
   Download,
   RotateCcw,
   Filter,
@@ -441,10 +440,11 @@ export const EmployeeLeaveSummaryReport: React.FC<EmployeeLeaveSummaryReportProp
             <div className="relative">
               <input
                 type="text"
+                data-search-box="true"
                 value={filterEmpQuery}
                 onChange={(e) => setFilterEmpQuery(e.target.value)}
                 placeholder="Search ID or Name..."
-                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
           </div>

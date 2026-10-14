@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { Employee } from '../types';
 import { formatDate } from '../utils/dateUtils';
 import { DateInput } from './common/DateInput';
-import { Calculator, Calendar, Clock, UserCheck, Search, ChevronDown, X, Check } from 'lucide-react';
+import { Calculator, Calendar, Clock, UserCheck, ChevronDown, X, Check } from 'lucide-react';
 
 // Helper to get local today date avoiding timezone shift
 const getLocalTodayDateStr = (): string => {
@@ -282,11 +282,12 @@ export const Calculators: React.FC = () => {
                       <input
                         ref={searchInputRef}
                         type="text"
+                        data-search-box="true"
                         value={employeeSearchTerm}
                         onChange={(e) => setEmployeeSearchTerm(e.target.value)}
                         onKeyDown={handleSearchKeyDown}
                         placeholder="Search employee name or ID (e.g. Muh)..."
-                        className="w-full px-3 pr-7 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                        className="w-full pl-3 pr-7 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                       />
                       {employeeSearchTerm && (
                         <button

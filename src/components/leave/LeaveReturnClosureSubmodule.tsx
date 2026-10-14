@@ -30,7 +30,6 @@ import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff } from '../../utils/firestoreUtils';
 import {
   CheckSquare,
-  Search,
   AlertCircle,
   CheckCircle2,
   RotateCcw,
@@ -637,13 +636,16 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
               <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                 Filter Open Records
               </label>
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search by Employee, Leave ID..."
-                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  data-search-box="true"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search by Employee, Leave ID..."
+                  className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+              </div>
             </div>
 
             <div>

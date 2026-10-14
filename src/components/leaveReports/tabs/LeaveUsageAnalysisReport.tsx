@@ -11,7 +11,6 @@ import {
 import { exportReportToExcel, FY_MONTHS, getFinancialYearFromDate } from '../leaveReportUtils';
 import {
   TrendingUp,
-  Search,
   Download,
   RotateCcw,
   Filter,

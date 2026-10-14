@@ -15,7 +15,6 @@ import { calculateTotalService } from '../../../utils/serviceCalculator';
 import { formatDate } from '../../../utils/dateUtils';
 import {
   History,
-  Search,
   Download,
   RotateCcw,
   Filter,

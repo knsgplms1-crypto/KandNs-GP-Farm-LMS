@@ -18,7 +18,6 @@ import {
 import { exportReportToExcel } from '../leaveReportUtils';
 import {
   Layers,
-  Search,
   Download,
   RotateCcw,
   Filter,

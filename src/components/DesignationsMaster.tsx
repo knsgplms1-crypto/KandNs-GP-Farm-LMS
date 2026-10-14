@@ -22,7 +22,6 @@ import {
   Plus,
   Edit2,
   Trash2,
-  Search,
   Users,
   X,
   Lock,
@@ -404,10 +403,11 @@ export const DesignationsMaster: React.FC = () => {
         <div className="relative w-full sm:max-w-md">
           <input
             type="text"
+            data-search-box="true"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by designation name or ID (e.g., DESIG-001)..."
-            className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+            className="w-full pl-3.5 pr-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
           />
         </div>
 

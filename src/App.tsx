@@ -51,7 +51,7 @@ const MainApp: React.FC = () => {
   }
 
   return (
-    <AppLayout currentModule={currentModule} onNavigate={(mod, param) => handleNavigate(mod, param)}>
+    <AppLayout currentModule={currentModule} onNavigate={(mod) => handleNavigate(mod)}>
       {currentModule === 'Dashboard' && <Dashboard onNavigate={(mod, param) => handleNavigate(mod, param)} />}
       {currentModule === 'Employee Management' && <EmployeeManagement initialStatusFilter={employeeInitialStatus} />}
       {currentModule === 'Employee Transfer' && <EmployeeTransferModule />}

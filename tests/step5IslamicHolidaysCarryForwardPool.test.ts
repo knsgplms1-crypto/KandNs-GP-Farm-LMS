@@ -3,6 +3,7 @@ import {
   Employee,
   LeaveType,
   LeaveRecord,
+  LeaveRecordStatus,
   CarryForwardRecord,
   EmployeeQuota,
 } from '../src/types';
@@ -545,7 +546,7 @@ console.log('\n[Test B] Pool 1 Deletion');
   assert.strictEqual(pool2.remainingDays, 5, 'Pool 2 balance must remain unchanged at 5');
 
   // Also simulate cancelled status deletion handling
-  const cancelledRecordA = { ...leaveRecordA, status: 'Cancelled' as const };
+  const cancelledRecordA = { ...leaveRecordA, status: 'Cancelled' as unknown as LeaveRecordStatus };
   const scheduleWithCancelled = calculateEmployeeIslamicSchedule({
     employee: testEmployee,
     financialYearId: currentFYId,

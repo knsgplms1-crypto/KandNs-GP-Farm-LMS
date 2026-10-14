@@ -29,7 +29,6 @@ import { calculateEmployeeIslamicEntitlements } from '../../utils/islamicLeaveUt
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
 import {
   Scale,
-  Search,
   Filter,
   Printer,
   ChevronLeft,
@@ -459,16 +458,19 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
             {/* Search */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Search Staff</label>
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  setCurrentPage(1);
-                }}
-                placeholder="Name, ID, Designation..."
-                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  data-search-box="true"
+                  value={searchTerm}
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Name, ID, Designation..."
+                  className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+              </div>
             </div>
 
             {/* Financial Year */}

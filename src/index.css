@@ -283,16 +283,26 @@ textarea::placeholder {
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
 }
+
+/* ========================================================================= */
+/* PERMANENT UI DESIGN RULE — NO MAGNIFYING GLASS SEARCH ICONS             */
+/* Magnifying glass SVG icons and equivalent symbols are prohibited.       */
+/* All search fields must use clean text-based interfaces without icons.     */
+/* ========================================================================= */
+
 
 /* ========================================================================= */
 /* SHARED LEFT-ICON INPUT POSITIONING FOR AUTH / SECURITY INPUTS             */
 /* ========================================================================= */
 
 /* Left icon positioning inside form control containers (Key, Lock, Mail, etc.) */
-.relative:has(> input) > svg.absolute[class*="left-"],
-.relative:has(> input) > svg[class*="absolute"][class*="left-"],
-div:has(> input) > svg.absolute[class*="left-"] {
+.relative:has(> input) > svg.absolute[class*="left-"]:not(.lucide-search),
+.relative:has(> input) > svg[class*="absolute"][class*="left-"]:not(.lucide-search),
+div:has(> input) > svg.absolute[class*="left-"]:not(.lucide-search) {
   position: absolute !important;
   left: 12px !important;
   top: 50% !important;
@@ -307,22 +317,13 @@ div:has(> input) > svg.absolute[class*="left-"] {
   color: #94a3b8;
 }
 
-/* Left Padding for controls with left decorative icons (Key, Lock, Mail, etc.) */
-.relative:has(> svg[class*="absolute"][class*="left-"]) input,
-.relative:has(> svg.absolute[class*="left-"]) input,
-div:has(> svg[class*="absolute"][class*="left-"]) > input,
-input.pl-8,
-input.pl-9,
-input.pl-10,
-input.pl-11,
-input.pl-12,
-input.pl-14,
-input[class*="pl-8"],
-input[class*="pl-9"],
-input[class*="pl-10"],
-input[class*="pl-11"],
-input[class*="pl-12"],
-input[class*="pl-14"] {
+/* Left Padding for controls with left auth/security icons (Key, Lock, Mail) */
+.relative:has(> svg.lucide-key) input,
+.relative:has(> svg.lucide-lock) input,
+.relative:has(> svg.lucide-mail) input,
+div:has(> svg.lucide-key) > input,
+div:has(> svg.lucide-lock) > input,
+div:has(> svg.lucide-mail) > input {
   padding-left: 40px !important;
   box-sizing: border-box !important;
 }

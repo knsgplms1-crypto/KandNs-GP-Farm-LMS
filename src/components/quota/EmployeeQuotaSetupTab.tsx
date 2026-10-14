@@ -34,7 +34,6 @@ import { withExponentialBackoff, commitChunkedOperations } from '../../utils/fir
 import { ResetQuotaModal } from './ResetQuotaModal';
 import {
   Users,
-  Search,
   CheckCircle2,
   AlertTriangle,
   X,
@@ -45,7 +44,6 @@ import {
   Moon,
   ArrowRight,
   ArrowLeft,
-  Copy,
   Save,
   Check,
   Edit2,
@@ -197,36 +195,42 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     });
   }, [activeMonthlyOffLeaveTypes, wizardFYId]);
 
-  // Load employee configuration whenever (selectedEmpId, wizardFYId) changes
-  useEffect(() => {
-    if (!selectedEmpId || !wizardFYId) {
+  // Load employee configuration helper
+  const loadEmployeeSetupData = (empId: string, fyId: string) => {
+    if (!empId || !fyId) {
       setExistingSetupFound(false);
       setBasicQuotas({});
+      setEditingBasicQuotas({});
       setSelectedMonthlyOffMonths([]);
       setSelectedGazettedIds([]);
       setIslamicConfig({});
+      setEditingIslamicConfig({});
       return;
     }
 
+    const empObj = employees.find((e) => e.employeeId === empId);
+
     // Check if EmployeeQuotaSetup document exists in local list
     const existingSetup = quotaSetups.find(
-      (s) => s.employeeId === selectedEmpId && s.financialYearId === wizardFYId
+      (s) => s.employeeId === empId && s.financialYearId === fyId
     );
 
     if (existingSetup && existingSetup.isCompleted) {
       setExistingSetupFound(true);
       setBasicQuotas(existingSetup.basicQuotas || {});
+      setEditingBasicQuotas({});
       setSelectedMonthlyOffMonths(existingSetup.monthlyOffMonths || []);
       setSelectedGazettedIds(existingSetup.gazettedHolidayIds || []);
       setIslamicConfig(existingSetup.islamicHolidays || {});
+      setEditingIslamicConfig({});
       setNotification({
         type: 'info',
-        text: `Loaded existing Quota Setup for ${selectedEmployee?.employeeName || selectedEmpId} in ${wizardFYId}. You can make adjustments and re-save.`,
+        text: `Loaded existing Quota Setup for ${empObj?.employeeName || empId} in ${fyId}. You can make adjustments and re-save.`,
       });
     } else {
       // Check if existing individual EmployeeQuotas exist in Firestore
       const existingQuotas = quotas.filter(
-        (q) => q.employeeId === selectedEmpId && q.financialYearId === wizardFYId
+        (q) => q.employeeId === empId && q.financialYearId === fyId
       );
 
       if (existingQuotas.length > 0) {
@@ -251,10 +255,12 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         });
 
         setBasicQuotas(bq);
+        setEditingBasicQuotas({});
         setSelectedGazettedIds(gzIds);
         setIslamicConfig(isl);
+        setEditingIslamicConfig({});
       } else {
-        // Brand new setup - initialize all assigned quota fields to 0 (Requirement 1)
+        // Brand new setup - initialize all assigned quota fields to 0
         setExistingSetupFound(false);
         const initBq: Record<string, number> = {};
         basicLeaveTypes.forEach((lt) => {
@@ -281,83 +287,27 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         setEditingIslamicConfig({});
       }
     }
+  };
+
+  // Load employee configuration whenever (selectedEmpId, wizardFYId) changes
+  useEffect(() => {
+    if (selectedEmpId && wizardFYId) {
+      loadEmployeeSetupData(selectedEmpId, wizardFYId);
+    } else {
+      setExistingSetupFound(false);
+      setBasicQuotas({});
+      setSelectedMonthlyOffMonths([]);
+      setSelectedGazettedIds([]);
+      setIslamicConfig({});
+    }
   }, [selectedEmpId, wizardFYId, quotaSetups, quotas]);
 
-  // Action: Copy Previous FY Setup
-  const handleCopyPreviousFYSetup = () => {
-    if (!selectedEmployee) return;
-
-    // Find chronologically previous FY
-    const currentFYIdx = financialYears.findIndex((f) => f.id === wizardFYId);
-    let prevFYId = '';
-    if (currentFYIdx >= 0 && currentFYIdx + 1 < financialYears.length) {
-      prevFYId = financialYears[currentFYIdx + 1].id;
-    } else {
-      // Guess from ID format e.g. FY-2026-27 -> FY-2025-26
-      const match = wizardFYId.match(/FY-(\d{4})/);
-      if (match) {
-        const yr = parseInt(match[1], 10);
-        prevFYId = `FY-${yr - 1}-${String(yr).slice(-2)}`;
-      }
-    }
-
-    const prevSetup = quotaSetups.find(
-      (s) => s.employeeId === selectedEmpId && s.financialYearId === prevFYId
-    );
-
-    if (prevSetup) {
-      setBasicQuotas(prevSetup.basicQuotas || {});
-      // Map previous monthly off selection to current FY's equivalent 12 months
-      if (prevSetup.monthlyOffMonths && prevSetup.monthlyOffMonths.length > 0) {
-        const count = prevSetup.monthlyOffMonths.length;
-        setSelectedMonthlyOffMonths(financialYearMonths.slice(0, count).map((m) => m.id));
-      } else {
-        setSelectedMonthlyOffMonths(financialYearMonths.map((m) => m.id));
-      }
-      setSelectedGazettedIds(prevSetup.gazettedHolidayIds || []);
-      setIslamicConfig(prevSetup.islamicHolidays || {});
-      setNotification({
-        type: 'success',
-        text: `Successfully copied configuration from ${prevFYId} for ${selectedEmployee.employeeName}.`,
-      });
-    } else {
-      // Try from previous EmployeeQuotas
-      const prevQuotas = quotas.filter(
-        (q) => q.employeeId === selectedEmpId && q.financialYearId === prevFYId
-      );
-
-      if (prevQuotas.length > 0) {
-        const bq: Record<string, number> = {};
-        const gzIds: string[] = [];
-        const isl: Record<string, { selected: boolean; days: number }> = {};
-
-        prevQuotas.forEach((q) => {
-          if (q.category === 'Gazetted Leaves' || q.leaveTypeId.startsWith('LT-GZ-')) {
-            if ((q.revisedQuota || q.originalQuota) > 0) gzIds.push(q.leaveTypeId);
-          } else if (q.category === 'Islamic Holidays' || q.leaveTypeId.startsWith('LT-ISL-')) {
-            const d = q.revisedQuota || q.originalQuota || 0;
-            isl[q.leaveTypeId] = { selected: d > 0, days: d };
-          } else if (q.category !== 'Monthly Off Leaves') {
-            bq[q.leaveTypeId] = q.revisedQuota ?? q.originalQuota ?? 0;
-          }
-        });
-
-        setBasicQuotas(bq);
-        setSelectedGazettedIds(gzIds);
-        setIslamicConfig(isl);
-        setSelectedMonthlyOffMonths(financialYearMonths.map((m) => m.id));
-
-        setNotification({
-          type: 'success',
-          text: `Copied previous year (${prevFYId}) quotas for ${selectedEmployee.employeeName}.`,
-        });
-      } else {
-        setNotification({
-          type: 'error',
-          text: `No prior Quota Setup found for ${selectedEmployee.employeeName} in ${prevFYId || 'previous year'}.`,
-        });
-      }
-    }
+  // Action: Row-level Quota Setup Entry Point
+  const handleStartQuotaSetup = (empId: string) => {
+    setSelectedEmpId(empId);
+    loadEmployeeSetupData(empId, wizardFYId);
+    setStepError(null);
+    setCurrentStep(2);
   };
 
   // Action: Reset Quota Callback
@@ -966,13 +916,13 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                 Select Employee <span className="text-rose-500">*</span>
               </label>
               <div className="relative w-full sm:w-72">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
+                  data-search-box="true"
                   value={empSearch}
                   onChange={(e) => setEmpSearch(e.target.value)}
                   placeholder="Search name, ID, designation..."
-                  className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  className="w-full pl-3 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                 />
               </div>
             </div>
@@ -981,12 +931,12 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="bg-slate-50 sticky top-0 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
                   <tr>
-                    <th className="py-2 px-3 w-8"></th>
                     <th className="py-2 px-3">Employee ID</th>
                     <th className="py-2 px-3">Name</th>
                     <th className="py-2 px-3">Farm</th>
                     <th className="py-2 px-3">Designation</th>
                     <th className="py-2 px-3">Quota Status</th>
+                    <th className="py-2 px-3 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -998,20 +948,14 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                     return (
                       <tr
                         key={emp.employeeId}
-                        onClick={() => setSelectedEmpId(emp.employeeId)}
+                        onClick={() => {
+                          setSelectedEmpId(emp.employeeId);
+                          loadEmployeeSetupData(emp.employeeId, wizardFYId);
+                        }}
                         className={`cursor-pointer transition ${
                           isSelected ? 'bg-blue-50/80 font-semibold' : 'hover:bg-slate-50'
                         }`}
                       >
-                        <td className="py-2 px-3 text-center">
-                          <input
-                            type="radio"
-                            name="selectedEmp"
-                            checked={isSelected}
-                            onChange={() => setSelectedEmpId(emp.employeeId)}
-                            className="w-3.5 h-3.5 text-blue-600"
-                          />
-                        </td>
                         <td className="py-2 px-3 font-mono font-bold text-slate-900">{emp.employeeId}</td>
                         <td className="py-2 px-3 text-slate-800">{emp.employeeName}</td>
                         <td className="py-2 px-3 text-slate-600">{emp.farm}</td>
@@ -1026,6 +970,18 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                               Pending Setup
                             </span>
                           )}
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleStartQuotaSetup(emp.employeeId);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer whitespace-nowrap"
+                          >
+                            <span>Quota Setup</span>
+                          </button>
                         </td>
                       </tr>
                     );
@@ -1047,15 +1003,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
-                  <button
-                    type="button"
-                    onClick={handleCopyPreviousFYSetup}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-blue-300 hover:bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copy Previous FY Setup</span>
-                  </button>
-
                   {(existingSetupFound || quotas.some((q) => q.employeeId === selectedEmpId && q.financialYearId === wizardFYId)) && !isGuest && (
                     <button
                       type="button"
@@ -1076,15 +1023,22 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       {/* STEP 2: BASIC LEAVE QUOTA */}
       {currentStep === 2 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
-          <div className="border-b border-slate-100 pb-4">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Layers className="w-4 h-4 text-blue-600" />
-              <span>Step 2: Basic Leave Quota for {wizardFYId}</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Enter annual entitlement for card-based leave types (Annual Leave, Card Leave, Sick Leave, LWP).
-              Entitlements dynamically come from the Leave Types master.
-            </p>
+          <div className="border-b border-slate-100 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Layers className="w-4 h-4 text-blue-600" />
+                <span>Step 2: Basic Leave Quota for {wizardFYId}</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Enter annual entitlement for card-based leave types (Annual Leave, Card Leave, Sick Leave, LWP).
+                Entitlements dynamically come from the Leave Types master.
+              </p>
+            </div>
+            {selectedEmployee && (
+              <div className="px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 font-semibold shrink-0">
+                {selectedEmployee.employeeName} ({selectedEmployee.employeeId}) • {selectedEmployee.farm}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1166,6 +1120,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-blue-600" />
                 <span>Step 3: Monthly Off Entitlement ({wizardFYId})</span>
+                {selectedEmployee && (
+                  <span className="text-xs font-semibold text-blue-700 font-normal">
+                    • {selectedEmployee.employeeName} ({selectedEmployee.employeeId})
+                  </span>
+                )}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Select which of the 12 months in this Financial Year have Monthly Off entitlement for this employee.
@@ -1251,6 +1210,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-emerald-600" />
                 <span>Step 4: Gazetted Holidays ({wizardFYId})</span>
+                {selectedEmployee && (
+                  <span className="text-xs font-semibold text-emerald-700 font-normal">
+                    • {selectedEmployee.employeeName} ({selectedEmployee.employeeId})
+                  </span>
+                )}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Select which Gazetted Holidays apply to this employee. Loaded dynamically from Leave Types master.
@@ -1324,15 +1288,22 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       {/* STEP 5: ISLAMIC HOLIDAYS */}
       {currentStep === 5 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
-          <div className="border-b border-slate-100 pb-4">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Moon className="w-4 h-4 text-purple-600" />
-              <span>Step 5: Islamic Holidays ({wizardFYId})</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Select which Islamic Holidays apply to this employee and configure the days entitled. Flexible holidays
-              like Eid-ul-Fitr and Eid-ul-Adha can have variable days according to Leave Type rules.
-            </p>
+          <div className="border-b border-slate-100 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Moon className="w-4 h-4 text-purple-600" />
+                <span>Step 5: Islamic Holidays ({wizardFYId})</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Select which Islamic Holidays apply to this employee and configure the days entitled. Flexible holidays
+                like Eid-ul-Fitr and Eid-ul-Adha can have variable days according to Leave Type rules.
+              </p>
+            </div>
+            {selectedEmployee && (
+              <div className="px-3 py-1.5 bg-purple-50 border border-purple-200 rounded-xl text-xs text-purple-900 font-semibold shrink-0">
+                {selectedEmployee.employeeName} ({selectedEmployee.employeeId})
+              </div>
+            )}
           </div>
 
           <div className="space-y-3">
@@ -1530,39 +1501,41 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         </div>
       )}
 
-      {/* Navigation Buttons: Back & Next / Confirm */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex items-center justify-between">
-        <button
-          type="button"
-          onClick={handleBack}
-          disabled={currentStep === 1 || saving}
-          className="flex items-center gap-1.5 px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back</span>
-        </button>
-
-        {currentStep < 6 ? (
+      {/* Navigation Buttons: Back & Next / Confirm - Active for Setup Workflow (Steps 2 to 6) */}
+      {currentStep > 1 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex items-center justify-between">
           <button
             type="button"
-            onClick={handleNext}
-            className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
-          >
-            <span>Next Step</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={handleConfirmAndAssignQuota}
+            onClick={handleBack}
             disabled={saving}
-            className="flex items-center gap-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
           >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>{saving ? 'Saving Quota Setup...' : 'Confirm & Assign Quota'}</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{currentStep === 2 ? 'Back to Employee List' : 'Back'}</span>
           </button>
-        )}
-      </div>
+
+          {currentStep < 6 ? (
+            <button
+              type="button"
+              onClick={handleNext}
+              className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+            >
+              <span>Next Step</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleConfirmAndAssignQuota}
+              disabled={saving}
+              className="flex items-center gap-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{saving ? 'Saving Quota Setup...' : 'Confirm & Assign Quota'}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Controlled Safe Reset Quota Modal */}
       {selectedEmployee && (
