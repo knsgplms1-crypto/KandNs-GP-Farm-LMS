@@ -68,6 +68,8 @@ interface EmployeeQuotaSetupTabProps {
   onRefreshData: () => Promise<void>;
   preselectedEmpId?: string;
   initialFilterMode?: string;
+  initialStep?: number;
+  onClose?: () => void;
 }
 
 export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
@@ -88,9 +90,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   onRefreshData,
   preselectedEmpId,
   initialFilterMode,
+  initialStep,
+  onClose,
 }) => {
   // Wizard current step: 1 to 6
-  const [currentStep, setCurrentStep] = useState<number>(1);
+  const [currentStep, setCurrentStep] = useState<number>(initialStep || 1);
 
   // Step 1: Selected Financial Year & Selected Employee
   const [wizardFYId, setWizardFYId] = useState<string>(selectedFYId || financialYears[0]?.id || 'FY-2026-27');
@@ -130,8 +134,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   useEffect(() => {
     if (preselectedEmpId) {
       setSelectedEmpId(preselectedEmpId);
+      if (initialStep && initialStep > 1) {
+        setCurrentStep(initialStep);
+      }
     }
-  }, [preselectedEmpId]);
+  }, [preselectedEmpId, initialStep]);
 
   // Selected Employee object
   const selectedEmployee = useMemo(() => {
@@ -422,6 +429,10 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
   const handleBack = () => {
     setStepError(null);
+    if (currentStep === 2 && onClose) {
+      onClose();
+      return;
+    }
     setCurrentStep((prev) => Math.max(1, prev - 1));
   };
 
@@ -737,6 +748,9 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
       await onRefreshData();
       setCurrentStep(1);
+      if (onClose) {
+        onClose();
+      }
     } catch (err: any) {
       console.error('Failed to save quota setup:', err);
       setStepError('Failed to save quota setup: ' + (err.message || ''));

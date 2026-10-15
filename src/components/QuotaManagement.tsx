@@ -484,6 +484,7 @@ export const QuotaManagement: React.FC = () => {
         <BalanceAndHistoryTab
           employees={employees}
           farms={farms}
+          designations={designations}
           leaveTypes={leaveTypes}
           financialYears={financialYears}
           selectedFYId={selectedFYId}
