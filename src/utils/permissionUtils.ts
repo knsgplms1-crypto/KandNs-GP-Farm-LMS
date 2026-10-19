@@ -177,13 +177,16 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
   // Future Enterprise Modules (Forward-Compatible Declarations)
   {
     moduleId: 'attendance',
-    displayName: 'Attendance Management (Future)',
-    category: 'Future Modules',
-    description: 'Daily muster roll, clock-in, and biometric duty tracking',
+    displayName: 'Attendance Management',
+    category: 'Operations',
+    description: 'Monthly employee attendance, daily muster roll, and finalization',
     availableActions: [
-      { key: 'view', label: 'View Attendance', description: 'View daily attendance roster' },
-      { key: 'record', label: 'Record Attendance', description: 'Mark employee attendance/shifts' },
-      { key: 'approve', label: 'Approve Attendance', description: 'Authorize monthly muster roll' },
+      { key: 'view', label: 'View Attendance', description: 'View attendance calendar, dashboard, and records' },
+      { key: 'create', label: 'Create Attendance', description: 'Initialize monthly attendance records' },
+      { key: 'edit', label: 'Edit Attendance', description: 'Mark and update daily Present/Absent attendance' },
+      { key: 'finalize', label: 'Finalize Attendance', description: 'Finalize monthly attendance records' },
+      { key: 'delete', label: 'Delete Attendance', description: 'Delete monthly attendance records' },
+      { key: 'export', label: 'Export Attendance', description: 'Download finalized attendance Excel files' },
     ],
   },
   {
@@ -227,7 +230,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     backup_restore: { export: true, restore: true },
     website_settings: { manage: true },
     user_settings: { view: true, change_password: true, change_login_id: true },
-    attendance: { view: true, record: true, approve: true },
+    attendance: { view: true, create: true, edit: true, finalize: true, delete: true, export: true, record: true, approve: true },
     payroll: { view: true, process: true, export: true },
   },
 
@@ -253,7 +256,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     backup_restore: { export: false, restore: false },
     website_settings: { manage: false },
     user_settings: { view: true, change_password: true, change_login_id: false },
-    attendance: { view: true, record: true, approve: false },
+    attendance: { view: true, create: true, edit: true, finalize: true, delete: true, export: true, record: true, approve: false },
     payroll: { view: false, process: false, export: false },
   },
 
@@ -279,7 +282,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     backup_restore: { export: false, restore: false },
     website_settings: { manage: false },
     user_settings: { view: true, change_password: true, change_login_id: false },
-    attendance: { view: true, record: true, approve: false },
+    attendance: { view: true, create: true, edit: true, finalize: true, delete: false, export: true, record: true, approve: false },
     payroll: { view: false, process: false, export: false },
   },
 };

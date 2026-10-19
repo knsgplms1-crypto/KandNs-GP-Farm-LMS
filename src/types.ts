@@ -193,6 +193,7 @@ export interface LeaveRecord {
   farmId: string;
   designation: string;
   leaveStartDate: string; // YYYY-MM-DD
+  leaveEndDate?: string; // YYYY-MM-DD
   expectedReturnDate: string; // YYYY-MM-DD
   actualReturnDate?: string;
   totalLeaveDays: number;
@@ -444,16 +445,53 @@ export interface CarryForwardRecord {
 
 export type MainNavModule =
   | 'Dashboard'
-  | 'Employee Management'
-  | 'Employee Transfer'
   | 'Leave Management'
   | 'Quota Management'
-  | 'Leave Types'
-  | 'Calculators'
-  | 'Farm Management'
   | 'Leave Reports'
-  | 'User Management'
-  | 'Backup & Restore'
+  | 'Leave Types'
+  | 'Employee Management'
+  | 'Employee Transfer'
   | 'Designations'
+  | 'Attendance Management'
+  | 'Farm Management'
+  | 'User Management'
+  | 'User Settings'
+  | 'Calculators'
   | 'Website Settings'
-  | 'User Settings';
+  | 'Backup & Restore';
+
+export type DailyAttendanceStatus =
+  | 'P' // Present (Green)
+  | 'A' // Absent (Red)
+  | 'AL' // Annual Leave (Yellow)
+  | 'CL' // Casual Leave (Orange)
+  | 'SL' // Sick Leave (Sky Blue)
+  | 'LWP' // Leave Without Pay (Gray)
+  | 'MO' // Monthly Off (Pink)
+  | 'GL' // Gazetted Leave (Brown) or Islamic Holiday (Purple)
+  | 'Before Joining' // Dates before employee joining date
+  | ''; // Blank / Unrecorded
+
+export type AttendanceFinalizeStatus = 'Pending Finalization' | 'Finalized';
+
+export interface AttendanceRecord {
+  id: string; // ${employeeId}_${financialYearId}_${month}
+  employeeId: string;
+  employeeName: string;
+  farmId: string;
+  designation: string;
+  financialYearId: string;
+  month: string; // e.g. "October"
+  monthNumber: number; // 1-12 (e.g. 10 for October)
+  year: number; // calendar year (e.g. 2026)
+  status: AttendanceFinalizeStatus;
+  // Manual attendance marking for dates (YYYY-MM-DD): 'P' | 'A'
+  manualAttendance: Record<string, 'P' | 'A'>;
+  createdDate: string;
+  createdBy: string;
+  lastModified: string;
+  lastModifiedBy?: string;
+  finalizedDate?: string;
+  finalizedBy?: string;
+}
+

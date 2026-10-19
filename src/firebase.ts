@@ -28,8 +28,8 @@ async function testFirestoreConnection() {
   try {
     await getDocFromServer(doc(db, 'WebsiteSystemSettings', 'main'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('[FIRESTORE] Connection operating in offline mode. Will synchronize when online.');
+    if (error instanceof Error && (error.message.includes('offline') || error.message.includes('unavailable') || (error as any).code === 'unavailable')) {
+      console.warn('[FIRESTORE] Connection operating in offline mode or unavailable. Will synchronize when online.');
     }
   }
 }

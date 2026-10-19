@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   collection,
   getDocs,
@@ -10,6 +10,7 @@ import {
   CarryForwardRecord,
   Employee,
   EmployeeQuota,
+  EmployeeQuotaSetup,
   Farm,
   GazettedHolidayEvent,
   IslamicHolidayEvent,
@@ -41,8 +42,12 @@ import {
   X,
   FileText,
   User,
+  Users,
+  Check,
+  ChevronDown,
   CheckCircle2,
   RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
 
 export interface AuthoritativeBalanceRow {
@@ -97,20 +102,30 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
   const [selectedFY, setSelectedFY] = useState<string>(defaultFY || 'FY-2026-27');
 
   // Filter and search states
-  const [searchTerm, setSearchTerm] = useState('');
+  // Filter and search states
+  // Selected employee state for conditional records display (initially null - empty table)
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Filter states
   const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
   const [leaveTypeFilter, setLeaveTypeFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
 
   // Loading and external states
   const [loading, setLoading] = useState(false);
+  const [firestoreError, setFirestoreError] = useState<string | null>(null);
   const [employeeQuotas, setEmployeeQuotas] = useState<EmployeeQuota[]>([]);
+  const [quotaSetups, setQuotaSetups] = useState<EmployeeQuotaSetup[]>([]);
   const [carryForwardRecords, setCarryForwardRecords] = useState<CarryForwardRecord[]>([]);
   const [gazettedEvents, setGazettedEvents] = useState<GazettedHolidayEvent[]>([]);
   const [islamicEvents, setIslamicEvents] = useState<IslamicHolidayEvent[]>([]);
 
   // Sorting
-  const [sortField, setSortField] = useState<'employee' | 'leaveType' | 'entitlement' | 'used' | 'available'>('employee');
+  const [sortField, setSortField] = useState<'employee' | 'leaveType' | 'entitlement' | 'used' | 'available'>('leaveType');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   // Pagination
@@ -123,6 +138,7 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
   // Fetch Firestore supplementary data on mount & FY change
   const fetchSupplementaryData = useCallback(async () => {
     setLoading(true);
+    setFirestoreError(null);
     try {
       // 1. Employee Quotas for selected FY
       const qSnap = await getDocs(
@@ -130,7 +146,13 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
       );
       setEmployeeQuotas(qSnap.docs.map((d) => d.data() as EmployeeQuota));
 
-      // 2. Carry Forward records for selected FY
+      // 2. Employee Quota Setups for selected FY
+      const qsSnap = await getDocs(
+        query(collection(db, 'EmployeeQuotaSetup'), where('financialYearId', '==', selectedFY))
+      );
+      setQuotaSetups(qsSnap.docs.map((d) => d.data() as EmployeeQuotaSetup));
+
+      // 3. Carry Forward records for selected FY
       const cfSnap = await getDocs(
         query(
           collection(db, 'CarryForwardRecords'),
@@ -140,15 +162,16 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
       );
       setCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
 
-      // 3. Gazetted events
+      // 4. Gazetted events
       const gSnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
       setGazettedEvents(gSnap.docs.map((d) => d.data() as GazettedHolidayEvent));
 
-      // 4. Islamic events
+      // 5. Islamic events
       const iSnap = await getDocs(collection(db, 'IslamicHolidayEvents'));
       setIslamicEvents(iSnap.docs.map((d) => d.data() as IslamicHolidayEvent));
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load quota/balance dependencies:', err);
+      setFirestoreError(err?.message || 'Failed to load authoritative leave balance data from Firestore.');
     } finally {
       setLoading(false);
     }
@@ -158,180 +181,275 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
     fetchSupplementaryData();
   }, [fetchSupplementaryData]);
 
-  // Accessible employees based on farm scope
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Accessible employees based on farm scope and authorization rules
   const accessibleEmployees = useMemo(() => {
     return employees.filter((e) => {
+      if ((e.employmentStatus as string) === 'Inactive') return false;
       if (!isPM && userFarmId && e.farm !== userFarmId) return false;
+      if (farmFilter !== 'ALL' && e.farm !== farmFilter) return false;
       return true;
     });
-  }, [employees, isPM, userFarmId]);
+  }, [employees, isPM, userFarmId, farmFilter]);
 
-  // Compute authoritative balance rows dynamically
+  // Authoritative selected employee object
+  const selectedEmployee = useMemo(() => {
+    if (!selectedEmployeeId) return null;
+    return employees.find((e) => e.employeeId === selectedEmployeeId) || null;
+  }, [employees, selectedEmployeeId]);
+
+  // Reset selected employee if farmFilter changes and employee is no longer accessible
+  useEffect(() => {
+    if (selectedEmployeeId && farmFilter !== 'ALL') {
+      const isStillAccessible = accessibleEmployees.some((e) => e.employeeId === selectedEmployeeId);
+      if (!isStillAccessible) {
+        setSelectedEmployeeId(null);
+        setSearchQuery('');
+      }
+    }
+  }, [farmFilter, accessibleEmployees, selectedEmployeeId]);
+
+  // Dropdown matching employees
+  const isSelectedDisplay = Boolean(
+    selectedEmployee && searchQuery === `${selectedEmployee.employeeName} (${selectedEmployee.employeeId})`
+  );
+
+  const matchingDropdownEmployees = useMemo(() => {
+    const term = searchQuery.trim().toLowerCase();
+    if (!term || isSelectedDisplay) {
+      return accessibleEmployees;
+    }
+    return accessibleEmployees.filter((emp) => {
+      const idMatch = (emp.employeeId || '').toLowerCase().includes(term);
+      const nameMatch = (emp.employeeName || '').toLowerCase().includes(term);
+      const desigMatch = (emp.designation || '').toLowerCase().includes(term);
+      return idMatch || nameMatch || desigMatch;
+    });
+  }, [accessibleEmployees, searchQuery, isSelectedDisplay]);
+
+  const handleSelectEmployee = (emp: Employee) => {
+    setSelectedEmployeeId(emp.employeeId);
+    setSearchQuery(`${emp.employeeName} (${emp.employeeId})`);
+    setIsDropdownOpen(false);
+    setCurrentPage(1);
+  };
+
+  const handleClearSelection = () => {
+    setSelectedEmployeeId(null);
+    setSearchQuery('');
+    setIsDropdownOpen(false);
+    setCurrentPage(1);
+    if (inputRef.current) {
+      inputRef.current.focus();
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      if (matchingDropdownEmployees.length > 0) {
+        handleSelectEmployee(matchingDropdownEmployees[0]);
+      }
+    } else if (e.key === 'Escape') {
+      setIsDropdownOpen(false);
+    }
+  };
+
+  // Determine whether the selected employee has configured leave balances
+  const hasConfiguredBalances = useMemo(() => {
+    if (!selectedEmployee) return false;
+    const hasSetupDoc = quotaSetups.some(
+      (s) => s.employeeId === selectedEmployee.employeeId && (s.isCompleted || s.status === 'Completed')
+    );
+    const hasQuotas = employeeQuotas.some(
+      (q) => q.employeeId === selectedEmployee.employeeId
+    );
+    const hasCf = carryForwardRecords.some(
+      (c) => c.employeeId === selectedEmployee.employeeId && (c.actualCarryForward ?? 0) > 0
+    );
+    return hasSetupDoc || hasQuotas || hasCf;
+  }, [selectedEmployee, quotaSetups, employeeQuotas, carryForwardRecords]);
+
+  // Compute authoritative balance rows dynamically ONLY for the selected employee
   const balanceRows = useMemo<AuthoritativeBalanceRow[]>(() => {
+    if (!selectedEmployee || !hasConfiguredBalances) {
+      return [];
+    }
+
     const rows: AuthoritativeBalanceRow[] = [];
     const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(selectedFY);
+    const emp = selectedEmployee;
 
-    accessibleEmployees.forEach((emp) => {
-      leaveTypes.forEach((lt) => {
-        const isUnlimited = lt.quotaType === 'Unlimited';
-        const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring';
-        const isGaz = isGazettedCategory(lt);
-        const isAL = lt.leaveTypeName === 'AL' || lt.leaveTypeName.toLowerCase().includes('annual') || lt.leaveTypeId === 'LT-001';
+    leaveTypes.forEach((lt) => {
+      if (lt.status === 'Inactive') return;
 
-        // Stored quota doc
-        const qDoc = employeeQuotas.find(
-          (q) => q.employeeId === emp.employeeId && q.leaveTypeId === lt.leaveTypeId
-        );
+      const isUnlimited = lt.quotaType === 'Unlimited';
+      const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring';
+      const isGaz = isGazettedCategory(lt);
 
-        // Carry Forward Record
-        const cfDoc = carryForwardRecords.find(
-          (c) => c.employeeId === emp.employeeId && c.leaveTypeId === lt.leaveTypeId
-        );
+      // Stored quota doc
+      const qDoc = employeeQuotas.find(
+        (q) => q.employeeId === emp.employeeId && q.leaveTypeId === lt.leaveTypeId
+      );
 
-        // Authoritative leave usage calculation
-        const usage = calculateAuthoritativeLeaveUsage({
-          employeeId: emp.employeeId,
-          leaveTypeId: lt.leaveTypeId,
+      // Carry Forward Record
+      const cfDoc = carryForwardRecords.find(
+        (c) => c.employeeId === emp.employeeId && c.leaveTypeId === lt.leaveTypeId
+      );
+
+      // Authoritative leave usage calculation
+      const usage = calculateAuthoritativeLeaveUsage({
+        employeeId: emp.employeeId,
+        leaveTypeId: lt.leaveTypeId,
+        financialYearId: selectedFY,
+        fyStartDate: fyStart,
+        fyEndDate: fyEnd,
+        leaveRecords,
+        extensions: allExtensions,
+        closures: allClosures,
+      });
+
+      let currentFYQuota = 0;
+      let carryForwardQuota = 0;
+      let totalEntitlement: number | 'Unlimited' = 0;
+      let totalUsed = usage.netUsedDays;
+      let carryForwardUsed = 0;
+      let currentFYUsed = 0;
+      let currentFYAvailable: number | 'Unlimited' = 0;
+      let totalAvailable: number | 'Unlimited' = 0;
+
+      if (isUnlimited) {
+        totalEntitlement = 'Unlimited';
+        currentFYQuota = 0;
+        carryForwardQuota = 0;
+        totalUsed = usage.netUsedDays;
+        currentFYUsed = usage.netUsedDays;
+        carryForwardUsed = 0;
+        currentFYAvailable = 'Unlimited';
+        totalAvailable = 'Unlimited';
+      } else if (isMonthlyOff) {
+        const moSchedule = calculateEmployeeMonthlyOffTokens({
+          employee: emp,
           financialYearId: selectedFY,
-          fyStartDate: fyStart,
-          fyEndDate: fyEnd,
           leaveRecords,
           extensions: allExtensions,
           closures: allClosures,
+          minimumServiceDays: lt.minimumServiceDays ?? 1,
         });
-
-        let currentFYQuota = 0;
-        let carryForwardQuota = 0;
-        let totalEntitlement: number | 'Unlimited' = 0;
-        let totalUsed = usage.netUsedDays;
-        let carryForwardUsed = 0;
-        let currentFYUsed = 0;
-        let currentFYAvailable: number | 'Unlimited' = 0;
-        let totalAvailable: number | 'Unlimited' = 0;
-
-        if (isUnlimited) {
-          totalEntitlement = 'Unlimited';
-          currentFYQuota = 0;
-          carryForwardQuota = 0;
-          totalUsed = usage.netUsedDays;
-          currentFYUsed = usage.netUsedDays;
-          carryForwardUsed = 0;
-          currentFYAvailable = 'Unlimited';
-          totalAvailable = 'Unlimited';
-        } else if (isMonthlyOff) {
-          const moSchedule = calculateEmployeeMonthlyOffTokens({
-            employee: emp,
-            financialYearId: selectedFY,
-            leaveRecords,
-            extensions: allExtensions,
-            closures: allClosures,
-            minimumServiceDays: lt.minimumServiceDays ?? 1,
-          });
-          currentFYQuota = moSchedule.totalEarned;
-          carryForwardQuota = 0; // Strictly no carry-forward for Monthly Off
-          totalEntitlement = moSchedule.totalEarned;
-          totalUsed = moSchedule.totalConsumed;
-          currentFYUsed = moSchedule.totalConsumed;
-          carryForwardUsed = 0;
-          currentFYAvailable = moSchedule.totalAvailable;
-          totalAvailable = moSchedule.totalAvailable;
-        } else if (isGaz) {
-          const gazSchedule = calculateEmployeeGazettedEntitlements({
-            employee: emp,
-            financialYearId: selectedFY,
-            leaveRecords,
-            extensions: allExtensions,
-            closures: allClosures,
-            leaveTypes,
-            gazettedHolidayEvents: gazettedEvents,
-            minimumServiceDays: lt.minimumServiceDays ?? 1,
-            employeeQuotas,
-            carryForwardRecords,
-          });
-
-          const currentFyEnts = gazSchedule.entitlements.filter(
-            (e) => e.leaveTypeId === lt.leaveTypeId && !e.isCarriedForward
-          );
-          const cfEnts = gazSchedule.entitlements.filter(
-            (e) => e.leaveTypeId === lt.leaveTypeId && e.isCarriedForward
-          );
-
-          currentFYQuota = currentFyEnts.filter((e) => e.state !== 'LOCKED').length;
-          carryForwardQuota = cfEnts.length;
-          totalEntitlement = currentFYQuota + carryForwardQuota;
-
-          const currentFyConsumed = currentFyEnts.filter((e) => e.state === 'CONSUMED').length;
-          const cfConsumed = cfEnts.filter((e) => e.state === 'CONSUMED').length;
-          totalUsed = currentFyConsumed + cfConsumed;
-          carryForwardUsed = cfConsumed;
-          currentFYUsed = currentFyConsumed;
-
-          const currentFyAvail = currentFyEnts.filter((e) => e.state === 'EARNED_AVAILABLE').length;
-          const cfAvail = cfEnts.filter((e) => e.state === 'CARRIED_FORWARD' || e.state === 'EARNED_AVAILABLE').length;
-          currentFYAvailable = currentFyAvail;
-          totalAvailable = currentFyAvail + cfAvail;
-        } else {
-          // Standard card leaves (AL, CL, SL, etc.)
-          currentFYQuota = qDoc ? (qDoc.revisedQuota || qDoc.originalQuota || 0) : 0;
-          carryForwardQuota = (qDoc?.carryForward !== undefined && qDoc?.carryForward !== null && qDoc.carryForward > 0)
-            ? qDoc.carryForward
-            : (cfDoc?.actualCarryForward ?? 0);
-
-          totalEntitlement = currentFYQuota + carryForwardQuota;
-          totalUsed = usage.netUsedDays;
-
-          // CF is consumed first before current FY quota
-          carryForwardUsed = Math.min(carryForwardQuota, totalUsed);
-          currentFYUsed = Math.max(0, totalUsed - carryForwardUsed);
-
-          const cfAvail = Math.max(0, carryForwardQuota - carryForwardUsed);
-          const curAvail = Math.max(0, currentFYQuota - currentFYUsed);
-          currentFYAvailable = curAvail;
-          totalAvailable = cfAvail + curAvail;
-        }
-
-        // Active days
-        const activeDays = leaveRecords
-          .filter(
-            (r) =>
-              r.employeeId === emp.employeeId &&
-              (r.status === 'Active' || r.status === 'Scheduled') &&
-              r.selectedLeaveTypes?.some((s) => s.leaveTypeId === lt.leaveTypeId)
-          )
-          .reduce((sum, r) => {
-            const slt = r.selectedLeaveTypes?.find((s) => s.leaveTypeId === lt.leaveTypeId);
-            return sum + (slt?.days || 0);
-          }, 0);
-
-        rows.push({
-          rowId: `${emp.employeeId}_${selectedFY}_${lt.leaveTypeId}`,
-          employeeId: emp.employeeId,
-          employeeName: emp.employeeName,
-          farmId: emp.farm,
-          designation: emp.designation,
+        currentFYQuota = moSchedule.totalEarned;
+        carryForwardQuota = 0; // Strictly no carry-forward for Monthly Off
+        totalEntitlement = moSchedule.totalEarned;
+        totalUsed = moSchedule.totalConsumed;
+        currentFYUsed = moSchedule.totalConsumed;
+        carryForwardUsed = 0;
+        currentFYAvailable = moSchedule.totalAvailable;
+        totalAvailable = moSchedule.totalAvailable;
+      } else if (isGaz) {
+        const gazSchedule = calculateEmployeeGazettedEntitlements({
+          employee: emp,
           financialYearId: selectedFY,
-          leaveTypeId: lt.leaveTypeId,
-          leaveTypeName: lt.leaveTypeName,
-          leaveCode: lt.leaveCode || lt.leaveTypeId,
-          category: lt.category || 'Card Leaves',
-          isUnlimited,
-          currentFYQuota,
-          carryForwardQuota,
-          totalEntitlement,
-          currentFYUsed,
-          carryForwardUsed,
-          totalUsed,
-          currentFYAvailable,
-          totalAvailable,
-          activeDays,
-          restoredDays: usage.restoredDays,
+          leaveRecords,
+          extensions: allExtensions,
+          closures: allClosures,
+          leaveTypes,
+          gazettedHolidayEvents: gazettedEvents,
+          minimumServiceDays: lt.minimumServiceDays ?? 1,
+          employeeQuotas,
+          carryForwardRecords,
         });
+
+        const currentFyEnts = gazSchedule.entitlements.filter(
+          (e) => e.leaveTypeId === lt.leaveTypeId && !e.isCarriedForward
+        );
+        const cfEnts = gazSchedule.entitlements.filter(
+          (e) => e.leaveTypeId === lt.leaveTypeId && e.isCarriedForward
+        );
+
+        currentFYQuota = currentFyEnts.filter((e) => e.state !== 'LOCKED').length;
+        carryForwardQuota = cfEnts.length;
+        totalEntitlement = currentFYQuota + carryForwardQuota;
+
+        const currentFyConsumed = currentFyEnts.filter((e) => e.state === 'CONSUMED').length;
+        const cfConsumed = cfEnts.filter((e) => e.state === 'CONSUMED').length;
+        totalUsed = currentFyConsumed + cfConsumed;
+        carryForwardUsed = cfConsumed;
+        currentFYUsed = currentFyConsumed;
+
+        const currentFyAvail = currentFyEnts.filter((e) => e.state === 'EARNED_AVAILABLE').length;
+        const cfAvail = cfEnts.filter((e) => e.state === 'CARRIED_FORWARD' || e.state === 'EARNED_AVAILABLE').length;
+        currentFYAvailable = currentFyAvail;
+        totalAvailable = currentFyAvail + cfAvail;
+      } else {
+        // Standard card leaves (AL, CL, SL, etc.)
+        currentFYQuota = qDoc ? (qDoc.revisedQuota || qDoc.originalQuota || 0) : 0;
+        carryForwardQuota = (qDoc?.carryForward !== undefined && qDoc?.carryForward !== null && qDoc.carryForward > 0)
+          ? qDoc.carryForward
+          : (cfDoc?.actualCarryForward ?? 0);
+
+        totalEntitlement = currentFYQuota + carryForwardQuota;
+        totalUsed = usage.netUsedDays;
+
+        // CF is consumed first before current FY quota
+        carryForwardUsed = Math.min(carryForwardQuota, totalUsed);
+        currentFYUsed = Math.max(0, totalUsed - carryForwardUsed);
+
+        const cfAvail = Math.max(0, carryForwardQuota - carryForwardUsed);
+        const curAvail = Math.max(0, currentFYQuota - currentFYUsed);
+        currentFYAvailable = curAvail;
+        totalAvailable = cfAvail + curAvail;
+      }
+
+      // Active days
+      const activeDays = leaveRecords
+        .filter(
+          (r) =>
+            r.employeeId === emp.employeeId &&
+            (r.status === 'Active' || r.status === 'Scheduled') &&
+            r.selectedLeaveTypes?.some((s) => s.leaveTypeId === lt.leaveTypeId)
+        )
+        .reduce((sum, r) => {
+          const slt = r.selectedLeaveTypes?.find((s) => s.leaveTypeId === lt.leaveTypeId);
+          return sum + (slt?.days || 0);
+        }, 0);
+
+      rows.push({
+        rowId: `${emp.employeeId}_${selectedFY}_${lt.leaveTypeId}`,
+        employeeId: emp.employeeId,
+        employeeName: emp.employeeName,
+        farmId: emp.farm,
+        designation: emp.designation,
+        financialYearId: selectedFY,
+        leaveTypeId: lt.leaveTypeId,
+        leaveTypeName: lt.leaveTypeName,
+        leaveCode: lt.leaveCode || lt.leaveTypeId,
+        category: lt.category || 'Card Leaves',
+        isUnlimited,
+        currentFYQuota,
+        carryForwardQuota,
+        totalEntitlement,
+        currentFYUsed,
+        carryForwardUsed,
+        totalUsed,
+        currentFYAvailable,
+        totalAvailable,
+        activeDays,
+        restoredDays: usage.restoredDays,
       });
     });
 
     return rows;
   }, [
-    accessibleEmployees,
+    selectedEmployee,
+    hasConfiguredBalances,
     leaveTypes,
     selectedFY,
     employeeQuotas,
@@ -342,28 +460,14 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
     gazettedEvents,
   ]);
 
-  // Filtered rows
+  // Filtered rows for the selected employee
   const filteredRows = useMemo(() => {
     return balanceRows.filter((row) => {
-      if (farmFilter !== 'ALL' && row.farmId !== farmFilter) return false;
       if (leaveTypeFilter !== 'ALL' && row.leaveTypeId !== leaveTypeFilter) return false;
       if (categoryFilter !== 'ALL' && row.category !== categoryFilter) return false;
-
-      if (searchTerm.trim()) {
-        const q = searchTerm.toLowerCase();
-        const matchEmpId = row.employeeId.toLowerCase().includes(q);
-        const matchName = row.employeeName.toLowerCase().includes(q);
-        const matchDesig = row.designation.toLowerCase().includes(q);
-        const matchLtName = row.leaveTypeName.toLowerCase().includes(q);
-        const matchCode = row.leaveCode.toLowerCase().includes(q);
-        if (!matchEmpId && !matchName && !matchDesig && !matchLtName && !matchCode) {
-          return false;
-        }
-      }
-
       return true;
     });
-  }, [balanceRows, farmFilter, leaveTypeFilter, categoryFilter, searchTerm]);
+  }, [balanceRows, leaveTypeFilter, categoryFilter]);
 
   // Sorted rows
   const sortedRows = useMemo(() => {
@@ -456,21 +560,76 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
         <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             {/* Search */}
-            <div>
+            <div className="relative" ref={dropdownRef}>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Search Staff</label>
-              <div className="relative">
+              <div className="relative flex items-center">
                 <input
+                  ref={inputRef}
                   type="text"
                   data-search-box="true"
-                  value={searchTerm}
+                  value={searchQuery}
                   onChange={(e) => {
-                    setSearchTerm(e.target.value);
-                    setCurrentPage(1);
+                    setSearchQuery(e.target.value);
+                    setIsDropdownOpen(true);
+                    if (!e.target.value) {
+                      setSelectedEmployeeId(null);
+                    }
                   }}
-                  placeholder="Name, ID, Designation..."
-                  className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  onFocus={() => setIsDropdownOpen(true)}
+                  onKeyDown={handleKeyDown}
+                  placeholder="Search by Employee Name or ID..."
+                  className="w-full pl-3.5 pr-8 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={handleClearSelection}
+                    className="absolute right-2.5 p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                    title="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                    className="absolute right-2.5 p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
+
+              {/* Dropdown Menu Options */}
+              {isDropdownOpen && (
+                <div className="absolute z-50 left-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-2xl min-w-[280px] w-full max-h-64 overflow-y-auto divide-y divide-slate-100">
+                  {matchingDropdownEmployees.length === 0 ? (
+                    <div className="p-3 text-center text-xs text-slate-500">
+                      No matching employees found.
+                    </div>
+                  ) : (
+                    matchingDropdownEmployees.map((emp) => {
+                      const isSelected = selectedEmployeeId === emp.employeeId;
+                      return (
+                        <button
+                          key={emp.employeeId}
+                          type="button"
+                          onClick={() => handleSelectEmployee(emp)}
+                          className={`w-full text-left px-3 py-2 transition flex items-center justify-between gap-2 cursor-pointer ${
+                            isSelected ? 'bg-blue-50 text-blue-950 font-bold' : 'hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-semibold">{emp.employeeName}</div>
+                            <div className="text-[10px] font-mono text-slate-400">{emp.employeeId} · {emp.designation} · {emp.farm}</div>
+                          </div>
+                          {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Financial Year */}
@@ -613,10 +772,16 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800">
-                {paginatedRows.length === 0 ? (
+                {!selectedEmployeeId ? (
                   <tr>
-                    <td colSpan={11} className="py-12 text-center text-slate-400 italic">
-                      No leave balance records found matching criteria for {selectedFY}.
+                    <td colSpan={11} className="py-14 text-center text-slate-500 font-medium italic">
+                      Select an employee to view leave balances.
+                    </td>
+                  </tr>
+                ) : paginatedRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="py-14 text-center text-slate-400 italic">
+                      No configured leave balances found for selected employee.
                     </td>
                   </tr>
                 ) : (

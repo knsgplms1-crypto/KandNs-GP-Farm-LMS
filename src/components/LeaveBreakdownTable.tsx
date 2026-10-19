@@ -1,6 +1,6 @@
 import React from 'react';
 import { LeaveType, LeaveBalance, SelectedLeaveTypeAllocation, LeaveExtension } from '../types';
-import { getMonthTokenDisplayName } from '../utils/monthlyOffUtils';
+import { getMonthTokenDisplayName, getMonthlyOffDisplayName, isMonthlyOffLeaveType } from '../utils/monthlyOffUtils';
 
 export interface LeaveBreakdownRow {
   leaveTypeId: string;
@@ -93,9 +93,13 @@ export function computeLeaveBreakdownRows(
       closingBalance = '—';
     }
 
+    const resolvedName = isMonthlyOffLeaveType(slt) || slt.leaveTypeId?.startsWith('LT-MO')
+      ? getMonthlyOffDisplayName(slt)
+      : (slt.leaveTypeName || ltConfig?.leaveTypeName || slt.leaveTypeId);
+
     rows.push({
       leaveTypeId: slt.leaveTypeId,
-      leaveTypeName: slt.leaveTypeName || ltConfig?.leaveTypeName || slt.leaveTypeId,
+      leaveTypeName: resolvedName,
       assignedDays: slt.days,
       openingBalance,
       closingBalance,

@@ -1,8 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import { CombinedLeaveTransaction, Employee, Farm, LeaveType } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
-import { formatDate } from '../utils/dateUtils';
-import { DateInput } from './common/DateInput';
+import {
+  formatDate,
+  formatMonthYearDisplay,
+  getCurrentMonthYearToken,
+  isLeaveOverlappingMonthRange,
+} from '../utils/dateUtils';
+import { MonthYearPicker } from './common/MonthYearPicker';
 import {
   FileText,
   Download,
@@ -49,6 +54,9 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   onRefresh,
   loading = false,
 }) => {
+  // Default both filters to current calendar month and year (e.g. "2026-10" / "Oct 2026")
+  const defaultCurrentMonth = useMemo(() => getCurrentMonthYearToken(), []);
+
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [filterFarm, setFilterFarm] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
@@ -56,8 +64,11 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterSanctioned, setFilterSanctioned] = useState('ALL');
   const [filterRelief, setFilterRelief] = useState('ALL');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [monthFrom, setMonthFrom] = useState<string>(defaultCurrentMonth);
+  const [monthTo, setMonthTo] = useState<string>(defaultCurrentMonth);
+
+  // Month range validity
+  const isInvalidMonthRange = Boolean(monthFrom && monthTo && monthFrom > monthTo);
 
   // Pagination & Sorting
   const [currentPage, setCurrentPage] = useState(1);
@@ -153,13 +164,14 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
         return false;
       }
 
-      // 7. Date Range Filter
-      const checkDate = txn.transactionDate || txn.leaveStartDate;
-      if (dateFrom && checkDate < dateFrom) {
+      // 7. Month Range Filter (Overlap Check)
+      if (isInvalidMonthRange) {
         return false;
       }
-      if (dateTo && checkDate > dateTo) {
-        return false;
+      if (monthFrom && monthTo) {
+        if (!isLeaveOverlappingMonthRange(txn, monthFrom, monthTo)) {
+          return false;
+        }
       }
 
       return true;
@@ -182,8 +194,9 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
     filterStatus,
     filterSanctioned,
     filterRelief,
-    dateFrom,
-    dateTo,
+    monthFrom,
+    monthTo,
+    isInvalidMonthRange,
     sortField,
     sortOrder,
     isPM,
@@ -213,8 +226,8 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
     setFilterStatus('ALL');
     setFilterSanctioned('ALL');
     setFilterRelief('ALL');
-    setDateFrom('');
-    setDateTo('');
+    setMonthFrom(defaultCurrentMonth);
+    setMonthTo(defaultCurrentMonth);
     setCurrentPage(1);
   };
 
@@ -558,32 +571,55 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
             </select>
           </div>
 
-          {/* 5. Date Range */}
+          {/* 5. Month Range */}
           <div className="flex gap-2">
             <div className="w-1/2">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">From Date</label>
-              <DateInput
-                value={dateFrom}
-                onChange={(e) => {
-                  setDateFrom(e.target.value);
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month From</label>
+              <MonthYearPicker
+                value={monthFrom}
+                onChange={(val) => {
+                  setMonthFrom(val);
                   setCurrentPage(1);
                 }}
-                className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                data-testid="month-from-picker-combined"
+                placeholder="Month From"
               />
             </div>
             <div className="w-1/2">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">To Date</label>
-              <DateInput
-                value={dateTo}
-                onChange={(e) => {
-                  setDateTo(e.target.value);
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month To</label>
+              <MonthYearPicker
+                value={monthTo}
+                onChange={(val) => {
+                  setMonthTo(val);
                   setCurrentPage(1);
                 }}
-                className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                data-testid="month-to-picker-combined"
+                placeholder="Month To"
               />
             </div>
           </div>
         </div>
+
+        {/* Validation message if Month From is after Month To */}
+        {isInvalidMonthRange && (
+          <div className="flex items-center justify-between gap-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 animate-in fade-in">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+              <span>
+                <strong>Invalid Month Range:</strong> Month From (
+                <span className="font-semibold">{formatMonthYearDisplay(monthFrom)}</span>) cannot be later than
+                Month To (<span className="font-semibold">{formatMonthYearDisplay(monthTo)}</span>).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMonthTo(monthFrom)}
+              className="text-xs font-semibold underline text-rose-700 hover:text-rose-900 cursor-pointer shrink-0"
+            >
+              Set Month To to {formatMonthYearDisplay(monthFrom)}
+            </button>
+          </div>
+        )}
 
         {/* Secondary filters row (Sanctioned & Relief) & Clear */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
@@ -629,8 +665,8 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
             filterStatus !== 'ALL' ||
             filterSanctioned !== 'ALL' ||
             filterRelief !== 'ALL' ||
-            dateFrom ||
-            dateTo) && (
+            monthFrom !== defaultCurrentMonth ||
+            monthTo !== defaultCurrentMonth) && (
             <button
               type="button"
               onClick={handleClearFilters}
@@ -699,7 +735,27 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-normal text-slate-800">
-              {paginatedList.length === 0 ? (
+              {isInvalidMonthRange ? (
+                <tr>
+                  <td colSpan={16} className="py-12 text-center text-slate-500">
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <AlertCircle className="w-8 h-8 text-rose-500" />
+                      <p className="text-sm font-semibold text-rose-700">Invalid Month Range</p>
+                      <p className="text-xs text-slate-500 max-w-md">
+                        Month From ({formatMonthYearDisplay(monthFrom)}) cannot be later than Month To (
+                        {formatMonthYearDisplay(monthTo)}). Please adjust the month range to view transactions.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setMonthTo(monthFrom)}
+                        className="mt-1 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl cursor-pointer transition shadow-xs"
+                      >
+                        Align Month To with Month From
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ) : paginatedList.length === 0 ? (
                 <tr>
                   <td colSpan={16} className="py-12 text-center text-slate-400">
                     <div className="flex flex-col items-center justify-center gap-2">

@@ -43,7 +43,7 @@ import {
   calculateEmployeeIslamicSchedule,
 } from '../../../utils/islamicLeaveUtils';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../../constants';
-import { formatDate } from '../../../utils/dateUtils';
+import { formatDate, calculateLeaveEndDate } from '../../../utils/dateUtils';
 import { DateInput } from '../../common/DateInput';
 import { removeUndefinedFields } from '../../../utils/formUtils';
 import { withExponentialBackoff } from '../../../utils/firestoreUtils';
@@ -270,6 +270,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
   };
 
   const expectedReturnDate = calculateExpectedReturn(leaveStartDate, totalAssignedDays);
+  const leaveEndDate = calculateLeaveEndDate(leaveStartDate, totalAssignedDays);
 
   // Group leave types by category
   const cardLeaves = useMemo(() => {
@@ -556,6 +557,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         leaveRef,
         removeUndefinedFields({
           leaveStartDate,
+          leaveEndDate,
           expectedReturnDate,
           totalLeaveDays: totalAssignedDays,
           selectedLeaveTypes: updatedSelectedList,
@@ -573,7 +575,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         txnRef,
         removeUndefinedFields({
           leaveStartDate,
-          leaveEndDate: expectedReturnDate,
+          leaveEndDate,
           expectedReturnDate,
           totalLeaveDays: totalAssignedDays,
           leaveTypes: updatedSelectedList.map((u) => ({

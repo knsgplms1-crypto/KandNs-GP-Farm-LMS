@@ -152,3 +152,199 @@ export function isoToDDMMYYYY(isoDate: string): string {
 export function ddmmyyyyToISO(ddmmyyyy: string): string {
   return parseDateToISO(ddmmyyyy);
 }
+
+export const MONTH_NAMES_SHORT = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+];
+
+export const MONTH_NAMES_FULL = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+/**
+ * Returns current calendar month and year token in 'YYYY-MM' format (e.g. '2026-10').
+ */
+export function getCurrentMonthYearToken(): string {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+/**
+ * Parses any month-year string ('YYYY-MM', 'MMM YYYY', 'Month YYYY', 'MM/YYYY')
+ * into standard 'YYYY-MM' token.
+ */
+export function parseMonthYearToken(input: string | null | undefined): string {
+  if (!input) return '';
+  const trimmed = input.trim();
+  // Match YYYY-MM
+  if (/^\d{4}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  // Match YYYY/MM
+  if (/^\d{4}\/\d{1,2}$/.test(trimmed)) {
+    const [y, m] = trimmed.split('/');
+    return `${y}-${m.padStart(2, '0')}`;
+  }
+  // Match MM/YYYY or MM-YYYY
+  const mmyyyy = trimmed.match(/^(\d{1,2})[\/\-](\d{4})$/);
+  if (mmyyyy) {
+    const month = parseInt(mmyyyy[1], 10);
+    const year = mmyyyy[2];
+    if (month >= 1 && month <= 12) {
+      return `${year}-${String(month).padStart(2, '0')}`;
+    }
+  }
+  // Match MMM YYYY or Month YYYY (e.g. "Oct 2026", "October 2026")
+  const textMatch = trimmed.match(/^([a-zA-Z]{3,9})[\s,]+(\d{4})$/);
+  if (textMatch) {
+    const mStr = textMatch[1].toLowerCase().slice(0, 3);
+    const year = textMatch[2];
+    const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const idx = monthNames.indexOf(mStr);
+    if (idx !== -1) {
+      return `${year}-${String(idx + 1).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
+/**
+ * Formats a month token into 'MMM YYYY' display format (e.g. '2026-10' -> 'Oct 2026').
+ */
+export function formatMonthYearDisplay(monthToken: string | null | undefined): string {
+  if (!monthToken) return '';
+  const parsed = parseMonthYearToken(monthToken);
+  if (!parsed) return '';
+  const [yearStr, monthStr] = parsed.split('-');
+  const year = parseInt(yearStr, 10);
+  const month = parseInt(monthStr, 10);
+  if (isNaN(year) || isNaN(month) || month < 1 || month > 12) return monthToken;
+  return `${MONTH_NAMES_SHORT[month - 1]} ${year}`;
+}
+
+/**
+ * Returns the calendar boundary dates for a month:
+ * { start: 'YYYY-MM-01', end: 'YYYY-MM-lastDay' }
+ */
+export function getMonthDateBoundaries(monthToken: string): { start: string; end: string } {
+  const normalized = parseMonthYearToken(monthToken) || getCurrentMonthYearToken();
+  const [yearStr, monthStr] = normalized.split('-');
+  const year = parseInt(yearStr, 10);
+  const month = parseInt(monthStr, 10);
+  const start = `${year}-${String(month).padStart(2, '0')}-01`;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const end = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+  return { start, end };
+}
+
+/**
+ * Returns the leave period boundaries [startDate, expectedReturnDate) for a leave transaction.
+ * Start Date is the beginning of the leave period.
+ * Expected Return Date is the return boundary (first day back on duty, excluded from leave).
+ */
+export function getLeavePeriodBoundaries(rec: {
+  leaveStartDate?: string;
+  expectedReturnDate?: string;
+  leaveEndDate?: string;
+  totalLeaveDays?: number;
+}): { startDate: string; returnDate: string } | null {
+  if (!rec.leaveStartDate) return null;
+  const start = parseDateToISO(rec.leaveStartDate);
+  if (!start) return null;
+
+  let ret = rec.expectedReturnDate ? parseDateToISO(rec.expectedReturnDate) : '';
+
+  // If expectedReturnDate is missing or not strictly after start:
+  if (!ret || ret <= start) {
+    if (rec.leaveEndDate) {
+      const endIso = parseDateToISO(rec.leaveEndDate);
+      if (endIso && endIso >= start) {
+        // Return date is the calendar day after leaveEndDate
+        const [y, m, d] = endIso.split('-').map(Number);
+        const nextDay = new Date(y, m - 1, d + 1);
+        const ny = nextDay.getFullYear();
+        const nm = String(nextDay.getMonth() + 1).padStart(2, '0');
+        const nd = String(nextDay.getDate()).padStart(2, '0');
+        ret = `${ny}-${nm}-${nd}`;
+      }
+    }
+  }
+
+  // If still missing or <= start, add totalLeaveDays (minimum 1 day)
+  if (!ret || ret <= start) {
+    const days = Math.max(1, rec.totalLeaveDays || 1);
+    const [y, m, d] = start.split('-').map(Number);
+    const nextDay = new Date(y, m - 1, d + days);
+    const ny = nextDay.getFullYear();
+    const nm = String(nextDay.getMonth() + 1).padStart(2, '0');
+    const nd = String(nextDay.getDate()).padStart(2, '0');
+    ret = `${ny}-${nm}-${nd}`;
+  }
+
+  return { startDate: start, returnDate: ret };
+}
+
+/**
+ * Determines whether a leave transaction's leave period [Start Date, Expected Return Date)
+ * overlaps at least one day within the selected month range [Month From, Month To].
+ *
+ * Rules:
+ * - Month From represents the first day of that month (inclusive).
+ * - Month To represents the last day of that month (inclusive).
+ * - Leave period is treated as "[Start Date, Expected Return Date)", excluding the Expected Return Date itself.
+ * - Overlap condition:
+ *     leaveStartDate <= rangeEnd && returnDate > rangeStart
+ * - If Month From is later than Month To, returns false (invalid range).
+ */
+export function isLeaveOverlappingMonthRange(
+  rec: {
+    leaveStartDate?: string;
+    expectedReturnDate?: string;
+    leaveEndDate?: string;
+    totalLeaveDays?: number;
+  },
+  monthFrom: string,
+  monthTo: string
+): boolean {
+  if (!monthFrom || !monthTo) return true;
+  const normFrom = parseMonthYearToken(monthFrom);
+  const normTo = parseMonthYearToken(monthTo);
+  if (!normFrom || !normTo) return true;
+
+  if (normFrom > normTo) return false;
+
+  const boundaries = getLeavePeriodBoundaries(rec);
+  if (!boundaries) return false;
+
+  const rangeStart = `${normFrom}-01`;
+  const [toYearStr, toMonthStr] = normTo.split('-');
+  const toYear = parseInt(toYearStr, 10);
+  const toMonth = parseInt(toMonthStr, 10);
+  const daysInToMonth = new Date(toYear, toMonth, 0).getDate();
+  const rangeEnd = `${toYear}-${String(toMonth).padStart(2, '0')}-${String(daysInToMonth).padStart(2, '0')}`;
+
+  return boundaries.startDate <= rangeEnd && boundaries.returnDate > rangeStart;
+}
+
+/**
+ * Calculates the actual last calendar date of leave given start date and total leave days.
+ * Example: start 2026-10-18, 3 days -> 2026-10-20.
+ */
+export function calculateLeaveEndDate(startStr: string, days: number): string {
+  if (!startStr) return '';
+  const parsed = parseDateToISO(startStr);
+  if (!parsed) return startStr;
+  const dCount = Math.max(1, days || 1);
+  const [y, m, d] = parsed.split('-').map(Number);
+  const date = new Date(y, m - 1, d + dCount - 1);
+  const ny = date.getFullYear();
+  const nm = String(date.getMonth() + 1).padStart(2, '0');
+  const nd = String(date.getDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+
+

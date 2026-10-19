@@ -378,25 +378,25 @@ table tbody tr:hover {
 }
 
 /* 7. Status Badges & Pills */
-[class*="bg-emerald-50"] {
+[class*="bg-emerald-50"]:not([class*="bg-emerald-500"]) {
   background-color: #ecfdf5 !important;
   color: #065f46 !important;
   border: 1px solid #a7f3d0 !important;
 }
 
-[class*="bg-amber-50"] {
+[class*="bg-amber-50"]:not([class*="bg-amber-500"]) {
   background-color: #fffbeb !important;
   color: #92400e !important;
   border: 1px solid #fde68a !important;
 }
 
-[class*="bg-rose-50"], [class*="bg-red-50"] {
+[class*="bg-rose-50"]:not([class*="bg-rose-500"]), [class*="bg-red-50"]:not([class*="bg-red-500"]) {
   background-color: #fff1f2 !important;
   color: #9f1239 !important;
   border: 1px solid #fecdd3 !important;
 }
 
-[class*="bg-blue-50"] {
+[class*="bg-blue-50"]:not([class*="bg-blue-500"]) {
   background-color: #eff6ff !important;
   color: #1e40af !important;
   border: 1px solid #bfdbfe !important;

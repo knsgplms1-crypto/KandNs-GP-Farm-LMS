@@ -16,6 +16,7 @@ import { DesignationsMaster } from './components/DesignationsMaster';
 import { WebsiteSettings } from './components/WebsiteSettings';
 import { QuotaManagement } from './components/QuotaManagement';
 import { EmployeeTransferModule } from './components/EmployeeTransferModule';
+import { AttendanceManagement } from './components/attendance/AttendanceManagement';
 import { MainNavModule } from './types';
 import { Loader2 } from 'lucide-react';
 
@@ -64,6 +65,7 @@ const MainApp: React.FC = () => {
       {currentModule === 'User Management' && <UserManagement />}
       {currentModule === 'Backup & Restore' && <BackupRestore />}
       {currentModule === 'Designations' && <DesignationsMaster />}
+      {currentModule === 'Attendance Management' && <AttendanceManagement />}
       {currentModule === 'Website Settings' && <WebsiteSettings />}
       {currentModule === 'User Settings' && <SettingsModule />}
     </AppLayout>

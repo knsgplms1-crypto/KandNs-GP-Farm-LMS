@@ -3,7 +3,7 @@ import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { CombinedLeaveTransaction, Employee, LeaveBalance, LeaveRecord, LeaveType } from '../../../types';
 import { LeaveBreakdownTable } from '../../LeaveBreakdownTable';
-import { formatDate } from '../../../utils/dateUtils';
+import { formatDate, calculateLeaveEndDate } from '../../../utils/dateUtils';
 import {
   X,
   FileText,
@@ -199,6 +199,12 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
               <div className="flex justify-between py-1 border-b border-blue-200/60">
                 <span className="text-slate-600">Start Date:</span>
                 <span className="font-mono font-bold text-slate-900">{formatDate(record.leaveStartDate)}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-blue-200/60">
+                <span className="text-slate-600">Leave End Date:</span>
+                <span className="font-mono font-bold text-indigo-700">
+                  {formatDate(record.leaveEndDate || calculateLeaveEndDate(record.leaveStartDate, record.totalLeaveDays))}
+                </span>
               </div>
               <div className="flex justify-between py-1 border-b border-blue-200/60">
                 <span className="text-slate-600">Expected Return:</span>

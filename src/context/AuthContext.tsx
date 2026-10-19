@@ -349,8 +349,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     } catch (err: any) {
-      console.error('[AUTH DEBUG] Failed to load user profile:', err);
-      setAuthError('Failed to verify user authorization. Please try again.');
+      console.warn('[AUTH DEBUG] Failed to load user profile (may be offline):', err);
+      const isOffline = err?.message?.includes('offline') || err?.code === 'unavailable' || err?.message?.includes('unavailable');
+      if (isOffline) {
+        setAuthError('Network connection unavailable. Operating in offline mode.');
+      } else {
+        setAuthError('Failed to verify user authorization. Please try again.');
+      }
     }
   };
 

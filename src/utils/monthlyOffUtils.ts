@@ -39,18 +39,18 @@ export interface MonthMappingInfo {
  * Canonical 12 Monthly Off mappings ordered in July-to-June Financial Year sequence.
  */
 export const CANONICAL_MONTH_MAPPINGS: readonly MonthMappingInfo[] = [
-  { monthName: 'July', leaveTypeName: 'July Off', monthNumber: 7, monthToken: '07', fyMonthOrder: 1, yearOffset: 0, canonicalId: 'LT-MO-JUL', canonicalCode: 'JUL-OFF' },
-  { monthName: 'August', leaveTypeName: 'August Off', monthNumber: 8, monthToken: '08', fyMonthOrder: 2, yearOffset: 0, canonicalId: 'LT-MO-AUG', canonicalCode: 'AUG-OFF' },
-  { monthName: 'September', leaveTypeName: 'September Off', monthNumber: 9, monthToken: '09', fyMonthOrder: 3, yearOffset: 0, canonicalId: 'LT-MO-SEP', canonicalCode: 'SEP-OFF' },
-  { monthName: 'October', leaveTypeName: 'October Off', monthNumber: 10, monthToken: '10', fyMonthOrder: 4, yearOffset: 0, canonicalId: 'LT-MO-OCT', canonicalCode: 'OCT-OFF' },
-  { monthName: 'November', leaveTypeName: 'November Off', monthNumber: 11, monthToken: '11', fyMonthOrder: 5, yearOffset: 0, canonicalId: 'LT-MO-NOV', canonicalCode: 'NOV-OFF' },
-  { monthName: 'December', leaveTypeName: 'December Off', monthNumber: 12, monthToken: '12', fyMonthOrder: 6, yearOffset: 0, canonicalId: 'LT-MO-DEC', canonicalCode: 'DEC-OFF' },
-  { monthName: 'January', leaveTypeName: 'January Off', monthNumber: 1, monthToken: '01', fyMonthOrder: 7, yearOffset: 1, canonicalId: 'LT-MO-JAN', canonicalCode: 'JAN-OFF' },
-  { monthName: 'February', leaveTypeName: 'February Off', monthNumber: 2, monthToken: '02', fyMonthOrder: 8, yearOffset: 1, canonicalId: 'LT-MO-FEB', canonicalCode: 'FEB-OFF' },
-  { monthName: 'March', leaveTypeName: 'March Off', monthNumber: 3, monthToken: '03', fyMonthOrder: 9, yearOffset: 1, canonicalId: 'LT-MO-MAR', canonicalCode: 'MAR-OFF' },
-  { monthName: 'April', leaveTypeName: 'April Off', monthNumber: 4, monthToken: '04', fyMonthOrder: 10, yearOffset: 1, canonicalId: 'LT-MO-APR', canonicalCode: 'APR-OFF' },
+  { monthName: 'July', leaveTypeName: 'Jul Off', monthNumber: 7, monthToken: '07', fyMonthOrder: 1, yearOffset: 0, canonicalId: 'LT-MO-JUL', canonicalCode: 'JUL-OFF' },
+  { monthName: 'August', leaveTypeName: 'Aug Off', monthNumber: 8, monthToken: '08', fyMonthOrder: 2, yearOffset: 0, canonicalId: 'LT-MO-AUG', canonicalCode: 'AUG-OFF' },
+  { monthName: 'September', leaveTypeName: 'Sep Off', monthNumber: 9, monthToken: '09', fyMonthOrder: 3, yearOffset: 0, canonicalId: 'LT-MO-SEP', canonicalCode: 'SEP-OFF' },
+  { monthName: 'October', leaveTypeName: 'Oct Off', monthNumber: 10, monthToken: '10', fyMonthOrder: 4, yearOffset: 0, canonicalId: 'LT-MO-OCT', canonicalCode: 'OCT-OFF' },
+  { monthName: 'November', leaveTypeName: 'Nov Off', monthNumber: 11, monthToken: '11', fyMonthOrder: 5, yearOffset: 0, canonicalId: 'LT-MO-NOV', canonicalCode: 'NOV-OFF' },
+  { monthName: 'December', leaveTypeName: 'Dec Off', monthNumber: 12, monthToken: '12', fyMonthOrder: 6, yearOffset: 0, canonicalId: 'LT-MO-DEC', canonicalCode: 'DEC-OFF' },
+  { monthName: 'January', leaveTypeName: 'Jan Off', monthNumber: 1, monthToken: '01', fyMonthOrder: 7, yearOffset: 1, canonicalId: 'LT-MO-JAN', canonicalCode: 'JAN-OFF' },
+  { monthName: 'February', leaveTypeName: 'Feb Off', monthNumber: 2, monthToken: '02', fyMonthOrder: 8, yearOffset: 1, canonicalId: 'LT-MO-FEB', canonicalCode: 'FEB-OFF' },
+  { monthName: 'March', leaveTypeName: 'Mar Off', monthNumber: 3, monthToken: '03', fyMonthOrder: 9, yearOffset: 1, canonicalId: 'LT-MO-MAR', canonicalCode: 'MAR-OFF' },
+  { monthName: 'April', leaveTypeName: 'Apr Off', monthNumber: 4, monthToken: '04', fyMonthOrder: 10, yearOffset: 1, canonicalId: 'LT-MO-APR', canonicalCode: 'APR-OFF' },
   { monthName: 'May', leaveTypeName: 'May Off', monthNumber: 5, monthToken: '05', fyMonthOrder: 11, yearOffset: 1, canonicalId: 'LT-MO-MAY', canonicalCode: 'MAY-OFF' },
-  { monthName: 'June', leaveTypeName: 'June Off', monthNumber: 6, monthToken: '06', fyMonthOrder: 12, yearOffset: 1, canonicalId: 'LT-MO-JUN', canonicalCode: 'JUN-OFF' },
+  { monthName: 'June', leaveTypeName: 'Jun Off', monthNumber: 6, monthToken: '06', fyMonthOrder: 12, yearOffset: 1, canonicalId: 'LT-MO-JUN', canonicalCode: 'JUN-OFF' },
 ] as const;
 
 /**
@@ -144,6 +144,96 @@ export const isMonthlyOffLeaveType = (lt: Partial<LeaveType> | null | undefined)
   if (lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID) return true; // Legacy aggregate
   if (isMonthlyOffCategory(lt.category)) return true;
   return resolveMonthlyOffMetadata(lt) !== null;
+};
+
+const SHORT_MONTH_OFF_DISPLAY_MAP: Record<number, string> = {
+  1: 'Jan Off',
+  2: 'Feb Off',
+  3: 'Mar Off',
+  4: 'Apr Off',
+  5: 'May Off',
+  6: 'Jun Off',
+  7: 'Jul Off',
+  8: 'Aug Off',
+  9: 'Sep Off',
+  10: 'Oct Off',
+  11: 'Nov Off',
+  12: 'Dec Off',
+};
+
+const MONTH_NAME_TO_NUMBER: Record<string, number> = {
+  january: 1, jan: 1,
+  february: 2, feb: 2,
+  march: 3, mar: 3,
+  april: 4, apr: 4,
+  may: 5,
+  june: 6, jun: 6,
+  july: 7, jul: 7,
+  august: 8, aug: 8,
+  september: 9, sep: 9, sept: 9,
+  october: 10, oct: 10,
+  november: 11, nov: 11,
+  december: 12, dec: 12,
+};
+
+/**
+ * Returns the exact authoritative employee-facing display name for a Monthly Off record/allocation/type.
+ * e.g., "Jan Off", "Feb Off", ..., "Dec Off".
+ */
+export const getMonthlyOffDisplayName = (
+  item?: { leaveTypeId?: string; leaveTypeName?: string; consumedEntitlements?: string[] } | string | null,
+  leaveStartDate?: string | null
+): string => {
+  if (!item) return 'Monthly Off';
+
+  // 1. Check consumedEntitlements (e.g. ["2026-07"])
+  if (typeof item === 'object' && Array.isArray(item.consumedEntitlements) && item.consumedEntitlements.length > 0) {
+    const firstTok = item.consumedEntitlements[0];
+    if (typeof firstTok === 'string' && firstTok.includes('-')) {
+      const parts = firstTok.split('-');
+      if (parts.length >= 2) {
+        const mNum = parseInt(parts[1], 10);
+        if (SHORT_MONTH_OFF_DISPLAY_MAP[mNum]) {
+          return SHORT_MONTH_OFF_DISPLAY_MAP[mNum];
+        }
+      }
+    }
+  }
+
+  // 2. Check metadata from leaveTypeId / item
+  const meta = resolveMonthlyOffMetadata(item);
+  if (meta && SHORT_MONTH_OFF_DISPLAY_MAP[meta.monthNumber]) {
+    return SHORT_MONTH_OFF_DISPLAY_MAP[meta.monthNumber];
+  }
+
+  // 3. Check leaveStartDate
+  if (leaveStartDate) {
+    const d = new Date(leaveStartDate);
+    if (!isNaN(d.getTime())) {
+      const mNum = d.getMonth() + 1;
+      if (SHORT_MONTH_OFF_DISPLAY_MAP[mNum]) {
+        return SHORT_MONTH_OFF_DISPLAY_MAP[mNum];
+      }
+    }
+  }
+
+  // 4. Check leaveTypeName / string
+  const ltName = typeof item === 'string' ? item : item.leaveTypeName || '';
+  if (ltName) {
+    const lower = ltName.toLowerCase().trim();
+    for (const [nameKey, mNum] of Object.entries(MONTH_NAME_TO_NUMBER)) {
+      if (lower.includes(nameKey)) {
+        return SHORT_MONTH_OFF_DISPLAY_MAP[mNum];
+      }
+    }
+  }
+
+  const ltId = typeof item === 'string' ? item : item.leaveTypeId || '';
+  if (ltId === MONTHLY_OFF_LEAVE_TYPE_ID || isMonthlyOffLeaveType(typeof item === 'string' ? { leaveTypeId: item } : item)) {
+    return 'Monthly Off';
+  }
+
+  return typeof item === 'string' ? item : item.leaveTypeName || 'Monthly Off';
 };
 
 /**

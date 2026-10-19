@@ -50,7 +50,7 @@ export const MONTHLY_OFF_NAME = 'Monthly Off';
 export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   {
     leaveTypeId: 'LT-MO-JUL',
-    leaveTypeName: 'July Off',
+    leaveTypeName: 'Jul Off',
     leaveCode: 'JUL-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -73,7 +73,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-AUG',
-    leaveTypeName: 'August Off',
+    leaveTypeName: 'Aug Off',
     leaveCode: 'AUG-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -96,7 +96,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-SEP',
-    leaveTypeName: 'September Off',
+    leaveTypeName: 'Sep Off',
     leaveCode: 'SEP-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -119,7 +119,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-OCT',
-    leaveTypeName: 'October Off',
+    leaveTypeName: 'Oct Off',
     leaveCode: 'OCT-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -142,7 +142,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-NOV',
-    leaveTypeName: 'November Off',
+    leaveTypeName: 'Nov Off',
     leaveCode: 'NOV-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -165,7 +165,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-DEC',
-    leaveTypeName: 'December Off',
+    leaveTypeName: 'Dec Off',
     leaveCode: 'DEC-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -188,7 +188,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-JAN',
-    leaveTypeName: 'January Off',
+    leaveTypeName: 'Jan Off',
     leaveCode: 'JAN-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -211,7 +211,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-FEB',
-    leaveTypeName: 'February Off',
+    leaveTypeName: 'Feb Off',
     leaveCode: 'FEB-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -234,7 +234,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-MAR',
-    leaveTypeName: 'March Off',
+    leaveTypeName: 'Mar Off',
     leaveCode: 'MAR-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -257,7 +257,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-APR',
-    leaveTypeName: 'April Off',
+    leaveTypeName: 'Apr Off',
     leaveCode: 'APR-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -303,7 +303,7 @@ export const CANONICAL_MONTHLY_OFF_LEAVE_TYPES: LeaveType[] = [
   },
   {
     leaveTypeId: 'LT-MO-JUN',
-    leaveTypeName: 'June Off',
+    leaveTypeName: 'Jun Off',
     leaveCode: 'JUN-OFF',
     category: 'Monthly Off Leaves',
     quotaType: 'Standard',
@@ -454,18 +454,18 @@ export const AUTHORITATIVE_LEAVE_TYPES: InitialLeaveTypeDefinition[] = [
   { name: 'LWP', category: 'Card Leaves', quotaType: 'Unlimited', maximumQuota: 0, allowCarryForward: false, maximumCarryForward: 0 },
 
   // 5-16: Monthly Off Leaves (FY Order: July to June, Maximum Quota = 1)
-  { name: 'July Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'August Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'September Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'October Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'November Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'December Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'January Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'February Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'March Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'April Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Jul Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Aug Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Sep Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Oct Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Nov Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Dec Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Jan Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Feb Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Mar Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Apr Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
   { name: 'May Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
-  { name: 'June Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
+  { name: 'Jun Off', category: 'Monthly Off Leaves', quotaType: 'Standard', maximumQuota: 1 },
 
   // 17-23: Official Gazetted Leaves (Maximum Quota = 1 day per FY)
   { name: '14 August', category: 'Gazetted Leaves', quotaType: 'Standard', maximumQuota: 1, allowCarryForward: true, maximumCarryForward: 1 },

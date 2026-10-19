@@ -123,6 +123,21 @@ export const NAV_CARD_GROUPS: NavCardGroup[] = [
   {
     id: 'card-4',
     cardNumber: 4,
+    cardTitle: 'Attendance Management',
+    items: [
+      {
+        label: 'Attendance Management',
+        icon: CalendarCheck,
+        moduleId: 'attendance',
+        action: 'view',
+        description: 'Daily attendance muster roll, calendar, review, and finalization',
+      },
+    ],
+  },
+  // CARD 5
+  {
+    id: 'card-5',
+    cardNumber: 5,
     cardTitle: 'Farm & User Management',
     items: [
       {
@@ -148,10 +163,10 @@ export const NAV_CARD_GROUPS: NavCardGroup[] = [
       },
     ],
   },
-  // CARD 5
+  // CARD 6
   {
-    id: 'card-5',
-    cardNumber: 5,
+    id: 'card-6',
+    cardNumber: 6,
     cardTitle: 'Tools & System Settings',
     items: [
       {

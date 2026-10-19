@@ -1,8 +1,14 @@
 import React, { useState, useMemo } from 'react';
 import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
-import { formatDate } from '../../utils/dateUtils';
+import {
+  formatDate,
+  formatMonthYearDisplay,
+  getCurrentMonthYearToken,
+  isLeaveOverlappingMonthRange,
+  calculateLeaveEndDate,
+} from '../../utils/dateUtils';
 import { getAuthoritativeLeaveStatus, getFinancialYearFromDate } from '../../utils/leaveCalculations';
-import { DateInput } from '../common/DateInput';
+import { MonthYearPicker } from '../common/MonthYearPicker';
 import {
   History,
   Printer,
@@ -23,6 +29,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Trash2,
+  CheckSquare,
 } from 'lucide-react';
 
 interface LeavesTransactionsTableProps {
@@ -36,6 +43,7 @@ interface LeavesTransactionsTableProps {
   isGuest: boolean;
   userFarmId: string;
   onView: (record: LeaveRecord) => void;
+  onReturn?: (record: LeaveRecord) => void;
   onDelete: (record: LeaveRecord) => void;
 }
 
@@ -50,8 +58,12 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   isGuest,
   userFarmId,
   onView,
+  onReturn,
   onDelete,
 }) => {
+  // Default both filters to current calendar month and year (e.g. "2026-10" / "Oct 2026")
+  const defaultCurrentMonth = useMemo(() => getCurrentMonthYearToken(), []);
+
   // Search and filter states
   const [searchTerm, setSearchTerm] = useState('');
   const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
@@ -59,12 +71,15 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   const [closureStatusFilter, setClosureStatusFilter] = useState<'ALL' | 'Closed' | 'Pending'>('ALL');
   const [leaveTypeFilter, setLeaveTypeFilter] = useState('ALL');
   const [fyFilter, setFyFilter] = useState('ALL');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [monthFrom, setMonthFrom] = useState<string>(defaultCurrentMonth);
+  const [monthTo, setMonthTo] = useState<string>(defaultCurrentMonth);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Month range validity
+  const isInvalidMonthRange = Boolean(monthFrom && monthTo && monthFrom > monthTo);
+
   // Sorting
-  const [sortField, setSortField] = useState<'date' | 'employee' | 'days' | 'status'>('date');
+  const [sortField, setSortField] = useState<'date' | 'employee' | 'employeeId' | 'days' | 'status'>('date');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   // Pagination
@@ -88,8 +103,8 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     setClosureStatusFilter('ALL');
     setLeaveTypeFilter('ALL');
     setFyFilter('ALL');
-    setDateFrom('');
-    setDateTo('');
+    setMonthFrom(defaultCurrentMonth);
+    setMonthTo(defaultCurrentMonth);
     setCurrentPage(1);
   };
 
@@ -156,9 +171,15 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
         if (!hasLt) return false;
       }
 
-      // 6. Date Range filter
-      if (dateFrom && rec.leaveStartDate < dateFrom) return false;
-      if (dateTo && rec.leaveStartDate > dateTo) return false;
+      // 6. Month Range Filter (Overlap Check)
+      if (isInvalidMonthRange) {
+        return false;
+      }
+      if (monthFrom && monthTo) {
+        if (!isLeaveOverlappingMonthRange(rec, monthFrom, monthTo)) {
+          return false;
+        }
+      }
 
       // 7. Search query
       if (searchTerm.trim()) {
@@ -187,8 +208,9 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     closureStatusFilter,
     fyFilter,
     leaveTypeFilter,
-    dateFrom,
-    dateTo,
+    monthFrom,
+    monthTo,
+    isInvalidMonthRange,
     searchTerm,
   ]);
 
@@ -202,6 +224,10 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
         cmp = dateA.localeCompare(dateB);
       } else if (sortField === 'employee') {
         cmp = (a.employeeName || '').localeCompare(b.employeeName || '');
+      } else if (sortField === 'employeeId') {
+        const idA = a.employeeId || employees.find((e) => e.employeeName === a.employeeName)?.employeeId || '';
+        const idB = b.employeeId || employees.find((e) => e.employeeName === b.employeeName)?.employeeId || '';
+        cmp = idA.localeCompare(idB);
       } else if (sortField === 'days') {
         cmp = (a.totalLeaveDays || 0) - (b.totalLeaveDays || 0);
       } else if (sortField === 'status') {
@@ -211,7 +237,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
       }
       return sortOrder === 'asc' ? cmp : -cmp;
     });
-  }, [filteredRecords, sortField, sortOrder, allClosures]);
+  }, [filteredRecords, sortField, sortOrder, allClosures, employees]);
 
   // Pagination calculation
   const totalRecords = sortedRecords.length;
@@ -220,7 +246,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   const startIndex = (clampedPage - 1) * pageSize;
   const paginatedRecords = sortedRecords.slice(startIndex, startIndex + pageSize);
 
-  const toggleSort = (field: 'date' | 'employee' | 'days' | 'status') => {
+  const toggleSort = (field: 'date' | 'employee' | 'employeeId' | 'days' | 'status') => {
     if (sortField === field) {
       setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -381,30 +407,32 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               </select>
             </div>
 
-            {/* Date Range From */}
+            {/* Month From */}
             <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Date From</label>
-              <DateInput
-                value={dateFrom}
-                onChange={(e) => {
-                  setDateFrom(e.target.value);
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month From</label>
+              <MonthYearPicker
+                value={monthFrom}
+                onChange={(val) => {
+                  setMonthFrom(val);
                   setCurrentPage(1);
                 }}
-                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                data-testid="month-from-picker"
+                placeholder="Month From"
               />
             </div>
 
-            {/* Date Range To & Clear */}
+            {/* Month To & Clear */}
             <div className="flex items-end gap-2">
               <div className="flex-1">
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Date To</label>
-                <DateInput
-                  value={dateTo}
-                  onChange={(e) => {
-                    setDateTo(e.target.value);
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month To</label>
+                <MonthYearPicker
+                  value={monthTo}
+                  onChange={(val) => {
+                    setMonthTo(val);
                     setCurrentPage(1);
                   }}
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  data-testid="month-to-picker"
+                  placeholder="Month To"
                 />
               </div>
 
@@ -418,6 +446,27 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               </button>
             </div>
           </div>
+
+          {/* Validation message if Month From is after Month To */}
+          {isInvalidMonthRange && (
+            <div className="flex items-center justify-between gap-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 animate-in fade-in">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                <span>
+                  <strong>Invalid Month Range:</strong> Month From (
+                  <span className="font-semibold">{formatMonthYearDisplay(monthFrom)}</span>) cannot be later than
+                  Month To (<span className="font-semibold">{formatMonthYearDisplay(monthTo)}</span>).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMonthTo(monthFrom)}
+                className="text-xs font-semibold underline text-rose-700 hover:text-rose-900 cursor-pointer shrink-0"
+              >
+                Set Month To to {formatMonthYearDisplay(monthFrom)}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Transactions Table */}
@@ -427,6 +476,15 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-semibold select-none">
                   <th className="px-3.5 py-3">Leave ID</th>
+                  <th
+                    className="px-3 py-3 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
+                    onClick={() => toggleSort('employeeId')}
+                  >
+                    <div className="flex items-center gap-1">
+                      <span>Employee ID</span>
+                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                    </div>
+                  </th>
                   <th
                     className="px-3 py-3 cursor-pointer hover:bg-slate-100 transition"
                     onClick={() => toggleSort('employee')}
@@ -446,7 +504,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                       <ArrowUpDown className="w-3 h-3 text-slate-400" />
                     </div>
                   </th>
-                  <th className="px-3 py-3">Last Leave Date</th>
+                  <th className="px-3 py-3">Leave End Date</th>
                   <th className="px-3 py-3">Expected Return</th>
                   <th className="px-3 py-3">Actual Return</th>
                   <th
@@ -472,9 +530,29 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800">
-                {paginatedRecords.length === 0 ? (
+                {isInvalidMonthRange ? (
                   <tr>
-                    <td colSpan={11} className="py-12 text-center text-slate-400 italic">
+                    <td colSpan={12} className="py-12 text-center text-slate-500">
+                      <div className="flex flex-col items-center justify-center gap-2">
+                        <AlertCircle className="w-8 h-8 text-rose-500" />
+                        <p className="text-sm font-semibold text-rose-700">Invalid Month Range</p>
+                        <p className="text-xs text-slate-500 max-w-md">
+                          Month From ({formatMonthYearDisplay(monthFrom)}) cannot be later than Month To (
+                          {formatMonthYearDisplay(monthTo)}). Please adjust the month range to view transactions.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setMonthTo(monthFrom)}
+                          className="mt-1 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl cursor-pointer transition shadow-xs"
+                        >
+                          Align Month To with Month From
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ) : paginatedRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={12} className="py-12 text-center text-slate-400 italic">
                       No leave transactions found matching current criteria.
                     </td>
                   </tr>
@@ -483,17 +561,17 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                     const closure = closureMap.get(rec.leaveId);
                     const linkedExts = extensionsMap.get(rec.leaveId) || [];
                     const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
+                    const isClosed = liveStatus === 'Returned' || liveStatus === 'Closed' || !!closure;
+                    const isApplicableForReturn =
+                      !isGuest &&
+                      !isClosed &&
+                      liveStatus !== 'Cancelled' &&
+                      (isPM || !userFarmId || rec.farmId === userFarmId);
 
-                    // Compute last leave date: Expected return minus 1 day
-                    const lastLeaveDate = (() => {
-                      if ((rec as any).lastLeaveDate) return (rec as any).lastLeaveDate;
-                      if (rec.expectedReturnDate) {
-                        const d = new Date(rec.expectedReturnDate);
-                        d.setDate(d.getDate() - 1);
-                        return d.toISOString().split('T')[0];
-                      }
-                      return '—';
-                    })();
+                    const authoritativeEmployeeId =
+                      rec.employeeId ||
+                      employees.find((e) => e.employeeName === rec.employeeName)?.employeeId ||
+                      '—';
 
                     return (
                       <tr key={rec.leaveId} className="hover:bg-slate-50/80 transition">
@@ -522,27 +600,32 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                           </div>
                         </td>
 
-                        {/* 2. Employee */}
+                        {/* 2. Employee ID */}
+                        <td className="px-3 py-2.5 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                          {authoritativeEmployeeId}
+                        </td>
+
+                        {/* 3. Employee */}
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <div className="font-bold text-slate-900">{rec.employeeName}</div>
                           <div className="text-[10px] text-slate-400 font-mono">
-                            {rec.employeeId} · {rec.designation}
+                            {rec.designation}
                           </div>
                         </td>
 
-                        {/* 3. Farm */}
+                        {/* 4. Farm */}
                         <td className="px-3 py-2.5 whitespace-nowrap text-slate-700 font-medium">
                           {rec.farmId}
                         </td>
 
-                        {/* 4. Start Date */}
+                        {/* 5. Start Date */}
                         <td className="px-3 py-2.5 font-mono whitespace-nowrap">
                           {formatDate(rec.leaveStartDate)}
                         </td>
 
-                        {/* 5. Last Leave Date */}
+                        {/* 6. Leave End Date */}
                         <td className="px-3 py-2.5 font-mono text-slate-600 whitespace-nowrap">
-                          {lastLeaveDate !== '—' ? formatDate(lastLeaveDate) : '—'}
+                          {formatDate(rec.leaveEndDate || calculateLeaveEndDate(rec.leaveStartDate, rec.totalLeaveDays))}
                         </td>
 
                         {/* 6. Expected Return Date */}
@@ -620,6 +703,18 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                             <Eye className="w-3.5 h-3.5" />
                             <span>Inspect</span>
                           </button>
+
+                          {isApplicableForReturn && (
+                            <button
+                              type="button"
+                              onClick={() => onReturn && onReturn(rec)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
+                              title="Initiate Leave Return Closure"
+                            >
+                              <CheckSquare className="w-3.5 h-3.5" />
+                              <span>Return Closure</span>
+                            </button>
+                          )}
 
                           {!isGuest && (
                             <button

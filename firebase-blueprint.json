@@ -341,6 +341,31 @@
         "lastUpdated": { "type": "string" }
       },
       "required": ["id", "employeeId", "financialYearId", "isCompleted", "status"]
+    },
+    "AttendanceRecords": {
+      "title": "AttendanceRecord",
+      "description": "Monthly attendance record per employee and reporting period",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "farmId": { "type": "string" },
+        "designation": { "type": "string" },
+        "financialYearId": { "type": "string" },
+        "month": { "type": "string" },
+        "monthNumber": { "type": "number" },
+        "year": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending Finalization", "Finalized"] },
+        "manualAttendance": { "type": "object" },
+        "createdDate": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "lastModified": { "type": "string" },
+        "lastModifiedBy": { "type": "string" },
+        "finalizedDate": { "type": "string" },
+        "finalizedBy": { "type": "string" }
+      },
+      "required": ["id", "employeeId", "employeeName", "farmId", "financialYearId", "month", "status", "createdDate", "lastModified"]
     }
   }
 }

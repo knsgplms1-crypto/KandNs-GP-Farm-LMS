@@ -42,6 +42,7 @@ import {
   Check,
   X,
   FileCheck,
+  ArrowLeft,
 } from 'lucide-react';
 
 interface LeaveReturnClosureSubmoduleProps {
@@ -54,7 +55,9 @@ interface LeaveReturnClosureSubmoduleProps {
   isPM: boolean;
   userFarmId: string;
   onSuccess: (msg: string) => void;
+  onCancel?: () => void;
   preselectedLeaveId?: string;
+  sourceTab?: 'transactions' | 'active_leaves' | null;
 }
 
 export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmoduleProps> = ({
@@ -67,7 +70,9 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
   isPM,
   userFarmId,
   onSuccess,
+  onCancel,
   preselectedLeaveId,
+  sourceTab,
 }) => {
   const { userProfile } = useAuth();
 
@@ -83,17 +88,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
   const [closureRemarks, setClosureRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // If preselectedLeaveId is passed, select it immediately
-  useEffect(() => {
-    if (preselectedLeaveId) {
-      const match = leaveRecords.find((r) => r.leaveId === preselectedLeaveId);
-      if (match) {
-        setTargetRecord(match);
-        setActualReturnDate(new Date().toISOString().split('T')[0]);
-      }
-    }
-  }, [preselectedLeaveId, leaveRecords]);
+  const [preselectError, setPreselectError] = useState<string | null>(null);
 
   // Map of completed closures by leaveId
   const closureMap = useMemo(() => {
@@ -103,6 +98,57 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
     });
     return map;
   }, [allClosures]);
+
+  // If preselectedLeaveId is passed, select it immediately with strict eligibility & permission validation
+  useEffect(() => {
+    if (preselectedLeaveId) {
+      setPreselectError(null);
+      setError(null);
+      const match = leaveRecords.find((r) => r.leaveId === preselectedLeaveId);
+      if (!match) {
+        setPreselectError(
+          `Leave transaction "${preselectedLeaveId}" could not be loaded or was not found in authoritative records.`
+        );
+        setTargetRecord(null);
+        return;
+      }
+
+      // Check farm access permissions
+      if (!isPM && userFarmId && match.farmId !== userFarmId) {
+        setPreselectError(
+          `Access Denied: You do not have permission to process leave return closure for Farm "${match.farmId}".`
+        );
+        setTargetRecord(null);
+        return;
+      }
+
+      // Check closure eligibility
+      const liveStatus = getAuthoritativeLeaveStatus(match, allClosures);
+      const isAlreadyClosed =
+        liveStatus === 'Returned' || liveStatus === 'Closed' || closureMap.has(match.leaveId);
+
+      if (isAlreadyClosed) {
+        setPreselectError(
+          `Leave transaction "${match.leaveId}" has already been closed (${liveStatus}). It is not eligible for further return closure.`
+        );
+        setTargetRecord(null);
+        return;
+      }
+
+      if (liveStatus === 'Cancelled') {
+        setPreselectError(
+          `Leave transaction "${match.leaveId}" has been Cancelled and is not eligible for return closure.`
+        );
+        setTargetRecord(null);
+        return;
+      }
+
+      setTargetRecord(match);
+      setActualReturnDate(new Date().toISOString().split('T')[0]);
+    } else {
+      setPreselectError(null);
+    }
+  }, [preselectedLeaveId, leaveRecords, allClosures, closureMap, isPM, userFarmId]);
 
   // Open eligible leave records (Not yet Returned / Closed)
   const openEligibleLeaves = useMemo(() => {
@@ -439,18 +485,62 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <CheckSquare className="w-4 h-4 text-blue-600" />
-              Leave Return Closure
-              <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
-                {openEligibleLeaves.length} Open Leaves Pending Return
-              </span>
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <CheckSquare className="w-4 h-4 text-blue-600" />
+                Leave Return Closure
+              </h2>
+              {targetRecord && (
+                <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
+                  {targetRecord.leaveId}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 mt-0.5">
               Confirm employee return to duty, validate actual return dates, reconcile balances, and restore unused leave tokens.
             </p>
           </div>
+
+          {sourceTab === 'transactions' && onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-300 transition cursor-pointer shrink-0"
+              title="Return to Leaves Transactions"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Leaves Transactions</span>
+            </button>
+          )}
         </div>
+
+        {/* Preselect Ineligibility / Load Error Alert */}
+        {preselectError && (
+          <div className="p-5 bg-rose-50 border-2 border-rose-200 rounded-2xl space-y-3 animate-in fade-in">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <h4 className="text-sm font-bold text-rose-900">Return Closure Unavailable</h4>
+                <p className="text-xs text-rose-700 mt-1">{preselectError}</p>
+              </div>
+            </div>
+            {onCancel && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreselectError(null);
+                    onCancel();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-xs"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Return to {sourceTab === 'transactions' ? 'Leaves Transactions' : 'Previous Module'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Error Alert */}
         {error && (
@@ -487,7 +577,10 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
 
               <button
                 type="button"
-                onClick={() => setTargetRecord(null)}
+                onClick={() => {
+                  setTargetRecord(null);
+                  if (onCancel) onCancel();
+                }}
                 className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
                 title="Cancel selection"
               >
@@ -605,7 +698,10 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setTargetRecord(null)}
+                    onClick={() => {
+                      setTargetRecord(null);
+                      if (onCancel) onCancel();
+                    }}
                     disabled={submitting}
                     className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition cursor-pointer"
                   >
@@ -630,7 +726,8 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         {/* ========================================================================= */}
         {/* OPEN LEAVES PENDING RETURN CLOSURE TABLE */}
         {/* ========================================================================= */}
-        <div className="space-y-3">
+        {!preselectError && (!sourceTab || !targetRecord) && (
+          <div className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/80 border border-slate-200/80 p-3.5 rounded-2xl">
             <div className="flex-1 max-w-sm">
               <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
@@ -773,11 +870,12 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
             </div>
           </div>
         </div>
+        )}
 
         {/* ========================================================================= */}
         {/* RECENTLY COMPLETED RETURN CLOSURES */}
         {/* ========================================================================= */}
-        {allClosures.length > 0 && (
+        {!preselectError && (!sourceTab || !targetRecord) && allClosures.length > 0 && (
           <div className="space-y-3 pt-4 border-t border-slate-200">
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
               <History className="w-4 h-4 text-slate-500" />

@@ -20,6 +20,7 @@ import {
   getFinancialYearMonths,
   getCurrentEntitlementMonth,
   getMonthTokenDisplayName,
+  getMonthlyOffDisplayName,
   validateMonthlyOffTokensSelection,
   type MonthlyOffTokenInfo,
   type MonthlyOffScheduleResult,
@@ -414,7 +415,9 @@ export const calculateAuthoritativeLeaveBalance = ({
   return {
     employeeId,
     leaveTypeId,
-    leaveTypeName: leaveType?.leaveTypeName || quota?.leaveTypeName || (isMonthlyOff ? 'Monthly Off' : leaveTypeId),
+    leaveTypeName: isMonthlyOff
+      ? getMonthlyOffDisplayName(leaveType || quota || leaveTypeId)
+      : (leaveType?.leaveTypeName || quota?.leaveTypeName || leaveTypeId),
     category: leaveType?.category || quota?.category || (isMonthlyOff ? 'Monthly Off Leaves' : isGazetted ? 'Gazetted Leaves' : 'Card Leaves'),
     financialYearId,
     quotaType: isUnlimited ? 'Unlimited' : 'Standard',
@@ -918,5 +921,14 @@ export {
   type GazettedScheduleResult,
   type GazettedEntitlementState,
 } from './gazettedLeaveUtils';
+
+export {
+  getCurrentMonthYearToken,
+  parseMonthYearToken,
+  formatMonthYearDisplay,
+  getMonthDateBoundaries,
+  getLeavePeriodBoundaries,
+  isLeaveOverlappingMonthRange,
+} from './dateUtils';
 
 

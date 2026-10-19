@@ -77,6 +77,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
   // Closure pre-selection state
   const [closurePreselectId, setClosurePreselectId] = useState<string | undefined>(undefined);
+  const [closureSourceTab, setClosureSourceTab] = useState<'transactions' | 'active_leaves' | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -153,8 +154,12 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     loadData();
   };
 
-  const handleOpenReturnFromRow = (rec: LeaveRecord) => {
+  const handleOpenReturnFromRow = (
+    rec: LeaveRecord,
+    source: 'transactions' | 'active_leaves' = 'active_leaves'
+  ) => {
     setClosurePreselectId(rec.leaveId);
+    setClosureSourceTab(source);
     setActiveTab('closure');
   };
 
@@ -241,6 +246,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
                   setActiveTab(sub.id);
                   if (sub.id !== 'closure') {
                     setClosurePreselectId(undefined);
+                    setClosureSourceTab(null);
                   }
                 }}
                 className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
@@ -288,7 +294,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
           onEdit={(rec) => setEditTarget(rec)}
-          onReturn={handleOpenReturnFromRow}
+          onReturn={(rec) => handleOpenReturnFromRow(rec, 'active_leaves')}
           onDelete={(rec) => setDeleteTarget(rec)}
         />
       )}
@@ -308,6 +314,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           isGuest={isGuest}
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
+          onReturn={(rec) => handleOpenReturnFromRow(rec, 'transactions')}
           onDelete={(rec) => setDeleteTarget(rec)}
         />
       )}
@@ -342,8 +349,25 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           leaveTypes={leaveTypes}
           isPM={isPM}
           userFarmId={userFarmId}
-          onSuccess={handleSuccess}
+          onSuccess={(msg) => {
+            const returnTab = closureSourceTab;
+            handleSuccess(msg);
+            if (returnTab) {
+              setActiveTab(returnTab);
+              setClosureSourceTab(null);
+              setClosurePreselectId(undefined);
+            }
+          }}
+          onCancel={() => {
+            const returnTab = closureSourceTab;
+            if (returnTab) {
+              setActiveTab(returnTab);
+            }
+            setClosureSourceTab(null);
+            setClosurePreselectId(undefined);
+          }}
           preselectedLeaveId={closurePreselectId}
+          sourceTab={closureSourceTab}
         />
       )}
 

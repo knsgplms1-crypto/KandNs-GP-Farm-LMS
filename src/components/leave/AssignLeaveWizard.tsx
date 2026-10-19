@@ -59,7 +59,7 @@ import {
   GazettedEntitlementInfo,
 } from '../../utils/gazettedLeaveUtils';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
-import { formatDate } from '../../utils/dateUtils';
+import { formatDate, calculateLeaveEndDate } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff } from '../../utils/firestoreUtils';
@@ -500,6 +500,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   };
 
   const expectedReturnDate = calculateExpectedReturn(leaveStartDate, totalAssignedDays);
+  const leaveEndDate = calculateLeaveEndDate(leaveStartDate, totalAssignedDays);
 
   // Helper for sequential Leave ID generation
   const generateNextLeaveId = (existingRecords: LeaveRecord[]): string => {
@@ -1583,6 +1584,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         farmId: selectedEmployee.farm,
         designation: selectedEmployee.designation,
         leaveStartDate,
+        leaveEndDate,
         expectedReturnDate,
         totalLeaveDays: totalAssignedDays,
         selectedLeaveTypes: selectedList,
@@ -1603,7 +1605,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         farm: selectedEmployee.farm,
         designation: selectedEmployee.designation,
         leaveStartDate,
-        leaveEndDate: expectedReturnDate,
+        leaveEndDate,
         expectedReturnDate,
         totalLeaveDays: totalAssignedDays,
         leaveTypes: childLeaveDetails,
@@ -3351,7 +3353,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 <Calendar className="w-3.5 h-3.5 text-blue-600" />
                 <span>Leave Details</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-blue-50/40 border border-blue-200/80 rounded-2xl p-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-blue-50/40 border border-blue-200/80 rounded-2xl p-4 text-xs">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Financial Year</span>
                   <span className="font-mono font-bold text-blue-900 mt-0.5 block">{targetFYId}</span>
@@ -3360,6 +3362,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   <span className="text-[10px] uppercase font-bold text-blue-700 block tracking-wider">Leave Start Date</span>
                   <span className="font-mono font-bold text-blue-800 bg-blue-100/70 px-2 py-0.5 rounded-md border border-blue-200 mt-0.5 inline-block">
                     {formatDate(leaveStartDate)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-indigo-700 block tracking-wider">Leave End Date</span>
+                  <span className="font-mono font-bold text-indigo-800 bg-indigo-100/70 px-2 py-0.5 rounded-md border border-indigo-200 mt-0.5 inline-block">
+                    {formatDate(leaveEndDate)}
                   </span>
                 </div>
                 <div>
@@ -3373,7 +3381,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   <span className="font-mono font-bold text-emerald-700 text-sm mt-0.5 block">{totalAssignedDays} Day(s)</span>
                 </div>
                 {remarks && (
-                  <div className="sm:col-span-2 lg:col-span-4 pt-2 border-t border-blue-200/60">
+                  <div className="sm:col-span-2 lg:col-span-5 pt-2 border-t border-blue-200/60">
                     <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Remarks</span>
                     <span className="text-slate-700 italic mt-0.5 block">{remarks}</span>
                   </div>

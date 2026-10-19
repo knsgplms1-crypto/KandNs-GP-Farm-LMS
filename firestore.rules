@@ -245,5 +245,20 @@ service cloud.firestore {
         getUserData().role == 'Office Clerk'
       );
     }
+
+    // 19. AttendanceRecords Collection
+    match /AttendanceRecords/{recordId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
+      allow delete: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
+    }
   }
 }
