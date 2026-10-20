@@ -101,6 +101,8 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const [selectedEmpId, setSelectedEmpId] = useState<string>(preselectedEmpId || '');
   const [empSearch, setEmpSearch] = useState<string>('');
   const [farmFilter, setFarmFilter] = useState<string>(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [setupStatusFilter, setSetupStatusFilter] = useState<string>('ALL');
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   // Step 2: Basic Leave Quotas (CL, AL, SL, LWP, etc.)
   const [basicQuotas, setBasicQuotas] = useState<Record<string, number>>({});
@@ -759,12 +761,24 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
   };
 
+  // Reset pagination when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [wizardFYId, farmFilter, setupStatusFilter, empSearch]);
+
   // Filtered employees for Step 1
   const filteredEmployees = useMemo(() => {
     return employees.filter((emp) => {
       if ((emp.employmentStatus as string) === 'Inactive') return false;
       if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
       if (farmFilter !== 'ALL' && emp.farm !== farmFilter) return false;
+
+      const hasSetup = quotaSetups.some(
+        (s) => s.employeeId === emp.employeeId && s.financialYearId === wizardFYId && s.isCompleted
+      );
+      if (setupStatusFilter === 'CONFIGURED' && !hasSetup) return false;
+      if (setupStatusFilter === 'PENDING' && hasSetup) return false;
+
       if (empSearch.trim()) {
         const q = empSearch.toLowerCase().trim();
         const matchName = emp.employeeName.toLowerCase().includes(q);
@@ -774,7 +788,17 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       }
       return true;
     });
-  }, [employees, farmFilter, empSearch, isPM, userFarmId]);
+  }, [employees, farmFilter, empSearch, setupStatusFilter, isPM, userFarmId, quotaSetups, wizardFYId]);
+
+  const pageSize = 50;
+  const totalCount = filteredEmployees.length;
+  const totalPages = Math.ceil(totalCount / pageSize) || 1;
+  const clampedPage = Math.min(currentPage, totalPages);
+
+  const paginatedEmployees = useMemo(() => {
+    const start = (clampedPage - 1) * pageSize;
+    return filteredEmployees.slice(start, start + pageSize);
+  }, [filteredEmployees, clampedPage, pageSize]);
 
   return (
     <div className="space-y-6">
@@ -878,9 +902,9 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Financial Year Selector */}
-            <div>
+            <div className={isPM ? '' : 'md:col-span-2'}>
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Select Financial Year <span className="text-rose-500">*</span>
               </label>
@@ -921,6 +945,20 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                 </select>
               </div>
             )}
+
+            {/* Quota Setup Status Filter */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Quota Setup Status</label>
+              <select
+                value={setupStatusFilter}
+                onChange={(e) => setSetupStatusFilter(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 cursor-pointer"
+              >
+                <option value="ALL">All Setup Statuses</option>
+                <option value="CONFIGURED">Configured Only</option>
+                <option value="PENDING">Pending Setup Only</option>
+              </select>
+            </div>
           </div>
 
           {/* Employee Selection Search Table */}
@@ -941,68 +979,129 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               </div>
             </div>
 
-            <div className="border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="bg-slate-50 sticky top-0 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
                   <tr>
-                    <th className="py-2 px-3">Employee ID</th>
-                    <th className="py-2 px-3">Name</th>
-                    <th className="py-2 px-3">Farm</th>
-                    <th className="py-2 px-3">Designation</th>
-                    <th className="py-2 px-3">Quota Status</th>
-                    <th className="py-2 px-3 text-center">Actions</th>
+                    <th className="py-2.5 px-3">Employee ID</th>
+                    <th className="py-2.5 px-3">Name</th>
+                    <th className="py-2.5 px-3">Farm</th>
+                    <th className="py-2.5 px-3">Designation</th>
+                    <th className="py-2.5 px-3">Quota Status</th>
+                    <th className="py-2.5 px-3 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredEmployees.map((emp) => {
-                    const isSelected = selectedEmpId === emp.employeeId;
-                    const hasSetup = quotaSetups.some(
-                      (s) => s.employeeId === emp.employeeId && s.financialYearId === wizardFYId && s.isCompleted
-                    );
-                    return (
-                      <tr
-                        key={emp.employeeId}
-                        onClick={() => {
-                          setSelectedEmpId(emp.employeeId);
-                          loadEmployeeSetupData(emp.employeeId, wizardFYId);
-                        }}
-                        className={`cursor-pointer transition ${
-                          isSelected ? 'bg-blue-50/80 font-semibold' : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <td className="py-2 px-3 font-mono font-bold text-slate-900">{emp.employeeId}</td>
-                        <td className="py-2 px-3 text-slate-800">{emp.employeeName}</td>
-                        <td className="py-2 px-3 text-slate-600">{emp.farm}</td>
-                        <td className="py-2 px-3 text-slate-600">{emp.designation}</td>
-                        <td className="py-2 px-3">
-                          {hasSetup ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              Configured
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                              Pending Setup
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 text-center">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleStartQuotaSetup(emp.employeeId);
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer whitespace-nowrap"
-                          >
-                            <span>Quota Setup</span>
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {paginatedEmployees.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
+                        No employees found matching the selected filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedEmployees.map((emp) => {
+                      const isSelected = selectedEmpId === emp.employeeId;
+                      const hasSetup = quotaSetups.some(
+                        (s) => s.employeeId === emp.employeeId && s.financialYearId === wizardFYId && s.isCompleted
+                      );
+                      return (
+                        <tr
+                          key={emp.employeeId}
+                          onClick={() => {
+                            setSelectedEmpId(emp.employeeId);
+                            loadEmployeeSetupData(emp.employeeId, wizardFYId);
+                          }}
+                          className={`cursor-pointer transition ${
+                            isSelected ? 'bg-blue-50/80 font-semibold' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-2 px-3 font-mono font-bold text-slate-900">{emp.employeeId}</td>
+                          <td className="py-2 px-3 text-slate-800">{emp.employeeName}</td>
+                          <td className="py-2 px-3 text-slate-600">{emp.farm}</td>
+                          <td className="py-2 px-3 text-slate-600">{emp.designation}</td>
+                          <td className="py-2 px-3">
+                            {hasSetup ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                Configured
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                Pending Setup
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleStartQuotaSetup(emp.employeeId);
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer whitespace-nowrap"
+                            >
+                              <span>Quota Setup</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
+
+            {/* Pagination Controls */}
+            {totalCount > 0 && (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+                <div className="font-mono font-semibold">
+                  Showing {totalCount === 0 ? 0 : `${(clampedPage - 1) * pageSize + 1}–${Math.min(clampedPage * pageSize, totalCount)}`} of {totalCount} employees
+                </div>
+
+                {totalPages > 1 && (
+                  <div className="flex items-center gap-1 flex-wrap justify-center">
+                    <button
+                      type="button"
+                      disabled={clampedPage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                    >
+                      Previous
+                    </button>
+
+                    {Array.from({ length: totalPages }, (_, i) => i + 1)
+                      .filter((p) => p === 1 || p === totalPages || (p >= clampedPage - 2 && p <= clampedPage + 2))
+                      .map((p, idx, arr) => {
+                        const showEllipsisBefore = idx > 0 && arr[idx - 1] !== p - 1;
+                        return (
+                          <React.Fragment key={p}>
+                            {showEllipsisBefore && <span className="px-1 text-slate-400">...</span>}
+                            <button
+                              type="button"
+                              onClick={() => setCurrentPage(p)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                                clampedPage === p
+                                  ? 'bg-blue-600 text-white shadow-xs'
+                                  : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {p}
+                            </button>
+                          </React.Fragment>
+                        );
+                      })}
+
+                    <button
+                      type="button"
+                      disabled={clampedPage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {selectedEmployee && (
               <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
