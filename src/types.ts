@@ -123,6 +123,7 @@ export type EmployeeRegistrationType = 'New Employee' | 'Already in Service';
 export interface Employee {
   employeeId: string; // Required, immutable, unique
   employeeName: string;
+  fatherName?: string; // Optional Father Name
   registrationType?: EmployeeRegistrationType | string; // 1. Employee Registration Type
   designation: string;
   farm: string; // Farm ID
@@ -196,6 +197,7 @@ export interface LeaveRecord {
   leaveEndDate?: string; // YYYY-MM-DD
   expectedReturnDate: string; // YYYY-MM-DD
   actualReturnDate?: string;
+  returnFromLastLeaveDate?: string; // Date of return from the previous leave
   totalLeaveDays: number;
   selectedLeaveTypes: SelectedLeaveTypeAllocation[];
   relief?: ReliefStatus;

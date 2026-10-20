@@ -152,6 +152,17 @@ export function isoToDDMMYYYY(isoDate: string): string {
 export function ddmmyyyyToISO(ddmmyyyy: string): string {
   return parseDateToISO(ddmmyyyy);
 }
+/**
+ * Formats a date string 'YYYY-MM-DD' into 'DD/Mon/YYYY' (e.g., '15/Oct/2026').
+ */
+export function formatDateToDDMonYYYY(dateStr: string | null | undefined): string {
+  if (!dateStr) return '';
+  const iso = parseDateToISO(dateStr);
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-');
+  const monthIdx = parseInt(m, 10) - 1;
+  return `${d}/${MONTH_NAMES_SHORT[monthIdx]}/${y}`;
+}
 
 export const MONTH_NAMES_SHORT = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',

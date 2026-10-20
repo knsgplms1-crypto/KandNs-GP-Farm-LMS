@@ -164,27 +164,27 @@ console.log('✓ Scenario 6 Passed: Missing date returns N/A');
 // Scenario 7: Time in Current Farm Filter validation
 console.log('[Scenario 7] Time in Current Farm Filter logic');
 // Emp4: 0 Years, 0 Months, 20 Days -> '<1M'
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredBack, transfersEmp4, '<1M'), true, 'Emp4 should match <1M');
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredBack, transfersEmp4, '1M-6M'), false, 'Emp4 should not match 1M-6M');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredBack, transfersEmp4, '<1M', targetDate), true, 'Emp4 should match <1M');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredBack, transfersEmp4, '1M-6M', targetDate), false, 'Emp4 should not match 1M-6M');
 
 // Emp2: 1 Year, 6 Months, 0 Days -> '1Y-3Y'
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredOnce, transfersEmp2, '1Y-3Y'), true, 'Emp2 should match 1Y-3Y');
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredOnce, transfersEmp2, '3Y-5Y'), false, 'Emp2 should not match 3Y-5Y');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredOnce, transfersEmp2, '1Y-3Y', targetDate), true, 'Emp2 should match 1Y-3Y');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredOnce, transfersEmp2, '3Y-5Y', targetDate), false, 'Emp2 should not match 3Y-5Y');
 
 // Emp3: 3 Years, 2 Months, 9 Days -> '3Y-5Y'
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredMulti, transfersEmp3, '3Y-5Y'), true, 'Emp3 should match 3Y-5Y');
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredMulti, transfersEmp3, '1Y-3Y'), false, 'Emp3 should not match 1Y-3Y');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredMulti, transfersEmp3, '3Y-5Y', targetDate), true, 'Emp3 should match 3Y-5Y');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredMulti, transfersEmp3, '1Y-3Y', targetDate), false, 'Emp3 should not match 1Y-3Y');
 
 // Emp1: 2 Years, 0 Months, 5 Days -> '1Y-3Y'
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empNeverTransferred, [], '1Y-3Y'), true, 'Emp1 should match 1Y-3Y');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empNeverTransferred, [], '1Y-3Y', targetDate), true, 'Emp1 should match 1Y-3Y');
 
 // 'ALL' matches all valid records
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empNeverTransferred, [], 'ALL'), true, 'Emp1 should match ALL');
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredOnce, transfersEmp2, 'ALL'), true, 'Emp2 should match ALL');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empNeverTransferred, [], 'ALL', targetDate), true, 'Emp1 should match ALL');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empTransferredOnce, transfersEmp2, 'ALL', targetDate), true, 'Emp2 should match ALL');
 
 // Missing/Invalid safely excluded from duration ranges
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empInvalid, [], '<1M'), false, 'Invalid should not match <1M');
-assert.strictEqual(matchesTimeInCurrentFarmFilter(empInvalid, [], '1Y-3Y'), false, 'Invalid should not match 1Y-3Y');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empInvalid, [], '<1M', targetDate), false, 'Invalid should not match <1M');
+assert.strictEqual(matchesTimeInCurrentFarmFilter(empInvalid, [], '1Y-3Y', targetDate), false, 'Invalid should not match 1Y-3Y');
 
 console.log('✓ Scenario 7 Passed: Filter evaluations accurate across all buckets.');
 

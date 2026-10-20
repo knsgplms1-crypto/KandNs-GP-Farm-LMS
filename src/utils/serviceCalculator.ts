@@ -432,7 +432,8 @@ export const matchesTimeInCurrentFarmFilter = (
     employeeId?: string;
   } | null | undefined,
   allTransfers?: FarmTransferRecord[],
-  filterValue: string = 'ALL'
+  filterValue: string = 'ALL',
+  targetDateInput?: Date | string | null
 ): boolean => {
   if (!filterValue || filterValue === 'ALL') {
     return true;
@@ -444,7 +445,7 @@ export const matchesTimeInCurrentFarmFilter = (
     return false;
   }
 
-  const parts = getCalendarDurationParts(result.effectiveDate);
+  const parts = getCalendarDurationParts(result.effectiveDate, targetDateInput);
   if (!parts.isValid || parts.isFuture) {
     // Invalid or future dates safely excluded from past duration ranges
     return false;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch } from 'firebase/firestore';
 import { db, auth } from '../firebase';
@@ -41,6 +41,7 @@ import {
   Calendar,
   CheckCircle2,
   AlertTriangle,
+  AlertCircle,
   X,
   FileSpreadsheet,
   Coins,
@@ -54,7 +55,20 @@ import {
   User,
   MapPin,
   Check,
+  Search,
 } from 'lucide-react';
+
+export interface BulkImportProgress {
+  status: 'idle' | 'ready' | 'importing' | 'completed' | 'completed_with_errors' | 'failed';
+  statusMessage: string;
+  totalRecords: number;
+  processed: number;
+  successfullyImported: number;
+  failed: number;
+  remaining: number;
+  progressPercentage: number;
+  errors: { row: number; empId?: string; message: string }[];
+}
 
 interface EmployeeManagementProps {
   initialStatusFilter?: string;
@@ -94,6 +108,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const [parsedData, setParsedData] = useState<any[]>([]);
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
   const [isImporting, setIsImporting] = useState(false);
+  const isImportingRef = useRef(false);
+  const [importProgress, setImportProgress] = useState<BulkImportProgress | null>(null);
   const [validationResults, setValidationResults] = useState<{
     totalRows: number;
     validRows: number;
@@ -145,6 +161,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     registrationType: EmployeeRegistrationType | '';
     employeeId: string;
     employeeName: string;
+    fatherName: string;
     designation: string;
     farm: string;
     joiningDate: string;
@@ -158,6 +175,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     registrationType: '',
     employeeId: '',
     employeeName: '',
+    fatherName: '',
     designation: '',
     farm: isPM ? '' : userFarmId,
     joiningDate: new Date().toISOString().split('T')[0],
@@ -174,6 +192,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [editForm, setEditForm] = useState<{
     employeeName: string;
+    fatherName: string;
     designation: string;
     joiningDate: string;
     dateOfBirth: string;
@@ -185,6 +204,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     employmentStatus: 'Active' | 'Inactive';
   }>({
     employeeName: '',
+    fatherName: '',
     designation: '',
     joiningDate: '',
     dateOfBirth: '',
@@ -308,6 +328,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const newEmp: Employee = {
         employeeId: empId,
         employeeName: addForm.employeeName.trim(),
+        fatherName: addForm.fatherName ? addForm.fatherName.trim() : '',
         registrationType: addForm.registrationType,
         farm: addForm.farm,
         designation: addForm.designation,
@@ -351,6 +372,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         registrationType: '',
         employeeId: '',
         employeeName: '',
+        fatherName: '',
         farm: isPM ? '' : userFarmId,
         designation: '',
         joiningDate: new Date().toISOString().split('T')[0],
@@ -380,6 +402,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const empRef = doc(db, 'Employees', editingEmployee.employeeId);
       await updateDoc(empRef, {
         employeeName: editForm.employeeName.trim(),
+        fatherName: editForm.fatherName ? editForm.fatherName.trim() : '',
         designation: editForm.designation,
         joiningDate: editForm.joiningDate,
         dateOfBirth: editForm.dateOfBirth ? editForm.dateOfBirth.trim() : '',
@@ -534,6 +557,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         'New Employee',
         'SAMPLE-001',
         'Muhammad Ali',
+        'Tariq Ali',
         'Poultry Attendant',
         'SAMPLE FARM',
         '01/10/2026',
@@ -548,6 +572,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         'Already in Service',
         'SAMPLE-002',
         'Ahmad Khan',
+        '',
         'Farm Manager',
         'SAMPLE FARM',
         '10/03/2020',
@@ -564,6 +589,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       worksheet['!cols'] = [
         { wch: 28 },
         { wch: 16 },
+        { wch: 24 },
         { wch: 24 },
         { wch: 24 },
         { wch: 18 },
@@ -604,6 +630,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const clean = h.trim();
       if (expectedHeaders.includes(clean)) return true;
       if (clean === 'Employee Registration Type' || clean === 'Registration Type') return true;
+      if (clean === 'Father Name' || clean === 'Father Name (Optional)' || clean === 'Father') return true;
       if (clean === 'Joining Date' || clean === 'Employee Joining Date') return true;
       if (clean === 'Date of Birth' || clean === 'Date of Birth (Optional)') return true;
       if (clean === 'Last Transfer Date' || clean === 'Last Transfer Date (Optional)' || clean === 'Transfer Date' || clean === 'Transfer Date (Optional)') return true;
@@ -627,6 +654,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const regTypeRaw = String(rowObj['Employee Registration Type'] || rowObj['Registration Type'] || '').trim();
       const empId = String(rowObj['Employee ID'] || '').trim();
       const empName = String(rowObj['Employee Name'] || '').trim();
+      const fatherNameRaw = String(rowObj['Father Name'] || rowObj['Father Name (Optional)'] || rowObj['Father'] || '').trim();
       const farmRaw = String(rowObj['Farm'] || '').trim();
       const designationRaw = String(rowObj['Designation'] || '').trim();
       const joinDateRaw = String(rowObj['Joining Date'] || rowObj['Employee Joining Date'] || '').trim();
@@ -691,6 +719,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           registrationType: regTypeRaw,
           employeeId: empId,
           employeeName: empName,
+          fatherName: fatherNameRaw,
           designation: designationRaw,
           farm: farmRaw,
           joiningDate: joinParsed.valid && joinParsed.isoDate ? joinParsed.isoDate : joinDateRaw,
@@ -718,21 +747,40 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     const totalRows = data.length;
     const failedRows = errors.length;
     const validRows = totalRows - failedRows;
+    const isReady = errors.length === 0 && totalRows > 0;
 
     setValidationResults({
       totalRows,
       validRows: Math.max(0, validRows),
       failedRows,
       errors,
-      ready: errors.length === 0 && totalRows > 0,
+      ready: isReady,
     });
+
+    if (isReady) {
+      setImportProgress({
+        status: 'ready',
+        statusMessage: 'Ready to Import',
+        totalRecords: totalRows,
+        processed: 0,
+        successfullyImported: 0,
+        failed: 0,
+        remaining: totalRows,
+        progressPercentage: 0,
+        errors: [],
+      });
+    } else {
+      setImportProgress(null);
+    }
   };
 
   const handleCancelBulkImport = () => {
     setUploadedFileName('');
     setValidationResults(null);
     setParsedData([]);
+    setImportProgress(null);
     setIsImporting(false);
+    isImportingRef.current = false;
     const fileInput = document.getElementById('bulkExcelFileInput') as HTMLInputElement | null;
     if (fileInput) {
       fileInput.value = '';
@@ -746,12 +794,14 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   }, [activeSubTab]);
 
   const handleUploadExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isImportingRef.current || isImporting) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
     setUploadedFileName(file.name);
     setValidationResults(null);
     setParsedData([]);
+    setImportProgress(null);
     e.target.value = '';
 
     const reader = new FileReader();
@@ -765,6 +815,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
         if (rawRows.length === 0) {
           setNotification({ type: 'error', text: 'The uploaded file is empty.' });
+          setImportProgress({
+            status: 'failed',
+            statusMessage: 'Import Failed',
+            totalRecords: 0,
+            processed: 0,
+            successfullyImported: 0,
+            failed: 0,
+            remaining: 0,
+            progressPercentage: 0,
+            errors: [{ row: 0, message: 'The uploaded file is empty.' }],
+          });
           return;
         }
 
@@ -785,9 +846,21 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         if (!hasJoin) missingRequired.push('Joining Date');
 
         if (missingRequired.length > 0) {
+          const msg = `Missing required column headers: ${missingRequired.join(', ')}`;
           setNotification({
             type: 'error',
-            text: `Missing required column headers: ${missingRequired.join(', ')}`
+            text: msg,
+          });
+          setImportProgress({
+            status: 'failed',
+            statusMessage: 'Import Failed',
+            totalRecords: 0,
+            processed: 0,
+            successfullyImported: 0,
+            failed: 0,
+            remaining: 0,
+            progressPercentage: 0,
+            errors: [{ row: 1, message: msg }],
           });
           return;
         }
@@ -808,12 +881,27 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         runBulkValidation(formatted, headers);
       } catch (err: any) {
         setNotification({ type: 'error', text: 'Failed to read Excel file: ' + err.message });
+        setImportProgress({
+          status: 'failed',
+          statusMessage: 'Import Failed',
+          totalRecords: 0,
+          processed: 0,
+          successfullyImported: 0,
+          failed: 0,
+          remaining: 0,
+          progressPercentage: 0,
+          errors: [{ row: 0, message: 'Failed to read Excel file: ' + err.message }],
+        });
       }
     };
     reader.readAsArrayBuffer(file);
   };
 
   const handleConfirmBulkImport = async () => {
+    if (isImportingRef.current || isImporting) {
+      return;
+    }
+
     if (!validationResults || parsedData.length === 0) {
       setNotification({ type: 'error', text: 'Please upload a valid Excel file first.' });
       return;
@@ -827,28 +915,36 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       return;
     }
 
+    isImportingRef.current = true;
     setIsImporting(true);
     setNotification(null);
 
+    const total = parsedData.length;
+    let successCount = 0;
+    let failedCount = 0;
+    const importErrors: { row: number; empId?: string; message: string }[] = [];
+    const now = new Date().toISOString();
+
+    setImportProgress({
+      status: 'importing',
+      statusMessage: 'Importing Employees... Please Wait',
+      totalRecords: total,
+      processed: 0,
+      successfullyImported: 0,
+      failed: 0,
+      remaining: total,
+      progressPercentage: 0,
+      errors: [],
+    });
+
     try {
-      let successCount = 0;
-      const now = new Date().toISOString();
-      let batch = writeBatch(db);
-      let count = 0;
-
-      const commitBatchIfNeeded = async () => {
-        if (count >= 30) {
-          await withExponentialBackoff(() => batch.commit());
-          await new Promise((res) => setTimeout(res, 100));
-          batch = writeBatch(db);
-          count = 0;
-        }
-      };
-
-      for (const rowObj of parsedData) {
+      for (let i = 0; i < parsedData.length; i++) {
+        const rowObj = parsedData[i];
+        const rowNumber = rowObj._rowNumber || i + 2;
         const regTypeRaw = String(rowObj['Employee Registration Type'] || rowObj['Registration Type'] || '').trim();
         const empId = String(rowObj['Employee ID'] || '').trim();
         const empName = String(rowObj['Employee Name'] || '').trim();
+        const fatherNameRaw = String(rowObj['Father Name'] || rowObj['Father Name (Optional)'] || rowObj['Father'] || '').trim();
         const designationRaw = String(rowObj['Designation'] || '').trim();
         const farmRaw = String(rowObj['Farm'] || '').trim();
         const joinDateRaw = String(rowObj['Joining Date'] || rowObj['Employee Joining Date'] || '').trim();
@@ -894,6 +990,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         const newEmp: Employee = {
           employeeId: empId,
           employeeName: empName,
+          fatherName: fatherNameRaw,
           registrationType: regTypeRaw as 'New Employee' | 'Already in Service',
           designation: designationName,
           farm: farmId,
@@ -911,52 +1008,125 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           lastUpdated: now,
         };
 
-        const empRef = doc(db, 'Employees', empId);
-        batch.set(empRef, newEmp);
-        count++;
-        await commitBatchIfNeeded();
+        try {
+          const recordBatch = writeBatch(db);
+          const empRef = doc(db, 'Employees', empId);
+          recordBatch.set(empRef, newEmp);
 
-        if (tfFormatted && farmId) {
-          const initTfRef = doc(db, 'FarmTransferHistory', `TF-INIT-${empId}`);
-          const initTransferRecord: FarmTransferRecord = {
-            transferId: `TF-INIT-${empId}`,
-            employeeId: empId,
-            employeeName: empName,
-            previousFarmId: '',
-            newFarmId: farmId,
-            previousDesignation: '',
-            newDesignation: designationName,
-            transferDate: tfFormatted,
-            transferRemarks: 'Initial Farm Assignment - Initialized from bulk import data',
-            transferredBy: userProfile?.fullName || 'System Bulk Import',
-            createdDate: now,
-          };
-          batch.set(initTfRef, initTransferRecord, { merge: true });
-          count++;
-          await commitBatchIfNeeded();
+          if (tfFormatted && farmId) {
+            const initTfRef = doc(db, 'FarmTransferHistory', `TF-INIT-${empId}`);
+            const initTransferRecord: FarmTransferRecord = {
+              transferId: `TF-INIT-${empId}`,
+              employeeId: empId,
+              employeeName: empName,
+              previousFarmId: '',
+              newFarmId: farmId,
+              previousDesignation: '',
+              newDesignation: designationName,
+              transferDate: tfFormatted,
+              transferRemarks: 'Initial Farm Assignment - Initialized from bulk import data',
+              transferredBy: userProfile?.fullName || 'System Bulk Import',
+              createdDate: now,
+            };
+            recordBatch.set(initTfRef, initTransferRecord, { merge: true });
+          }
+
+          await withExponentialBackoff(() => recordBatch.commit());
+          successCount++;
+        } catch (itemErr: any) {
+          console.error(`Error saving employee ${empId}:`, itemErr);
+          failedCount++;
+          importErrors.push({
+            row: rowNumber,
+            empId,
+            message: itemErr?.message || 'Database write failed for this employee record',
+          });
         }
 
-        successCount++;
+        const currentProcessed = successCount + failedCount;
+        const remainingCount = Math.max(0, total - currentProcessed);
+        // Ensure that the progress bar does not reach 100% before all records have finished processing
+        const progressPct = currentProcessed === total ? 100 : Math.min(99, Math.floor((currentProcessed / total) * 100));
+
+        setImportProgress({
+          status: 'importing',
+          statusMessage: 'Importing Employees... Please Wait',
+          totalRecords: total,
+          processed: currentProcessed,
+          successfullyImported: successCount,
+          failed: failedCount,
+          remaining: remainingCount,
+          progressPercentage: progressPct,
+          errors: [...importErrors],
+        });
+
+        // Yield to browser event loop so React can render and DOM updates in real-time
+        await new Promise((res) => setTimeout(res, 0));
       }
 
-      if (count > 0) {
-        await withExponentialBackoff(() => batch.commit());
-      }
+      const finalStatus =
+        failedCount === 0
+          ? 'completed'
+          : successCount > 0
+          ? 'completed_with_errors'
+          : 'failed';
+      const finalMessage =
+        finalStatus === 'completed'
+          ? 'Import Completed'
+          : finalStatus === 'completed_with_errors'
+          ? 'Import Completed with Errors'
+          : 'Import Failed';
 
-      setNotification({
-        type: 'success',
-        text: `Bulk Import Completed. Total Rows: ${parsedData.length}, Successfully Imported: ${successCount}, Failed: 0.`
+      setImportProgress({
+        status: finalStatus,
+        statusMessage: finalMessage,
+        totalRecords: total,
+        processed: successCount + failedCount,
+        successfullyImported: successCount,
+        failed: failedCount,
+        remaining: 0,
+        progressPercentage: 100,
+        errors: importErrors,
       });
 
-      setParsedData([]);
-      setUploadedFileName('');
-      setValidationResults(null);
+      if (finalStatus === 'completed') {
+        setNotification({
+          type: 'success',
+          text: `Import Completed: All ${successCount} employee records successfully imported.`
+        });
+      } else if (finalStatus === 'completed_with_errors') {
+        setNotification({
+          type: 'warning',
+          text: `Import Completed with Errors: ${successCount} succeeded, ${failedCount} failed.`
+        });
+      } else {
+        setNotification({
+          type: 'error',
+          text: `Import Failed: ${failedCount} records failed to import.`
+        });
+      }
+
       await loadAllData();
-      setActiveSubTab('list');
     } catch (err: any) {
       console.error('Error in bulk import:', err);
-      setNotification({ type: 'error', text: 'Bulk import failed: ' + err.message });
+      const curProcessed = successCount + failedCount;
+      setImportProgress({
+        status: 'failed',
+        statusMessage: 'Import Failed',
+        totalRecords: total,
+        processed: curProcessed,
+        successfullyImported: successCount,
+        failed: Math.max(failedCount, total - successCount),
+        remaining: Math.max(0, total - curProcessed),
+        progressPercentage: total > 0 ? Math.floor((curProcessed / total) * 100) : 0,
+        errors: [
+          ...importErrors,
+          { row: 0, message: err?.message || 'Unexpected bulk import failure' },
+        ],
+      });
+      setNotification({ type: 'error', text: 'Import Failed: ' + err.message });
     } finally {
+      isImportingRef.current = false;
       setIsImporting(false);
     }
   };
@@ -1215,13 +1385,14 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   data-search-box="true"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search by Employee ID or Name..."
-                  className="w-full pl-3.5 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  className="w-full pl-11 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
               </div>
 
@@ -1549,6 +1720,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                         setEditingEmployee(selectedEmployee);
                         setEditForm({
                           employeeName: selectedEmployee.employeeName || '',
+                          fatherName: selectedEmployee.fatherName || '',
                           designation: selectedEmployee.designation || '',
                           joiningDate: selectedEmployee.joiningDate || '',
                           dateOfBirth: selectedEmployee.dateOfBirth || '',
@@ -1639,6 +1811,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       <dd className="font-semibold text-slate-900 mt-0.5">{selectedEmployee.employeeName}</dd>
                     </div>
                     <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Father Name</dt>
+                      <dd className="font-semibold text-slate-800 mt-0.5">{selectedEmployee.fatherName || 'Not Available'}</dd>
+                    </div>
+                    <div>
                       <dt className="text-slate-400 font-medium text-[11px]">Registration Type</dt>
                       <dd className="text-slate-800 font-medium mt-0.5">{selectedEmployee.registrationType || 'Not Available'}</dd>
                     </div>
@@ -1661,16 +1837,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     <div>
                       <dt className="text-slate-400 font-medium text-[11px]">Personal Location / Residence</dt>
                       <dd className="text-slate-800 mt-0.5">{selectedEmployee.location || 'Not Available'}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Province / Region</dt>
-                      <dd className="text-slate-800 mt-0.5">{selectedEmployee.province || selectedEmployee.provinceRegion || 'Not Available'}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">District / City Area</dt>
-                      <dd className="text-slate-800 mt-0.5">
-                        {[selectedEmployee.district, selectedEmployee.cityArea].filter(Boolean).join(', ') || 'Not Available'}
-                      </dd>
                     </div>
                   </dl>
                 </div>
@@ -1703,10 +1869,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     <div>
                       <dt className="text-slate-400 font-medium text-[11px]">Employee Joining Date</dt>
                       <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.joiningDate, 'Not Available')}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Daily Wages Hire Date</dt>
-                      <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.dailyWagesHireDate, 'Not Available')}</dd>
                     </div>
                     <div>
                       <dt className="text-slate-400 font-medium text-[11px]">Last Farm Transfer Date</dt>
@@ -2018,6 +2180,19 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Father Name <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={editForm.fatherName}
+                  onChange={(e) => setEditForm({ ...editForm, fatherName: e.target.value })}
+                  placeholder="Employee's father name"
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Designation <span className="text-rose-500">*</span>
                 </label>
                 <select
@@ -2268,6 +2443,20 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Father Name <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={addForm.fatherName}
+                    onFocus={selectOnFocus}
+                    onChange={(e) => setAddForm({ ...addForm, fatherName: e.target.value })}
+                    placeholder="Employee's father name"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     4. Designation <span className="text-rose-500">*</span>
                   </label>
                   <select
@@ -2447,6 +2636,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     <p className="font-semibold text-slate-900">{addForm.employeeName}</p>
                   </div>
                   <div>
+                    <span className="text-slate-500">Father Name:</span>
+                    <p className="text-slate-800 font-medium">{addForm.fatherName?.trim() || 'Not Available'}</p>
+                  </div>
+                  <div>
                     <span className="text-slate-500">4. Designation:</span>
                     <p className="text-slate-800 font-medium">{addForm.designation}</p>
                   </div>
@@ -2545,7 +2738,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               <span>Bulk Import Guidelines:</span>
             </div>
             <ul className="space-y-1 list-disc list-inside text-[11px] text-slate-600 leading-relaxed">
-              <li>Use the synchronized 12-field template.</li>
+              <li>Use the synchronized 13-field template.</li>
               <li>Standard Date format: <span className="font-mono font-semibold text-blue-800">DD/MM/YYYY</span>.</li>
               <li>Remove sample rows before importing.</li>
             </ul>
@@ -2554,8 +2747,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           <div className={`grid grid-cols-1 ${uploadedFileName ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3`}>
             <button
               type="button"
+              disabled={isImporting}
               onClick={handleDownloadSampleFile}
-              className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
+              className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <FileSpreadsheet className="w-4 h-4" />
               Download Sample File
@@ -2563,8 +2757,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
             <button
               type="button"
+              disabled={isImporting}
               onClick={() => document.getElementById('bulkExcelFileInput')?.click()}
-              className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
+              className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <FileSpreadsheet className="w-4 h-4" />
               Upload Sample File
@@ -2575,7 +2770,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 type="button"
                 onClick={handleCancelBulkImport}
                 disabled={isImporting}
-                className="px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <X className="w-4 h-4" />
                 Cancel / Close
@@ -2584,15 +2779,16 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
             <button
               type="button"
-              disabled={!validationResults || validationResults.failedRows > 0 || isImporting}
+              data-testid="bulk-import-submit-btn-top"
+              disabled={!validationResults || validationResults.failedRows > 0 || isImporting || importProgress?.status === 'completed'}
               onClick={handleConfirmBulkImport}
               className={`px-4 py-2.5 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 ${
-                validationResults && validationResults.failedRows === 0 && !isImporting
+                validationResults && validationResults.failedRows === 0 && !isImporting && importProgress?.status !== 'completed'
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
                   : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
               }`}
             >
-              {isImporting ? 'Importing...' : 'OK'}
+              {isImporting ? 'Importing Employees... Please Wait' : importProgress?.status === 'completed' ? 'Import Completed' : 'Import Employees'}
             </button>
           </div>
 
@@ -2600,6 +2796,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             type="file"
             id="bulkExcelFileInput"
             accept=".xlsx"
+            disabled={isImporting}
             className="hidden"
             onChange={handleUploadExcelFile}
           />
@@ -2612,23 +2809,30 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   <span className="font-mono font-bold text-slate-900">{uploadedFileName}</span>
                 </div>
                 <div className="flex items-center gap-2.5">
-                  {validationResults && (
-                    <div>
-                      <span className="text-slate-500 font-medium">Validation Status:</span>{' '}
-                      <span
-                        className={`font-semibold ${
-                          validationResults.failedRows > 0 ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
-                      >
-                        {validationResults.failedRows > 0 ? 'Error / Ready to fix' : 'Ready to Import'}
-                      </span>
-                    </div>
-                  )}
+                  <div>
+                    <span className="text-slate-500 font-medium">Status:</span>{' '}
+                    <span
+                      data-testid="import-header-status"
+                      className={`font-semibold ${
+                        isImporting
+                          ? 'text-blue-600'
+                          : importProgress?.status === 'completed'
+                          ? 'text-emerald-600'
+                          : importProgress?.status === 'completed_with_errors'
+                          ? 'text-amber-600'
+                          : importProgress?.status === 'failed' || (validationResults && validationResults.failedRows > 0)
+                          ? 'text-rose-600'
+                          : 'text-emerald-600'
+                      }`}
+                    >
+                      {importProgress?.statusMessage || (validationResults && validationResults.failedRows > 0 ? 'Validation Error' : 'Ready to Import')}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={handleCancelBulkImport}
                     disabled={isImporting}
-                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 rounded-lg transition cursor-pointer disabled:opacity-50"
+                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 rounded-lg transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <X className="w-3.5 h-3.5" />
                     <span>Cancel / Close</span>
@@ -2636,7 +2840,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 </div>
               </div>
 
-              {validationResults && (
+              {/* Validation Failure Card */}
+              {validationResults && validationResults.failedRows > 0 && (
                 <div className="space-y-3">
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="p-2 bg-slate-100 rounded-lg">
@@ -2653,16 +2858,162 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     </div>
                   </div>
 
-                  {validationResults.errors.length > 0 && (
-                    <div className="space-y-1.5 max-h-48 overflow-y-auto border border-rose-200 bg-rose-50/50 p-3 rounded-lg text-rose-950 font-medium">
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto border border-rose-200 bg-rose-50/50 p-3 rounded-lg text-rose-950 font-medium">
+                    <p className="text-[11px] font-bold text-rose-950 border-b border-rose-200 pb-1 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      Validation Error Log:
+                    </p>
+                    <ul className="space-y-1 list-disc list-inside text-[11px]">
+                      {validationResults.errors.map((err, idx) => (
+                        <li key={idx}>
+                          Row {err.row}
+                          {err.empId && <span className="font-mono text-blue-700"> [{err.empId}]</span>}: {err.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {/* Real-Time Import Progress Card */}
+              {importProgress && (
+                <div
+                  data-testid="bulk-import-progress-card"
+                  className={`p-4 rounded-xl border transition-all ${
+                    importProgress.status === 'importing'
+                      ? 'bg-blue-50/70 border-blue-200'
+                      : importProgress.status === 'completed'
+                      ? 'bg-emerald-50/70 border-emerald-200'
+                      : importProgress.status === 'completed_with_errors'
+                      ? 'bg-amber-50/70 border-amber-200'
+                      : importProgress.status === 'failed'
+                      ? 'bg-rose-50/70 border-rose-200'
+                      : 'bg-white border-slate-200'
+                  } space-y-3.5`}
+                >
+                  {/* Status header with completion percentage */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      {importProgress.status === 'importing' && (
+                        <div className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0" />
+                      )}
+                      {importProgress.status === 'completed' && (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      )}
+                      {importProgress.status === 'completed_with_errors' && (
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      )}
+                      {importProgress.status === 'failed' && (
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      )}
+                      {importProgress.status === 'ready' && (
+                        <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+                      )}
+                      <span
+                        data-testid="import-status-message"
+                        className={`text-xs font-bold ${
+                          importProgress.status === 'importing'
+                            ? 'text-blue-900'
+                            : importProgress.status === 'completed'
+                            ? 'text-emerald-900'
+                            : importProgress.status === 'completed_with_errors'
+                            ? 'text-amber-900'
+                            : importProgress.status === 'failed'
+                            ? 'text-rose-900'
+                            : 'text-slate-800'
+                        }`}
+                      >
+                        {importProgress.statusMessage}
+                      </span>
+                    </div>
+
+                    <div className="text-xs font-mono font-bold text-slate-800 flex items-center gap-1.5">
+                      <span className="text-[11px] font-normal text-slate-500 uppercase tracking-wider">Completion:</span>
+                      <span data-testid="import-progress-percentage" className="text-sm font-bold text-blue-700">
+                        {importProgress.progressPercentage}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Progress Bar */}
+                  <div
+                    role="progressbar"
+                    aria-valuenow={importProgress.progressPercentage}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="w-full bg-slate-200 rounded-full h-3 overflow-hidden shadow-inner"
+                  >
+                    <div
+                      data-testid="import-progress-bar-fill"
+                      className={`h-full transition-all duration-150 rounded-full ${
+                        importProgress.status === 'completed'
+                          ? 'bg-emerald-600'
+                          : importProgress.status === 'completed_with_errors'
+                          ? 'bg-amber-500'
+                          : importProgress.status === 'failed'
+                          ? 'bg-rose-600'
+                          : 'bg-blue-600'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, importProgress.progressPercentage))}%` }}
+                    />
+                  </div>
+
+                  {/* Real-Time Import Statistics */}
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-center pt-1">
+                    <div className="p-2 bg-white/90 rounded-lg border border-slate-200 shadow-2xs">
+                      <p className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">Total Records</p>
+                      <p data-testid="stat-total-records" className="text-sm sm:text-base font-bold text-slate-900">
+                        {importProgress.totalRecords}
+                      </p>
+                    </div>
+
+                    <div className="p-2 bg-white/90 rounded-lg border border-slate-200 shadow-2xs">
+                      <p className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">Processed</p>
+                      <p data-testid="stat-processed" className="text-sm sm:text-base font-bold text-blue-900">
+                        {importProgress.processed}
+                      </p>
+                    </div>
+
+                    <div className="p-2 bg-emerald-50/90 rounded-lg border border-emerald-200 shadow-2xs">
+                      <p className="text-[10px] text-emerald-700 font-semibold uppercase tracking-wider">Successfully Imported</p>
+                      <p data-testid="stat-successfully-imported" className="text-sm sm:text-base font-bold text-emerald-700">
+                        {importProgress.successfullyImported}
+                      </p>
+                    </div>
+
+                    <div className="p-2 bg-rose-50/90 rounded-lg border border-rose-200 shadow-2xs">
+                      <p className="text-[10px] text-rose-700 font-semibold uppercase tracking-wider">Failed</p>
+                      <p data-testid="stat-failed" className="text-sm sm:text-base font-bold text-rose-700">
+                        {importProgress.failed}
+                      </p>
+                    </div>
+
+                    <div className="p-2 bg-white/90 rounded-lg border border-slate-200 shadow-2xs">
+                      <p className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">Remaining</p>
+                      <p data-testid="stat-remaining" className="text-sm sm:text-base font-bold text-slate-700">
+                        {importProgress.remaining}
+                      </p>
+                    </div>
+
+                    <div className="p-2 bg-blue-50/90 rounded-lg border border-blue-200 shadow-2xs">
+                      <p className="text-[10px] text-blue-700 font-semibold uppercase tracking-wider">Progress</p>
+                      <p data-testid="stat-progress-pct" className="text-sm sm:text-base font-bold text-blue-700">
+                        {importProgress.progressPercentage}%
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Failed Records Error Reporting if any errors during import */}
+                  {importProgress.errors.length > 0 && (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto border border-rose-200 bg-rose-50/80 p-3 rounded-lg text-rose-950 font-medium">
                       <p className="text-[11px] font-bold text-rose-950 border-b border-rose-200 pb-1 flex items-center gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                        Validation Error Log:
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        <span>Failed Records Log ({importProgress.errors.length} failed record{importProgress.errors.length > 1 ? 's' : ''}):</span>
                       </p>
                       <ul className="space-y-1 list-disc list-inside text-[11px]">
-                        {validationResults.errors.map((err, idx) => (
+                        {importProgress.errors.map((err, idx) => (
                           <li key={idx}>
-                            Row {err.row}
+                            {err.row > 0 ? `Row ${err.row}` : 'System'}
                             {err.empId && <span className="font-mono text-blue-700"> [{err.empId}]</span>}: {err.message}
                           </li>
                         ))}
@@ -2670,31 +3021,62 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     </div>
                   )}
 
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
-                    <button
-                      type="button"
-                      onClick={handleCancelBulkImport}
-                      disabled={isImporting}
-                      className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-xs rounded-lg transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                    >
-                      <X className="w-3.5 h-3.5 text-slate-500" />
-                      Cancel / Close
-                    </button>
-                    <button
-                      type="button"
-                      disabled={validationResults.failedRows > 0 || isImporting}
-                      onClick={handleConfirmBulkImport}
-                      className={`px-4 py-1.5 font-semibold text-xs rounded-lg transition flex items-center justify-center gap-1.5 ${
-                        validationResults.failedRows === 0 && !isImporting
-                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer shadow-xs'
-                          : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                      }`}
-                    >
-                      {isImporting ? 'Importing...' : 'OK'}
-                    </button>
-                  </div>
+                  {/* Post-import actions */}
+                  {(importProgress.status === 'completed' || importProgress.status === 'completed_with_errors' || importProgress.status === 'failed') && (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                      <p className="text-xs text-slate-600 font-medium">
+                        {importProgress.status === 'completed'
+                          ? '✓ All employee records successfully imported.'
+                          : importProgress.status === 'completed_with_errors'
+                          ? `Import completed with ${importProgress.failed} failed record(s). You can correct these records and retry.`
+                          : 'Import failed. Please review errors and retry.'}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setActiveSubTab('list')}
+                          className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg transition shadow-xs cursor-pointer"
+                        >
+                          View Employee List
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCancelBulkImport}
+                          className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-xs rounded-lg transition cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
+
+              {/* Action Buttons Footer */}
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={handleCancelBulkImport}
+                  disabled={isImporting}
+                  className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-xs rounded-lg transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <X className="w-3.5 h-3.5 text-slate-500" />
+                  Cancel / Close
+                </button>
+                <button
+                  type="button"
+                  data-testid="bulk-import-submit-btn"
+                  disabled={!validationResults || validationResults.failedRows > 0 || isImporting || importProgress?.status === 'completed'}
+                  onClick={handleConfirmBulkImport}
+                  className={`px-4 py-1.5 font-semibold text-xs rounded-lg transition flex items-center justify-center gap-1.5 ${
+                    validationResults && validationResults.failedRows === 0 && !isImporting && importProgress?.status !== 'completed'
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer shadow-xs'
+                      : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                  }`}
+                >
+                  {isImporting ? 'Importing Employees... Please Wait' : importProgress?.status === 'completed' ? 'Import Completed' : 'Import Employees'}
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -2717,13 +3099,14 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             </div>
 
             <div className="relative max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 data-search-box="true"
                 value={deleteSubSearch}
                 onChange={(e) => setDeleteSubSearch(e.target.value)}
                 placeholder="Search employee by ID or Name..."
-                className="w-full pl-3.5 pr-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                className="w-full pl-11 pr-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
               />
             </div>
 

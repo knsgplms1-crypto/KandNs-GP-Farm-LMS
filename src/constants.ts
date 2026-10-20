@@ -537,6 +537,16 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
   },
   {
     fieldNumber: 4,
+    key: 'fatherName',
+    label: 'Father Name',
+    excelHeader: 'Father Name',
+    required: false,
+    type: 'text',
+    placeholder: "Employee's father name",
+    helperText: 'Optional. Leave blank if not applicable.',
+  },
+  {
+    fieldNumber: 5,
     key: 'designation',
     label: 'Designation',
     excelHeader: 'Designation',
@@ -545,7 +555,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Required. Select from active designations.',
   },
   {
-    fieldNumber: 5,
+    fieldNumber: 6,
     key: 'farm',
     label: 'Farm',
     excelHeader: 'Farm',
@@ -554,7 +564,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Required. Select farm branch.',
   },
   {
-    fieldNumber: 6,
+    fieldNumber: 7,
     key: 'joiningDate',
     label: 'Joining Date',
     excelHeader: 'Joining Date',
@@ -563,7 +573,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Required. Official joining date (YYYY-MM-DD).',
   },
   {
-    fieldNumber: 7,
+    fieldNumber: 8,
     key: 'dateOfBirth',
     label: 'Date of Birth',
     excelHeader: 'Date of Birth',
@@ -572,7 +582,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Optional. Valid date if provided.',
   },
   {
-    fieldNumber: 8,
+    fieldNumber: 9,
     key: 'lastTransferDate',
     label: 'Last Transfer Date',
     excelHeader: 'Last Transfer Date',
@@ -581,7 +591,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Conditional: Disabled for New Employee; Optional for Already in Service.',
   },
   {
-    fieldNumber: 9,
+    fieldNumber: 10,
     key: 'cnicNumber',
     label: 'CNIC Number',
     excelHeader: 'CNIC Number',
@@ -591,7 +601,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Optional CNIC number.',
   },
   {
-    fieldNumber: 10,
+    fieldNumber: 11,
     key: 'cnicExpiryDate',
     label: 'CNIC Expiry Date',
     excelHeader: 'CNIC Expiry Date',
@@ -600,7 +610,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Optional CNIC expiry date.',
   },
   {
-    fieldNumber: 11,
+    fieldNumber: 12,
     key: 'location',
     label: 'Location',
     excelHeader: 'Location',
@@ -610,7 +620,7 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
     helperText: 'Optional location name.',
   },
   {
-    fieldNumber: 12,
+    fieldNumber: 13,
     key: 'mobileNumber',
     label: 'Mobile Number',
     excelHeader: 'Mobile Number',

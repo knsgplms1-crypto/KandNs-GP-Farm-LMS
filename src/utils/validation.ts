@@ -301,6 +301,7 @@ export interface EmployeeInputData {
   registrationType?: string;
   employeeId: string;
   employeeName: string;
+  fatherName?: string;
   designation: string;
   farm: string;
   joiningDate: string;
