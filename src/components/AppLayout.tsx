@@ -104,13 +104,6 @@ export const NAV_CARD_GROUPS: NavCardGroup[] = [
         description: 'Staff directory, joining dates, DOB, and transfers',
       },
       {
-        label: 'Employee Transfer',
-        icon: ArrowRightLeft,
-        moduleId: 'employees',
-        action: 'transfer',
-        description: 'Cross-farm employee transfers and audit history',
-      },
-      {
         label: 'Designations',
         icon: Layers,
         moduleId: 'designations',

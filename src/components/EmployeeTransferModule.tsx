@@ -15,7 +15,11 @@ import {
   User,
 } from 'lucide-react';
 
-export const EmployeeTransferModule: React.FC = () => {
+interface EmployeeTransferModuleProps {
+  preselectedEmpId?: string;
+}
+
+export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ preselectedEmpId }) => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
 
@@ -26,7 +30,7 @@ export const EmployeeTransferModule: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   // Transfer Form State
-  const [selectedEmpId, setSelectedEmpId] = useState('');
+  const [selectedEmpId, setSelectedEmpId] = useState(preselectedEmpId || '');
   const [newFarmId, setNewFarmId] = useState('');
   const [newDesignation, setNewDesignation] = useState('');
   const [transferDate, setTransferDate] = useState(new Date().toISOString().split('T')[0]);
@@ -34,6 +38,21 @@ export const EmployeeTransferModule: React.FC = () => {
 
   // Notification Banner
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (preselectedEmpId) {
+      setSelectedEmpId(preselectedEmpId);
+    }
+  }, [preselectedEmpId]);
+
+  useEffect(() => {
+    if (selectedEmpId && employees.length > 0) {
+      const emp = employees.find((x) => x.employeeId === selectedEmpId);
+      if (emp && !newDesignation) {
+        setNewDesignation(emp.designation);
+      }
+    }
+  }, [selectedEmpId, employees]);
 
   const loadData = async () => {
     setLoading(true);

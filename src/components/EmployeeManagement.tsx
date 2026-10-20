@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
 import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory, EmployeeRegistrationType } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
+import { EmployeeTransferModule } from './EmployeeTransferModule';
 import {
   calculateTotalService,
   calculateTotalAge,
@@ -87,7 +88,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const userFarmId = userProfile?.assignedFarmId || '';
 
   // Tabs / Views
-  const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'delete'>('list');
+  const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'delete' | 'transfer'>('list');
+  const [transferEmpId, setTransferEmpId] = useState<string>('');
 
   // Selected Employee View State inside All Employees
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
@@ -1591,14 +1593,28 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           {emp.location || getFarmDisplayName(emp.farm) || '—'}
                         </td>
                         <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectEmployee(emp)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-blue-200 hover:border-blue-600"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View Profile</span>
-                          </button>
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectEmployee(emp)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-blue-200 hover:border-blue-600"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View Profile</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTransferEmpId(emp.employeeId);
+                                setActiveSubTab('transfer');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-600 text-amber-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-amber-200 hover:border-amber-600"
+                              title="Transfer Employee"
+                            >
+                              <ArrowRightLeft className="w-3.5 h-3.5" />
+                              <span>Transfer</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -3078,6 +3094,23 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* SUB-VIEW: TRANSFER EMPLOYEE */}
+      {activeSubTab === 'transfer' && (
+        <div className="space-y-4 animate-fadeIn">
+          <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('list')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Employee List</span>
+            </button>
+          </div>
+          <EmployeeTransferModule preselectedEmpId={transferEmpId} />
         </div>
       )}
 
