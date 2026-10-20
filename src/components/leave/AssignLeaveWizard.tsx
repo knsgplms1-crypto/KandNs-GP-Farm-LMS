@@ -915,6 +915,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setStepError('Please select a valid leave start date.');
       return false;
     }
+    const isQuotaConfigured =
+      employeeQuotaSetup !== null &&
+      (employeeQuotaSetup.isCompleted || employeeQuotaSetup.status === 'Completed');
+    if (!isQuotaConfigured) {
+      setStepError(
+        'Leave Quota Not Configured. Please configure this employee\'s Leave Quota in Quota Management before assigning leave.'
+      );
+      return false;
+    }
     setStepError(null);
     return true;
   };
