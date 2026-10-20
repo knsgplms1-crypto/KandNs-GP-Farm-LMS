@@ -24,7 +24,14 @@ import {
   getFinancialYearDateRange,
   getFinancialYearFromDate,
 } from '../../utils/leaveCalculations';
-import { calculateEmployeeMonthlyOffTokens } from '../../utils/monthlyOffUtils';
+import {
+  calculateEmployeeMonthlyOffTokens,
+  isMonthlyOffLeaveType,
+  isMonthlyOffCategory,
+  resolveMonthlyOffMetadata,
+  getFinancialYearMonthToken,
+  MonthlyOffScheduleResult,
+} from '../../utils/monthlyOffUtils';
 import { calculateEmployeeGazettedEntitlements, isGazettedCategory } from '../../utils/gazettedLeaveUtils';
 import { calculateEmployeeIslamicEntitlements } from '../../utils/islamicLeaveUtils';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
@@ -72,6 +79,7 @@ export interface AuthoritativeBalanceRow {
   totalAvailable: number | 'Unlimited';
   activeDays: number;
   restoredDays: number;
+  monthlyOffSchedule?: MonthlyOffScheduleResult;
 }
 
 interface LeaveBalanceTableProps {
@@ -139,20 +147,36 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
   const fetchSupplementaryData = useCallback(async () => {
     setLoading(true);
     setFirestoreError(null);
+
+    // 1. Employee Quotas for selected FY
     try {
-      // 1. Employee Quotas for selected FY
       const qSnap = await getDocs(
         query(collection(db, 'EmployeeQuotas'), where('financialYearId', '==', selectedFY))
       );
       setEmployeeQuotas(qSnap.docs.map((d) => d.data() as EmployeeQuota));
+    } catch (e) {
+      console.warn('Could not fetch EmployeeQuotas for FY:', e);
+    }
 
-      // 2. Employee Quota Setups for selected FY
+    // 2. Employee Quota Setups for selected FY (support both plural and singular)
+    try {
       const qsSnap = await getDocs(
-        query(collection(db, 'EmployeeQuotaSetup'), where('financialYearId', '==', selectedFY))
+        query(collection(db, 'EmployeeQuotaSetups'), where('financialYearId', '==', selectedFY))
       );
       setQuotaSetups(qsSnap.docs.map((d) => d.data() as EmployeeQuotaSetup));
+    } catch {
+      try {
+        const qsSnap2 = await getDocs(
+          query(collection(db, 'EmployeeQuotaSetup'), where('financialYearId', '==', selectedFY))
+        );
+        setQuotaSetups(qsSnap2.docs.map((d) => d.data() as EmployeeQuotaSetup));
+      } catch (e) {
+        console.warn('Could not fetch EmployeeQuotaSetups:', e);
+      }
+    }
 
-      // 3. Carry Forward records for selected FY
+    // 3. Carry Forward records for selected FY
+    try {
       const cfSnap = await getDocs(
         query(
           collection(db, 'CarryForwardRecords'),
@@ -161,20 +185,27 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
         )
       );
       setCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
+    } catch (e) {
+      console.warn('Could not fetch CarryForwardRecords:', e);
+    }
 
-      // 4. Gazetted events
+    // 4. Gazetted events
+    try {
       const gSnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
       setGazettedEvents(gSnap.docs.map((d) => d.data() as GazettedHolidayEvent));
+    } catch (e) {
+      console.warn('Could not fetch GazettedHolidayEvents:', e);
+    }
 
-      // 5. Islamic events
+    // 5. Islamic events
+    try {
       const iSnap = await getDocs(collection(db, 'IslamicHolidayEvents'));
       setIslamicEvents(iSnap.docs.map((d) => d.data() as IslamicHolidayEvent));
-    } catch (err: any) {
-      console.error('Failed to load quota/balance dependencies:', err);
-      setFirestoreError(err?.message || 'Failed to load authoritative leave balance data from Firestore.');
-    } finally {
-      setLoading(false);
+    } catch (e) {
+      console.warn('Could not fetch IslamicHolidayEvents:', e);
     }
+
+    setLoading(false);
   }, [selectedFY]);
 
   useEffect(() => {
@@ -264,20 +295,263 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
     }
   };
 
-  // Determine whether the selected employee has configured leave balances
+  // Live employee records & transactions state to ensure fresh and complete authoritative ledger
+  const [employeeLiveRecords, setEmployeeLiveRecords] = useState<LeaveRecord[]>([]);
+  const [employeeLiveTransactions, setEmployeeLiveTransactions] = useState<any[]>([]);
+  const [employeeLiveClosures, setEmployeeLiveClosures] = useState<LeaveClosure[]>([]);
+  const [employeeLiveExtensions, setEmployeeLiveExtensions] = useState<LeaveExtension[]>([]);
+
+  useEffect(() => {
+    if (!selectedEmployeeId) {
+      setEmployeeLiveRecords([]);
+      setEmployeeLiveTransactions([]);
+      setEmployeeLiveClosures([]);
+      setEmployeeLiveExtensions([]);
+      return;
+    }
+
+    let isSubscribed = true;
+    const fetchEmployeeData = async () => {
+      try {
+        const empId = selectedEmployeeId.trim();
+
+        // Query collections across plural and singular transaction variants
+        const [recSnap, txnSnap, sTxnSnap, clsSnap, extSnap] = await Promise.allSettled([
+          getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', empId))),
+          getDocs(query(collection(db, 'LeavesTransactions'), where('employeeId', '==', empId))),
+          getDocs(query(collection(db, 'LeaveTransactions'), where('employeeId', '==', empId))),
+          getDocs(query(collection(db, 'LeaveClosures'), where('employeeId', '==', empId))),
+          getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', empId))),
+        ]);
+
+        if (!isSubscribed) return;
+
+        if (recSnap.status === 'fulfilled') {
+          setEmployeeLiveRecords(recSnap.value.docs.map((d) => d.data() as LeaveRecord));
+        }
+
+        const combinedTxns: any[] = [];
+        if (txnSnap.status === 'fulfilled') {
+          combinedTxns.push(...txnSnap.value.docs.map((d) => d.data()));
+        }
+        if (sTxnSnap.status === 'fulfilled') {
+          combinedTxns.push(...sTxnSnap.value.docs.map((d) => d.data()));
+        }
+        setEmployeeLiveTransactions(combinedTxns);
+
+        if (clsSnap.status === 'fulfilled' && clsSnap.value.docs.length > 0) {
+          setEmployeeLiveClosures(clsSnap.value.docs.map((d) => d.data() as LeaveClosure));
+        } else {
+          // Fallback to fetch all closures if employeeId field was omitted or case differed
+          try {
+            const allClsSnap = await getDocs(collection(db, 'LeaveClosures'));
+            const matching = allClsSnap.docs
+              .map((d) => d.data() as LeaveClosure)
+              .filter((c) => (c.employeeId || '').trim().toLowerCase() === empId.toLowerCase());
+            setEmployeeLiveClosures(matching);
+          } catch (e) {
+            console.warn('Could not fetch fallback closures:', e);
+          }
+        }
+
+        if (extSnap.status === 'fulfilled') {
+          setEmployeeLiveExtensions(extSnap.value.docs.map((d) => d.data() as LeaveExtension));
+        }
+      } catch (e) {
+        console.warn('Could not fetch employee live records:', e);
+      }
+    };
+
+    fetchEmployeeData();
+    return () => {
+      isSubscribed = false;
+    };
+  }, [selectedEmployeeId]);
+
+  const unifiedLeaveRecords = useMemo<LeaveRecord[]>(() => {
+    if (!selectedEmployeeId) return leaveRecords;
+    const normEmpId = selectedEmployeeId.trim().toLowerCase();
+    const map = new Map<string, LeaveRecord>();
+
+    // 1. Initial leave records matching employee (case-insensitive)
+    leaveRecords
+      .filter((r) => (r.employeeId || '').trim().toLowerCase() === normEmpId)
+      .forEach((r) => map.set(r.leaveId, r));
+
+    // 2. Fresh live leave records from Firestore
+    employeeLiveRecords.forEach((r) => {
+      const existing = map.get(r.leaveId);
+      map.set(r.leaveId, { ...(existing || {}), ...r });
+    });
+
+    // 3. Reconcile with transactions (both LeavesTransactions and LeaveTransactions)
+    employeeLiveTransactions.forEach((t: any) => {
+      const leaveId = t.leaveId || t.id || t.transactionId;
+      if (!leaveId) return;
+      const existing = map.get(leaveId);
+
+      // Extract raw allocations across all potential shapes
+      let rawAllocations: any[] = [];
+      if (Array.isArray(t.selectedLeaveTypes) && t.selectedLeaveTypes.length > 0) {
+        rawAllocations = t.selectedLeaveTypes;
+      } else if (Array.isArray(t.leaveTypes) && t.leaveTypes.length > 0) {
+        rawAllocations = t.leaveTypes;
+      } else if (Array.isArray((t as any).childLeaveDetails) && (t as any).childLeaveDetails.length > 0) {
+        rawAllocations = (t as any).childLeaveDetails;
+      } else if (Array.isArray(existing?.selectedLeaveTypes) && existing.selectedLeaveTypes.length > 0) {
+        rawAllocations = existing.selectedLeaveTypes;
+      } else if (t.leaveTypeId || t.leaveTypeName || (t.leaveType && typeof t.leaveType === 'string')) {
+        rawAllocations = [
+          {
+            leaveTypeId: t.leaveTypeId || (typeof t.leaveType === 'string' ? t.leaveType : t.leaveType?.leaveTypeId) || 'LT-MO',
+            leaveTypeName: t.leaveTypeName || (typeof t.leaveType === 'string' ? t.leaveType : t.leaveType?.leaveTypeName) || 'Monthly Off',
+            days: Number(t.totalLeaveDays || t.days || t.leaveDays || 1),
+            consumedEntitlements: t.consumedEntitlements || t.selectedMonthlyOffTokens,
+          },
+        ];
+      }
+
+      // Preserve consumedEntitlements for Monthly Off
+      rawAllocations = rawAllocations.map((alloc: any) => {
+        if (isMonthlyOffLeaveType(alloc)) {
+          const fromParent = t.consumedEntitlements || t.selectedMonthlyOffTokens || (t.returnDetails?.consumedEntitlements);
+          const fromExisting = existing?.selectedLeaveTypes?.find((s) => isMonthlyOffLeaveType(s))?.consumedEntitlements;
+          if ((!alloc.consumedEntitlements || alloc.consumedEntitlements.length === 0) && Array.isArray(fromParent) && fromParent.length > 0) {
+            return { ...alloc, consumedEntitlements: fromParent };
+          }
+          if ((!alloc.consumedEntitlements || alloc.consumedEntitlements.length === 0) && Array.isArray(fromExisting) && fromExisting.length > 0) {
+            return { ...alloc, consumedEntitlements: fromExisting };
+          }
+        }
+        return alloc;
+      });
+
+      const updatedStatus = t.status || existing?.status || (t.returnDetails ? 'Returned' : 'Active');
+      const mergedRec: LeaveRecord = {
+        ...(existing || {}),
+        ...t,
+        leaveId,
+        employeeId: t.employeeId || existing?.employeeId || selectedEmployeeId,
+        employeeName: t.employeeName || existing?.employeeName || selectedEmployee?.employeeName || '',
+        farmId: t.farm || t.farmId || existing?.farmId || selectedEmployee?.farm || '',
+        designation: t.designation || existing?.designation || selectedEmployee?.designation || '',
+        leaveStartDate: t.leaveStartDate || existing?.leaveStartDate || t.transactionDate || t.startDate || '',
+        leaveEndDate: t.leaveEndDate || existing?.leaveEndDate || t.endDate,
+        expectedReturnDate: t.expectedReturnDate || existing?.expectedReturnDate || '',
+        actualReturnDate: t.actualReturnDate || existing?.actualReturnDate || t.returnDetails?.actualReturnDate,
+        totalLeaveDays: Number(
+          t.totalLeaveDays ||
+          existing?.totalLeaveDays ||
+          (rawAllocations.length > 0 ? rawAllocations.reduce((s: number, a: any) => s + (Number(a.days) || 0), 0) : 1)
+        ),
+        selectedLeaveTypes: rawAllocations,
+        status: updatedStatus,
+        remarks: t.remarks || existing?.remarks,
+        createdBy: t.assignedBy || t.createdBy || existing?.createdBy || 'Staff',
+        createdDate: t.createdDate || existing?.createdDate || '',
+      };
+      map.set(leaveId, mergedRec);
+    });
+
+    return Array.from(map.values());
+  }, [selectedEmployeeId, leaveRecords, employeeLiveRecords, employeeLiveTransactions, selectedEmployee]);
+
+  const unifiedClosures = useMemo<LeaveClosure[]>(() => {
+    const normEmpId = (selectedEmployeeId || '').trim().toLowerCase();
+    const map = new Map<string, LeaveClosure>();
+    const validLeaveIds = new Set(unifiedLeaveRecords.map((r) => r.leaveId));
+
+    // 1. Existing closures from props
+    (allClosures || []).forEach((c) => {
+      const matchEmp = !selectedEmployeeId || (c.employeeId || '').trim().toLowerCase() === normEmpId || (c.leaveId && validLeaveIds.has(c.leaveId));
+      if (matchEmp) {
+        map.set(c.leaveId || c.returnId, c);
+      }
+    });
+
+    // 2. Closures from live fetch
+    employeeLiveClosures.forEach((c) => {
+      map.set(c.leaveId || c.returnId, c);
+    });
+
+    // 3. Closures embedded inside transactions (e.g. returnDetails)
+    employeeLiveTransactions.forEach((t: any) => {
+      const leaveId = t.leaveId || t.id || t.transactionId;
+      if (t.returnDetails && leaveId && !map.has(leaveId)) {
+        const ret = t.returnDetails;
+        map.set(leaveId, {
+          returnId: ret.returnId || `RET_${leaveId}`,
+          leaveId,
+          employeeId: t.employeeId || selectedEmployeeId,
+          leaveStartDate: t.leaveStartDate || '',
+          expectedReturnDate: t.expectedReturnDate || '',
+          actualReturnDate: ret.actualReturnDate || t.actualReturnDate || '',
+          returnStatus: ret.returnStatus || 'On Time',
+          overdueDays: ret.overdueDays || 0,
+          unusedDaysRestored: ret.restoredDays || 0,
+          closedBy: ret.closedBy || 'Staff',
+          closureDate: ret.closedDate || '',
+          remarks: ret.remarks || '',
+          actualUsedDays: ret.actualUsedDays,
+          restoredEntitlements: ret.restoredEntitlements,
+        } as any);
+      }
+    });
+
+    // 4. Fallback closure synthesize for records marked Returned/Closed
+    unifiedLeaveRecords.forEach((r) => {
+      const st = String(r.status || '').trim().toLowerCase();
+      if ((st === 'returned' || st === 'closed') && !map.has(r.leaveId)) {
+        map.set(r.leaveId, {
+          returnId: (r as any).closureId || `RET_${r.leaveId}`,
+          leaveId: r.leaveId,
+          employeeId: r.employeeId,
+          leaveStartDate: r.leaveStartDate || '',
+          expectedReturnDate: r.expectedReturnDate || '',
+          actualReturnDate: r.actualReturnDate || r.expectedReturnDate || '',
+          returnStatus: 'On Time',
+          overdueDays: 0,
+          unusedDaysRestored: 0,
+          closedBy: r.createdBy || 'Staff',
+          closureDate: (r as any).lastUpdated || r.createdDate || '',
+          remarks: r.remarks || '',
+        } as any);
+      }
+    });
+
+    return Array.from(map.values());
+  }, [allClosures, employeeLiveClosures, employeeLiveTransactions, unifiedLeaveRecords, selectedEmployeeId]);
+
+  const unifiedExtensions = useMemo<LeaveExtension[]>(() => {
+    const normEmpId = (selectedEmployeeId || '').trim().toLowerCase();
+    const map = new Map<string, LeaveExtension>();
+    allExtensions.forEach((e) => {
+      if (!selectedEmployeeId || (e.employeeId || '').trim().toLowerCase() === normEmpId) {
+        map.set(e.extensionId, e);
+      }
+    });
+    employeeLiveExtensions.forEach((e) => {
+      map.set(e.extensionId, e);
+    });
+    return Array.from(map.values());
+  }, [allExtensions, employeeLiveExtensions, selectedEmployeeId]);
+
+  // Determine whether the selected employee has configured leave balances or activity
   const hasConfiguredBalances = useMemo(() => {
     if (!selectedEmployee) return false;
+    const normEmpId = selectedEmployee.employeeId.trim().toLowerCase();
     const hasSetupDoc = quotaSetups.some(
-      (s) => s.employeeId === selectedEmployee.employeeId && (s.isCompleted || s.status === 'Completed')
+      (s) => (s.employeeId || '').trim().toLowerCase() === normEmpId && (s.isCompleted || s.status === 'Completed')
     );
     const hasQuotas = employeeQuotas.some(
-      (q) => q.employeeId === selectedEmployee.employeeId
+      (q) => (q.employeeId || '').trim().toLowerCase() === normEmpId
     );
     const hasCf = carryForwardRecords.some(
-      (c) => c.employeeId === selectedEmployee.employeeId && (c.actualCarryForward ?? 0) > 0
+      (c) => (c.employeeId || '').trim().toLowerCase() === normEmpId && (c.actualCarryForward ?? 0) > 0
     );
-    return hasSetupDoc || hasQuotas || hasCf;
-  }, [selectedEmployee, quotaSetups, employeeQuotas, carryForwardRecords]);
+    const hasLeaves = unifiedLeaveRecords.length > 0;
+    return hasSetupDoc || hasQuotas || hasCf || hasLeaves;
+  }, [selectedEmployee, quotaSetups, employeeQuotas, carryForwardRecords, unifiedLeaveRecords]);
 
   // Compute authoritative balance rows dynamically ONLY for the selected employee
   const balanceRows = useMemo<AuthoritativeBalanceRow[]>(() => {
@@ -293,7 +567,11 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
       if (lt.status === 'Inactive') return;
 
       const isUnlimited = lt.quotaType === 'Unlimited';
-      const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || lt.accrualType === 'MonthlyRecurring';
+      const isMonthlyOff =
+        lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID ||
+        isMonthlyOffCategory(lt.category) ||
+        isMonthlyOffLeaveType(lt) ||
+        lt.accrualType === 'MonthlyRecurring';
       const isGaz = isGazettedCategory(lt);
 
       // Stored quota doc
@@ -313,9 +591,9 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
         financialYearId: selectedFY,
         fyStartDate: fyStart,
         fyEndDate: fyEnd,
-        leaveRecords,
-        extensions: allExtensions,
-        closures: allClosures,
+        leaveRecords: unifiedLeaveRecords,
+        extensions: unifiedExtensions,
+        closures: unifiedClosures,
       });
 
       let currentFYQuota = 0;
@@ -326,6 +604,7 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
       let currentFYUsed = 0;
       let currentFYAvailable: number | 'Unlimited' = 0;
       let totalAvailable: number | 'Unlimited' = 0;
+      let monthlyOffSchedule: MonthlyOffScheduleResult | undefined;
 
       if (isUnlimited) {
         totalEntitlement = 'Unlimited';
@@ -337,29 +616,87 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
         currentFYAvailable = 'Unlimited';
         totalAvailable = 'Unlimited';
       } else if (isMonthlyOff) {
+        const empQuotaSetup = quotaSetups.find(
+          (s) => s.employeeId === emp.employeeId && (s.financialYearId === selectedFY || !s.financialYearId)
+        );
+        const configuredMonths = empQuotaSetup?.monthlyOff?.months;
+
         const moSchedule = calculateEmployeeMonthlyOffTokens({
           employee: emp,
           financialYearId: selectedFY,
-          leaveRecords,
-          extensions: allExtensions,
-          closures: allClosures,
+          leaveRecords: unifiedLeaveRecords,
+          extensions: unifiedExtensions,
+          closures: unifiedClosures,
           minimumServiceDays: lt.minimumServiceDays ?? 1,
+          configuredMonths,
+          carryForwardRecords,
+          employeeQuotas,
         });
-        currentFYQuota = moSchedule.totalEarned;
-        carryForwardQuota = 0; // Strictly no carry-forward for Monthly Off
-        totalEntitlement = moSchedule.totalEarned;
-        totalUsed = moSchedule.totalConsumed;
-        currentFYUsed = moSchedule.totalConsumed;
-        carryForwardUsed = 0;
-        currentFYAvailable = moSchedule.totalAvailable;
-        totalAvailable = moSchedule.totalAvailable;
+
+        monthlyOffSchedule = moSchedule;
+
+        const meta = resolveMonthlyOffMetadata(lt);
+        if (meta && lt.leaveTypeId !== MONTHLY_OFF_LEAVE_TYPE_ID) {
+          // Individual month-specific leave type row (e.g. Jul Off)
+          const targetToken = getFinancialYearMonthToken(meta, selectedFY);
+          const tok = moSchedule.tokens.find((t) => t.token === targetToken);
+          if (tok) {
+            if (tok.state === 'LOCKED') {
+              currentFYQuota = 0;
+              carryForwardQuota = 0;
+              totalEntitlement = 0;
+              totalUsed = 0;
+              currentFYUsed = 0;
+              carryForwardUsed = 0;
+              currentFYAvailable = 0;
+              totalAvailable = 0;
+            } else if (tok.state === 'CONSUMED') {
+              currentFYQuota = 1;
+              carryForwardQuota = 0;
+              totalEntitlement = 1;
+              totalUsed = 1;
+              currentFYUsed = 1;
+              carryForwardUsed = 0;
+              currentFYAvailable = 0;
+              totalAvailable = 0;
+            } else {
+              currentFYQuota = 1;
+              carryForwardQuota = 0;
+              totalEntitlement = 1;
+              totalUsed = 0;
+              currentFYUsed = 0;
+              carryForwardUsed = 0;
+              currentFYAvailable = 1;
+              totalAvailable = 1;
+            }
+          } else {
+            currentFYQuota = 1;
+            carryForwardQuota = 0;
+            totalEntitlement = 1;
+            totalUsed = 0;
+            currentFYUsed = 0;
+            carryForwardUsed = 0;
+            currentFYAvailable = 1;
+            totalAvailable = 1;
+          }
+        } else {
+          // Aggregate Monthly Off row (e.g. LT-MO / Monthly Off Leaves)
+          currentFYQuota = moSchedule.totalEarned;
+          carryForwardQuota = moSchedule.totalCarriedForward || (cfDoc?.actualCarryForward ?? 0);
+          totalEntitlement = currentFYQuota + carryForwardQuota;
+          totalUsed = moSchedule.totalConsumed;
+          carryForwardUsed = Math.min(carryForwardQuota, totalUsed);
+          currentFYUsed = Math.max(0, totalUsed - carryForwardUsed);
+          currentFYAvailable = Math.max(0, currentFYQuota - currentFYUsed);
+          totalAvailable = Math.max(0, totalEntitlement - totalUsed);
+        }
       } else if (isGaz) {
         const gazSchedule = calculateEmployeeGazettedEntitlements({
           employee: emp,
           financialYearId: selectedFY,
-          leaveRecords,
-          extensions: allExtensions,
-          closures: allClosures,
+          leaveRecords: unifiedLeaveRecords,
+          extensions: unifiedExtensions,
+          closures: unifiedClosures,
           leaveTypes,
           gazettedHolidayEvents: gazettedEvents,
           minimumServiceDays: lt.minimumServiceDays ?? 1,
@@ -409,15 +746,16 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
       }
 
       // Active days
-      const activeDays = leaveRecords
+      const activeDays = unifiedLeaveRecords
         .filter(
           (r) =>
             r.employeeId === emp.employeeId &&
             (r.status === 'Active' || r.status === 'Scheduled') &&
-            r.selectedLeaveTypes?.some((s) => s.leaveTypeId === lt.leaveTypeId)
+            (r.selectedLeaveTypes?.some((s) => s.leaveTypeId === lt.leaveTypeId) ||
+              (r as any).leaveTypes?.some((s: any) => s.leaveTypeId === lt.leaveTypeId))
         )
         .reduce((sum, r) => {
-          const slt = r.selectedLeaveTypes?.find((s) => s.leaveTypeId === lt.leaveTypeId);
+          const slt = (r.selectedLeaveTypes || (r as any).leaveTypes)?.find((s: any) => s.leaveTypeId === lt.leaveTypeId);
           return sum + (slt?.days || 0);
         }, 0);
 
@@ -443,6 +781,7 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
         totalAvailable,
         activeDays,
         restoredDays: usage.restoredDays,
+        monthlyOffSchedule,
       });
     });
 
@@ -453,10 +792,11 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
     leaveTypes,
     selectedFY,
     employeeQuotas,
+    quotaSetups,
     carryForwardRecords,
-    leaveRecords,
-    allExtensions,
-    allClosures,
+    unifiedLeaveRecords,
+    unifiedExtensions,
+    unifiedClosures,
     gazettedEvents,
   ]);
 

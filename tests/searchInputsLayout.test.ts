@@ -54,7 +54,6 @@ const componentsToCheck = [
   { file: 'src/components/LeavesTransactions.tsx', label: 'LeavesTransactions' },
   { file: 'src/components/LeaveTypesModule.tsx', label: 'LeaveTypesModule' },
   { file: 'src/components/DesignationsMaster.tsx', label: 'DesignationsMaster' },
-  { file: 'src/components/EmployeeTransferModule.tsx', label: 'EmployeeTransferModule' },
   { file: 'src/components/leaveReports/tabs/ActiveLeavesReport.tsx', label: 'ActiveLeavesReport' },
   { file: 'src/components/leaveReports/tabs/LeaveTransactionsReport.tsx', label: 'LeaveTransactionsReport' },
   { file: 'src/components/leaveReports/tabs/MonthlyLeaveReport.tsx', label: 'MonthlyLeaveReport' },

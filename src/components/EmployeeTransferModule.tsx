@@ -33,8 +33,10 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   const [selectedEmpId, setSelectedEmpId] = useState(preselectedEmpId || '');
   const [newFarmId, setNewFarmId] = useState('');
   const [newDesignation, setNewDesignation] = useState('');
+  const [designations, setDesignations] = useState<Designation[]>([]);
   const [transferDate, setTransferDate] = useState(new Date().toISOString().split('T')[0]);
   const [transferRemarks, setTransferRemarks] = useState('');
+  const [isProcessing, setIsProcessing] = useState(false);
 
   // Notification Banner
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -61,7 +63,11 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       const farmSnap = await getDocs(collection(db, 'Farms'));
       setFarms(farmSnap.docs.map((d) => d.data() as Farm));
 
-      // 2. Employees
+      // 2. Designations
+      const desigSnap = await getDocs(collection(db, 'Designations'));
+      setDesignations(desigSnap.docs.map((d) => d.data() as Designation).filter(d => d.status === 'Active'));
+
+      // 3. Employees
       const empSnap = await getDocs(collection(db, 'Employees'));
       let empList = empSnap.docs.map((d) => d.data() as Employee);
       if (!isPM) {
@@ -101,9 +107,11 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   // Handle Transfer Submission
   const handleExecuteTransfer = async () => {
     setNotification(null);
+    setIsProcessing(true);
 
     if (!isPM) {
       setNotification({ type: 'error', text: 'Only Production Managers have permission to execute employee farm transfers.' });
+      setIsProcessing(false);
       return;
     }
 
@@ -178,6 +186,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
     } catch (err: any) {
       console.error('Error executing farm transfer:', err);
       setNotification({ type: 'error', text: 'Failed to execute transfer: ' + (err.message || '') });
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -306,14 +316,19 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Designation at New Farm <span className="text-slate-400 font-normal">(Optional Update)</span>
               </label>
-              <input
-                type="text"
+              <select
                 value={newDesignation}
                 onChange={(e) => setNewDesignation(e.target.value)}
-                disabled={!isPM || !selectedEmpId}
-                placeholder="e.g. Senior Poultry Farm Manager"
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
-              />
+                disabled={!isPM || !selectedEmpId || isProcessing}
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-medium"
+              >
+                <option value="">Select New Designation...</option>
+                {designations.map((d) => (
+                  <option key={d.designationId} value={d.designationName}>
+                    {d.designationName}
+                  </option>
+                ))}
+              </select>
               <p className="text-[10px] text-slate-400 mt-1">Defaults to current designation if left unchanged.</p>
             </div>
 
@@ -352,15 +367,19 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <button
                 type="button"
                 onClick={handleExecuteTransfer}
-                disabled={!isPM || !selectedEmpId || !newFarmId}
-                className={`px-6 py-2.5 rounded-xl font-semibold text-xs shadow-sm transition flex items-center gap-2 ${
-                  isPM && selectedEmpId && newFarmId
-                    ? 'bg-amber-600 hover:bg-amber-700 text-white cursor-pointer'
+                disabled={!isPM || !selectedEmpId || !newFarmId || isProcessing}
+                className={`px-6 py-2.5 rounded-xl font-semibold text-xs shadow-sm transition flex items-center justify-center gap-2 ${
+                  isPM && selectedEmpId && newFarmId && !isProcessing
+                    ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
                     : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                 }`}
               >
-                <ArrowRightLeft className="w-4 h-4" />
-                <span>Execute Farm Transfer</span>
+                {isProcessing ? (
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                ) : (
+                  <ArrowRightLeft className="w-4 h-4" />
+                )}
+                <span>{isProcessing ? 'Processing Transfer...' : 'Transfer Employee'}</span>
               </button>
             </div>
           </div>

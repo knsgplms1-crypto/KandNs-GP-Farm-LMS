@@ -66,40 +66,40 @@ service cloud.firestore {
 
     // 10. Farms Collection
     match /Farms/{farmId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       // Only Production Manager can create, update, or delete farms.
       allow create, update, delete: if isProductionManager();
     }
 
     // 7. Designations Collection
     match /Designations/{designationId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isProductionManager();
     }
 
     // 8. LeaveTypes Collection
     match /LeaveTypes/{leaveTypeId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isProductionManager();
     }
 
     // 9. GazettedHolidayEvents Collection
     match /GazettedHolidayEvents/{eventId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isProductionManager();
     }
 
     // 9b. IslamicHolidayEvents Collection
     match /IslamicHolidayEvents/{eventId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isProductionManager();
     }
 
     // 1. Employees Collection
     match /Employees/{employeeDocId} {
-      // Allow single document get by exact Employee ID for public verification; list remains strictly protected for active users
+      // Allow single document get by exact Employee ID for public verification; list remains strictly protected for authenticated users
       allow get: if true;
-      allow list: if isActiveUser();
+      allow list: if isAuthenticated();
       // Farm Manager / Office Clerk can create/update for their assigned farm; PM for any
       allow create: if isActiveUser() && isWriteStaff(request.resource.data.farm);
       allow update: if isActiveUser() && (
@@ -116,7 +116,7 @@ service cloud.firestore {
 
     // 2. LeaveBalances Collection
     match /LeaveBalances/{balanceId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isActiveUser() && (
         isProductionManager() ||
         getUserData().role == 'Farm Manager' ||
@@ -126,7 +126,7 @@ service cloud.firestore {
 
     // 3. LeaveRecords Collection
     match /LeaveRecords/{leaveId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
       allow update: if isActiveUser() && (
         isProductionManager() ||
@@ -142,7 +142,7 @@ service cloud.firestore {
 
     // 4. LeaveExtensions Collection
     match /LeaveExtensions/{extensionId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isActiveUser() && (
         isProductionManager() ||
         getUserData().role == 'Farm Manager' ||
@@ -152,7 +152,7 @@ service cloud.firestore {
 
     // 5. LeaveClosures Collection
     match /LeaveClosures/{returnId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isActiveUser() && (
         isProductionManager() ||
         getUserData().role == 'Farm Manager' ||
@@ -162,7 +162,7 @@ service cloud.firestore {
 
     // 6. FarmTransferHistory Collection
     match /FarmTransferHistory/{transferId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isActiveUser() && (
         isProductionManager() ||
         getUserData().role == 'Farm Manager' ||
@@ -172,7 +172,7 @@ service cloud.firestore {
 
     // 13. LeaveTransactions & LeavesTransactions Collections
     match /LeaveTransactions/{transactionId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isActiveUser() && (
         isProductionManager() ||
         getUserData().role == 'Farm Manager' ||
@@ -181,7 +181,7 @@ service cloud.firestore {
     }
 
     match /LeavesTransactions/{leaveId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isActiveUser() && (
         isProductionManager() ||
         getUserData().role == 'Farm Manager' ||
@@ -197,13 +197,13 @@ service cloud.firestore {
 
     // 14. FinancialYears Collection
     match /FinancialYears/{yearId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update, delete: if isProductionManager();
     }
 
     // 15. EmployeeQuotas Collection
     match /EmployeeQuotas/{quotaId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
       allow delete: if isActiveUser() && (
         isProductionManager() ||
@@ -214,7 +214,7 @@ service cloud.firestore {
 
     // 16. QuotaAdjustments Collection (Immutable Audit Log)
     match /QuotaAdjustments/{adjustmentId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
       allow update: if false; // Immutable log
       allow delete: if isActiveUser() && (
@@ -226,7 +226,7 @@ service cloud.firestore {
 
     // 17. CarryForwardRecords Collection
     match /CarryForwardRecords/{cfId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
       allow delete: if isActiveUser() && (
         isProductionManager() ||
@@ -235,9 +235,19 @@ service cloud.firestore {
       );
     }
 
-    // 18. EmployeeQuotaSetups Collection
+    // 18. EmployeeQuotaSetups & EmployeeQuotaSetup Collections
     match /EmployeeQuotaSetups/{setupId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
+      allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
+      allow delete: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
+    }
+
+    match /EmployeeQuotaSetup/{setupId} {
+      allow read: if isAuthenticated();
       allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
       allow delete: if isActiveUser() && (
         isProductionManager() ||
@@ -248,7 +258,7 @@ service cloud.firestore {
 
     // 19. AttendanceRecords Collection
     match /AttendanceRecords/{recordId} {
-      allow read: if isActiveUser();
+      allow read: if isAuthenticated();
       allow create, update: if isActiveUser() && (
         isProductionManager() ||
         getUserData().role == 'Farm Manager' ||

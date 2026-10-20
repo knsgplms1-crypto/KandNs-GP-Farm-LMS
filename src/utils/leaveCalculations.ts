@@ -22,6 +22,8 @@ import {
   getMonthTokenDisplayName,
   getMonthlyOffDisplayName,
   validateMonthlyOffTokensSelection,
+  isMonthlyOffLeaveType,
+  isMonthlyOffCategory,
   type MonthlyOffTokenInfo,
   type MonthlyOffScheduleResult,
 } from './monthlyOffUtils';
@@ -217,11 +219,29 @@ export const calculateAuthoritativeLeaveUsage = ({
   let extensionDays = 0;
   let restoredDays = 0;
 
+  const isTargetMO =
+    leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID ||
+    leaveTypeId === 'LT-003' ||
+    leaveTypeId.startsWith('LT-MO') ||
+    isMonthlyOffCategory(leaveTypeId);
+
+  const isMatchingAllocation = (item: any): boolean => {
+    if (!item) return false;
+    if (isTargetMO) {
+      return isMonthlyOffLeaveType(item);
+    }
+    const id = (item.leaveTypeId || item.id || '').trim();
+    const name = (item.leaveTypeName || item.name || '').trim();
+    if (id === leaveTypeId) return true;
+    if (name && name.toLowerCase() === leaveTypeId.toLowerCase()) return true;
+    return false;
+  };
+
   // 1. Gather all valid LeaveRecords for this employee starting in this FY
   const validRecords = leaveRecords.filter((rec) => {
     if (rec.employeeId !== employeeId) return false;
-    const st = rec.status as string;
-    if (st === 'Cancelled' || st === 'Rejected') return false;
+    const st = String(rec.status || '').trim();
+    if (st === 'Cancelled' || st === 'Rejected' || st === 'Voided' || st === 'Reversed') return false;
     return rec.leaveStartDate >= startDate && rec.leaveStartDate <= endDate;
   });
 
@@ -229,26 +249,42 @@ export const calculateAuthoritativeLeaveUsage = ({
 
   // Sum assigned days from valid records
   validRecords.forEach((rec) => {
-    if (rec.selectedLeaveTypes && Array.isArray(rec.selectedLeaveTypes)) {
-      rec.selectedLeaveTypes.forEach((slt) => {
-        if (slt.leaveTypeId === leaveTypeId && slt.days > 0) {
-          assignedDays += Number(slt.days || 0);
-        }
-      });
+    const rawAllocations = rec.selectedLeaveTypes || (rec as any).leaveTypes;
+    let allocations: any[] = Array.isArray(rawAllocations) ? rawAllocations : [];
+    if (allocations.length === 0 && (rec as any).leaveTypeId && isMatchingAllocation(rec as any)) {
+      allocations = [
+        {
+          leaveTypeId: (rec as any).leaveTypeId,
+          leaveTypeName: (rec as any).leaveTypeName,
+          days: rec.totalLeaveDays || 1,
+        },
+      ];
     }
+
+    allocations.forEach((slt) => {
+      if (isMatchingAllocation(slt)) {
+        const d = Number(slt.days || slt.deductedDays || 0);
+        if (d > 0) {
+          assignedDays += d;
+        }
+      }
+    });
   });
 
   // 2. Sum extension days for valid records
   if (extensions && Array.isArray(extensions)) {
     extensions.forEach((ext) => {
-      if (ext.employeeId !== employeeId) return false;
+      if (ext.employeeId !== employeeId) return;
       if (!validRecordIds.has(ext.leaveId)) return;
 
-      const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
+      const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || (ext as any).leaveTypes || [];
       if (Array.isArray(list)) {
         list.forEach((elt) => {
-          if (elt.leaveTypeId === leaveTypeId && elt.days > 0) {
-            extensionDays += Number(elt.days || 0);
+          if (isMatchingAllocation(elt)) {
+            const d = Number(elt.days || 0);
+            if (d > 0) {
+              extensionDays += d;
+            }
           }
         });
       }
@@ -264,12 +300,13 @@ export const calculateAuthoritativeLeaveUsage = ({
       if (cls.unusedDaysRestored && cls.unusedDaysRestored > 0) {
         // Find the corresponding record to distribute restored days across selected leave types (LIFO)
         const parentRec = validRecords.find((r) => r.leaveId === cls.leaveId);
-        if (parentRec && parentRec.selectedLeaveTypes) {
+        const parentAllocs = parentRec?.selectedLeaveTypes || (parentRec as any)?.leaveTypes;
+        if (Array.isArray(parentAllocs) && parentAllocs.length > 0) {
           let remainingToRestore = cls.unusedDaysRestored;
-          for (let i = parentRec.selectedLeaveTypes.length - 1; i >= 0 && remainingToRestore > 0; i--) {
-            const slt = parentRec.selectedLeaveTypes[i];
-            const amountForThisType = Math.min(slt.days, remainingToRestore);
-            if (slt.leaveTypeId === leaveTypeId) {
+          for (let i = parentAllocs.length - 1; i >= 0 && remainingToRestore > 0; i--) {
+            const slt = parentAllocs[i];
+            const amountForThisType = Math.min(Number(slt.days || 1), remainingToRestore);
+            if (isMatchingAllocation(slt)) {
               restoredDays += amountForThisType;
             }
             remainingToRestore -= amountForThisType;
@@ -359,7 +396,8 @@ export const calculateAuthoritativeLeaveBalance = ({
     revisedQuota = schedule.totalEarned;
     carryForward = quota?.carryForward ?? 0;
     totalEffectiveQuota = revisedQuota + carryForward;
-    remainingDays = Math.max(0, schedule.totalAvailable + carryForward);
+    usedDays = schedule.totalConsumed;
+    remainingDays = Math.max(0, totalEffectiveQuota - usedDays);
   } else if (isGazetted) {
     // System-Entitlement-Driven Gazetted Holiday: Auto-determined per holiday event & tenure
     const effectiveLt: LeaveType = leaveType || {
@@ -488,6 +526,8 @@ export const reconcileEmployeeQuotasList = ({
         minimumServiceDays: lt?.minimumServiceDays ?? 1,
       });
       const cf = Number(q.carryForward || 0);
+      const totalEffective = schedule.totalEarned + cf;
+      const used = schedule.totalConsumed;
       return {
         ...q,
         quotaType: 'Standard',
@@ -495,8 +535,8 @@ export const reconcileEmployeeQuotasList = ({
         adjustments: 0,
         revisedQuota: schedule.totalEarned,
         carryForward: cf,
-        used: usage.netUsedDays,
-        remaining: Math.max(0, schedule.totalAvailable + cf),
+        used,
+        remaining: Math.max(0, totalEffective - used),
       };
     }
 
@@ -652,7 +692,8 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       adjustments = 0;
       revisedQuota = schedule.totalEarned;
       carryForward = existingQ?.carryForward ?? 0;
-      remaining = Math.max(0, schedule.totalAvailable + carryForward);
+      usedDays = schedule.totalConsumed;
+      remaining = Math.max(0, (revisedQuota + carryForward) - usedDays);
     } else if (isGazetted) {
       const gazettedSchedule = calculateEmployeeGazettedEntitlements({
         employee: employee || (existingQ ? { employeeId: existingQ.employeeId, employeeName: existingQ.employeeName } : { employeeId }),

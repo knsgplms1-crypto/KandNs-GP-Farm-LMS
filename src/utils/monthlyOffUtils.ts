@@ -137,12 +137,23 @@ export const resolveMonthlyOffMetadata = (
 };
 
 /**
- * Checks whether a LeaveType is an individual Monthly Off Leave Type.
+ * Checks whether a LeaveType or allocation is a Monthly Off Leave Type.
  */
-export const isMonthlyOffLeaveType = (lt: Partial<LeaveType> | null | undefined): boolean => {
+export const isMonthlyOffLeaveType = (lt: Partial<LeaveType> | any | null | undefined): boolean => {
   if (!lt) return false;
-  if (lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID) return true; // Legacy aggregate
-  if (isMonthlyOffCategory(lt.category)) return true;
+  const id = typeof lt === 'string' ? lt.trim() : (lt.leaveTypeId || lt.id || '').trim();
+  const name = typeof lt === 'string' ? lt.trim() : (lt.leaveTypeName || lt.name || '').trim();
+  const cat = typeof lt === 'object' ? (lt.category || '') : '';
+  const code = typeof lt === 'object' ? (lt.leaveCode || '') : '';
+
+  if (id === MONTHLY_OFF_LEAVE_TYPE_ID || id === 'LT-003' || id.startsWith('LT-MO')) return true;
+  if (isMonthlyOffCategory(cat)) return true;
+  const lowerName = name.toLowerCase().trim();
+  if (lowerName === 'monthly off' || lowerName.includes('monthly off') || lowerName === 'monthly leave' || lowerName.includes('monthly leave')) return true;
+  if (code.toUpperCase().endsWith('-OFF') || code.toUpperCase() === 'MO-OFF' || code.toUpperCase() === 'MO' || code.toUpperCase() === 'LT-MO' || code.toUpperCase().startsWith('LT-MO-')) return true;
+  for (const m of ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']) {
+    if (lowerName.includes(m) && lowerName.includes('off')) return true;
+  }
   return resolveMonthlyOffMetadata(lt) !== null;
 };
 
@@ -364,12 +375,16 @@ export const extractConsumedMonthlyOffTokens = ({
 }): Map<string, string> => {
   const tokenToLeaveIdMap = new Map<string, string>();
 
-  // 1. Gather valid records for this employee
+  const normEmpId = (employeeId || '').trim().toLowerCase();
+
+  // 1. Gather valid records for this employee (active, scheduled, approved, overdue, returned, closed)
   const validRecords = leaveRecords.filter((rec) => {
-    if (rec.employeeId !== employeeId) return false;
+    if (!rec) return false;
+    const recEmpId = (rec.employeeId || (rec as any).empId || (rec as any).employee_id || '').trim().toLowerCase();
+    if (recEmpId !== normEmpId) return false;
     if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
-    const st = rec.status as string;
-    if (st === 'Cancelled' || st === 'Rejected') return false;
+    const st = String(rec.status || '').trim().toLowerCase();
+    if (st === 'cancelled' || st === 'rejected' || st === 'voided' || st === 'reversed') return false;
     return true;
   });
 
@@ -377,41 +392,104 @@ export const extractConsumedMonthlyOffTokens = ({
 
   // Build closures map for fast lookup of restored tokens or restored counts
   const closureByLeaveId = new Map<string, LeaveClosure>();
-  closures.forEach((c) => {
-    if (c.employeeId === employeeId && validRecordIds.has(c.leaveId)) {
-      closureByLeaveId.set(c.leaveId, c);
+  (closures || []).forEach((c) => {
+    if (!c) return;
+    const cEmpId = (c.employeeId || '').trim().toLowerCase();
+    const cLeaveId = c.leaveId || (c as any).id;
+    if ((!cEmpId || cEmpId === normEmpId) && cLeaveId && validRecordIds.has(cLeaveId)) {
+      closureByLeaveId.set(cLeaveId, c);
     }
   });
 
-  validRecords.forEach((rec) => {
-    if (!rec.selectedLeaveTypes || !Array.isArray(rec.selectedLeaveTypes)) return;
+  const fyMonths = getFinancialYearMonths(financialYearId);
 
-    rec.selectedLeaveTypes.forEach((slt) => {
+  validRecords.forEach((rec) => {
+    const rawAllocations = rec.selectedLeaveTypes || (rec as any).leaveTypes || (rec as any).childLeaveDetails || (rec as any).allocations;
+    let allocations: any[] = Array.isArray(rawAllocations) ? rawAllocations : [];
+
+    if (allocations.length === 0) {
+      const directId = (rec as any).leaveTypeId || (typeof (rec as any).leaveType === 'string' ? (rec as any).leaveType : (rec as any).leaveType?.leaveTypeId);
+      const directName = (rec as any).leaveTypeName || (typeof (rec as any).leaveType === 'string' ? (rec as any).leaveType : (rec as any).leaveType?.leaveTypeName);
+      const directCandidate = { leaveTypeId: directId, leaveTypeName: directName };
+      if (isMonthlyOffLeaveType(directCandidate) || isMonthlyOffLeaveType(rec)) {
+        allocations = [
+          {
+            leaveTypeId: directId || 'LT-MO',
+            leaveTypeName: directName || 'Monthly Off',
+            days: Number(rec.totalLeaveDays || (rec as any).days || (rec as any).leaveDays || 1),
+            consumedEntitlements: (rec as any).consumedEntitlements || (rec as any).selectedMonthlyOffTokens,
+          },
+        ];
+      }
+    }
+
+    allocations.forEach((slt) => {
       const isMo = isMonthlyOffLeaveType(slt);
-      if (!isMo || slt.days <= 0) return;
+      if (!isMo) return;
+      const assignedDays = Number(slt.days || slt.deductedDays || rec.totalLeaveDays || 1);
+      if (assignedDays <= 0) return;
+
+      // Check if closure provides actual used days or restored days
+      const closure = closureByLeaveId.get(rec.leaveId);
+      let netDays = assignedDays;
+      if (closure) {
+        if (typeof (closure as any).actualUsedDays === 'number' && (closure as any).actualUsedDays >= 0) {
+          netDays = Math.min(assignedDays, (closure as any).actualUsedDays);
+        } else if (closure.unusedDaysRestored && closure.unusedDaysRestored > 0) {
+          const restored = Math.min(assignedDays, closure.unusedDaysRestored);
+          netDays = Math.max(0, assignedDays - restored);
+        }
+      }
+      if (netDays <= 0) return;
 
       let consumedList: string[] = [];
       if (Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements.length > 0) {
         consumedList = [...slt.consumedEntitlements];
+        if (closure && closure.unusedDaysRestored > 0) {
+          if (Array.isArray(closure.restoredEntitlements) && closure.restoredEntitlements.length > 0) {
+            const restoredSet = new Set(closure.restoredEntitlements);
+            consumedList = consumedList.filter((tok) => !restoredSet.has(tok));
+          } else {
+            consumedList = consumedList.slice(0, netDays);
+          }
+        }
       } else {
-        // If no explicit consumedEntitlements array, infer token from LeaveType month metadata
         const meta = resolveMonthlyOffMetadata(slt);
         if (meta) {
           const inferToken = getFinancialYearMonthToken(meta, financialYearId);
           consumedList = [inferToken];
+        } else {
+          let normStartDate = '';
+          if (rec.leaveStartDate) {
+            const parts = String(rec.leaveStartDate).trim().split('T')[0].split(/[-/]/);
+            if (parts.length === 3) {
+              if (parts[0].length === 4) {
+                normStartDate = `${parts[0]}-${parts[1].padStart(2, '0')}`;
+              } else if (parts[2].length === 4) {
+                normStartDate = `${parts[2]}-${parts[1].padStart(2, '0')}`;
+              }
+            }
+          }
+          if (normStartDate) {
+            const startIdx = fyMonths.indexOf(normStartDate);
+            if (startIdx >= 0) {
+              for (let i = 0; i < netDays && startIdx + i < fyMonths.length; i++) {
+                consumedList.push(fyMonths[startIdx + i]);
+              }
+            } else {
+              consumedList.push(normStartDate);
+            }
+          }
         }
       }
 
-      // Check if early return restored any of these tokens
-      const closure = closureByLeaveId.get(rec.leaveId);
-      if (closure && closure.unusedDaysRestored > 0) {
-        if (Array.isArray(closure.restoredEntitlements) && closure.restoredEntitlements.length > 0) {
-          const restoredSet = new Set(closure.restoredEntitlements);
-          consumedList = consumedList.filter((tok) => !restoredSet.has(tok));
+      // If still fewer tokens than netDays, allocate from unconsumed fyMonths
+      while (consumedList.length < netDays) {
+        const nextAvail = fyMonths.find((m) => !tokenToLeaveIdMap.has(m) && !consumedList.includes(m));
+        if (nextAvail) {
+          consumedList.push(nextAvail);
         } else {
-          // If specific restored tokens weren't logged, LIFO restore
-          const numToRestore = Math.min(slt.days, closure.unusedDaysRestored);
-          consumedList = consumedList.slice(0, Math.max(0, consumedList.length - numToRestore));
+          consumedList.push(`MO_USED_${rec.leaveId}_${consumedList.length + 1}`);
         }
       }
 
@@ -422,7 +500,7 @@ export const extractConsumedMonthlyOffTokens = ({
   });
 
   // 2. Also account for any Monthly Off consumed via LeaveExtensions
-  extensions.forEach((ext) => {
+  (extensions || []).forEach((ext) => {
     if (ext.employeeId !== employeeId) return;
     if (excludeLeaveId && ext.leaveId === excludeLeaveId) return;
     if (!validRecordIds.has(ext.leaveId)) return;
@@ -709,6 +787,104 @@ export const calculateEmployeeMonthlyOffTokens = ({
     });
   }
 
+  // Compute direct net consumed days across all valid records for this employee in this FY
+  const normEmpId = (employee?.employeeId || '').trim().toLowerCase();
+  const validRecords = leaveRecords.filter((rec) => {
+    if (!rec) return false;
+    const recEmpId = (rec.employeeId || (rec as any).empId || (rec as any).employee_id || '').trim().toLowerCase();
+    if (recEmpId !== normEmpId) return false;
+    if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
+    const st = String(rec.status || '').trim().toLowerCase();
+    if (st === 'cancelled' || st === 'rejected' || st === 'voided' || st === 'reversed') return false;
+    return true;
+  });
+
+  const validRecordIds = new Set(validRecords.map((r) => r.leaveId));
+  const closureByLeaveId = new Map<string, LeaveClosure>();
+  (closures || []).forEach((c) => {
+    if (!c) return;
+    const cEmpId = (c.employeeId || '').trim().toLowerCase();
+    const cLeaveId = c.leaveId || (c as any).id;
+    if ((!cEmpId || cEmpId === normEmpId) && cLeaveId && validRecordIds.has(cLeaveId)) {
+      closureByLeaveId.set(cLeaveId, c);
+    }
+  });
+
+  let directConsumedCount = 0;
+  validRecords.forEach((rec) => {
+    const rawAllocations = rec.selectedLeaveTypes || (rec as any).leaveTypes || (rec as any).childLeaveDetails || (rec as any).allocations;
+    let allocations: any[] = Array.isArray(rawAllocations) ? rawAllocations : [];
+    if (allocations.length === 0) {
+      const directId = (rec as any).leaveTypeId || (typeof (rec as any).leaveType === 'string' ? (rec as any).leaveType : (rec as any).leaveType?.leaveTypeId);
+      const directName = (rec as any).leaveTypeName || (typeof (rec as any).leaveType === 'string' ? (rec as any).leaveType : (rec as any).leaveType?.leaveTypeName);
+      const directCandidate = { leaveTypeId: directId, leaveTypeName: directName };
+      if (isMonthlyOffLeaveType(directCandidate) || isMonthlyOffLeaveType(rec)) {
+        allocations = [
+          {
+            leaveTypeId: directId || 'LT-MO',
+            leaveTypeName: directName || 'Monthly Off',
+            days: Number(rec.totalLeaveDays || (rec as any).days || (rec as any).leaveDays || 1),
+            consumedEntitlements: (rec as any).consumedEntitlements || (rec as any).selectedMonthlyOffTokens,
+          },
+        ];
+      }
+    }
+
+    allocations.forEach((slt) => {
+      if (!isMonthlyOffLeaveType(slt)) return;
+      const assigned = Number(slt.days || slt.deductedDays || rec.totalLeaveDays || 1);
+      if (assigned <= 0) return;
+      const closure = closureByLeaveId.get(rec.leaveId);
+      let netUsed = assigned;
+      if (closure) {
+        if (typeof (closure as any).actualUsedDays === 'number' && (closure as any).actualUsedDays >= 0) {
+          netUsed = Math.min(assigned, (closure as any).actualUsedDays);
+        } else if (closure.unusedDaysRestored && closure.unusedDaysRestored > 0) {
+          const restored = Math.min(assigned, closure.unusedDaysRestored);
+          netUsed = Math.max(0, assigned - restored);
+        }
+      }
+      if (netUsed > 0) {
+        directConsumedCount += netUsed;
+      }
+    });
+  });
+
+  (extensions || []).forEach((ext) => {
+    if (ext.employeeId !== employee?.employeeId) return;
+    if (excludeLeaveId && ext.leaveId === excludeLeaveId) return;
+    if (!validRecordIds.has(ext.leaveId)) return;
+    const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
+    list.forEach((elt: any) => {
+      if (isMonthlyOffLeaveType(elt) && elt.days > 0) {
+        directConsumedCount += Number(elt.days);
+      }
+    });
+  });
+
+  // If directConsumedCount exceeds consumedTokens.length, consume from available tokens
+  let neededToConsume = directConsumedCount - consumedTokens.length;
+  if (neededToConsume > 0) {
+    for (const tok of tokens) {
+      if (neededToConsume <= 0) break;
+      if (tok.state === 'EARNED_AVAILABLE') {
+        tok.state = 'CONSUMED';
+        if (!consumedTokens.includes(tok.token)) {
+          consumedTokens.push(tok.token);
+        }
+        const aIdx = availableTokens.indexOf(tok.token);
+        if (aIdx >= 0) {
+          availableTokens.splice(aIdx, 1);
+        }
+        neededToConsume--;
+      }
+    }
+  }
+
+  const finalTotalEarned = earnedTokens.length;
+  const finalTotalConsumed = Math.max(consumedTokens.length, directConsumedCount);
+  const finalTotalAvailable = Math.max(0, finalTotalEarned - finalTotalConsumed);
+
   return {
     financialYearId,
     currentEntitlementMonth: currentMonthToken,
@@ -717,9 +893,9 @@ export const calculateEmployeeMonthlyOffTokens = ({
     availableTokens,
     consumedTokens,
     lockedTokens,
-    totalEarned: earnedTokens.length,
-    totalAvailable: availableTokens.length,
-    totalConsumed: consumedTokens.length,
+    totalEarned: finalTotalEarned,
+    totalAvailable: finalTotalAvailable,
+    totalConsumed: finalTotalConsumed,
     totalLocked: lockedTokens.length,
     totalCarriedForward,
   };

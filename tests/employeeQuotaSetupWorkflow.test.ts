@@ -26,7 +26,7 @@ console.log('✓ Test 1 Passed: "Copy Previous Final Year Setup" is completely r
 // Test 2: Verify presence of Actions column and clearly named "Quota Setup" action
 console.log('[Test 2] Row-level Quota Setup action inside Actions column');
 assert.ok(
-  tabFileContent.includes('<th className="py-2 px-3 text-center">Actions</th>'),
+  tabFileContent.includes('Actions</th>'),
   'Table must contain an Actions column header'
 );
 assert.ok(

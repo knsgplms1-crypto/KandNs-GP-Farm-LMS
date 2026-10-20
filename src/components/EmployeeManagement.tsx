@@ -1545,7 +1545,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     <th className="px-4 py-3 font-semibold">Designation</th>
                     <th className="px-4 py-3 font-semibold">Employee Joining Date</th>
                     <th className="px-4 py-3 font-semibold">Total Service</th>
-                    <th className="px-4 py-3 font-semibold">Time in Current Farm</th>
+                    <th className="px-4 py-3 font-semibold">Age</th>
                     <th className="px-4 py-3 font-semibold">Employee Location</th>
                     <th className="px-4 py-3 font-semibold text-right">Action</th>
                   </tr>
@@ -1587,7 +1587,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           {calculateTotalService(emp.joiningDate)}
                         </td>
                         <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
-                          {calculateTimeInCurrentFarm(emp, allTransfers)}
+                          {calculateTotalAge(emp.dateOfBirth)}
                         </td>
                         <td className="px-4 py-3 text-slate-700 font-medium text-[11px]">
                           {emp.location || getFarmDisplayName(emp.farm) || '—'}
@@ -1701,18 +1701,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 >
                   <User className="w-3.5 h-3.5" />
                   <span>Employee Bio Data</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDetailsTab('transfer')}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    detailsTab === 'transfer'
-                      ? 'bg-white text-blue-700 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                  <span>Transfer History</span>
                 </button>
               </div>
             </div>
@@ -1911,62 +1899,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 </div>
               </div>
 
-              {/* Card 3: Leave Entitlement Eligibility */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3">
-                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-100 flex items-center gap-1.5">
-                  <Shield className="w-4 h-4 text-purple-600" />
-                  Leave Entitlement Setup Eligibility
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-semibold text-slate-800 block">Monthly Off Leaves</span>
-                      <span className="text-[10px] text-slate-500">12 Monthly recurring off entitlement</span>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                      selectedEmployee.monthlyOffEligible !== false
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-200 text-slate-600'
-                    }`}>
-                      {selectedEmployee.monthlyOffEligible !== false ? 'Eligible' : 'Not Eligible'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-semibold text-slate-800 block">Gazetted Leaves</span>
-                      <span className="text-[10px] text-slate-500">Official National holidays entitlement</span>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                      selectedEmployee.gazettedEligible !== false
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-200 text-slate-600'
-                    }`}>
-                      {selectedEmployee.gazettedEligible !== false ? 'Eligible' : 'Not Eligible'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-semibold text-slate-800 block">Islamic Holidays</span>
-                      <span className="text-[10px] text-slate-500">Eid & Islamic festival entitlement</span>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                      selectedEmployee.islamicEligible !== false
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-200 text-slate-600'
-                    }`}>
-                      {selectedEmployee.islamicEligible !== false ? 'Eligible' : 'Not Eligible'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: TRANSFER (COMPLETE TRANSFER HISTORY) */}
-          {detailsTab === 'transfer' && (
-            <div className="space-y-6 animate-fadeIn">
               {/* Complete Transfer History Table */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs space-y-4">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">

@@ -45,7 +45,6 @@ const expectedSidebarOrder: MainNavModule[] = [
   'Leave Reports',
   'Leave Types',
   'Employee Management',
-  'Employee Transfer',
   'Designations',
   'Attendance Management',
   'Farm Management',
@@ -59,7 +58,7 @@ const expectedSidebarOrder: MainNavModule[] = [
 assert.strictEqual(
   flattenedNavItems.length,
   expectedSidebarOrder.length,
-  `Sidebar must have exactly 15 navigation items, found ${flattenedNavItems.length}`
+  `Sidebar must have exactly 14 navigation items, found ${flattenedNavItems.length}`
 );
 
 expectedSidebarOrder.forEach((expectedLabel, idx) => {
