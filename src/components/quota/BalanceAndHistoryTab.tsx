@@ -222,7 +222,21 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
     return isPM || (userFarmId && empFarm === userFarmId);
   };
 
-  // Flatten table rows: For each active employee, show their leave types
+  // Card Leave Types strictly for Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL)
+  const cardLeaveTypes = useMemo(() => {
+    return leaveTypes.filter((lt) => {
+      if (lt.status !== 'Active') return false;
+      if (lt.quotaType === 'Unlimited') return false; // Exclude LWP
+      const name = (lt.leaveTypeName || '').toUpperCase();
+      const code = (lt.leaveCode || '').toUpperCase();
+      const isAL = name.includes('ANNUAL') || code === 'AL' || name === 'AL';
+      const isCL = name.includes('CASUAL') || code === 'CL' || name === 'CL';
+      const isSL = name.includes('SICK') || code === 'SL' || name === 'SL';
+      return isAL || isCL || isSL;
+    });
+  }, [leaveTypes]);
+
+  // Flatten table rows: For each active employee, show their card leave types (AL, CL, SL only)
   const balanceRows = useMemo(() => {
     const rows: {
       employeeId: string;
@@ -256,7 +270,7 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
           farm: emp.farm,
           designation: emp.designation,
           leaveTypeId: '-',
-          leaveTypeName: 'All Leave Types',
+          leaveTypeName: 'Card Leaves (AL, CL, SL)',
           category: '-',
           quotaType: 'Standard',
           openingCarryForward: 0,
@@ -268,44 +282,38 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
         return;
       }
 
-      // Display configured leave types
-      leaveTypes
-        .filter((lt) => lt.status === 'Active')
-        .forEach((lt) => {
-          if (lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID && selectedLtId !== MONTHLY_OFF_LEAVE_TYPE_ID) {
-            // Skip legacy summary LT-MO container so individual monthly types are cleanly displayed
-            return;
-          }
-          if (selectedLtId !== 'ALL' && lt.leaveTypeId !== selectedLtId) return;
+      // Display configured card leave types (AL, CL, SL only)
+      cardLeaveTypes.forEach((lt) => {
+        if (selectedLtId !== 'ALL' && lt.leaveTypeId !== selectedLtId) return;
 
-          const q = empQuotasList.find((item) => item.leaveTypeId === lt.leaveTypeId);
-          const isUnlimited = lt.quotaType === 'Unlimited';
+        const q = empQuotasList.find((item) => item.leaveTypeId === lt.leaveTypeId);
+        const isUnlimited = lt.quotaType === 'Unlimited';
 
-          const openingCarryForward = q?.carryForward || 0;
-          const assignedEntitled = isUnlimited ? 0 : (q?.revisedQuota ?? q?.originalQuota ?? 0);
-          const used = q?.used || 0;
-          const availableBalance = isUnlimited ? 'Unlimited' : (q?.remaining ?? Math.max(0, assignedEntitled + openingCarryForward - used));
+        const openingCarryForward = q?.carryForward || 0;
+        const assignedEntitled = isUnlimited ? 0 : (q?.revisedQuota ?? q?.originalQuota ?? 0);
+        const used = q?.used || 0;
+        const availableBalance = isUnlimited ? 'Unlimited' : (q?.remaining ?? Math.max(0, assignedEntitled + openingCarryForward - used));
 
-          rows.push({
-            employeeId: emp.employeeId,
-            employeeName: emp.employeeName,
-            farm: emp.farm,
-            designation: emp.designation,
-            leaveTypeId: lt.leaveTypeId,
-            leaveTypeName: lt.leaveTypeName,
-            category: lt.category,
-            quotaType: lt.quotaType,
-            openingCarryForward,
-            assignedEntitled,
-            used,
-            availableBalance,
-            isConfigured: true,
-          });
+        rows.push({
+          employeeId: emp.employeeId,
+          employeeName: emp.employeeName,
+          farm: emp.farm,
+          designation: emp.designation,
+          leaveTypeId: lt.leaveTypeId,
+          leaveTypeName: lt.leaveTypeName,
+          category: lt.category,
+          quotaType: lt.quotaType,
+          openingCarryForward,
+          assignedEntitled,
+          used,
+          availableBalance,
+          isConfigured: true,
         });
+      });
     });
 
     return rows;
-  }, [activeEmployees, setupsMap, empQuotasMap, leaveTypes, selectedLtId, statusFilter]);
+  }, [activeEmployees, setupsMap, empQuotasMap, cardLeaveTypes, selectedLtId, statusFilter]);
 
   return (
     <div className="space-y-6">
@@ -483,21 +491,19 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
             </div>
           )}
 
-          {/* Leave Type Filter */}
+          {/* Leave Type Filter (AL, CL, SL Only) */}
           <div>
             <select
               value={selectedLtId}
               onChange={(e) => setSelectedLtId(e.target.value)}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 cursor-pointer"
             >
-              <option value="ALL">All Leave Types</option>
-              {leaveTypes
-                .filter((l) => l.status === 'Active')
-                .map((lt) => (
-                  <option key={lt.leaveTypeId} value={lt.leaveTypeId}>
-                    {lt.leaveTypeName} ({lt.leaveTypeId})
-                  </option>
-                ))}
+              <option value="ALL">All Quota Leave Types (AL, CL, SL)</option>
+              {cardLeaveTypes.map((lt) => (
+                <option key={lt.leaveTypeId} value={lt.leaveTypeId}>
+                  {lt.leaveTypeName} ({lt.leaveTypeId})
+                </option>
+              ))}
             </select>
           </div>
 

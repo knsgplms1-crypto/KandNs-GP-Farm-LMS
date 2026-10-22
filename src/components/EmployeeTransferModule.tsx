@@ -3,7 +3,7 @@ import { collection, getDocs, doc, setDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
-import { Employee, Farm, FarmTransferRecord } from '../types';
+import { Employee, Farm, FarmTransferRecord, Designation } from '../types';
 import { formatDate } from '../utils/validation';
 import { calculateTimeSpentAtFarm } from '../utils/serviceCalculator';
 import {

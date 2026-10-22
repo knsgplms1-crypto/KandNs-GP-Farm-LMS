@@ -602,8 +602,40 @@ export const reconcileEmployeeQuotasList = ({
 };
 
 /**
+ * Determines whether a leave type is strictly quota-based (Annual Leave, Casual Leave, Sick Leave).
+ * Non-quota leaves (Monthly Off, Gazetted Public Holidays, Islamic Holidays, Leave Without Pay)
+ * must not require employee quota setup or create/consume quota balances, quota deductions,
+ * quota adjustments, or Carry Forward records.
+ */
+export const isQuotaBasedLeaveType = (ltOrId: LeaveType | string | null | undefined): boolean => {
+  if (!ltOrId) return false;
+  const id = typeof ltOrId === 'string' ? ltOrId.trim() : (ltOrId.leaveTypeId || '').trim();
+  const code = typeof ltOrId === 'object' ? (ltOrId.leaveCode || '').toUpperCase().trim() : '';
+  const name = typeof ltOrId === 'object' ? (ltOrId.leaveTypeName || '').toLowerCase().trim() : '';
+  const cat = typeof ltOrId === 'object' ? (ltOrId.category || '').toLowerCase().trim() : '';
+
+  // 1. Non-quota explicit exclusions
+  if (id === MONTHLY_OFF_LEAVE_TYPE_ID || id === 'LT-003' || id.startsWith('LT-MO') || cat.includes('monthly') || name.includes('monthly')) return false;
+  if (cat.includes('gazetted') || name.includes('gazetted')) return false;
+  if (cat.includes('islamic') || cat.includes('eid') || id.includes('ISL') || id.includes('EID') || name.includes('eid') || name.includes('islamic')) return false;
+  if (code === 'LWP' || id === 'LT-005' || name.includes('without pay') || name.includes('lwp')) return false;
+
+  // 2. Quota-based explicitly: AL, CL, SL
+  if (code === 'AL' || code === 'CL' || code === 'SL') return true;
+  if (id === 'LT-001' || id === 'LT-002' || id === 'LT-004') return true;
+  if (name.includes('annual') || name.includes('casual') || name.includes('sick')) return true;
+
+  // If card category and not unlimited or LWP
+  if (cat.includes('card') && !name.includes('without pay') && code !== 'LWP') return true;
+
+  return false;
+};
+
+/**
  * Synchronizes authoritative live balance and quota values to Firestore batch.
  * Updates both `EmployeeQuotas` document and `LeaveBalances` document for the employee.
+ * Only applies to QUOTA-BASED leave types (AL, CL, SL).
+ * Non-quota leaves (LWP, Monthly Off, Gazetted, Islamic) never create or consume quota records.
  */
 export const syncAuthoritativeFirestoreLeaveData = ({
   batch,
@@ -641,6 +673,11 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   const now = new Date().toISOString();
 
   leaveTypes.forEach((lt) => {
+    // Non-quota leaves (LWP, Monthly Off, Gazetted, Islamic) must not create or update employee quota records or leave balance documents
+    if (!isQuotaBasedLeaveType(lt)) {
+      return;
+    }
+
     const quotaDocId = `${employeeId}_${financialYearId}_${lt.leaveTypeId}`;
     const existingQ = quotas.find(
       (q) => q.employeeId === employeeId && q.financialYearId === financialYearId && q.leaveTypeId === lt.leaveTypeId

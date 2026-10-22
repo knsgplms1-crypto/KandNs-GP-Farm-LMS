@@ -118,13 +118,10 @@ export interface LeaveType {
   lastUpdatedBy?: string;
 }
 
-export type EmployeeRegistrationType = 'New Employee' | 'Already in Service';
-
 export interface Employee {
   employeeId: string; // Required, immutable, unique
   employeeName: string;
   fatherName?: string; // Optional Father Name
-  registrationType?: EmployeeRegistrationType | string; // 1. Employee Registration Type
   designation: string;
   farm: string; // Farm ID
   joiningDate: string; // YYYY-MM-DD

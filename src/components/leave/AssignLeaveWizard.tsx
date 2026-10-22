@@ -31,6 +31,7 @@ import {
   getFinancialYearDateRange,
   calculateAuthoritativeLeaveUsage,
   syncAuthoritativeFirestoreLeaveData,
+  isQuotaBasedLeaveType,
 } from '../../utils/leaveCalculations';
 import {
   calculateEmployeeServiceDays,
@@ -44,6 +45,8 @@ import {
   MonthlyOffScheduleResult,
   MonthlyOffTokenInfo,
   getMonthTokenDisplayName,
+  getMonthlyOffDisplayName,
+  isMonthlyOffLeaveType,
 } from '../../utils/monthlyOffUtils';
 import {
   calculateEmployeeIslamicSchedule,
@@ -919,10 +922,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       employeeQuotaSetup !== null &&
       (employeeQuotaSetup.isCompleted || employeeQuotaSetup.status === 'Completed');
     if (!isQuotaConfigured) {
-      setStepError(
-        'Leave Quota Not Configured. Please configure this employee\'s Leave Quota in Quota Management before assigning leave.'
-      );
-      return false;
+      // Quota configuration is required for quota-based leaves (Annual Leave, Casual Leave, Sick Leave).
+      // Non-quota leaves (LWP, Monthly Off, Gazetted, Islamic) do not require employee quota setup.
+      // If the user allocates quota-based leaves in Step 2, validateCategoryStep blocks with:
+      // "Leave Quota Not Configured. Please configure this employee's Leave Quota in Quota Management before assigning leave."
     }
     setStepError(null);
     return true;
@@ -930,6 +933,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
   // Category Step Validation
   const validateCategoryStep = (typesList: LeaveType[]) => {
+    // 0. Enforce Quota Configuration strictly for Quota-based leaves (AL, CL, SL)
+    const isQuotaConfigured =
+      employeeQuotaSetup !== null &&
+      (employeeQuotaSetup.isCompleted || employeeQuotaSetup.status === 'Completed');
+    for (const lt of typesList) {
+      const days = allocatedDays[lt.leaveTypeId] || 0;
+      if (days > 0 && isQuotaBasedLeaveType(lt) && !isQuotaConfigured) {
+        setStepError(
+          'Leave Quota Not Configured. Please configure this employee\'s Leave Quota in Quota Management before assigning leave.'
+        );
+        return false;
+      }
+    }
     // 1. Enforce Minimum Service Days requirement for any entered leave type
     for (const lt of typesList) {
       const days = allocatedDays[lt.leaveTypeId] || 0;
@@ -1442,158 +1458,278 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }
       }
 
-      const childLeaveDetails: ChildLeaveDetail[] = [];
-      const selectedList: SelectedLeaveTypeAllocation[] = Object.entries(allocatedDays)
-        .filter(([_, days]) => days > 0)
-        .map(([rawLtId, days]) => {
-          const isCF = rawLtId.startsWith('CF_');
-          const ltId = isCF ? rawLtId.split('_').slice(3).join('_') : rawLtId;
-          const sourceFYIdFromToken = isCF ? rawLtId.split('_')[1] : targetFYId;
-          const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
-          const bal = employeeBalances[ltId];
-          const isUnlimited = !isCF && lt?.quotaType === 'Unlimited';
-          const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
-          const isGaz = lt ? isGazettedCategory(lt) : false;
-          const gazEnts = isGaz && gazettedSchedule ? gazettedSchedule.entitlements.filter((e) => e.leaveTypeId === ltId) : [];
-          const gazEarnedCount = gazEnts.filter((e) => e.state !== 'LOCKED').length;
-          const gazConsumedCount = gazEnts.filter((e) => e.state === 'CONSUMED').length;
-          const gazAvailableCount = gazEnts.filter((e) => e.state === 'EARNED_AVAILABLE' || e.state === 'CARRIED_FORWARD').length;
-
-          const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID');
-          const cfIslamicEnt = isCF && isIsl && islamicSchedule ? islamicSchedule.cfEntitlements.find((e) => e.token === rawLtId) : null;
-          const currentFyIslamicEnt = !isCF && isIsl && islamicSchedule ? islamicSchedule.currentFyEntitlements.find((e) => e.leaveTypeId === ltId) : null;
-
-          const quotaDoc = employeeFYQuotas[ltId];
-          const setupQuota = employeeQuotaSetup?.basicQuotas?.[ltId];
-          const matchedCF = employeeCarryForwardRecords.find(
-            (r) => r.leaveTypeId === ltId && r.status === 'Completed' && r.newFinancialYearId === targetFYId
-          );
-          const cf = quotaDoc?.carryForward !== undefined && quotaDoc.carryForward !== null
-            ? quotaDoc.carryForward
-            : (matchedCF?.actualCarryForward ?? 0);
-
-          const prevTotal = isCF && cfIslamicEnt
-            ? cfIslamicEnt.entitledDays
-            : !isCF && currentFyIslamicEnt
-            ? (isUnlimited ? 'Unlimited' : currentFyIslamicEnt.entitledDays)
-            : isMonthlyOff && monthlyOffSchedule
-            ? monthlyOffSchedule.totalEarned
-            : isGaz && gazettedSchedule
-            ? gazEarnedCount
-            : isIsl
-            ? (quotaDoc ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) : setupQuota !== undefined ? setupQuota : (bal?.totalQuota ?? (lt?.maximumQuota || 0)))
-            : bal
-            ? bal.totalQuota
-            : (lt?.maximumQuota || 0);
-
-          const prevRemaining = isCF && cfIslamicEnt
-            ? cfIslamicEnt.remainingDays
-            : !isCF && currentFyIslamicEnt
-            ? (isUnlimited ? 'Unlimited' : currentFyIslamicEnt.remainingDays)
-            : isUnlimited
-            ? 'Unlimited'
-            : isMonthlyOff && monthlyOffSchedule
-            ? monthlyOffSchedule.totalAvailable
-            : isGaz && gazettedSchedule
-            ? gazAvailableCount
-            : isIsl
-            ? (currentFyIslamicEnt ? currentFyIslamicEnt.remainingDays : getIslamicLeaveRemainingBalance(lt))
-            : bal
-            ? bal.remaining
-            : (lt?.maximumQuota || 0);
-
-          const prevUsed = isCF && cfIslamicEnt
-            ? cfIslamicEnt.usedDays
-            : !isCF && currentFyIslamicEnt
-            ? currentFyIslamicEnt.usedDays
-            : isMonthlyOff && monthlyOffSchedule
-            ? monthlyOffSchedule.totalConsumed
-            : isGaz && gazettedSchedule
-            ? gazConsumedCount
-            : isIsl
-            ? (currentFyIslamicEnt ? currentFyIslamicEnt.usedDays : 0)
-            : bal
-            ? bal.used
-            : 0;
-
-          const newUsed = prevUsed + days;
-          const newRemaining = isUnlimited
-            ? 'Unlimited'
-            : isMonthlyOff && monthlyOffSchedule
-            ? Math.max(0, monthlyOffSchedule.totalAvailable - days)
-            : isGaz && gazettedSchedule
-            ? Math.max(0, gazAvailableCount - days)
-            : isCF && cfIslamicEnt
-            ? Math.max(0, cfIslamicEnt.remainingDays - days)
-            : isIsl && currentFyIslamicEnt
-            ? Math.max(0, currentFyIslamicEnt.remainingDays - days)
-            : isIsl
-            ? Math.max(0, (typeof prevRemaining === 'number' ? prevRemaining : 0) - days)
-            : Math.max(0, (typeof prevTotal === 'number' ? prevTotal : 0) - newUsed);
-
-          const gazTokensForThisLT = isGaz
-            ? selectedGazettedTokens.filter((tok) => {
-                const e = gazettedSchedule?.entitlements.find((x) => x.token === tok);
-                return e ? e.leaveTypeId === ltId : tok.includes(ltId);
-              })
-            : [];
-
-          if (isGaz && days > 0 && gazTokensForThisLT.length !== days) {
-            throw new Error(`Gazetted token mismatch for "${lt?.leaveTypeName || ltId}": requested ${days} day(s), but found ${gazTokensForThisLT.length} matching selected token(s).`);
-          }
-
-          if (isMonthlyOff && days > 0 && selectedMonthlyOffTokens.length !== days) {
-            throw new Error(`Monthly Off token mismatch: requested ${days} day(s), but found ${selectedMonthlyOffTokens.length} selected token(s).`);
-          }
-
-          const detailObj: ChildLeaveDetail = {
-            leaveTypeId: ltId,
-            leaveTypeName: isCF
-              ? `${lt?.leaveTypeName || ltId} (Carried Forward from ${sourceFYIdFromToken})`
-              : (lt?.leaveTypeName || ltId),
-            days,
-            previousBalance: prevRemaining,
-            deductedDays: days,
-            remainingBalance: newRemaining,
-          };
-          if (isCF) {
-            (detailObj as any).isCarriedForward = true;
-            (detailObj as any).sourceFinancialYearId = sourceFYIdFromToken;
-            detailObj.consumedEntitlements = [rawLtId];
-          } else if (isMonthlyOff && selectedMonthlyOffTokens.length > 0) {
-            detailObj.consumedEntitlements = [...selectedMonthlyOffTokens];
-          } else if (isGaz && gazTokensForThisLT.length > 0) {
-            detailObj.consumedEntitlements = [...gazTokensForThisLT];
-          } else if (isIsl) {
-            detailObj.consumedEntitlements = [`${targetFYId}_${ltId}`];
-          }
-
-          childLeaveDetails.push(detailObj);
-
-          const allocObj: SelectedLeaveTypeAllocation = {
-            leaveTypeId: ltId,
-            leaveTypeName: isCF
-              ? `${lt?.leaveTypeName || ltId} (Carried Forward from ${sourceFYIdFromToken})`
-              : (lt?.leaveTypeName || ltId),
-            days,
-            previousBalance: prevRemaining,
-            deductedDays: days,
-            remainingBalance: newRemaining,
-          };
-          if (isCF) {
-            (allocObj as any).isCarriedForward = true;
-            (allocObj as any).sourceFinancialYearId = sourceFYIdFromToken;
-            allocObj.consumedEntitlements = [rawLtId];
-          } else if (isMonthlyOff && selectedMonthlyOffTokens.length > 0) {
-            allocObj.consumedEntitlements = [...selectedMonthlyOffTokens];
-          } else if (isGaz && gazTokensForThisLT.length > 0) {
-            allocObj.consumedEntitlements = [...gazTokensForThisLT];
-          } else if (isIsl) {
-            allocObj.consumedEntitlements = [`${targetFYId}_${ltId}`];
-          }
-
-          return allocObj;
+      // Re-validate Islamic / Eid entitlements against fresh database records to prevent duplicate consumption
+      const eidDaysTotal = calculateSubtotal(eidLeaves);
+      if (eidDaysTotal > 0) {
+        const freshIslamicSchedule = calculateEmployeeIslamicSchedule({
+          employee: selectedEmployee,
+          financialYearId: targetFYId,
+          islamicLeaveTypes: eidLeaves,
+          holidayEvents: islamicHolidayEvents,
+          leaveRecords: freshExisting,
+          extensions: employeeExtensions,
+          closures: employeeClosures,
+          carryForwardRecords: employeeCarryForwardRecords,
+          employeeQuotas: Object.values(employeeFYQuotas),
+          quotaSetup: employeeQuotaSetup,
+          balances: employeeBalances,
         });
+
+        for (const lt of eidLeaves) {
+          const requested = allocatedDays[lt.leaveTypeId] || 0;
+          if (requested > 0) {
+            const isUnlimited = lt.quotaType === 'Unlimited';
+            const curEnt = freshIslamicSchedule?.currentFyEntitlements?.find((e) => e.leaveTypeId === lt.leaveTypeId);
+            const remaining = curEnt ? curEnt.remainingDays : 0;
+            if (!isUnlimited && requested > remaining) {
+              setStepError(
+                `Authoritative Duplicate Check Failed: "${lt.leaveTypeName}" has already been assigned or exceeds available entitlement (${remaining} day(s) remaining).`
+              );
+              setSubmitting(false);
+              return;
+            }
+          }
+        }
+      }
+
+      // Explicit Authoritative Backend Duplicate Checks:
+      // 1. Monthly Off duplicate check
+      if (selectedMonthlyOffTokens.length > 0) {
+        const alreadyConsumedTokens = new Set<string>();
+        freshExisting.forEach((rec) => {
+          if (rec.employeeId !== selectedEmployee.employeeId) return;
+          const st = String(rec.status || '').trim();
+          if (st === 'Cancelled' || st === 'Rejected' || st === 'Voided') return;
+          const list = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
+          list.forEach((slt: any) => {
+            if (isMonthlyOffLeaveType(slt) && Array.isArray(slt.consumedEntitlements)) {
+              slt.consumedEntitlements.forEach((tok: string) => alreadyConsumedTokens.add(tok));
+            }
+          });
+        });
+
+        for (const tok of selectedMonthlyOffTokens) {
+          if (alreadyConsumedTokens.has(tok)) {
+            const displayMonth = getMonthlyOffDisplayName({ consumedEntitlements: [tok] });
+            setStepError(
+              `Authoritative Duplicate Check Failed: Monthly Off for ${displayMonth} (${tok}) has already been assigned to this employee.`
+            );
+            setSubmitting(false);
+            return;
+          }
+        }
+      }
+
+      // 2. Gazetted Holidays duplicate check
+      if (selectedGazettedTokens.length > 0) {
+        const alreadyConsumedGaz = new Set<string>();
+        freshExisting.forEach((rec) => {
+          if (rec.employeeId !== selectedEmployee.employeeId) return;
+          const st = String(rec.status || '').trim();
+          if (st === 'Cancelled' || st === 'Rejected' || st === 'Voided') return;
+          const list = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
+          list.forEach((slt: any) => {
+            if (isGazettedCategory(slt) && Array.isArray(slt.consumedEntitlements)) {
+              slt.consumedEntitlements.forEach((tok: string) => alreadyConsumedGaz.add(tok));
+            }
+          });
+        });
+
+        for (const tok of selectedGazettedTokens) {
+          if (alreadyConsumedGaz.has(tok)) {
+            setStepError(
+              `Authoritative Duplicate Check Failed: Gazetted Holiday entitlement (${tok}) has already been assigned to this employee.`
+            );
+            setSubmitting(false);
+            return;
+          }
+        }
+      }
+
+      const childLeaveDetails: ChildLeaveDetail[] = [];
+      const selectedList: SelectedLeaveTypeAllocation[] = [];
+
+      for (const [rawLtId, days] of Object.entries(allocatedDays)) {
+        if (!days || days <= 0) continue;
+        const isCF = rawLtId.startsWith('CF_');
+        const ltId = isCF ? rawLtId.split('_').slice(3).join('_') : rawLtId;
+        const sourceFYIdFromToken = isCF ? rawLtId.split('_')[1] : targetFYId;
+        const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+        const bal = employeeBalances[ltId];
+        const isUnlimited = !isCF && lt?.quotaType === 'Unlimited';
+        const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
+        const isGaz = lt ? isGazettedCategory(lt) : false;
+        const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID');
+
+        // Non-Quota Category 1: Monthly Off
+        if (isMonthlyOff && selectedMonthlyOffTokens.length > 0) {
+          for (const tok of selectedMonthlyOffTokens) {
+            const tokInfo = monthlyOffSchedule?.tokens.find((t) => t.token === tok);
+            const isTokCF = tokInfo?.isCarriedForward || tok.startsWith('CF_');
+            const displayLabel = isTokCF
+              ? `${getMonthlyOffDisplayName({ consumedEntitlements: [tok] })} (Carried Forward from ${tokInfo?.sourceFinancialYearId || 'Prev FY'})`
+              : getMonthlyOffDisplayName({ consumedEntitlements: [tok] });
+
+            const detail: ChildLeaveDetail = {
+              leaveTypeId: ltId,
+              leaveTypeName: displayLabel,
+              days: 1,
+              previousBalance: '—',
+              deductedDays: 1,
+              remainingBalance: '—',
+              consumedEntitlements: [tok],
+            };
+            if (isTokCF) {
+              (detail as any).isCarriedForward = true;
+              (detail as any).sourceFinancialYearId = tokInfo?.sourceFinancialYearId;
+            }
+            childLeaveDetails.push(detail);
+
+            const alloc: SelectedLeaveTypeAllocation = {
+              leaveTypeId: ltId,
+              leaveTypeName: displayLabel,
+              days: 1,
+              previousBalance: '—',
+              deductedDays: 1,
+              remainingBalance: '—',
+              consumedEntitlements: [tok],
+            };
+            if (isTokCF) {
+              (alloc as any).isCarriedForward = true;
+              (alloc as any).sourceFinancialYearId = tokInfo?.sourceFinancialYearId;
+            }
+            selectedList.push(alloc);
+          }
+          continue;
+        }
+
+        // Non-Quota Category 2: Gazetted Public Holidays
+        if (isGaz) {
+          const gazTokensForThisLT = selectedGazettedTokens.filter((tok) => {
+            const e = gazettedSchedule?.entitlements.find((x) => x.token === tok);
+            return e ? e.leaveTypeId === ltId : tok.includes(ltId);
+          });
+          const gazEnt = gazettedSchedule?.entitlements.find((e) => e.leaveTypeId === ltId);
+          const holidayName = gazEnt?.leaveTypeName || lt?.leaveTypeName || ltId;
+
+          const detail: ChildLeaveDetail = {
+            leaveTypeId: ltId,
+            leaveTypeName: holidayName,
+            days,
+            previousBalance: '—',
+            deductedDays: days,
+            remainingBalance: '—',
+            consumedEntitlements: [...gazTokensForThisLT],
+          };
+          childLeaveDetails.push(detail);
+
+          const alloc: SelectedLeaveTypeAllocation = {
+            leaveTypeId: ltId,
+            leaveTypeName: holidayName,
+            days,
+            previousBalance: '—',
+            deductedDays: days,
+            remainingBalance: '—',
+            consumedEntitlements: [...gazTokensForThisLT],
+          };
+          selectedList.push(alloc);
+          continue;
+        }
+
+        // Non-Quota Category 3: Islamic Holidays
+        if (isIsl) {
+          const cfIslamicEnt = isCF && islamicSchedule ? islamicSchedule.cfEntitlements.find((e) => e.token === rawLtId) : null;
+          const curEnt = !isCF && islamicSchedule ? islamicSchedule.currentFyEntitlements.find((e) => e.leaveTypeId === ltId) : null;
+          const holidayName = isCF
+            ? `${cfIslamicEnt?.leaveTypeName || lt?.leaveTypeName || ltId} (${cfIslamicEnt?.sourceLabel || `Carried Forward from ${sourceFYIdFromToken}`})`
+            : (curEnt?.leaveTypeName || lt?.leaveTypeName || ltId);
+
+          const curRemaining = curEnt?.remainingDays ?? '—';
+          const newRemaining = typeof curRemaining === 'number' ? Math.max(0, curRemaining - days) : '—';
+
+          const detail: ChildLeaveDetail = {
+            leaveTypeId: ltId,
+            leaveTypeName: holidayName,
+            days,
+            previousBalance: curRemaining,
+            deductedDays: days,
+            remainingBalance: newRemaining,
+            consumedEntitlements: [`${targetFYId}_${ltId}`],
+          };
+          if (isCF) {
+            (detail as any).isCarriedForward = true;
+            (detail as any).sourceFinancialYearId = sourceFYIdFromToken;
+            detail.consumedEntitlements = [rawLtId];
+          }
+          childLeaveDetails.push(detail);
+
+          const alloc: SelectedLeaveTypeAllocation = {
+            leaveTypeId: ltId,
+            leaveTypeName: holidayName,
+            days,
+            previousBalance: curRemaining,
+            deductedDays: days,
+            remainingBalance: newRemaining,
+            consumedEntitlements: [`${targetFYId}_${ltId}`],
+          };
+          if (isCF) {
+            (alloc as any).isCarriedForward = true;
+            (alloc as any).sourceFinancialYearId = sourceFYIdFromToken;
+            alloc.consumedEntitlements = [rawLtId];
+          }
+          selectedList.push(alloc);
+          continue;
+        }
+
+        // Non-Quota Category 4: Leave Without Pay (LWP)
+        const isLWP = ltId === 'LT-005' || ltId === 'LT-004' || lt?.leaveCode === 'LWP' || (lt?.leaveTypeName || '').toLowerCase().includes('without pay');
+        if (isLWP || isUnlimited) {
+          const detail: ChildLeaveDetail = {
+            leaveTypeId: ltId,
+            leaveTypeName: lt?.leaveTypeName || ltId,
+            days,
+            previousBalance: 'Unlimited',
+            deductedDays: days,
+            remainingBalance: 'Unlimited',
+          };
+          childLeaveDetails.push(detail);
+
+          const alloc: SelectedLeaveTypeAllocation = {
+            leaveTypeId: ltId,
+            leaveTypeName: lt?.leaveTypeName || ltId,
+            days,
+            previousBalance: 'Unlimited',
+            deductedDays: days,
+            remainingBalance: 'Unlimited',
+          };
+          selectedList.push(alloc);
+          continue;
+        }
+
+        // Quota-Based Categories: Annual Leave, Casual Leave, Sick Leave (AL, CL, SL)
+        const prevRemaining = getCardLeaveRemainingBalance(lt);
+        const newRemaining = Math.max(0, prevRemaining - days);
+
+        const detail: ChildLeaveDetail = {
+          leaveTypeId: ltId,
+          leaveTypeName: lt?.leaveTypeName || ltId,
+          days,
+          previousBalance: prevRemaining,
+          deductedDays: days,
+          remainingBalance: newRemaining,
+        };
+        childLeaveDetails.push(detail);
+
+        const alloc: SelectedLeaveTypeAllocation = {
+          leaveTypeId: ltId,
+          leaveTypeName: lt?.leaveTypeName || ltId,
+          days,
+          previousBalance: prevRemaining,
+          deductedDays: days,
+          remainingBalance: newRemaining,
+        };
+        selectedList.push(alloc);
+      }
 
       const batch = writeBatch(db);
 

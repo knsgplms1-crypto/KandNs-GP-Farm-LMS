@@ -39,25 +39,49 @@ assert.ok(
 );
 console.log('✓ Test 2 Passed: Row-level "Quota Setup" button is rendered in the Actions column.');
 
-// Test 3: Verify removal of bottom/page-level "Next Setup" on Step 1
-console.log('[Test 3] Removal of page-level Next Setup on Step 1');
+// Test 3: Verify 2-step wizard configuration (Step 1 and Step 2 only)
+console.log('[Test 3] Verify strict 2-step wizard configuration');
 assert.ok(
-  tabFileContent.includes('{currentStep > 1 && ('),
-  'Bottom navigation must only be rendered for currentStep > 1'
+  tabFileContent.includes('Step {currentStep} of 2'),
+  'Wizard must display Step X of 2 progress indicator'
 );
-console.log('✓ Test 3 Passed: Bottom/page-level Next Setup button completely removed from Step 1.');
+assert.strictEqual(
+  tabFileContent.includes('Step 3:'),
+  false,
+  'Wizard must not contain Step 3'
+);
+assert.strictEqual(
+  tabFileContent.includes('Step 4:'),
+  false,
+  'Wizard must not contain Step 4'
+);
+assert.strictEqual(
+  tabFileContent.includes('Step 5:'),
+  false,
+  'Wizard must not contain Step 5'
+);
+assert.strictEqual(
+  tabFileContent.includes('Step 6:'),
+  false,
+  'Wizard must not contain Step 6'
+);
+console.log('✓ Test 3 Passed: Strict 2-step wizard workflow verified with no legacy steps 3-6.');
 
-// Test 4: Verify navigation back to employee list
-console.log('[Test 4] Navigation back to employee list from Step 2 and after save on Step 6');
+// Test 4: Verify navigation back to dashboard / employee list and review summary
+console.log('[Test 4] Navigation and summary navigation');
 assert.ok(
-  tabFileContent.includes("currentStep === 2 ? 'Back to Employee List' : 'Back'"),
-  'Step 2 back button must indicate returning to the Employee List'
+  tabFileContent.includes("currentStep === 1 ? 'Back to Dashboard' : 'Back'"),
+  'Step 1 back button must indicate returning to Dashboard'
 );
 assert.ok(
-  tabFileContent.includes('setCurrentStep(1);'),
-  'Saving on Step 6 and resetting must navigate back to Step 1 (Employee List)'
+  tabFileContent.includes('Review Summary'),
+  'Step 1 must have a Review Summary button'
 );
-console.log('✓ Test 4 Passed: Clean navigation back to the employee list verified.');
+assert.ok(
+  tabFileContent.includes('Confirm & Assign Quota'),
+  'Step 2 must have Confirm & Assign Quota button'
+);
+console.log('✓ Test 4 Passed: Clean navigation and confirmation flow verified.');
 
 // Test 5: Verify synchronous isolation between Employee A and Employee B
 console.log('[Test 5] Verify clicking Quota Setup on Employee A never opens Employee B setup');

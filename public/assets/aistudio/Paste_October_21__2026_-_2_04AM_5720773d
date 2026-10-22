@@ -1,0 +1,866 @@
+MASTER CHANGE REQUEST: LMS LEAVE ASSIGNMENT, QUOTA MANAGEMENT, AND CROSS-MODULE INTEGRATION
+
+PROJECT:
+K&N's GP Poultry Farm Leave Management System (LMS)
+
+IMPORTANT:
+This is a targeted modification of the existing LMS, not a request to rebuild the application.
+
+The objective is to correct and integrate the existing Leave Assignment Wizard, Quota Management, Employee Quota Setup, Quota Balance, Carry Forward, Leave Assignment History, Leave Transactions, Attendance Management, and any other modules directly affected by these changes.
+
+Do not modify unrelated modules or redesign the entire application.
+
+==================================================
+1. MANDATORY PRE-IMPLEMENTATION CODE AUDIT
+==================================================
+
+Before making changes, inspect the existing application and identify:
+
+- The current Leave Assignment Wizard and all its steps.
+- Existing leave assignment services and backend validation.
+- Leave type definitions and configuration.
+- Employee Quota Setup implementation.
+- Quota Management dashboard and its cards, filters, statuses, and actions.
+- Quota Balance calculations and display.
+- Carry Forward policies, calculations, and records.
+- Leave assignment history and transaction records.
+- Attendance Management integration with leave assignments.
+- Firestore collections, document structures, IDs, and relationships.
+- Existing eligibility, minimum-service, financial-year, date, and duplicate-assignment rules.
+- All other services, queries, calculations, and components that depend on leave quotas or assignments.
+
+Determine the actual data model from the existing source code. Do not assume that collection names, field names, document IDs, or service functions are different from their actual implementation.
+
+Create an internal dependency map of every affected module, component, service, calculation, query, and validation.
+
+Then implement the required changes consistently across all affected areas.
+
+Do not stop after changing only the user interface. Update all relevant backend logic, Firestore operations, calculations, and integrations.
+
+==================================================
+2. CORE LEAVE QUOTA POLICY
+==================================================
+
+The LMS must distinguish between leave types that have quotas and leave types that do not.
+
+A. QUOTA-BASED LEAVE TYPES
+
+Only the following leave types are quota-based:
+
+1. Annual Leave (AL)
+2. Casual Leave (CL)
+3. Sick Leave (SL)
+
+Existing quota configuration, balance calculations, eligibility rules, and Carry Forward policies for these three leave types must continue to work according to their existing configurations.
+
+Do not introduce new hardcoded quota limits or replace existing policies with invented rules.
+
+B. NON-QUOTA LEAVE TYPES
+
+The following leave categories must not use the employee quota system:
+
+1. Monthly Off Leaves
+2. Gazetted Public Holidays
+3. Islamic Holidays
+4. Leave Without Pay (LWP)
+
+These categories must not require employee quota configuration.
+
+They must not generate or consume employee quota balances.
+
+They must not create quota deductions, quota adjustments, or Carry Forward balances.
+
+However, their assignment records and history must be preserved and accessible wherever relevant.
+
+Important distinction:
+
+Removing quota functionality does NOT mean removing leave types, deleting their assignments, or removing their history.
+
+Monthly Off, Gazetted Holidays, Islamic Holidays, and LWP must remain assignable under their respective existing rules.
+
+==================================================
+3. PRESERVE THE EXISTING LEAVE ASSIGNMENT WIZARD
+==================================================
+
+Keep the existing Combined Leave Assignment Wizard.
+
+Preserve its existing general structure, layout, navigation, visual theme, and Step 1 and Step 2 behavior wherever possible.
+
+Do not replace the wizard with an unrelated new workflow.
+
+The wizard must continue to support the following steps.
+
+--------------------------------------------------
+STEP 1: EMPLOYEE & BASIC LEAVE INFORMATION
+--------------------------------------------------
+
+Preserve the existing Step 1 fields and behavior.
+
+Do not unnecessarily change:
+
+- Employee selection.
+- Employee identification.
+- Financial Year selection.
+- Existing basic leave information.
+- Existing joining-date and eligibility checks.
+- Existing date handling and validation.
+- Existing employee-related business rules.
+
+Only make changes that are strictly necessary for correct integration with the revised leave assignment and quota architecture.
+
+The selected employee and Financial Year must be consistently available to subsequent steps.
+
+--------------------------------------------------
+STEP 2: ANNUAL, CASUAL, SICK, AND LEAVE WITHOUT PAY
+--------------------------------------------------
+
+Preserve the existing Step 2 form and its current general behavior.
+
+This step must continue to support:
+
+- Annual Leave (AL)
+- Casual Leave (CL)
+- Sick Leave (SL)
+- Leave Without Pay (LWP)
+
+For AL, CL, and SL:
+
+- Use the authoritative configured employee quota.
+- Calculate available balances correctly.
+- Apply existing eligibility and assignment rules.
+- Apply existing quota deduction and validation rules.
+- Prevent assignments that violate the applicable quota rules.
+- Preserve existing behavior for editing, extending, and closing assignments.
+
+For LWP:
+
+- Do not require an employee quota.
+- Do not calculate or deduct a quota balance.
+- Do not create a quota adjustment or Carry Forward record.
+- Continue to allow assignment according to the existing LWP rules.
+- Save the LWP assignment and its history correctly.
+- Preserve any existing LWP date, eligibility, and assignment validations.
+
+Do not accidentally apply AL, CL, or SL quota restrictions to LWP.
+
+Do not break existing AL, CL, or SL functionality while implementing the new non-quota behavior.
+
+--------------------------------------------------
+STEP 3: MONTHLY OFF LEAVES
+--------------------------------------------------
+
+Monthly Off Leaves must remain available in the Leave Assignment Wizard.
+
+Monthly Off Leaves are not quota-based.
+
+Remove all dependencies on employee quota configuration, quota balances, quota deductions, quota adjustments, and Carry Forward for Monthly Off Leaves.
+
+Preserve the existing card-based assignment interface and visual style.
+
+Allow the authorized user to select and assign multiple eligible Monthly Off cards in one operation.
+
+Example:
+
+If the user is making an assignment in April and January, February, and March Monthly Off assignments are eligible and have not already been assigned, the user must be able to select:
+
+- Jan Off
+- Feb Off
+- Mar Off
+
+and assign all three in the same operation.
+
+This is an example of the required functionality, not a hardcoded list of months.
+
+The available cards must be determined dynamically from the selected employee, selected Financial Year, existing Monthly Off configuration, applicable dates, eligibility, and assignment history.
+
+Requirements:
+
+1. Display the correct month-specific Monthly Off label.
+2. Preserve the existing Monthly Off master leave type and its configured behavior.
+3. Respect the existing minimum-service requirement and other rules configured in Leave Type Management.
+4. Do not hardcode minimum-service values if they are configurable.
+5. Do not require the employee to have a configured quota.
+6. Do not create any quota deduction or quota balance record.
+7. Allow multiple eligible Monthly Off cards to be selected together.
+8. Save every selected Monthly Off assignment correctly.
+9. Prevent duplicate assignments for the same employee and the same applicable Monthly Off period.
+10. Enforce duplicate prevention in backend logic, not only in the UI.
+11. Do not offer an already-assigned Monthly Off period as a new assignment.
+12. Preserve assignment history and the correct original month label.
+13. Validate that the selected Monthly Off belongs to the applicable Financial Year and date range.
+
+For example, a January Monthly Off assignment must retain the label "Jan Off" wherever it is displayed.
+
+Do not generate a label using the current calendar month when displaying an older Monthly Off assignment.
+
+Use the original assignment or transaction data as the authoritative source for the Monthly Off label.
+
+==================================================
+4. STEP 4: GAZETTED PUBLIC HOLIDAYS
+==================================================
+
+Gazetted Public Holidays must remain available in the Leave Assignment Wizard.
+
+These holidays are not quota-based.
+
+Remove all dependencies on employee quota configuration, quota balances, quota deductions, quota adjustments, and Carry Forward for Gazetted Public Holidays.
+
+Preserve the existing card-based selection interface and visual style.
+
+Allow the authorized user to select and assign multiple eligible Gazetted Holiday cards in one operation.
+
+Example:
+
+The user may select 14 August and another eligible Gazetted Holiday and assign both in a single operation.
+
+The available holidays must be generated or retrieved from the existing authoritative holiday configuration and event records for the selected Financial Year.
+
+Requirements:
+
+1. Display the correct holiday name.
+2. Display the correct date.
+3. Associate each assignment with its actual holiday event.
+4. Use the correct Financial Year.
+5. Respect existing holiday configuration and employee eligibility rules.
+6. Do not require employee quota configuration.
+7. Do not deduct or modify any quota balance.
+8. Do not create Carry Forward records.
+9. Save the assignment history for every selected holiday.
+10. Prevent duplicate assignment of the same holiday event to the same employee.
+11. Enforce duplicate prevention in the backend.
+12. Do not create duplicate holiday events when the wizard is opened repeatedly.
+13. Preserve the existing Gazetted Holiday Management and configuration behavior unless a directly related change is necessary.
+
+If the existing application generates Gazetted Holiday events automatically, preserve that architecture and correct it only where necessary.
+
+Do not hardcode a single holiday date as a permanent rule when the existing system supports Financial Year-specific events.
+
+==================================================
+5. STEP 5: ISLAMIC HOLIDAYS
+==================================================
+
+Islamic Holidays must remain available in the Leave Assignment Wizard.
+
+These holidays are not quota-based.
+
+Remove all dependencies on employee quota configuration, quota balances, quota deductions, quota adjustments, and Carry Forward for Islamic Holidays.
+
+Preserve the existing card-based interface and visual style.
+
+Allow the authorized user to select and assign multiple eligible Islamic Holiday cards in one operation.
+
+Examples of Islamic Holiday events include:
+
+- Ashura / Muharram
+- Eid-ul-Fitr
+- Eid-ul-Adha
+- 12 Rabi-ul-Awwal
+
+Use the existing configured Islamic Holiday types, IDs, event records, and rules found in the current application. Do not introduce duplicate leave type definitions.
+
+DATE HANDLING:
+
+Islamic Holiday dates must support both:
+
+- Islamic date, where available and supported by the existing application.
+- Gregorian/English date.
+
+The Gregorian date must be associated with the relevant event and Financial Year because Islamic holidays move between Gregorian calendar dates from year to year.
+
+EVENT GENERATION AND CORRECTION:
+
+1. Preserve the existing Islamic Holiday configuration and event-generation architecture.
+2. Generate or prepare relevant Financial Year-specific holiday events using the existing application rules.
+3. Avoid creating duplicate events when the process runs more than once.
+4. Allow an authorized user to correct the Gregorian date when an official announcement or moon sighting requires a change, using the existing permissions and appropriate event-editing interface.
+5. Ensure that assignments reference the correct holiday event and date.
+6. Do not silently overwrite an authorized date correction with a previously generated date.
+7. Respect existing eligibility and assignment rules.
+8. Do not require employee quota configuration.
+9. Do not deduct any quota.
+10. Do not create Carry Forward records.
+11. Save a separate, correct assignment history record for each assigned Islamic Holiday.
+12. Prevent duplicate assignment of the same holiday event to the same employee.
+13. Enforce duplicate prevention in backend logic.
+
+Do not assume that a calculated Islamic calendar date is always the final officially announced date.
+
+Use the existing event configuration and authorized correction mechanism.
+
+==================================================
+6. FINAL STEP: ASSIGNMENT SUMMARY
+==================================================
+
+Preserve the existing final summary step or implement the required summary within the current wizard structure if necessary.
+
+The summary must accurately display all assignments selected or created during the current wizard operation.
+
+Include, where applicable:
+
+- Employee ID
+- Employee Name
+- Financial Year
+- Leave Type
+- Leave or Holiday Name
+- Monthly Off month label
+- Start Date
+- End Date
+- Relevant event date
+- Assignment status
+- Applicable quota information for AL, CL, and SL only
+
+For non-quota leave types, do not display misleading quota deductions, available balances, or Carry Forward values.
+
+Before saving, validate all selected assignments again.
+
+When the user confirms the operation:
+
+- Save all valid assignments.
+- Prevent duplicates.
+- Preserve the correct relationship between employee, leave type, Financial Year, and event.
+- Handle partial failures safely.
+- Avoid silently reporting success when some assignments have failed.
+- Provide clear feedback about successful and unsuccessful assignments.
+
+Do not create duplicate records when a user retries an operation.
+
+==================================================
+7. QUOTA MANAGEMENT DASHBOARD
+==================================================
+
+The existing Quota Management dashboard is important and must be preserved.
+
+Do not rebuild or redesign it unnecessarily.
+
+Preserve the existing:
+
+- Dashboard cards.
+- Employee counts.
+- Pending and configured statuses.
+- Employee search.
+- Filters.
+- Actions.
+- Navigation.
+- Quota Setup entry points.
+- Existing layout and styling.
+- Other working quota-management features.
+
+However, update any calculations, counts, queries, or status logic that incorrectly expects Monthly Off, Gazetted Holidays, or Islamic Holidays to have employee quotas.
+
+The dashboard must consider only AL, CL, and SL when determining whether an employee's quota configuration is complete.
+
+Do not classify an employee as having an incomplete quota setup merely because the employee has no quota for Monthly Off, Gazetted Holidays, or Islamic Holidays.
+
+The non-quota categories must not cause false Pending, Missing Quota, or Incomplete Configuration statuses.
+
+Maintain the intended meaning of the existing dashboard cards and filters.
+
+If an existing card or count is based on the number of employees requiring quota setup, preserve its purpose and update only the underlying quota eligibility logic.
+
+Do not remove dashboard cards or filters simply because the quota architecture is changing.
+
+Do not make unrelated visual changes.
+
+==================================================
+8. EMPLOYEE QUOTA SETUP
+==================================================
+
+Preserve the existing Employee Quota Setup module.
+
+Keep its existing:
+
+- Employee search.
+- Filters.
+- Quota Setup Status filtering.
+- Employee selection.
+- Setup actions.
+- Configuration workflow.
+- Navigation.
+- Relevant status indicators.
+- UI theme and layout.
+
+Only AL, CL, and SL may be configured as employee quotas.
+
+Requirements:
+
+1. Create or update quota configuration only for AL, CL, and SL.
+2. Preserve existing configuration policies and validation for those leave types.
+3. Do not create employee quota records for Monthly Off.
+4. Do not create employee quota records for Gazetted Holidays.
+5. Do not create employee quota records for Islamic Holidays.
+6. Do not create employee quota records for LWP.
+7. Do not require quota configuration for these non-quota leave types.
+8. Ensure that the dashboard and setup status logic considers only AL, CL, and SL.
+9. Preserve existing filters and employee search functionality.
+10. Ensure that saving quota configuration does not generate unrelated leave assignments.
+11. Ensure that resetting or editing quota configuration does not accidentally delete leave assignment history.
+
+Do not redesign this module or remove working features.
+
+==================================================
+9. QUOTA BALANCE
+==================================================
+
+Update the Quota Balance module so that it displays quota information only for:
+
+- Annual Leave (AL)
+- Casual Leave (CL)
+- Sick Leave (SL)
+
+Preserve the existing search, employee selection, filters, calculations, and UI behavior wherever possible.
+
+Do not display quota balances for:
+
+- Monthly Off Leaves
+- Gazetted Public Holidays
+- Islamic Holidays
+- Leave Without Pay
+
+These categories must not have artificial quota balances.
+
+Their assignment information belongs in the appropriate leave assignment history and transaction views.
+
+Ensure that:
+
+1. AL, CL, and SL balances are calculated from authoritative quota data.
+2. Existing Carry Forward policies for AL, CL, and SL continue to work.
+3. Existing valid quota adjustments are handled correctly.
+4. Non-quota assignments never reduce AL, CL, or SL balances unless the existing business rules explicitly and correctly require an unrelated operation. Do not invent such a relationship.
+5. No quota records are generated merely to make the balance screen appear complete.
+6. Missing quota configuration for a non-quota leave type is not reported as an error.
+7. Employee quota configuration status is not incorrectly inferred from the existence of non-quota balances.
+
+Do not disturb existing correct AL, CL, or SL calculations.
+
+==================================================
+10. CARRY FORWARD MODULE
+==================================================
+
+Carry Forward must apply only to:
+
+- Annual Leave (AL)
+- Casual Leave (CL)
+- Sick Leave (SL)
+
+Continue to follow the existing Carry Forward policies and configurations for these leave types.
+
+Do not introduce new Carry Forward percentages, limits, expiration periods, or eligibility rules.
+
+The following categories must never participate in quota Carry Forward:
+
+- Monthly Off Leaves
+- Gazetted Public Holidays
+- Islamic Holidays
+- Leave Without Pay
+
+Requirements:
+
+1. Exclude non-quota leave types from Carry Forward eligibility.
+2. Exclude them from Carry Forward calculations.
+3. Do not generate Carry Forward records for them.
+4. Do not show them as pending Carry Forward items.
+5. Do not create zero-value or placeholder Carry Forward records for them.
+6. Preserve existing AL, CL, and SL Carry Forward functionality.
+7. Preserve employee filters and relevant UI functionality.
+8. Ensure that non-quota assignments do not affect Carry Forward totals.
+9. Ensure that Carry Forward status calculations do not report missing records for non-quota leave types.
+
+If the existing system uses a specific collection or service for Carry Forward, update its logic consistently without unnecessarily changing the established data model.
+
+==================================================
+11. LEAVE ASSIGNMENT HISTORY AND TRANSACTIONS
+==================================================
+
+Removing quota functionality must not remove assignment history.
+
+Every successfully assigned leave or holiday must be recorded in the existing authoritative assignment/transaction architecture.
+
+This includes:
+
+- Annual Leave
+- Casual Leave
+- Sick Leave
+- Leave Without Pay
+- Monthly Off Leaves
+- Gazetted Public Holidays
+- Islamic Holidays
+
+Preserve the existing collection structure and record relationships unless the audit identifies a necessary, narrowly scoped change.
+
+Each assignment record must preserve the applicable information supported by the existing data model, including:
+
+- Employee ID
+- Employee reference
+- Leave Type ID
+- Leave Type Name
+- Leave or Holiday Name
+- Monthly Off month label, where applicable
+- Holiday Event ID, where applicable
+- Financial Year
+- Start Date
+- End Date
+- Assignment status
+- Creation timestamp
+- Relevant modification information
+
+Use the actual existing schema and field names.
+
+Do not introduce redundant records or create multiple conflicting sources of truth.
+
+Ensure that the assignment history can distinguish between different Monthly Off periods and different holiday events.
+
+Ensure that LWP assignment history is preserved even though LWP does not use a quota.
+
+Do not calculate non-quota leave assignments by reading quota balances.
+
+If a leave assignment is voided, deleted, cancelled, or otherwise invalidated under the existing workflow, ensure that downstream modules use the correct current authoritative status.
+
+Do not leave stale assignments active in downstream calculations.
+
+Preserve existing transaction recovery and balance-reversal behavior for AL, CL, and SL.
+
+For non-quota assignments, do not perform artificial quota recovery because no quota was deducted.
+
+==================================================
+12. ATTENDANCE MANAGEMENT INTEGRATION
+==================================================
+
+Attendance Management must use the authoritative leave assignment and transaction data.
+
+Do not independently invent leave labels or derive leave status from quota balances.
+
+Requirements:
+
+1. Display the correct leave type and applicable assignment status.
+2. Display the original Monthly Off label, such as "Jan Off", rather than the current calendar month name.
+3. Display the correct Gazetted Holiday name and date.
+4. Display the correct Islamic Holiday name and event date.
+5. Recognize valid LWP assignments according to the existing attendance rules.
+6. Respect the actual assignment start and end dates.
+7. Respect the selected Financial Year and applicable date boundaries.
+8. Update attendance information when an assignment is correctly edited, extended, closed, voided, or deleted.
+9. Do not display stale leave codes after an assignment has been invalidated.
+10. Do not create leave assignments or quota deductions merely because an attendance record is created or edited.
+11. Do not allow attendance processing to create quota records for non-quota leave types.
+12. Preserve existing manual attendance editing, finalization, and historical record behavior.
+13. Preserve the existing P/A attendance behavior and unrelated attendance functionality.
+
+Use the existing authoritative synchronization mechanism where one is already implemented.
+
+If the application has a function such as syncAuthoritativeFirestoreLeaveData or an equivalent synchronization service, inspect its implementation and update it only as needed.
+
+Ensure that assignment creation, editing, deletion, voiding, extension, and closure trigger the appropriate downstream refresh or synchronization.
+
+Avoid unnecessary duplicate queries and duplicate records.
+
+Do not rebuild Attendance Management.
+
+==================================================
+13. OTHER AFFECTED MODULES AND SERVICES
+==================================================
+
+Inspect the application for any additional modules that directly depend on the affected quota or leave assignment logic.
+
+These may include:
+
+- Active Leaves
+- Leave Return Closure
+- Leaves Transactions
+- Leave Reports
+- Employee Leave Summaries
+- Dashboard counts
+- Leave eligibility checks
+- Leave date calculations
+- Quota synchronization services
+- Financial Year processing
+- Export or reporting functions
+
+Only update modules where the audit confirms a real dependency on the revised quota or assignment behavior.
+
+Requirements:
+
+- Do not remove existing working features.
+- Do not redesign unrelated screens.
+- Do not modify Employee Management unnecessarily.
+- Do not modify Authentication or user permissions unnecessarily.
+- Do not change Leave Type Management rules unless a directly related defect requires it.
+- Do not change the Financial Year convention.
+- Do not create new modules merely to work around existing implementation issues.
+- Preserve existing permissions and authorization checks.
+- Keep all affected modules consistent with the same authoritative data.
+
+The application uses a Financial Year running from 1 July through 30 June. Preserve the existing Financial Year convention and ID format used by the current application.
+
+==================================================
+14. BACKEND VALIDATION AND DATA INTEGRITY
+==================================================
+
+All critical business rules must be enforced in the authoritative write path, not only in the UI.
+
+Implement or preserve backend validation for:
+
+- Employee existence and eligibility.
+- Applicable leave type.
+- Minimum service requirements.
+- Financial Year boundaries.
+- Valid start and end dates.
+- Existing leave assignment rules.
+- Duplicate Monthly Off assignments.
+- Duplicate Gazetted Holiday assignments.
+- Duplicate Islamic Holiday assignments.
+- Applicable AL, CL, and SL quota limits.
+- Existing authorization and permission rules.
+
+For non-quota categories, skip quota validation but retain all relevant non-quota business rules.
+
+Prevent duplicate assignments even when:
+
+- The user clicks Save more than once.
+- The user retries after a network error.
+- Two requests arrive at nearly the same time.
+- The same wizard is opened multiple times.
+- An assignment already exists in Firestore.
+
+Use appropriate Firestore transactions, atomic writes, deterministic identifiers, or another safe method compatible with the existing architecture.
+
+Do not rely solely on disabled buttons or hidden cards to prevent duplicates.
+
+Do not silently ignore write failures.
+
+Ensure that the UI receives an accurate result from the backend.
+
+Do not report an assignment as successful unless the required write operation has succeeded.
+
+==================================================
+15. FIRESTORE DATA AND ARCHITECTURE SAFETY
+==================================================
+
+Inspect the existing Firestore collections, indexes, document IDs, services, and security rules before changing data operations.
+
+Use the existing authoritative data sources.
+
+Do not create a parallel or conflicting leave assignment system.
+
+Do not delete existing employees or modify employee profiles.
+
+The current project has employees, but employee quota setup and leave assignments have not yet been configured. Nevertheless, inspect the actual Firestore state and source code before making assumptions.
+
+Do not run destructive cleanup against unrelated collections.
+
+Do not delete or reset the database.
+
+Do not remove leave type definitions needed by Monthly Off, Gazetted Holidays, Islamic Holidays, or LWP.
+
+Do not remove their historical assignment support.
+
+If schema changes are necessary, keep them narrowly scoped, backward-compatible where practical, and consistent with the existing application.
+
+Do not weaken Firestore security rules.
+
+Do not bypass existing authentication or role-based authorization.
+
+==================================================
+16. UI AND USER EXPERIENCE REQUIREMENTS
+==================================================
+
+Preserve the existing LMS theme, visual style, navigation, and layout.
+
+Do not introduce an unnecessary redesign.
+
+Keep existing working:
+
+- Cards
+- Tables
+- Search fields
+- Filters
+- Employee dropdowns
+- Actions
+- Wizard navigation
+- Confirmation dialogs
+- Status labels
+- Responsive layouts
+
+Only make UI changes necessary to reflect the revised quota and assignment rules.
+
+In the Leave Assignment Wizard:
+
+- Show the correct available cards for the selected employee and Financial Year.
+- Allow multiple eligible cards to be selected in Steps 3, 4, and 5.
+- Make assigned or unavailable events clearly distinguishable.
+- Do not present non-quota categories as requiring a quota.
+- Show clear validation messages.
+- Show an accurate final summary.
+- Prevent accidental duplicate submissions.
+
+Do not introduce unnecessary SVG search icons into searchable fields if the existing LMS convention removes those icons.
+
+Do not change unrelated visual components.
+
+==================================================
+17. TESTING REQUIREMENTS
+==================================================
+
+After implementing the changes, run the available project checks, including the existing build, type checks, lint checks, and automated tests where available.
+
+Do not claim that tests passed unless they were actually executed and passed.
+
+Add or update tests for the affected business rules.
+
+At minimum, verify the following scenarios.
+
+TEST A: QUOTA-BASED LEAVES
+
+1. AL quota setup still works.
+2. CL quota setup still works.
+3. SL quota setup still works.
+4. Existing quota balance calculations remain correct.
+5. Existing Carry Forward rules for AL, CL, and SL still work.
+6. Existing quota validations remain effective.
+
+TEST B: MONTHLY OFF
+
+1. Monthly Off can be assigned without employee quota setup.
+2. Multiple eligible Monthly Off cards can be assigned in one operation.
+3. A previously assigned Monthly Off cannot be assigned again for the same period.
+4. Minimum-service and other configured eligibility rules are respected.
+5. No quota balance or Carry Forward record is created.
+6. The assignment history displays the correct month label.
+7. Attendance displays the original Monthly Off label.
+
+TEST C: GAZETTED HOLIDAYS
+
+1. Gazetted Holidays can be assigned without employee quota setup.
+2. Multiple eligible holiday cards can be assigned in one operation.
+3. Duplicate event assignments are rejected.
+4. Correct event names, dates, and Financial Year are stored.
+5. No quota balance or Carry Forward record is created.
+6. Assignment history and Attendance show the correct event information.
+
+TEST D: ISLAMIC HOLIDAYS
+
+1. Islamic Holidays can be assigned without employee quota setup.
+2. Multiple eligible Islamic Holiday cards can be assigned in one operation.
+3. Duplicate event assignments are rejected.
+4. Correct Islamic Holiday event IDs, names, and dates are stored.
+5. Gregorian dates can be corrected by an authorized user using the existing supported workflow.
+6. Repeated event generation does not create duplicates.
+7. No quota balance or Carry Forward record is created.
+8. Assignment history and Attendance show the correct event information.
+
+TEST E: LEAVE WITHOUT PAY
+
+1. LWP can be assigned without employee quota setup.
+2. Existing LWP validation and behavior are preserved.
+3. LWP assignment history is saved correctly.
+4. No quota balance or Carry Forward record is created.
+
+TEST F: QUOTA DASHBOARD AND SETUP
+
+1. Existing dashboard cards remain available.
+2. Existing filters continue to work.
+3. Existing employee search continues to work.
+4. Employees are not marked Pending merely because non-quota leave types have no quotas.
+5. Employee Quota Setup only configures AL, CL, and SL.
+6. Quota Balance displays only AL, CL, and SL.
+7. Non-quota assignments do not affect quota counts or balances.
+
+TEST G: CROSS-MODULE CONSISTENCY
+
+1. Leave assignment history reflects successful assignments.
+2. Attendance reads the correct authoritative assignments.
+3. Editing an assignment updates affected downstream information.
+4. Voiding or deleting an assignment does not leave stale attendance codes.
+5. Closing or extending assignments respects existing business rules.
+6. AL, CL, and SL balance reversals remain correct under existing workflows.
+7. No non-quota operation creates a quota adjustment.
+8. No non-quota operation creates a Carry Forward record.
+9. Repeated operations do not create duplicate assignments.
+
+TEST H: REGRESSION
+
+1. Employee Management continues to work.
+2. Leave Type Management continues to work.
+3. Financial Year selection continues to work.
+4. Authentication and permissions remain intact.
+5. Existing unrelated LMS modules continue to work.
+6. The application builds successfully.
+
+Fix any regression caused by the changes before considering the implementation complete.
+
+==================================================
+18. IMPLEMENTATION RULES
+==================================================
+
+Follow these rules throughout implementation:
+
+1. Inspect the existing code before editing.
+2. Identify all direct dependencies of the affected leave and quota functionality.
+3. Reuse existing services and data structures where appropriate.
+4. Avoid duplicate business logic across multiple components.
+5. Keep quota-based and non-quota leave behavior clearly separated.
+6. Keep AL, CL, and SL quota calculations unchanged unless a verified defect requires a correction.
+7. Remove quota dependencies from Monthly Off, Gazetted Holidays, and Islamic Holidays.
+8. Ensure LWP remains assignable without quota.
+9. Update all directly affected modules consistently.
+10. Preserve unrelated modules and existing employee data.
+11. Do not replace real data with mock data.
+12. Do not use placeholder implementations to simulate successful functionality.
+13. Do not suppress errors merely to make the UI appear successful.
+14. Do not remove existing functionality to simplify implementation.
+15. Do not perform destructive database operations.
+16. Do not weaken permissions or security.
+17. Do not stop after updating the frontend.
+18. Complete the backend, data integrity, integration, and testing work.
+19. If an essential requirement conflicts with the existing architecture, identify the conflict and implement the safest compatible solution rather than silently ignoring the requirement.
+20. Do not make unrelated refactoring changes.
+
+==================================================
+19. FINAL ACCEPTANCE CRITERIA
+==================================================
+
+The implementation is acceptable only when all of the following are true:
+
+- AL, CL, and SL remain quota-based.
+- Existing AL, CL, and SL quota policies continue to work.
+- Monthly Off, Gazetted Holidays, Islamic Holidays, and LWP are not quota-based.
+- Monthly Off, Gazetted Holidays, and Islamic Holidays support multiple eligible card selections in one assignment operation.
+- LWP remains assignable in Step 2.
+- Non-quota assignments do not require employee quota setup.
+- Non-quota assignments do not create quota balances, quota deductions, or Carry Forward records.
+- Assignment history remains available for all relevant leave categories.
+- Duplicate assignments are prevented by backend validation.
+- Correct event names, dates, Financial Years, and Monthly Off labels are preserved.
+- Attendance and all other directly affected modules use authoritative assignment data.
+- The Quota Management dashboard, its cards, filters, search, and working actions remain functional.
+- Employee Quota Setup remains functional and configures only AL, CL, and SL.
+- Quota Balance displays only AL, CL, and SL.
+- Carry Forward applies only to AL, CL, and SL.
+- Existing authentication, permissions, employee data, and unrelated modules remain intact.
+- All relevant build checks and tests have been executed, and any failures caused by the implementation have been addressed.
+
+==================================================
+20. FINAL IMPLEMENTATION REPORT
+==================================================
+
+After completing the implementation, provide a concise report containing:
+
+1. The modules and components changed.
+2. The backend services and validation logic changed.
+3. The Firestore collections and data structures affected, if any.
+4. How AL, CL, and SL quota behavior was preserved.
+5. How Monthly Off, Gazetted Holidays, Islamic Holidays, and LWP were made non-quota-based.
+6. How assignment history and Attendance integration were verified.
+7. Which duplicate-prevention and eligibility validations were implemented or preserved.
+8. The build and tests actually executed.
+9. The actual results of those checks.
+10. Any remaining limitations or unresolved issues.
+
+Do not claim that a feature is implemented or tested unless the corresponding work was actually completed and verified.
+
+FINAL OBJECTIVE:
+
+Make the existing Leave Assignment Wizard, Quota Management, Employee Quota Setup, Quota Balance, Carry Forward, Leave Assignment History, Attendance Management, and every other directly affected module work consistently under the revised leave quota policy.
+
+Preserve all unrelated functionality.
+
+Do not rebuild the entire LMS.

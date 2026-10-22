@@ -883,12 +883,24 @@ export const calculateEmployeeIslamicSchedule = ({
     const setupQuota = islSetup !== undefined
       ? (islSetup.selected ? (islSetup.days || 0) : 0)
       : quotaSetup?.basicQuotas?.[lt.leaveTypeId];
-    const bal = balances[lt.leaveTypeId];
+    const bal = balances ? (balances as Record<string, any>)[lt.leaveTypeId] : undefined;
+    const matchingEvent = (holidayEvents || []).find(
+      (ev) =>
+        (ev.financialYearId ? ev.financialYearId === financialYearId : true) &&
+        (ev.eventId === lt.leaveTypeId ||
+        (lt.leaveCode && ev.holidayKey === lt.leaveCode.toUpperCase()) ||
+        (lt.leaveTypeId && lt.leaveTypeId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
+        (ev.eventName && ev.eventName.toLowerCase().includes(lt.leaveTypeName.toLowerCase())) ||
+        (lt.leaveTypeName && lt.leaveTypeName.toLowerCase().includes(ev.eventName?.toLowerCase())))
+    );
 
-    // Base quota strictly for current FY from authoritative Firestore data only - NEVER fall back to lt.maximumQuota
+    // Islamic Holidays do not require employee quota setup or individual employee quota records.
+    // They derive their entitlement from the authoritative Financial Year-specific event records.
     let baseQuota = 0;
     if (isUnlimited) {
       baseQuota = 999999;
+    } else if (matchingEvent && typeof matchingEvent.declaredDays === 'number') {
+      baseQuota = matchingEvent.declaredDays;
     } else if (qDoc) {
       baseQuota = qDoc.revisedQuota !== undefined && qDoc.revisedQuota !== null
         ? qDoc.revisedQuota
@@ -925,15 +937,6 @@ export const calculateEmployeeIslamicSchedule = ({
       state = 'CONSUMED';
       lockReason = 'All allocated quota has been used';
     }
-
-    const matchingEvent = (holidayEvents || []).find(
-      (ev) =>
-        ev.eventId === lt.leaveTypeId ||
-        (lt.leaveCode && ev.holidayKey === lt.leaveCode.toUpperCase()) ||
-        (lt.leaveTypeId && lt.leaveTypeId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
-        (ev.eventName && ev.eventName.toLowerCase().includes(lt.leaveTypeName.toLowerCase())) ||
-        (lt.leaveTypeName && lt.leaveTypeName.toLowerCase().includes(ev.eventName?.toLowerCase()))
-    );
 
     currentFyEntitlements.push({
       token: `${financialYearId}_${lt.leaveTypeId}`,

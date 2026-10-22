@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
-import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch, deleteField } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
-import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory, EmployeeRegistrationType } from '../types';
+import { Employee, Farm, Designation, LeaveType, LeaveBalance, FarmTransferRecord, LeaveCategory } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
 import { EmployeeTransferModule } from './EmployeeTransferModule';
 import {
@@ -57,6 +57,7 @@ import {
   MapPin,
   Check,
   Search,
+  Loader2,
 } from 'lucide-react';
 
 export interface BulkImportProgress {
@@ -160,7 +161,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   // Add Employee Form State
   const [addForm, setAddForm] = useState<{
-    registrationType: EmployeeRegistrationType | '';
     employeeId: string;
     employeeName: string;
     fatherName: string;
@@ -174,7 +174,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     location: string;
     mobileNumber: string;
   }>({
-    registrationType: '',
     employeeId: '',
     employeeName: '',
     fatherName: '',
@@ -189,6 +188,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     mobileNumber: '',
   });
   const [addStep, setAddStep] = useState<'info' | 'summary'>('info');
+  const [isAddingEmployee, setIsAddingEmployee] = useState(false);
+  const isAddingEmployeeRef = useRef(false);
 
   // Edit Employee Profile State
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
@@ -247,21 +248,38 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
       setLeaveTypes(ltList.filter((lt) => lt.status === 'Active'));
 
-      // 4. Employees
+      // 4. Employees & cleanup obsolete registrationType property
       let empQuery = collection(db, 'Employees');
       const empSnap = await getDocs(empQuery);
-      let empList = empSnap.docs.map((d) => {
-        const data = d.data() as Employee;
-        const tfDate = data.lastTransferDate || data.transferDate || '';
-        const prov = data.province || data.provinceRegion || '';
-        return {
-          ...data,
-          lastTransferDate: tfDate,
-          transferDate: tfDate,
-          province: prov,
-          provinceRegion: prov,
-        };
-      });
+      let cleanupCount = 0;
+      let empList = await Promise.all(
+        empSnap.docs.map(async (d) => {
+          const data = d.data() as any;
+          if (data.registrationType !== undefined) {
+            try {
+              await updateDoc(doc(db, 'Employees', d.id), { registrationType: deleteField() });
+              cleanupCount++;
+            } catch (cleanErr) {
+              console.warn(`[EMPLOYEE CLEANUP] Failed to remove registrationType from ${d.id}:`, cleanErr);
+            }
+          }
+          const tfDate = data.lastTransferDate || data.transferDate || '';
+          const prov = data.province || data.provinceRegion || '';
+          const cleanedData = { ...data };
+          delete cleanedData.registrationType;
+          return {
+            ...cleanedData,
+            lastTransferDate: tfDate,
+            transferDate: tfDate,
+            province: prov,
+            provinceRegion: prov,
+          } as Employee;
+        })
+      );
+
+      if (cleanupCount > 0) {
+        console.log(`[EMPLOYEE CLEANUP] Successfully removed obsolete registrationType property from ${cleanupCount} employee records.`);
+      }
 
       // Enforce farm-based access strictly
       if (!isPM) {
@@ -303,6 +321,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   // Add Employee Workflow
   const handleCreateEmployee = async () => {
+    if (isAddingEmployeeRef.current || isAddingEmployee) {
+      return;
+    }
+
     setNotification(null);
 
     const validation = validateEmployeeData(
@@ -316,6 +338,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       setNotification({ type: 'error', text: validation.errors[0] });
       return;
     }
+
+    isAddingEmployeeRef.current = true;
+    setIsAddingEmployee(true);
 
     const empId = addForm.employeeId.trim();
 
@@ -331,7 +356,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         employeeId: empId,
         employeeName: addForm.employeeName.trim(),
         fatherName: addForm.fatherName ? addForm.fatherName.trim() : '',
-        registrationType: addForm.registrationType,
         farm: addForm.farm,
         designation: addForm.designation,
         joiningDate: addForm.joiningDate,
@@ -350,8 +374,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
       await setDoc(doc(db, 'Employees', empId), newEmp);
 
-      // CHANGE 2: Initial Farm Assignment History Entry
-      // If a valid current farm and Last Transfer Date exist, create an initial history entry
+      // Initial Farm Assignment History Entry
       if (parsedLastTf && addForm.farm) {
         const initTransferRecord: FarmTransferRecord = {
           transferId: `TF-INIT-${empId}`,
@@ -369,9 +392,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         await setDoc(doc(db, 'FarmTransferHistory', `TF-INIT-${empId}`), initTransferRecord, { merge: true });
       }
 
-      setNotification({ type: 'success', text: `Employee ${empId} created successfully.` });
+      setNotification({ type: 'success', text: 'Employee added successfully.' });
       setAddForm({
-        registrationType: '',
         employeeId: '',
         employeeName: '',
         fatherName: '',
@@ -391,6 +413,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     } catch (err: any) {
       console.error('Error creating employee:', err);
       setNotification({ type: 'error', text: 'Failed to create employee: ' + (err.message || '') });
+    } finally {
+      setIsAddingEmployee(false);
+      isAddingEmployeeRef.current = false;
     }
   };
 
@@ -555,8 +580,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const handleDownloadSampleFile = () => {
     try {
       const headers = getExcelColumns();
-      const sampleRow1 = [
-        'New Employee',
+      const sampleRow = [
         'SAMPLE-001',
         'Muhammad Ali',
         'Tariq Ali',
@@ -564,43 +588,27 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         'SAMPLE FARM',
         '01/10/2026',
         '15/05/1995',
-        '',
+        '15/07/2025',
         '37405-1234567-1',
         '01/10/2030',
         'Rawalpindi',
         '03001234567',
       ];
-      const sampleRow2 = [
-        'Already in Service',
-        'SAMPLE-002',
-        'Ahmad Khan',
-        '',
-        'Farm Manager',
-        'SAMPLE FARM',
-        '10/03/2020',
-        '20/08/1988',
-        '15/07/2025',
-        '37405-7654321-9',
-        '15/05/2029',
-        'Abbottabad',
-        '03129876543',
-      ];
 
-      const worksheet = XLSX.utils.aoa_to_sheet([headers, sampleRow1, sampleRow2]);
+      const worksheet = XLSX.utils.aoa_to_sheet([headers, sampleRow]);
 
       worksheet['!cols'] = [
-        { wch: 28 },
         { wch: 16 },
         { wch: 24 },
         { wch: 24 },
         { wch: 24 },
-        { wch: 18 },
+        { wch: 20 },
         { wch: 16 },
         { wch: 16 },
         { wch: 20 },
         { wch: 20 },
         { wch: 18 },
-        { wch: 20 },
+        { wch: 18 },
         { wch: 18 },
       ];
 
@@ -832,7 +840,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         }
 
         const headers = (rawRows[0] as string[]).map((h) => String(h || '').trim());
-        const hasRegType = headers.includes('Employee Registration Type') || headers.includes('Registration Type');
         const hasId = headers.includes('Employee ID');
         const hasName = headers.includes('Employee Name');
         const hasDesig = headers.includes('Designation');
@@ -840,7 +847,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         const hasJoin = headers.includes('Joining Date') || headers.includes('Employee Joining Date');
 
         const missingRequired: string[] = [];
-        if (!hasRegType) missingRequired.push('Employee Registration Type');
         if (!hasId) missingRequired.push('Employee ID');
         if (!hasName) missingRequired.push('Employee Name');
         if (!hasDesig) missingRequired.push('Designation');
@@ -980,7 +986,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           ''
         ).trim();
         const tfParsed = parseFlexibleDate(tfRaw);
-        const tfFormatted = (regTypeRaw === 'Already in Service' && tfParsed.isoDate) ? tfParsed.isoDate : '';
+        const tfFormatted = tfParsed.isoDate || '';
 
         const cnicNumRaw = String(rowObj['CNIC Number'] || rowObj['CNIC Number (Optional)'] || '').trim();
         const cnicExpRaw = String(rowObj['CNIC Expiry Date'] || rowObj['CNIC Expiry Date (Optional)'] || '').trim();
@@ -993,7 +999,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           employeeId: empId,
           employeeName: empName,
           fatherName: fatherNameRaw,
-          registrationType: regTypeRaw as 'New Employee' | 'Already in Service',
           designation: designationName,
           farm: farmId,
           joiningDate: joiningDate,
@@ -1817,10 +1822,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       <dt className="text-slate-400 font-medium text-[11px]">Father Name</dt>
                       <dd className="font-semibold text-slate-800 mt-0.5">{selectedEmployee.fatherName || 'Not Available'}</dd>
                     </div>
-                    <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Registration Type</dt>
-                      <dd className="text-slate-800 font-medium mt-0.5">{selectedEmployee.registrationType || 'Not Available'}</dd>
-                    </div>
+
                     <div>
                       <dt className="text-slate-400 font-medium text-[11px]">Date of Birth</dt>
                       <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.dateOfBirth, 'Not Available')}</dd>
@@ -2332,35 +2334,13 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           {addStep === 'info' && (
             <div className="space-y-4">
               <p className="text-xs text-slate-500 leading-relaxed">
-                Step 1: Enter employee information. Fields 1 to 6 are required; Date of Birth, Last Transfer Date (conditional), CNIC, Location, and Mobile are optional.
+                Step 1: Enter employee information. Fields 1 to 5 are required; Date of Birth, Last Transfer Date, CNIC, Location, and Mobile are optional.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    1. Employee Registration Type <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={addForm.registrationType}
-                    onChange={(e) => {
-                      const val = e.target.value as EmployeeRegistrationType | '';
-                      setAddForm({
-                        ...addForm,
-                        registrationType: val,
-                        lastTransferDate: val === 'New Employee' ? '' : addForm.lastTransferDate,
-                      });
-                    }}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  >
-                    <option value="">Select Registration Type...</option>
-                    <option value="New Employee">New Employee</option>
-                    <option value="Already in Service">Already in Service</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    2. Employee ID <span className="text-rose-500">*</span>
+                    1. Employee ID <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -2375,7 +2355,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    3. Employee Name <span className="text-rose-500">*</span>
+                    2. Employee Name <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -2390,7 +2370,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Father Name <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    3. Father Name <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <input
                     type="text"
@@ -2467,14 +2447,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     8. Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <DateInput
-                    disabled={addForm.registrationType === 'New Employee' || !addForm.registrationType}
                     value={addForm.lastTransferDate}
                     onChange={(e) => setAddForm({ ...addForm, lastTransferDate: e.target.value })}
-                    className={`w-full px-3 py-2 border rounded-xl text-xs focus:outline-none ${
-                      addForm.registrationType === 'New Employee' || !addForm.registrationType
-                        ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                        : 'bg-white border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'
-                    }`}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                 </div>
 
@@ -2571,74 +2546,54 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
                   <div>
-                    <span className="text-slate-500">1. Registration Type:</span>
-                    <p className="font-semibold text-blue-700">{addForm.registrationType}</p>
+                    <span className="text-slate-500">1. Employee ID:</span>
+                    <p className="font-mono font-bold text-slate-900">{addForm.employeeId || '—'}</p>
                   </div>
                   <div>
-                    <span className="text-slate-500">2. Employee ID:</span>
-                    <p className="font-mono font-bold text-slate-900">{addForm.employeeId}</p>
+                    <span className="text-slate-500">2. Employee Name:</span>
+                    <p className="font-semibold text-slate-900">{addForm.employeeName || '—'}</p>
                   </div>
                   <div>
-                    <span className="text-slate-500">3. Employee Name:</span>
-                    <p className="font-semibold text-slate-900">{addForm.employeeName}</p>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">Father Name:</span>
-                    <p className="text-slate-800 font-medium">{addForm.fatherName?.trim() || 'Not Available'}</p>
+                    <span className="text-slate-500">3. Father Name:</span>
+                    <p className="text-slate-800 font-medium">{addForm.fatherName?.trim() || 'Not Provided'}</p>
                   </div>
                   <div>
                     <span className="text-slate-500">4. Designation:</span>
-                    <p className="text-slate-800 font-medium">{addForm.designation}</p>
+                    <p className="text-slate-800 font-medium">{addForm.designation || '—'}</p>
                   </div>
                   <div>
                     <span className="text-slate-500">5. Farm:</span>
                     <p className="text-slate-800 font-medium">
-                      {getFarmDisplayName(addForm.farm)} ({addForm.farm})
+                      {addForm.farm ? `${getFarmDisplayName(addForm.farm)} (${addForm.farm})` : '—'}
                     </p>
                   </div>
                   <div>
                     <span className="text-slate-500">6. Joining Date:</span>
-                    <p className="text-slate-800 font-medium">{formatDate(addForm.joiningDate)}</p>
+                    <p className="text-slate-800 font-medium">{addForm.joiningDate ? formatDate(addForm.joiningDate) : '—'}</p>
                   </div>
-                  {addForm.dateOfBirth && addForm.dateOfBirth.trim() !== '' && (
-                    <div>
-                      <span className="text-slate-500">7. Date of Birth:</span>
-                      <p className="text-slate-800">{formatDate(addForm.dateOfBirth)}</p>
-                    </div>
-                  )}
-                  {addForm.registrationType === 'Already in Service' && addForm.lastTransferDate && addForm.lastTransferDate.trim() !== '' && (
-                    <div>
-                      <span className="text-slate-500">8. Last Transfer Date:</span>
-                      <p className="text-slate-800">{formatDate(addForm.lastTransferDate)}</p>
-                    </div>
-                  )}
-                  {addForm.cnicNumber && addForm.cnicNumber.trim() !== '' && (
-                    <div>
-                      <span className="text-slate-500">9. CNIC Number:</span>
-                      <p className="text-slate-800 font-medium">{addForm.cnicNumber}</p>
-                    </div>
-                  )}
-                  {addForm.cnicExpiryDate && addForm.cnicExpiryDate.trim() !== '' && (
-                    <div>
-                      <span className="text-slate-500">10. CNIC Expiry Date:</span>
-                      <p className="text-slate-800">{formatDate(addForm.cnicExpiryDate)}</p>
-                    </div>
-                  )}
-                  {addForm.location && addForm.location.trim() !== '' && (
-                    <div>
-                      <span className="text-slate-500">11. Location:</span>
-                      <p className="text-slate-800">{addForm.location}</p>
-                    </div>
-                  )}
-                  {addForm.mobileNumber && addForm.mobileNumber.trim() !== '' && (
-                    <div>
-                      <span className="text-slate-500">12. Mobile Number:</span>
-                      <p className="text-slate-800">{addForm.mobileNumber}</p>
-                    </div>
-                  )}
                   <div>
-                    <span className="text-slate-500">Initial Status:</span>
-                    <p className="text-emerald-600 font-semibold">Present/Active</p>
+                    <span className="text-slate-500">7. Date of Birth:</span>
+                    <p className="text-slate-800">{addForm.dateOfBirth ? formatDate(addForm.dateOfBirth) : 'Not Provided'}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">8. Last Transfer Date:</span>
+                    <p className="text-slate-800">{addForm.lastTransferDate ? formatDate(addForm.lastTransferDate) : 'Not Provided'}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">9. CNIC Number:</span>
+                    <p className="text-slate-800 font-medium">{addForm.cnicNumber?.trim() || 'Not Provided'}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">10. CNIC Expiry Date:</span>
+                    <p className="text-slate-800">{addForm.cnicExpiryDate ? formatDate(addForm.cnicExpiryDate) : 'Not Provided'}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">11. Location:</span>
+                    <p className="text-slate-800">{addForm.location?.trim() || 'Not Provided'}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">12. Mobile Number:</span>
+                    <p className="text-slate-800">{addForm.mobileNumber?.trim() || 'Not Provided'}</p>
                   </div>
                 </div>
               </div>
@@ -2653,10 +2608,18 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 </button>
                 <button
                   type="button"
+                  disabled={isAddingEmployee}
                   onClick={handleCreateEmployee}
-                  className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
+                  className="flex items-center justify-center gap-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  Submit / Save Employee
+                  {isAddingEmployee ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      <span>Adding Employee...</span>
+                    </>
+                  ) : (
+                    <span>Add Employee</span>
+                  )}
                 </button>
               </div>
             </div>

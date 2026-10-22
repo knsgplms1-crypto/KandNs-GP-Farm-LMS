@@ -34,7 +34,6 @@ assert.strictEqual(
 );
 
 const expectedOrder = [
-  'Employee Registration Type',
   'Employee ID',
   'Employee Name',
   'Father Name',
@@ -52,33 +51,26 @@ const expectedOrder = [
 assert.deepStrictEqual(
   headers,
   expectedOrder,
-  'Column sequence must exactly match expected 13-field sequence'
+  'Column sequence must exactly match expected 12-field sequence'
 );
 
 const fatherField = AUTHORITATIVE_EMPLOYEE_FIELDS.find((f) => f.key === 'fatherName');
 assert(fatherField, 'fatherName field definition must exist');
 assert.strictEqual(fatherField.required, false, 'Father Name must be optional (required: false)');
 
-console.log('✓ Test 1 Passed: Father Name is column #4 immediately after Employee Name and is marked optional.');
+console.log('✓ Test 1 Passed: Father Name is column #3 immediately after Employee Name and is marked optional.');
 
 // TEST 2: Verify Sample Row Data generation and column widths
 console.log('[Test 2] Verify sample Excel generation logic in EmployeeManagement.tsx');
 assert(
-  empMgmtCode.includes("'Muhammad Ali',\n        'Tariq Ali',") ||
   empMgmtCode.includes("'Muhammad Ali',") && empMgmtCode.includes("'Tariq Ali',"),
-  'Sample row 1 should provide a sample Father Name'
+  'Sample row should provide a sample Father Name'
 );
-assert(
-  empMgmtCode.includes("'Ahmad Khan',\n        '',") ||
-  empMgmtCode.includes("'Ahmad Khan',") && empMgmtCode.includes("'',\n        'Farm Manager'"),
-  'Sample row 2 should provide an empty Father Name demonstrating optionality'
-);
-console.log('✓ Test 2 Passed: Sample rows match 13 columns with filled and blank examples.');
+console.log('✓ Test 2 Passed: Sample row matches 12 columns with filled example.');
 
 // TEST 3: Simulate Excel File generation and parsing with XLSX
 console.log('[Test 3] Generate and parse workbook using xlsx utility');
 const sampleRow1 = [
-  'New Employee',
   'EMP-NEW-01',
   'Bilal Tariq',
   'Tariq Mahmood', // Father Name provided
@@ -94,7 +86,6 @@ const sampleRow1 = [
 ];
 
 const sampleRow2 = [
-  'Already in Service',
   'EMP-SRV-02',
   'Kamran Akmal',
   '', // Father Name blank
@@ -109,33 +100,19 @@ const sampleRow2 = [
   '03129876543',
 ];
 
-const worksheet = XLSX.utils.aoa_to_sheet([headers, sampleRow1, sampleRow2]);
-const workbook = XLSX.utils.book_new();
-XLSX.utils.book_append_sheet(workbook, worksheet, 'Sample Template');
-
-const wbout = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+const ws = XLSX.utils.aoa_to_sheet([expectedOrder, sampleRow1, sampleRow2]);
+const wb = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb, ws, 'Employees');
+const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
 const readWb = XLSX.read(new Uint8Array(wbout), { type: 'array' });
 const readSheet = readWb.Sheets[readWb.SheetNames[0]];
 const rawRows = XLSX.utils.sheet_to_json<any>(readSheet, { header: 1 });
+const data = XLSX.utils.sheet_to_json<any>(readSheet);
 
-assert.strictEqual(rawRows.length, 3, 'Must have header + 2 data rows');
-const readHeaders = rawRows[0] as string[];
-assert.deepStrictEqual(readHeaders, expectedOrder);
-
-// Simulate mapping as in handleUploadExcelFile
-const parsedData: any[] = [];
-rawRows.slice(1).forEach((row: any, idx: number) => {
-  const rowObj: any = {};
-  readHeaders.forEach((h: string, hIdx: number) => {
-    rowObj[h] = row[hIdx];
-  });
-  rowObj._rowNumber = idx + 2;
-  parsedData.push(rowObj);
-});
-
-assert.strictEqual(parsedData[0]['Father Name'], 'Tariq Mahmood');
-assert.strictEqual(parsedData[1]['Father Name'] || '', '');
-console.log('✓ Test 3 Passed: Workbook generated, written, and read back with Father Name intact.');
+assert.strictEqual(data.length, 2, 'Parsed data should contain 2 rows');
+assert.strictEqual(data[0]['Father Name'], 'Tariq Mahmood');
+assert.strictEqual(String(data[1]['Father Name'] || '').trim(), '');
+console.log('✓ Test 3 Passed: Workbook generated and parsed successfully with optional Father Name.');
 
 // TEST 4: Validation with Father Name provided and with Father Name blank
 console.log('[Test 4] Validation of rows with and without Father Name');
@@ -145,12 +122,11 @@ const mockFarms = [{ farmId: 'GP-Farm-01', farmName: 'GP Farm 01' }];
 
 const valResult1 = validateEmployeeData(
   {
-    registrationType: parsedData[0]['Employee Registration Type'],
-    employeeId: parsedData[0]['Employee ID'],
-    employeeName: parsedData[0]['Employee Name'],
-    fatherName: parsedData[0]['Father Name'],
-    designation: parsedData[0]['Designation'],
-    farm: parsedData[0]['Farm'],
+    employeeId: data[0]['Employee ID'],
+    employeeName: data[0]['Employee Name'],
+    fatherName: data[0]['Father Name'],
+    designation: data[0]['Designation'],
+    farm: data[0]['Farm'],
     joiningDate: '2026-10-01',
   },
   mockExistingEmployees,
@@ -161,12 +137,11 @@ assert.strictEqual(valResult1.valid, true, 'Row with Father Name provided must v
 
 const valResult2 = validateEmployeeData(
   {
-    registrationType: parsedData[1]['Employee Registration Type'],
-    employeeId: parsedData[1]['Employee ID'],
-    employeeName: parsedData[1]['Employee Name'],
-    fatherName: parsedData[1]['Father Name'] || '',
-    designation: parsedData[1]['Designation'],
-    farm: parsedData[1]['Farm'],
+    employeeId: data[1]['Employee ID'],
+    employeeName: data[1]['Employee Name'],
+    fatherName: data[1]['Father Name'] || '',
+    designation: data[1]['Designation'],
+    farm: data[1]['Farm'],
     joiningDate: '2020-03-10',
   },
   mockExistingEmployees,
@@ -179,7 +154,6 @@ console.log('✓ Test 4 Passed: Both filled and empty Father Name rows pass vali
 // TEST 5: Backward compatibility: File WITHOUT Father Name column
 console.log('[Test 5] Backward compatibility with existing Excel files lacking Father Name column');
 const legacyHeaders = [
-  'Employee Registration Type',
   'Employee ID',
   'Employee Name',
   'Designation',
@@ -194,7 +168,6 @@ const legacyHeaders = [
 ];
 
 const legacyRow = [
-  'New Employee',
   'LEGACY-001',
   'Arshad Nadeem',
   'Poultry Attendant',
@@ -217,8 +190,6 @@ const legacyReadSheet = legacyReadWb.Sheets[legacyReadWb.SheetNames[0]];
 const legacyRawRows = XLSX.utils.sheet_to_json<any>(legacyReadSheet, { header: 1 });
 
 const legacyParsedHeaders = legacyRawRows[0] as string[];
-// Check missing required columns check
-const hasRegType = legacyParsedHeaders.includes('Employee Registration Type') || legacyParsedHeaders.includes('Registration Type');
 const hasId = legacyParsedHeaders.includes('Employee ID');
 const hasName = legacyParsedHeaders.includes('Employee Name');
 const hasDesig = legacyParsedHeaders.includes('Designation');
@@ -226,7 +197,6 @@ const hasFarm = legacyParsedHeaders.includes('Farm');
 const hasJoin = legacyParsedHeaders.includes('Joining Date') || legacyParsedHeaders.includes('Employee Joining Date');
 
 const missingRequired: string[] = [];
-if (!hasRegType) missingRequired.push('Employee Registration Type');
 if (!hasId) missingRequired.push('Employee ID');
 if (!hasName) missingRequired.push('Employee Name');
 if (!hasDesig) missingRequired.push('Designation');
@@ -240,7 +210,6 @@ legacyParsedHeaders.forEach((h: string, idx: number) => {
   legacyRowObj[h] = legacyRawRows[1][idx];
 });
 
-// Verify fatherName mapping when column is absent
 const fatherNameFromLegacy = String(
   legacyRowObj['Father Name'] ||
   legacyRowObj['Father Name (Optional)'] ||
@@ -252,7 +221,6 @@ assert.strictEqual(fatherNameFromLegacy, '', 'Father Name should resolve cleanly
 
 const legacyVal = validateEmployeeData(
   {
-    registrationType: legacyRowObj['Employee Registration Type'],
     employeeId: legacyRowObj['Employee ID'],
     employeeName: legacyRowObj['Employee Name'],
     fatherName: fatherNameFromLegacy,
@@ -271,10 +239,9 @@ console.log('✓ Test 5 Passed: Legacy file without Father Name imports cleanly 
 // TEST 6: Simulated Firestore Employee Creation Object
 console.log('[Test 6] Verify Firestore Employee record structure from bulk import');
 const importedEmp1: Employee = {
-  employeeId: parsedData[0]['Employee ID'],
-  employeeName: parsedData[0]['Employee Name'],
-  fatherName: parsedData[0]['Father Name'] || '',
-  registrationType: parsedData[0]['Employee Registration Type'],
+  employeeId: data[0]['Employee ID'],
+  employeeName: data[0]['Employee Name'],
+  fatherName: data[0]['Father Name'] || '',
   designation: 'Poultry Attendant',
   farm: 'GP-Farm-01',
   joiningDate: '2026-10-01',
@@ -293,10 +260,9 @@ const importedEmp1: Employee = {
 assert.strictEqual(importedEmp1.fatherName, 'Tariq Mahmood');
 
 const importedEmp2: Employee = {
-  employeeId: parsedData[1]['Employee ID'],
-  employeeName: parsedData[1]['Employee Name'],
-  fatherName: parsedData[1]['Father Name'] || '',
-  registrationType: parsedData[1]['Employee Registration Type'],
+  employeeId: data[1]['Employee ID'],
+  employeeName: data[1]['Employee Name'],
+  fatherName: data[1]['Father Name'] || '',
   designation: 'Poultry Attendant',
   farm: 'GP-Farm-01',
   joiningDate: '2020-03-10',

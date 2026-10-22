@@ -22,7 +22,7 @@ console.log('✓ Test 1 Passed: Employee interface has optional fatherName prope
 
 // TEST 2: Father Name placed immediately after Employee Name in Add Employee > Employee Information form
 console.log('[Test 2] Verify Father Name immediately follows Employee Name in Add Employee Form');
-const nameFieldIdx = empMgmtCode.indexOf('3. Employee Name');
+const nameFieldIdx = empMgmtCode.indexOf('2. Employee Name');
 const fatherFieldIdx = empMgmtCode.indexOf('Father Name', nameFieldIdx);
 const desigFieldIdx = empMgmtCode.indexOf('4. Designation', fatherFieldIdx);
 
@@ -42,7 +42,6 @@ const mockDesignations = [{ designationName: 'Poultry Attendant', designationId:
 const mockFarms = [{ farmId: 'GP-Farm-01', farmName: 'GP Farm 01' }];
 
 const validEmployeeWithoutFatherName = {
-  registrationType: 'New Employee',
   employeeId: 'EMP-999',
   employeeName: 'Ahmed Raza',
   fatherName: '', // blank
@@ -60,7 +59,6 @@ const validationWithoutFather = validateEmployeeData(
 assert.strictEqual(validationWithoutFather.valid, true, 'Validation must pass when Father Name is empty string');
 
 const validEmployeeWithUndefinedFather = {
-  registrationType: 'New Employee',
   employeeId: 'EMP-998',
   employeeName: 'Zahid Khan',
   designation: 'Poultry Attendant',
@@ -77,7 +75,6 @@ const validationWithUndefined = validateEmployeeData(
 assert.strictEqual(validationWithUndefined.valid, true, 'Validation must pass when Father Name is undefined');
 
 const validEmployeeWithFather = {
-  registrationType: 'New Employee',
   employeeId: 'EMP-997',
   employeeName: 'Usman Ali',
   fatherName: 'Muhammad Ali',

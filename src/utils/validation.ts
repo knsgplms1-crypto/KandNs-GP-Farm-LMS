@@ -298,7 +298,6 @@ export const validateLeaveQuota = (
 };
 
 export interface EmployeeInputData {
-  registrationType?: string;
   employeeId: string;
   employeeName: string;
   fatherName?: string;
@@ -330,15 +329,7 @@ export const validateEmployeeData = (
 ): EmployeeValidationResult => {
   const errors: string[] = [];
 
-  // 1. Employee Registration Type (Required, must be 'New Employee' or 'Already in Service')
-  const regType = (data.registrationType || '').trim();
-  if (!regType) {
-    errors.push('Employee Registration Type is required.');
-  } else if (regType !== 'New Employee' && regType !== 'Already in Service') {
-    errors.push('Employee Registration Type must be "New Employee" or "Already in Service".');
-  }
-
-  // 2. Employee ID (Required, unique)
+  // 1. Employee ID (Required, unique)
   const empId = (data.employeeId || '').trim();
   if (!empId) {
     errors.push('Employee ID is required.');
@@ -349,13 +340,13 @@ export const validateEmployeeData = (
     }
   }
 
-  // 3. Employee Name (Required)
+  // 2. Employee Name (Required)
   const empName = (data.employeeName || '').trim();
   if (!empName) {
     errors.push('Employee Name is required.');
   }
 
-  // 4. Designation (Required, must match existing designation list)
+  // 3. Designation (Required, must match existing designation list)
   const desig = (data.designation || '').trim();
   if (!desig) {
     errors.push('Designation is required.');
@@ -370,7 +361,7 @@ export const validateEmployeeData = (
     errors.push(`Invalid designation "${desig}". Must match an existing Designation.`);
   }
 
-  // 5. Farm (Required, must match existing farm list)
+  // 4. Farm (Required, must match existing farm list)
   const farm = (data.farm || '').trim();
   if (!farm) {
     errors.push('Farm is required.');
@@ -385,7 +376,7 @@ export const validateEmployeeData = (
     errors.push(`Invalid farm "${farm}". Must match an existing Farm ID or Name.`);
   }
 
-  // 6. Joining Date (Required, valid date)
+  // 5. Joining Date (Required, valid date)
   const joinDate = (data.joiningDate || '').trim();
   if (!joinDate) {
     errors.push('Joining Date is required.');
@@ -396,7 +387,7 @@ export const validateEmployeeData = (
     }
   }
 
-  // 7. Date of Birth (Optional, validate date if provided)
+  // 6. Date of Birth (Optional, validate date if provided)
   const dob = (data.dateOfBirth || '').trim();
   if (dob) {
     const pDate = parseFlexibleDate(dob);
@@ -405,18 +396,12 @@ export const validateEmployeeData = (
     }
   }
 
-  // 8. Last Transfer Date (Conditional on registrationType)
+  // 7. Last Transfer Date (Optional, validate date if provided)
   const tfDate = (data.lastTransferDate || '').trim();
-  if (regType === 'New Employee') {
-    if (tfDate) {
-      errors.push('Last Transfer Date must be empty when Employee Registration Type is "New Employee".');
-    }
-  } else if (regType === 'Already in Service') {
-    if (tfDate) {
-      const pDate = parseFlexibleDate(tfDate);
-      if (!pDate.valid || !pDate.isoDate) {
-        errors.push(`Invalid Last Transfer Date "${tfDate}". Expected format: DD/MM/YYYY or YYYY-MM-DD.`);
-      }
+  if (tfDate) {
+    const pDate = parseFlexibleDate(tfDate);
+    if (!pDate.valid || !pDate.isoDate) {
+      errors.push(`Invalid Last Transfer Date "${tfDate}". Expected format: DD/MM/YYYY or YYYY-MM-DD.`);
     }
   }
 

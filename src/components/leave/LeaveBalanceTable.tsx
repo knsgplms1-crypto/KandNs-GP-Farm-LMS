@@ -619,7 +619,7 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
         const empQuotaSetup = quotaSetups.find(
           (s) => s.employeeId === emp.employeeId && (s.financialYearId === selectedFY || !s.financialYearId)
         );
-        const configuredMonths = empQuotaSetup?.monthlyOff?.months;
+        const configuredMonths = empQuotaSetup?.monthlyOffMonths;
 
         const moSchedule = calculateEmployeeMonthlyOffTokens({
           employee: emp,
