@@ -313,6 +313,7 @@ export interface EmployeeInputData {
   province?: string;
   district?: string;
   cityArea?: string;
+  registrationType?: string;
 }
 
 export interface EmployeeValidationResult {
