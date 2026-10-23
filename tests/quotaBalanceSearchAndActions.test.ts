@@ -59,44 +59,57 @@ assert(
 );
 console.log('✓ Test 3 Passed: Searchable Employee Dropdown dynamically filters by ID, name, and setup status.');
 
-// TEST 4: Status-Based Quota Actions: "Change Quota Configuration" & "Setup Quota"
-console.log('[Test 4] Verification of Status-Based Quota Actions');
+// TEST 4: Verification of complete removal of "Change Quota Configuration" button from Quota Balance header & table
+console.log('[Test 4] Verification of complete removal of "Change Quota Configuration" button');
 assert(
-  content.includes('Change Quota Configuration'),
-  'Must provide "Change Quota Configuration" action for configured employees'
+  !content.includes('Change Quota Configuration'),
+  'Quota Balance (BalanceAndHistoryTab) must NOT display "Change Quota Configuration" anywhere in header, toolbar, or table'
 );
-assert(
-  content.includes('Setup Quota'),
-  'Must provide "Setup Quota" action for pending employees'
-);
-assert(
-  content.includes('row.isConfigured ?'),
-  'Must conditionally determine action from actual quota setup status'
-);
-console.log('✓ Test 4 Passed: Configured employees get "Change Quota Configuration", pending employees get "Setup Quota".');
+console.log('✓ Test 4 Passed: "Change Quota Configuration" button is completely removed from header and table.');
 
-// TEST 5: Integration with Existing Employee Quota Setup Wizard
-console.log('[Test 5] Verification of existing Employee Quota Setup Wizard reuse');
+// TEST 5: Complete removal of the Action column from the Quota Balance table
+console.log('[Test 5] Verification of Action column removal and remaining table columns');
 assert(
-  content.includes("import { EmployeeQuotaSetupTab } from './EmployeeQuotaSetupTab'"),
-  'Must import and reuse the existing EmployeeQuotaSetupTab'
+  !content.includes('>Action</th>'),
+  'Quota Balance table must NOT have an Action column header'
 );
 assert(
-  content.includes('<EmployeeQuotaSetupTab'),
-  'Must render the existing EmployeeQuotaSetupTab component when opened'
+  !content.includes('>Setup Quota</span>') || !content.includes('<td className="py-3 px-4 text-center">'),
+  'Row-level action buttons must be removed from the table'
 );
 assert(
-  content.includes('preselectedEmpId={wizardEmployee.employeeId}'),
-  'Must pass selected employee to the existing wizard'
+  content.includes('<th className="py-3 px-4">Employee</th>') &&
+  content.includes('<th className="py-3 px-4">Farm & Designation</th>') &&
+  content.includes('<th className="py-3 px-4">Leave Type</th>') &&
+  content.includes('<th className="py-3 px-4 text-center">Carry Forward</th>') &&
+  content.includes('<th className="py-3 px-4 text-center">Assigned / Entitled</th>') &&
+  content.includes('<th className="py-3 px-4 text-center">Used</th>') &&
+  content.includes('<th className="py-3 px-4 text-center">Available Balance</th>') &&
+  content.includes('<th className="py-3 px-4 text-center">Setup Status</th>'),
+  'All 8 remaining table columns must be displayed correctly'
 );
 assert(
-  content.includes('initialStep={2}'),
-  'Must start wizard at step 2 for the chosen employee'
+  content.includes('colSpan={8}'),
+  'Empty state row must use colSpan={8} matching the 8 remaining columns'
 );
-console.log('✓ Test 5 Passed: Existing Employee Quota Setup Wizard is directly reused without duplication.');
+console.log('✓ Test 5 Passed: Action column completely removed, all 8 remaining table columns intact with colSpan={8}.');
 
-// TEST 6: Simulated Status-Detection and Dropdown Logic
-console.log('[Test 6] Logic unit testing: Dropdown status-detection and filtering simulation');
+// TEST 6: Preservation of Employee Quota Setup Module
+console.log('[Test 6] Verification of dedicated Employee Quota Setup module preservation');
+const setupTabPath = path.resolve(process.cwd(), 'src/components/quota/EmployeeQuotaSetupTab.tsx');
+const setupContent = fs.readFileSync(setupTabPath, 'utf8');
+assert(
+  setupContent.includes('Employee Quota Setup Wizard') || setupContent.includes('EmployeeQuotaSetupTab'),
+  'EmployeeQuotaSetupTab must exist and remain functional'
+);
+assert(
+  setupContent.includes('Annual Quota Package Configuration') || setupContent.includes('Confirm and Assign Quota'),
+  'Employee Quota Setup module must maintain its quota assignment and configuration workflow'
+);
+console.log('✓ Test 6 Passed: Dedicated Employee Quota Setup module remains fully functional.');
+
+// TEST 7: Simulated Status-Detection and Dropdown Logic
+console.log('[Test 7] Logic unit testing: Dropdown status-detection and filtering simulation');
 const mockEmployees = [
   { employeeId: 'EMP-001', employeeName: 'Ahmad Khan', farm: 'Farm-A', employmentStatus: 'Active' },
   { employeeId: 'EMP-002', employeeName: 'Bilal Saeed', farm: 'Farm-A', employmentStatus: 'Active' },
@@ -131,12 +144,6 @@ const searchByName = mockEmployees.filter((e) => e.employeeName.toLowerCase().in
 assert.strictEqual(searchByName.length, 1);
 assert.strictEqual(searchByName[0].employeeId, 'EMP-001');
 
-// Action resolution
-const getAction = (empId: string) => mockSetupsMap.has(empId) ? 'Change Quota Configuration' : 'Setup Quota';
-assert.strictEqual(getAction('EMP-001'), 'Change Quota Configuration');
-assert.strictEqual(getAction('EMP-002'), 'Setup Quota');
-assert.strictEqual(getAction('EMP-003'), 'Setup Quota');
-
-console.log('✓ Test 6 Passed: Dynamic search and status resolution simulation succeeds with 100% precision.');
+console.log('✓ Test 7 Passed: Dynamic search and status resolution simulation succeeds with 100% precision.');
 
 console.log('--- ALL QUOTA BALANCE VERIFICATION TESTS PASSED SUCCESSFULLY! ---');

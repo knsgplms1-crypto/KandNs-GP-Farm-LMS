@@ -21,7 +21,6 @@ import {
   Filter,
   Search,
   User,
-  Edit2,
   Sparkles,
   X,
   Check,
@@ -29,7 +28,6 @@ import {
   AlertCircle,
   Users,
 } from 'lucide-react';
-import { EmployeeQuotaSetupTab } from './EmployeeQuotaSetupTab';
 
 interface BalanceAndHistoryTabProps {
   employees: Employee[];
@@ -75,9 +73,6 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
   const [selectedFarm, setSelectedFarm] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
   const [selectedLtId, setSelectedLtId] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Configured' | 'Pending'>('ALL');
-
-  // Quota Wizard Modal state
-  const [wizardEmployee, setWizardEmployee] = useState<Employee | null>(null);
 
   // Setups map for quick status lookup for the selected Financial Year
   const setupsMap = useMemo(() => {
@@ -557,39 +552,8 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
               </div>
             </div>
 
-            {/* Status-Based Action Button for Selected Employee (CHANGE 2) */}
+            {/* Header Actions for Selected Employee */}
             <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-              {setupsMap.has(selectedEmployeeObj.employeeId) ? (
-                <button
-                  type="button"
-                  onClick={() => setWizardEmployee(selectedEmployeeObj)}
-                  disabled={!isAuthorizedForEmp(selectedEmployeeObj.farm)}
-                  title={
-                    isAuthorizedForEmp(selectedEmployeeObj.farm)
-                      ? `Change Quota Configuration for ${selectedEmployeeObj.employeeName}`
-                      : 'Unauthorized to configure quotas for this farm'
-                  }
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
-                  <span>Change Quota Configuration</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setWizardEmployee(selectedEmployeeObj)}
-                  disabled={!isAuthorizedForEmp(selectedEmployeeObj.farm)}
-                  title={
-                    isAuthorizedForEmp(selectedEmployeeObj.farm)
-                      ? `Setup Quota for ${selectedEmployeeObj.employeeName}`
-                      : 'Unauthorized to configure quotas for this farm'
-                  }
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Setup Quota</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={handleClearSelection}
@@ -607,7 +571,7 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
       {selectedEmployeeId ? (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs min-w-[900px]">
+          <table className="w-full text-left border-collapse text-xs min-w-[800px]">
             <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="py-3 px-4">Employee</th>
@@ -618,14 +582,11 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
                 <th className="py-3 px-4 text-center">Used</th>
                 <th className="py-3 px-4 text-center">Available Balance</th>
                 <th className="py-3 px-4 text-center">Setup Status</th>
-                <th className="py-3 px-4 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {balanceRows.map((row, idx) => {
                 const key = `${row.employeeId}_${row.leaveTypeId}_${idx}`;
-                const canConfigure = isAuthorizedForEmp(row.farm);
-                const empObj = employees.find((e) => e.employeeId === row.employeeId);
 
                 return (
                   <tr key={key} className="hover:bg-slate-50/80 transition">
@@ -686,51 +647,13 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
                         </span>
                       )}
                     </td>
-                    {/* CHANGE 2: Status-Based Quota Actions (Reset/Rest removed completely) */}
-                    <td className="py-3 px-4 text-center">
-                      {row.isConfigured ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (empObj) setWizardEmployee(empObj);
-                          }}
-                          disabled={!canConfigure}
-                          title={
-                            canConfigure
-                              ? `Change Quota Configuration for ${row.employeeName}`
-                              : 'Unauthorized to configure quotas for this farm'
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          <Edit2 className="w-3.5 h-3.5 text-blue-600" />
-                          <span>Change Quota Configuration</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (empObj) setWizardEmployee(empObj);
-                          }}
-                          disabled={!canConfigure}
-                          title={
-                            canConfigure
-                              ? `Setup Quota for ${row.employeeName}`
-                              : 'Unauthorized to configure quotas for this farm'
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-white" />
-                          <span>Setup Quota</span>
-                        </button>
-                      )}
-                    </td>
                   </tr>
                 );
               })}
 
               {balanceRows.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     No quota balance records found for the selected criteria in {selectedFYId}.
                   </td>
                 </tr>
@@ -743,68 +666,6 @@ export const BalanceAndHistoryTab: React.FC<BalanceAndHistoryTabProps> = ({
         <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-slate-500 shadow-xs">
           <Users className="w-12 h-12 mx-auto mb-4 text-blue-200" />
           <p className="text-sm font-semibold text-slate-700">Please select an employee to view quota balance records.</p>
-        </div>
-      )}
-
-      {/* CHANGE 2: Existing Employee Quota Setup Wizard Modal */}
-      {wizardEmployee && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between px-5 py-3.5 bg-slate-50 border-b border-slate-200 shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
-                  <Users className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Employee Quota Setup Wizard — {wizardEmployee.employeeName} ({wizardEmployee.employeeId})
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    {setupsMap.has(wizardEmployee.employeeId)
-                      ? `Review & Change Quota Configuration for ${selectedFYId}`
-                      : `Setup Annual Quota Package for ${selectedFYId}`}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setWizardEmployee(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-xl transition cursor-pointer"
-                title="Close Wizard"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body: Reuse the existing Employee Quota Setup Wizard */}
-            <div className="overflow-y-auto p-4 sm:p-6 flex-1">
-              <EmployeeQuotaSetupTab
-                employees={employees}
-                farms={farms}
-                designations={designations}
-                leaveTypes={leaveTypes}
-                financialYears={financialYears}
-                selectedFYId={selectedFYId}
-                onSelectFY={onSelectFY}
-                quotas={quotas}
-                quotaSetups={quotaSetups}
-                leaveRecords={leaveRecords}
-                isPM={isPM}
-                isGuest={false}
-                userFarmId={userFarmId}
-                userName={userName}
-                onRefreshData={async () => {
-                  if (onRefreshData) {
-                    await onRefreshData();
-                  }
-                }}
-                preselectedEmpId={wizardEmployee.employeeId}
-                initialStep={2}
-                onClose={() => setWizardEmployee(null)}
-              />
-            </div>
-          </div>
         </div>
       )}
     </div>
