@@ -44,6 +44,9 @@ import {
 } from '../../utils/serviceCalculator';
 import {
   calculateEmployeeMonthlyOffTokens,
+  getMultiFYMonthlyOffSchedule,
+  getFinancialYearFromToken,
+  getFinancialYearMonths,
   validateMonthlyOffTokensSelection,
   MonthlyOffScheduleResult,
   MonthlyOffTokenInfo,
@@ -466,19 +469,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }
   }, [selectedEmpId, leaveStartDate, employees]);
 
-  // Authoritative dynamic Monthly Off schedule for selected employee & FY
+  // Authoritative dynamic Monthly Off schedule for selected employee across Previous FY and Current FY
   const monthlyOffSchedule: MonthlyOffScheduleResult | null = React.useMemo(() => {
     if (!selectedEmployee) return null;
     const moLt = leaveTypes.find((l) => l.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID);
-    const fyId = getFinancialYearFromDate(leaveStartDate);
-    return calculateEmployeeMonthlyOffTokens({
+    const targetFY = getFinancialYearFromDate(leaveStartDate);
+    const prevFY = getPreviousFinancialYearId(targetFY);
+    return getMultiFYMonthlyOffSchedule({
       employee: selectedEmployee,
-      financialYearId: fyId,
+      financialYearIds: [prevFY, targetFY],
       leaveRecords: allLeaveRecords,
       extensions: employeeExtensions,
       closures: employeeClosures,
       minimumServiceDays: moLt?.minimumServiceDays ?? 1,
-      configuredMonths: employeeQuotaSetup?.monthlyOffMonths,
       carryForwardRecords: employeeCarryForwardRecords,
       employeeQuotas: Object.values(employeeFYQuotas),
     });
@@ -489,7 +492,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     employeeExtensions,
     employeeClosures,
     leaveTypes,
-    employeeQuotaSetup,
     employeeCarryForwardRecords,
     employeeFYQuotas,
   ]);
@@ -511,7 +513,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       extensions: employeeExtensions,
       closures: employeeClosures,
       referenceDate: leaveStartDate,
-      configuredHolidayIds: employeeQuotaSetup?.gazettedHolidayIds,
       carryForwardRecords: employeeCarryForwardRecords,
       employeeQuotas: Object.values(employeeFYQuotas),
     });
@@ -523,7 +524,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     allLeaveRecords,
     employeeExtensions,
     employeeClosures,
-    employeeQuotaSetup,
     employeeCarryForwardRecords,
     employeeFYQuotas,
   ]);
@@ -612,14 +612,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       baseQuota = quotaDoc.revisedQuota !== undefined && quotaDoc.revisedQuota !== null
         ? quotaDoc.revisedQuota
         : (quotaDoc.originalQuota ?? 0);
-    } else if (islSetup !== undefined) {
-      baseQuota = islSetup.selected ? (islSetup.days || 0) : 0;
-    } else if (setupQuota !== undefined) {
+    } else if (islSetup !== undefined && islSetup.selected) {
+      baseQuota = islSetup.days || 0;
+    } else if (setupQuota !== undefined && setupQuota > 0) {
       baseQuota = setupQuota;
     } else if (bal && bal.totalQuota !== undefined && bal.totalQuota !== null) {
       baseQuota = bal.totalQuota;
     } else {
-      baseQuota = 0;
+      baseQuota = lt.maximumQuota ?? lt.totalQuota ?? lt.maxAllowedPerRequest ?? 0;
     }
 
     return Math.max(0, baseQuota - usage.netUsedDays);
@@ -799,7 +799,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           : isGaz && gazettedSchedule
           ? gazEarnedCount
           : isIsl
-          ? (quotaDoc ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) : (employeeQuotaSetup?.islamicHolidays?.[ltId]?.selected ? (employeeQuotaSetup.islamicHolidays[ltId].days || 0) : (setupQuota !== undefined ? setupQuota : (bal?.totalQuota ?? 0))))
+          ? (quotaDoc ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) : (employeeQuotaSetup?.islamicHolidays?.[ltId]?.selected ? (employeeQuotaSetup.islamicHolidays[ltId].days || 0) : (setupQuota !== undefined && setupQuota > 0 ? setupQuota : (bal?.totalQuota ?? (lt?.maximumQuota ?? lt?.totalQuota ?? lt?.maxAllowedPerRequest ?? 0)))))
           : quotaDoc
           ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) + (quotaDoc.carryForward || 0)
           : setupQuota !== undefined
@@ -1611,7 +1611,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           extensions: employeeExtensions,
           closures: employeeClosures,
           referenceDate: leaveStartDate,
-          configuredHolidayIds: employeeQuotaSetup?.gazettedHolidayIds,
           carryForwardRecords: employeeCarryForwardRecords,
           employeeQuotas: Object.values(employeeFYQuotas),
         });
@@ -1639,14 +1638,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }
 
         const moLt = leaveTypes.find((l) => l.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID);
-        const freshMoSchedule = calculateEmployeeMonthlyOffTokens({
+        const freshMoSchedule = getMultiFYMonthlyOffSchedule({
           employee: selectedEmployee,
-          financialYearId: targetFYId,
+          financialYearIds: [prevFYId, targetFYId],
           leaveRecords: freshExisting,
           extensions: employeeExtensions,
           closures: employeeClosures,
           minimumServiceDays: moLt?.minimumServiceDays ?? 1,
-          configuredMonths: employeeQuotaSetup?.monthlyOffMonths,
           carryForwardRecords: employeeCarryForwardRecords,
           employeeQuotas: Object.values(employeeFYQuotas),
         });
@@ -1799,6 +1797,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               ? `${getMonthlyOffDisplayName({ consumedEntitlements: [tok] })} (Carried Forward from ${tokInfo?.sourceFinancialYearId || 'Prev FY'})`
               : getMonthlyOffDisplayName({ consumedEntitlements: [tok] });
 
+            const tokFY = getFinancialYearFromToken(tok);
             const detail: ChildLeaveDetail = {
               leaveTypeId: ltId,
               leaveTypeName: displayLabel,
@@ -1808,7 +1807,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               remainingBalance: '—',
               consumedEntitlements: [tok],
               category: 'Monthly Off Leaves',
-              financialYearId: isTokCF ? (tokInfo?.sourceFinancialYearId || prevFYId) : targetFYId,
+              financialYearId: isTokCF ? (tokInfo?.sourceFinancialYearId || prevFYId) : tokFY,
               monthYearLabel: displayLabel,
               isCarriedForward: isTokCF,
               sourceFinancialYearId: tokInfo?.sourceFinancialYearId,
@@ -1824,7 +1823,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               remainingBalance: '—',
               consumedEntitlements: [tok],
               category: 'Monthly Off Leaves',
-              financialYearId: isTokCF ? (tokInfo?.sourceFinancialYearId || prevFYId) : targetFYId,
+              financialYearId: isTokCF ? (tokInfo?.sourceFinancialYearId || prevFYId) : tokFY,
               monthYearLabel: displayLabel,
               isCarriedForward: isTokCF,
               sourceFinancialYearId: tokInfo?.sourceFinancialYearId,
@@ -3332,14 +3331,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               const { startDate: curStart, endDate: curEnd } = getFinancialYearDateRange(targetFYId);
               const { startDate: prevStart, endDate: prevEnd } = getFinancialYearDateRange(prevFYId);
 
-              const prevMonths = [
-                '2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12',
-                '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06'
-              ];
-              const curMonths = [
-                '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12',
-                '2027-01', '2027-02', '2027-03', '2027-04', '2027-05', '2027-06'
-              ];
+              const prevMonths = getFinancialYearMonths(prevFYId);
+              const curMonths = getFinancialYearMonths(targetFYId);
 
               const getStatus = (token: string): 'Pending' | 'Assigned' | 'Forfeited' => {
                 const fKey1 = token;

@@ -905,14 +905,16 @@ export const calculateEmployeeIslamicSchedule = ({
       baseQuota = qDoc.revisedQuota !== undefined && qDoc.revisedQuota !== null
         ? qDoc.revisedQuota
         : (qDoc.originalQuota ?? 0);
-    } else if (islSetup !== undefined) {
-      baseQuota = islSetup.selected ? (islSetup.days || 0) : 0;
-    } else if (setupQuota !== undefined) {
+    } else if (quotaList.length > 0) {
+      baseQuota = 0;
+    } else if (islSetup !== undefined && islSetup.selected) {
+      baseQuota = islSetup.days || 0;
+    } else if (setupQuota !== undefined && setupQuota > 0) {
       baseQuota = setupQuota;
     } else if (bal && bal.totalQuota !== undefined && bal.totalQuota !== null) {
       baseQuota = bal.totalQuota;
     } else {
-      baseQuota = 0;
+      baseQuota = lt.maximumQuota ?? lt.totalQuota ?? lt.maxAllowedPerRequest ?? 0;
     }
 
     const usedDays = currentFyUsedMap[lt.leaveTypeId] || 0;

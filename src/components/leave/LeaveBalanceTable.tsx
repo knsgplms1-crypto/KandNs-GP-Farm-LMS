@@ -616,11 +616,6 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
         currentFYAvailable = 'Unlimited';
         totalAvailable = 'Unlimited';
       } else if (isMonthlyOff) {
-        const empQuotaSetup = quotaSetups.find(
-          (s) => s.employeeId === emp.employeeId && (s.financialYearId === selectedFY || !s.financialYearId)
-        );
-        const configuredMonths = empQuotaSetup?.monthlyOffMonths;
-
         const moSchedule = calculateEmployeeMonthlyOffTokens({
           employee: emp,
           financialYearId: selectedFY,
@@ -628,7 +623,6 @@ export const LeaveBalanceTable: React.FC<LeaveBalanceTableProps> = ({
           extensions: unifiedExtensions,
           closures: unifiedClosures,
           minimumServiceDays: lt.minimumServiceDays ?? 1,
-          configuredMonths,
           carryForwardRecords,
           employeeQuotas,
         });

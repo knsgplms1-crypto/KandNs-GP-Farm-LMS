@@ -14,6 +14,25 @@ export const getPreviousFinancialYearId = (currentFYId: string): string => {
   return `FY-${prevStart}-${prevEnd}`;
 };
 
+export const getFinancialYearFromToken = (token: string): string => {
+  if (!token) return 'FY-2026-27';
+  if (token.startsWith('CF_')) {
+    const parts = token.split('_');
+    if (parts.length >= 2 && parts[1].startsWith('FY-')) {
+      return parts[1];
+    }
+  }
+  const match = token.match(/^(\d{4})-(\d{2})$/);
+  if (match) {
+    const year = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10);
+    const startYear = month >= 7 ? year : year - 1;
+    const endYearStr = String(startYear + 1).slice(-2);
+    return `FY-${startYear}-${endYearStr}`;
+  }
+  return 'FY-2026-27';
+};
+
 export const getCarriedForwardMonthlyOffToken = (
   sourceFinancialYearId: string,
   targetFinancialYearId: string,
@@ -902,6 +921,72 @@ export const calculateEmployeeMonthlyOffTokens = ({
 };
 
 /**
+ * Calculates a consolidated Monthly Off schedule across multiple Financial Years.
+ */
+export const getMultiFYMonthlyOffSchedule = ({
+  employee,
+  financialYearIds,
+  monthlyLeaveTypes,
+  leaveRecords,
+  extensions,
+  closures,
+  referenceDate,
+  minimumServiceDays,
+  excludeLeaveId,
+  configuredMonths,
+  carryForwardRecords,
+  employeeQuotas,
+}: CalculateMonthlyOffTokensParams & { financialYearIds: string[] }): MonthlyOffScheduleResult => {
+  const schedules = financialYearIds.map((fyId) =>
+    calculateEmployeeMonthlyOffTokens({
+      employee,
+      financialYearId: fyId,
+      monthlyLeaveTypes,
+      leaveRecords,
+      extensions,
+      closures,
+      referenceDate,
+      minimumServiceDays,
+      excludeLeaveId,
+      configuredMonths,
+      carryForwardRecords,
+      employeeQuotas,
+    })
+  );
+
+  const combinedTokens: MonthlyOffTokenInfo[] = [];
+  const combinedEarnedSet = new Set<string>();
+  const combinedAvailableSet = new Set<string>();
+  const combinedConsumedSet = new Set<string>();
+  const combinedLockedSet = new Set<string>();
+
+  schedules.forEach((s) => {
+    combinedTokens.push(...s.tokens);
+    s.earnedTokens.forEach((t) => combinedEarnedSet.add(t));
+    s.availableTokens.forEach((t) => combinedAvailableSet.add(t));
+    s.consumedTokens.forEach((t) => combinedConsumedSet.add(t));
+    s.lockedTokens.forEach((t) => combinedLockedSet.add(t));
+  });
+
+  const primarySchedule = schedules[schedules.length - 1];
+
+  return {
+    financialYearId: financialYearIds.join(' & '),
+    currentEntitlementMonth: primarySchedule?.currentEntitlementMonth || getCurrentEntitlementMonth(referenceDate),
+    tokens: combinedTokens,
+    earnedTokens: Array.from(combinedEarnedSet),
+    availableTokens: Array.from(combinedAvailableSet),
+    consumedTokens: Array.from(combinedConsumedSet),
+    lockedTokens: Array.from(combinedLockedSet),
+    totalEarned: combinedEarnedSet.size,
+    totalAvailable: combinedAvailableSet.size,
+    totalConsumed: combinedConsumedSet.size,
+    totalLocked: combinedLockedSet.size,
+    totalCarriedForward: schedules.reduce((sum, s) => sum + (s.totalCarriedForward || 0), 0),
+  };
+};
+
+/**
  * Validates selected Monthly Off entitlement tokens before leave assignment or update.
  */
 export const validateMonthlyOffTokensSelection = ({
@@ -958,7 +1043,7 @@ export const validateMonthlyOffTokensSelection = ({
       };
     }
 
-    if (!availableSet.has(token)) {
+    if (!availableSet.has(token) && tokenInfo.state !== 'EARNED_AVAILABLE' && tokenInfo.state !== 'CARRIED_FORWARD') {
       return {
         valid: false,
         errorMessage: `Entitlement month "${tokenInfo.monthName}" is currently locked or ineligible: ${tokenInfo.lockReason || 'Not available'}.`,
