@@ -81,6 +81,7 @@ import {
   FileCheck,
   RotateCcw,
   Check,
+  X,
   Lock,
   Ticket,
   FileText,
@@ -128,8 +129,83 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [islamicHolidayEvents, setIslamicHolidayEvents] = useState<IslamicHolidayEvent[]>([]);
   const [lastReturnFromLastLeaveDate, setLastReturnFromLastLeaveDate] = useState('');
 
-  // Employee search filter inside Step 1
+  // Employee search filter & autocomplete inside Step 1
   const [empSearchFilter, setEmpSearchFilter] = useState('');
+  const [isSuggestionsOpen, setIsSuggestionsOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const searchContainerRef = React.useRef<HTMLDivElement>(null);
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const suggestionListRef = React.useRef<HTMLUListElement>(null);
+
+  // Close suggestions panel on click outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(event.target as Node)) {
+        setIsSuggestionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Ensure highlighted suggestion scrolls into view during keyboard navigation
+  useEffect(() => {
+    if (highlightedIndex >= 0 && suggestionListRef.current) {
+      const items = suggestionListRef.current.querySelectorAll('li');
+      if (items[highlightedIndex]) {
+        items[highlightedIndex].scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }, [highlightedIndex]);
+
+  // Handle employee selection from suggestions
+  const handleSelectEmployee = (emp: Employee) => {
+    setSelectedEmpId(emp.employeeId);
+    setSelectedEmployee(emp);
+    setEmpSearchFilter(`${emp.employeeName} (${emp.employeeId})`);
+    setIsSuggestionsOpen(false);
+    setHighlightedIndex(-1);
+    setStepError(null);
+  };
+
+  // Handle clearing selected employee & search query
+  const handleClearEmployee = () => {
+    setSelectedEmpId('');
+    setSelectedEmployee(null);
+    setEmpSearchFilter('');
+    setIsSuggestionsOpen(false);
+    setHighlightedIndex(-1);
+    searchInputRef.current?.focus();
+  };
+
+  // Keyboard navigation for suggestions
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isSuggestionsOpen || matchingEmployees.length === 0) {
+      if (e.key === 'ArrowDown' && empSearchFilter.trim().length > 0) {
+        setIsSuggestionsOpen(true);
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev < matchingEmployees.length - 1 ? prev + 1 : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev > 0 ? prev - 1 : matchingEmployees.length - 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (highlightedIndex >= 0 && highlightedIndex < matchingEmployees.length) {
+        handleSelectEmployee(matchingEmployees[highlightedIndex]);
+      } else if (matchingEmployees.length === 1) {
+        handleSelectEmployee(matchingEmployees[0]);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setIsSuggestionsOpen(false);
+      setHighlightedIndex(-1);
+    }
+  };
 
   // Policy warning alert (Early repeat / Same month multiple leave)
   const [policyWarning, setPolicyWarning] = useState<string | null>(null);
@@ -1820,6 +1896,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setRemarks('');
       setPolicyWarning(null);
       setWarningConfirmed(false);
+      setEmpSearchFilter('');
+      setIsSuggestionsOpen(false);
+      setHighlightedIndex(-1);
     } catch (err: any) {
       console.error('Error assigning leave:', err);
       setStepError('Failed to assign leave: ' + (err.message || ''));
@@ -1828,20 +1907,26 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }
   };
 
-  // Filtered employees for Step 1
-  const filteredEmployees = employees.filter((e) => {
-    if (!isPM && userFarmId && e.farm !== userFarmId) return false;
-    if (empSearchFilter.trim()) {
-      const q = empSearchFilter.toLowerCase();
-      return (
-        e.employeeName.toLowerCase().includes(q) ||
-        e.employeeId.toLowerCase().includes(q) ||
-        e.designation?.toLowerCase().includes(q) ||
-        e.farm?.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  // Filtered/matching employees for Step 1 integrated autocomplete
+  const matchingEmployees = React.useMemo(() => {
+    const q = empSearchFilter.trim().toLowerCase();
+    const scoped = employees.filter((e) => {
+      if (!isPM && userFarmId && e.farm !== userFarmId) return false;
+      return true;
+    });
+
+    if (!q) return [];
+
+    return scoped.filter((e) => {
+      const name = (e.employeeName || '').toLowerCase();
+      const id = (e.employeeId || '').toLowerCase();
+      const farm = (e.farm || '').toLowerCase();
+      const desig = (e.designation || '').toLowerCase();
+      return name.includes(q) || id.includes(q) || farm.includes(q) || desig.includes(q);
+    });
+  }, [employees, isPM, userFarmId, empSearchFilter]);
+
+  const filteredEmployees = matchingEmployees;
 
   // Reusable Step Header
   const stepItems = [
@@ -2635,39 +2720,156 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Search & Select Employee <span className="text-rose-500">*</span>
                 </label>
-                <div className="relative mb-2">
-                  <input
-                    type="text"
-                    data-search-box="true"
-                    value={empSearchFilter}
-                    onChange={(e) => setEmpSearchFilter(e.target.value)}
-                    placeholder="Filter by Name, ID, Farm..."
-                    className="w-full pl-3 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  />
-                </div>
+                <div ref={searchContainerRef} className="relative">
+                  <div className="relative">
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      data-search-box="true"
+                      value={empSearchFilter}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEmpSearchFilter(val);
+                        if (
+                          selectedEmployee &&
+                          val !== `${selectedEmployee.employeeName} (${selectedEmployee.employeeId})`
+                        ) {
+                          setSelectedEmpId('');
+                          setSelectedEmployee(null);
+                        }
+                        if (val.trim().length > 0) {
+                          setIsSuggestionsOpen(true);
+                        } else {
+                          setIsSuggestionsOpen(false);
+                        }
+                        setHighlightedIndex(-1);
+                      }}
+                      onFocus={() => {
+                        if (empSearchFilter.trim().length > 0 && !selectedEmployee) {
+                          setIsSuggestionsOpen(true);
+                        }
+                      }}
+                      onKeyDown={handleSearchKeyDown}
+                      placeholder="Type employee name or ID..."
+                      aria-label="Search and select employee"
+                      aria-autocomplete="list"
+                      aria-expanded={isSuggestionsOpen}
+                      className="w-full pl-3.5 pr-9 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs"
+                    />
+                    {empSearchFilter && (
+                      <button
+                        type="button"
+                        onClick={handleClearEmployee}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+                        title="Clear employee search"
+                        aria-label="Clear employee search"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
 
-                <select
-                  value={selectedEmpId}
-                  onChange={(e) => setSelectedEmpId(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                >
-                  <option value="">-- Choose Employee ({filteredEmployees.length} Available) --</option>
-                  {filteredEmployees.map((e) => (
-                    <option key={e.employeeId} value={e.employeeId}>
-                      {e.employeeName} ({e.employeeId}) · {e.farm} · {e.designation} [{e.employeeStatus}]
-                    </option>
-                  ))}
-                </select>
+                  {/* Autocomplete Dropdown Panel directly beneath the textbox */}
+                  {isSuggestionsOpen && empSearchFilter.trim().length > 0 && (
+                    <div
+                      role="listbox"
+                      aria-label="Matching employees"
+                      className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden max-h-60 overflow-y-auto"
+                    >
+                      {matchingEmployees.length === 0 ? (
+                        <div className="p-3.5 text-center text-xs text-slate-500">
+                          No matching employees found
+                        </div>
+                      ) : (
+                        <ul ref={suggestionListRef} className="divide-y divide-slate-100 py-1">
+                          {matchingEmployees.map((emp, idx) => {
+                            const isHighlighted = idx === highlightedIndex;
+                            const isCurrentlySelected = emp.employeeId === selectedEmpId;
+                            return (
+                              <li
+                                key={emp.employeeId}
+                                role="option"
+                                aria-selected={isCurrentlySelected}
+                                onClick={() => handleSelectEmployee(emp)}
+                                onMouseEnter={() => setHighlightedIndex(idx)}
+                                className={`px-3.5 py-2.5 cursor-pointer transition flex items-center justify-between gap-2.5 text-xs ${
+                                  isHighlighted
+                                    ? 'bg-blue-50 text-blue-900'
+                                    : isCurrentlySelected
+                                    ? 'bg-blue-50/60 text-slate-900'
+                                    : 'hover:bg-slate-50 text-slate-900'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-bold text-slate-900 truncate">
+                                      {emp.employeeName}
+                                    </span>
+                                    <span className="font-mono text-[11px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                                      {emp.employeeId}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 truncate">
+                                    {emp.farm && (
+                                      <span className="truncate">
+                                        Farm: <span className="font-medium text-slate-700">{emp.farm}</span>
+                                      </span>
+                                    )}
+                                    {emp.designation && (
+                                      <>
+                                        <span aria-hidden="true" className="text-slate-300">·</span>
+                                        <span className="truncate font-medium text-slate-700">
+                                          {emp.designation}
+                                        </span>
+                                      </>
+                                    )}
+                                    {emp.employeeStatus && (
+                                      <>
+                                        <span aria-hidden="true" className="text-slate-300">·</span>
+                                        <span
+                                          className={`font-medium ${
+                                            emp.employeeStatus === 'Present/Active'
+                                              ? 'text-emerald-700'
+                                              : 'text-amber-700'
+                                          }`}
+                                        >
+                                          {emp.employeeStatus}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {isCurrentlySelected && (
+                                  <Check className="w-4 h-4 text-blue-600 shrink-0" />
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Selected Employee Card */}
               {selectedEmployee ? (
                 <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-2xl space-y-2 text-xs">
                   <div className="flex justify-between items-center">
-                    <span className="font-bold text-blue-900 text-sm">{selectedEmployee.employeeName}</span>
-                    <span className="font-mono font-bold text-blue-700 bg-white px-2 py-0.5 rounded-md border border-blue-200">
-                      {selectedEmployee.employeeId}
-                    </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-bold text-blue-900 text-sm truncate">{selectedEmployee.employeeName}</span>
+                      <span className="font-mono font-bold text-blue-700 bg-white px-2 py-0.5 rounded-md border border-blue-200 shrink-0">
+                        {selectedEmployee.employeeId}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleClearEmployee}
+                      className="text-[11px] text-blue-600 hover:text-blue-800 font-medium hover:underline cursor-pointer shrink-0 ml-2"
+                    >
+                      Change
+                    </button>
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-blue-200/60 text-slate-700">
                     <div>
@@ -2723,7 +2925,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 </div>
               ) : (
                 <div className="p-6 bg-slate-50 border border-dashed border-slate-300 rounded-2xl text-center text-xs text-slate-400">
-                  Select an employee from the dropdown above to load live quota balances.
+                  Search and select an employee above to load live quota balances.
                 </div>
               )}
             </div>
