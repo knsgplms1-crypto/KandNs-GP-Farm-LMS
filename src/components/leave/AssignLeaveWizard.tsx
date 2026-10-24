@@ -66,6 +66,7 @@ import {
 import { LeaveBreakdownTable } from '../LeaveBreakdownTable';
 import {
   calculateEmployeeGazettedEntitlements,
+  getMultiFYGazettedSchedule,
   validateGazettedEntitlementsSelection,
   getGazettedEntitlementToken,
   GazettedScheduleResult,
@@ -496,17 +497,18 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     employeeFYQuotas,
   ]);
 
-  // Authoritative dynamic Gazetted Holidays schedule for selected employee & FY
+  // Authoritative dynamic Gazetted Holidays schedule for selected employee across Previous FY and Current FY
   const gazettedSchedule: GazettedScheduleResult | null = React.useMemo(() => {
     if (!selectedEmployee) return null;
-    const fyId = getFinancialYearFromDate(leaveStartDate);
+    const targetFY = getFinancialYearFromDate(leaveStartDate);
+    const prevFY = getPreviousFinancialYearId(targetFY);
     const gazettedTypes = leaveTypes.filter((lt) => {
       const c = (lt.category || '').toLowerCase();
       return c.includes('gazetted') || c === 'gazetted leaves';
     });
-    return calculateEmployeeGazettedEntitlements({
+    return getMultiFYGazettedSchedule({
       employee: selectedEmployee,
-      financialYearId: fyId,
+      financialYearIds: [prevFY, targetFY],
       gazettedLeaveTypes: gazettedTypes,
       holidayEvents,
       leaveRecords: allLeaveRecords,
@@ -1602,9 +1604,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           return;
         }
 
-        const freshGazSchedule = calculateEmployeeGazettedEntitlements({
+        const freshGazSchedule = getMultiFYGazettedSchedule({
           employee: selectedEmployee,
-          financialYearId: targetFYId,
+          financialYearIds: [prevFYId, targetFYId],
           gazettedLeaveTypes: gazettedLeaves,
           holidayEvents,
           leaveRecords: freshExisting,
@@ -1834,47 +1836,52 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }
 
         // Non-Quota Category 2: Gazetted Public Holidays
-        if (isGaz) {
+        if (isGaz && selectedGazettedTokens.length > 0) {
           const gazTokensForThisLT = selectedGazettedTokens.filter((tok) => {
             const e = gazettedSchedule?.entitlements.find((x) => x.token === tok);
             return e ? e.leaveTypeId === ltId : tok.includes(ltId);
           });
-          const gazEnt = gazettedSchedule?.entitlements.find((e) => e.leaveTypeId === ltId);
-          const holidayName = gazEnt?.leaveTypeName || lt?.leaveTypeName || ltId;
 
-          const detail: ChildLeaveDetail = {
-            leaveTypeId: ltId,
-            leaveTypeName: holidayName,
-            days,
-            previousBalance: '—',
-            deductedDays: days,
-            remainingBalance: '—',
-            consumedEntitlements: [...gazTokensForThisLT],
-            category: 'Gazetted Leaves',
-            financialYearId: gazEnt?.isCarriedForward ? (gazEnt.sourceFinancialYearId || prevFYId) : targetFYId,
-            eventName: holidayName,
-            eventDate: gazEnt?.eventDate,
-            isCarriedForward: gazEnt?.isCarriedForward,
-            sourceFinancialYearId: gazEnt?.sourceFinancialYearId,
-          };
-          childLeaveDetails.push(detail);
+          for (const tok of gazTokensForThisLT) {
+            const tokEnt = gazettedSchedule?.entitlements.find((e) => e.token === tok);
+            const holidayName = tokEnt?.leaveTypeName || lt?.leaveTypeName || ltId;
+            const tokFY = tokEnt?.financialYearId || (tok.startsWith('FY-') ? tok.split('_')[0] : targetFYId);
+            const eventDate = tokEnt?.eventDate;
 
-          const alloc: SelectedLeaveTypeAllocation = {
-            leaveTypeId: ltId,
-            leaveTypeName: holidayName,
-            days,
-            previousBalance: '—',
-            deductedDays: days,
-            remainingBalance: '—',
-            consumedEntitlements: [...gazTokensForThisLT],
-            category: 'Gazetted Leaves',
-            financialYearId: gazEnt?.isCarriedForward ? (gazEnt.sourceFinancialYearId || prevFYId) : targetFYId,
-            eventName: holidayName,
-            eventDate: gazEnt?.eventDate,
-            isCarriedForward: gazEnt?.isCarriedForward,
-            sourceFinancialYearId: gazEnt?.sourceFinancialYearId,
-          };
-          selectedList.push(alloc);
+            const detail: ChildLeaveDetail = {
+              leaveTypeId: ltId,
+              leaveTypeName: holidayName,
+              days: 1,
+              previousBalance: '—',
+              deductedDays: 1,
+              remainingBalance: '—',
+              consumedEntitlements: [tok],
+              category: 'Gazetted Leaves',
+              financialYearId: tokEnt?.isCarriedForward ? (tokEnt.sourceFinancialYearId || prevFYId) : tokFY,
+              eventName: holidayName,
+              eventDate,
+              isCarriedForward: tokEnt?.isCarriedForward,
+              sourceFinancialYearId: tokEnt?.sourceFinancialYearId,
+            };
+            childLeaveDetails.push(detail);
+
+            const alloc: SelectedLeaveTypeAllocation = {
+              leaveTypeId: ltId,
+              leaveTypeName: holidayName,
+              days: 1,
+              previousBalance: '—',
+              deductedDays: 1,
+              remainingBalance: '—',
+              consumedEntitlements: [tok],
+              category: 'Gazetted Leaves',
+              financialYearId: tokEnt?.isCarriedForward ? (tokEnt.sourceFinancialYearId || prevFYId) : tokFY,
+              eventName: holidayName,
+              eventDate,
+              isCarriedForward: tokEnt?.isCarriedForward,
+              sourceFinancialYearId: tokEnt?.sourceFinancialYearId,
+            };
+            selectedList.push(alloc);
+          }
           continue;
         }
 

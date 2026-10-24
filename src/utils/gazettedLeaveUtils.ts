@@ -292,13 +292,13 @@ export const extractConsumedGazettedTokens = ({
   const tokenToLeaveIdMap = new Map<string, string>();
   const { startDate, endDate } = getFinancialYearDateRange(financialYearId);
 
-  // 1. Gather valid records for this employee starting in this FY
+  // 1. Gather valid records for this employee
   const validRecords = leaveRecords.filter((rec) => {
     if (rec.employeeId !== employeeId) return false;
     if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
     const st = rec.status as string;
     if (st === 'Cancelled' || st === 'Rejected') return false;
-    return rec.leaveStartDate >= startDate && rec.leaveStartDate <= endDate;
+    return true;
   });
 
   const validRecordIds = new Set(validRecords.map((r) => r.leaveId));
@@ -330,7 +330,7 @@ export const extractConsumedGazettedTokens = ({
             tokenToLeaveIdMap.set(tok, rec.leaveId);
           }
         });
-      } else {
+      } else if (rec.leaveStartDate >= startDate && rec.leaveStartDate <= endDate) {
         // Fallback for historical records: default token is current FY token
         const defaultToken = getGazettedEntitlementToken(financialYearId, slt.leaveTypeId);
         let isConsumed = true;
@@ -744,6 +744,78 @@ export const calculateEmployeeGazettedEntitlements = ({
 };
 
 /**
+ * Calculates a consolidated Gazetted holiday schedule across multiple Financial Years.
+ */
+export const getMultiFYGazettedSchedule = ({
+  employee,
+  financialYearIds,
+  gazettedLeaveTypes,
+  leaveTypes,
+  holidayEvents,
+  gazettedHolidayEvents,
+  leaveRecords,
+  extensions,
+  closures,
+  referenceDate,
+  excludeLeaveId,
+  minimumServiceDays,
+  configuredHolidayIds,
+  carryForwardRecords,
+  employeeQuotas,
+}: Parameters<typeof calculateEmployeeGazettedEntitlements>[0] & { financialYearIds: string[] }): GazettedScheduleResult => {
+  const schedules = financialYearIds.map((fyId) =>
+    calculateEmployeeGazettedEntitlements({
+      employee,
+      financialYearId: fyId,
+      gazettedLeaveTypes,
+      leaveTypes,
+      holidayEvents,
+      gazettedHolidayEvents,
+      leaveRecords,
+      extensions,
+      closures,
+      referenceDate,
+      excludeLeaveId,
+      minimumServiceDays,
+      configuredHolidayIds,
+      carryForwardRecords,
+      employeeQuotas,
+    })
+  );
+
+  const combinedEntitlements: GazettedEntitlementInfo[] = [];
+  const combinedEarnedSet = new Set<string>();
+  const combinedAvailableSet = new Set<string>();
+  const combinedConsumedSet = new Set<string>();
+  const combinedLockedSet = new Set<string>();
+
+  schedules.forEach((s) => {
+    combinedEntitlements.push(...s.entitlements);
+    s.earnedTokens.forEach((t) => combinedEarnedSet.add(t));
+    s.availableTokens.forEach((t) => combinedAvailableSet.add(t));
+    s.consumedTokens.forEach((t) => combinedConsumedSet.add(t));
+    s.lockedTokens.forEach((t) => combinedLockedSet.add(t));
+  });
+
+  const primarySchedule = schedules[schedules.length - 1];
+
+  return {
+    financialYearId: financialYearIds.join(' & '),
+    referenceDate: primarySchedule?.referenceDate || (typeof referenceDate === 'string' ? referenceDate : new Date().toISOString().split('T')[0]),
+    entitlements: combinedEntitlements,
+    earnedTokens: Array.from(combinedEarnedSet),
+    availableTokens: Array.from(combinedAvailableSet),
+    consumedTokens: Array.from(combinedConsumedSet),
+    lockedTokens: Array.from(combinedLockedSet),
+    totalEarned: combinedEarnedSet.size,
+    totalAvailable: combinedAvailableSet.size,
+    totalConsumed: combinedConsumedSet.size,
+    totalLocked: combinedLockedSet.size,
+    totalCarriedForward: schedules.reduce((sum, s) => sum + (s.totalCarriedForward || 0), 0),
+  };
+};
+
+/**
  * Validates selected Gazetted holiday entitlement tokens before leave assignment or update.
  * Enforces NO ADVANCE CONSUMPTION and service tenure prerequisites at business logic level.
  */
@@ -801,7 +873,7 @@ export const validateGazettedEntitlementsSelection = ({
       };
     }
 
-    if (!availableSet.has(token)) {
+    if (!availableSet.has(token) && ent.state !== 'EARNED_AVAILABLE' && ent.state !== 'CARRIED_FORWARD') {
       return {
         valid: false,
         errorMessage: `Gazetted holiday "${ent.leaveTypeName}" is currently locked: ${ent.lockReason || 'Not available'}.`,
