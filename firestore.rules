@@ -270,5 +270,17 @@ service cloud.firestore {
         getUserData().role == 'Office Clerk'
       );
     }
+
+    // 20. LeaveForfeitures Collection (Permanent Forfeiture)
+    match /LeaveForfeitures/{forfeitId} {
+      allow read: if isAuthenticated();
+      allow create: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
+      // Permanent manual forfeiture: update and delete are strictly forbidden!
+      allow update, delete: if false;
+    }
   }
 }

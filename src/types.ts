@@ -170,8 +170,17 @@ export interface ChildLeaveDetail {
   days: number;
   previousBalance: number | string;
   deductedDays: number;
-  remainingBalance: number | string;
-  consumedEntitlements?: string[]; // e.g. ["2026-07", "2026-08"] for Monthly Off
+  remainingBalance?: number | string;
+  consumedEntitlements?: string[];
+  category?: string;
+  financialYearId?: string;
+  monthYearLabel?: string;
+  eventName?: string;
+  eventDate?: string;
+  hijriDate?: string;
+  gregorianDate?: string;
+  isCarriedForward?: boolean;
+  sourceFinancialYearId?: string;
 }
 
 export interface SelectedLeaveTypeAllocation {
@@ -182,6 +191,32 @@ export interface SelectedLeaveTypeAllocation {
   deductedDays?: number;
   remainingBalance?: number | string;
   consumedEntitlements?: string[]; // e.g. ["2026-07", "2026-08"] for Monthly Off
+  category?: string;
+  financialYearId?: string;
+  monthYearLabel?: string;
+  eventName?: string;
+  eventDate?: string;
+  hijriDate?: string;
+  gregorianDate?: string;
+  isCarriedForward?: boolean;
+  sourceFinancialYearId?: string;
+}
+
+export interface LeaveForfeitureRecord {
+  id: string; // `${employeeId}_${opportunityId}`
+  employeeId: string;
+  employeeName: string;
+  farmId: string;
+  category: 'Monthly Off Leaves' | 'Gazetted Leaves' | 'Islamic Holidays';
+  opportunityId: string; // e.g. '2026-07', 'FY-2026-27_LT-019', 'FY-2026-27_EID_UL_FITR'
+  leaveTypeId?: string;
+  leaveTypeName: string;
+  financialYearId: string;
+  eventDateOrMonth?: string;
+  forfeitedDate: string;
+  forfeitedBy: string;
+  status: 'Forfeited';
+  remarks?: string;
 }
 
 export interface LeaveRecord {

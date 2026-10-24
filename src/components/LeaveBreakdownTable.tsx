@@ -10,6 +10,15 @@ export interface LeaveBreakdownRow {
   closingBalance: number | 'Unlimited' | string;
   currentAvailableBalance: number | 'Unlimited' | string;
   consumedEntitlements?: string[];
+  category?: string;
+  financialYearId?: string;
+  monthYearLabel?: string;
+  eventName?: string;
+  eventDate?: string;
+  hijriDate?: string;
+  gregorianDate?: string;
+  isCarriedForward?: boolean;
+  sourceFinancialYearId?: string;
 }
 
 export interface LeaveBreakdownTableProps {
@@ -105,6 +114,15 @@ export function computeLeaveBreakdownRows(
       closingBalance,
       currentAvailableBalance,
       consumedEntitlements: Array.isArray(slt.consumedEntitlements) ? slt.consumedEntitlements : undefined,
+      category: slt.category || (ltConfig ? ltConfig.category : undefined),
+      financialYearId: slt.financialYearId,
+      monthYearLabel: slt.monthYearLabel,
+      eventName: slt.eventName,
+      eventDate: slt.eventDate,
+      hijriDate: slt.hijriDate,
+      gregorianDate: slt.gregorianDate,
+      isCarriedForward: slt.isCarriedForward,
+      sourceFinancialYearId: slt.sourceFinancialYearId,
     });
   }
 
@@ -130,7 +148,7 @@ export const LeaveBreakdownTable: React.FC<LeaveBreakdownTableProps> = ({
       <table className="w-full text-left text-xs">
         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[10px]">
           <tr>
-            <th className="px-3.5 py-2.5 font-bold">Leave Type</th>
+            <th className="px-3.5 py-2.5 font-bold">Leave Type & Details</th>
             <th className="px-3.5 py-2.5 text-right font-bold text-slate-700">Opening Balance</th>
             <th className="px-3.5 py-2.5 text-right font-bold text-blue-700">Assigned Days</th>
             <th className="px-3.5 py-2.5 text-right font-bold text-emerald-700">Closing Balance</th>
@@ -141,8 +159,43 @@ export const LeaveBreakdownTable: React.FC<LeaveBreakdownTableProps> = ({
           {rows.map((row) => (
             <tr key={row.leaveTypeId} className="hover:bg-slate-50/80 transition">
               <td className="px-3.5 py-2.5">
-                <span className="font-semibold text-slate-900 block">{row.leaveTypeName}</span>
-                {row.consumedEntitlements && row.consumedEntitlements.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="font-semibold text-slate-900">{row.leaveTypeName}</span>
+                  {row.financialYearId && (
+                    <span className="text-[9px] font-mono font-bold bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded border border-slate-200">
+                      {row.financialYearId}
+                    </span>
+                  )}
+                  {row.isCarriedForward && (
+                    <span className="text-[9px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.2 rounded border border-amber-200 uppercase tracking-wider">
+                      CF from {row.sourceFinancialYearId || 'Prev FY'}
+                    </span>
+                  )}
+                </div>
+
+                {/* Specific component details */}
+                {row.monthYearLabel && (
+                  <span className="text-[11px] font-medium text-blue-700 block mt-0.5">
+                    {row.monthYearLabel}
+                  </span>
+                )}
+                {row.eventDate && (
+                  <span className="text-[10px] text-indigo-700 font-mono block mt-0.5">
+                    Event Date: {row.eventDate}
+                  </span>
+                )}
+                {(row.hijriDate || row.gregorianDate) && (
+                  <div className="text-[10px] text-purple-700 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    {row.hijriDate && <span className="font-semibold">{row.hijriDate}</span>}
+                    {row.gregorianDate && (
+                      <span className="font-mono text-purple-900 bg-purple-50 px-1.5 py-0.2 rounded border border-purple-200">
+                        {row.gregorianDate}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {row.consumedEntitlements && row.consumedEntitlements.length > 0 && !row.monthYearLabel && (
                   <div className="flex flex-wrap gap-1 mt-1">
                     {row.consumedEntitlements.map((tok) => (
                       <span

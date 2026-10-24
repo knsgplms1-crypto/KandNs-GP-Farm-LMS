@@ -1,0 +1,1147 @@
+MASTER CHANGE REQUEST — LEAVE ASSIGNMENT WIZARD REDESIGN (6 STEPS)
+
+K&N's GP Poultry Farm Leave Management System
+
+1. OBJECTIVE
+
+Redesign the existing Leave Assignment Wizard into exactly six clearly identified steps:
+
+1. Employee & Basic Information
+2. Card Leaves
+3. Monthly Off Leaves
+4. Gazetted Leaves
+5. Islamic Holidays
+6. Leave Pass
+
+The redesign must incorporate the additional requirements specified in this document, particularly the card-selection interface, permanent manual forfeiture, separate Financial Year sections, dynamic leave configuration, Islamic Holiday day-count inputs, availability information, eligibility validation, and consistent component-level transaction details.
+
+This is a targeted modification of an existing, working application.
+
+DO NOT rebuild the application, replace working modules, recreate quota configuration, reset production data, or introduce parallel business logic.
+
+Before making any changes, inspect the actual source code, component structure, Firestore schema, existing assignment services, quota configuration, Leave Types configuration, Financial Year logic, transaction relationships, authorization rules, and return-date calculations.
+
+Use the existing architecture and reuse working functionality wherever possible.
+
+Do not modify Employee Management, Employee Quota Setup, Quota Management, Authentication, User Permissions, Financial Year Management, or unrelated modules unless a strictly necessary, backward-compatible integration is required.
+
+If a requirement conflicts with the actual existing schema or established business logic, identify the conflict and implement the safest compatible solution without silently changing existing behavior.
+
+---
+
+2. EXACT SIX-STEP WIZARD
+
+The wizard must contain exactly these six steps:
+
+1. Employee & Basic Information
+2. Card Leaves
+3. Monthly Off Leaves
+4. Gazetted Leaves
+5. Islamic Holidays
+6. Leave Pass
+
+Preserve the existing wizard navigation, state management, employee selection, valid field values, and date calculations wherever possible.
+
+Steps 3, 4, and 5 must share a consistent card-based selection experience while displaying the different information and controls required by each leave category.
+
+The final Leave Pass remains the final review and assignment step.
+
+Do not introduce additional wizard steps.
+
+---
+
+3. STEP 1 — EMPLOYEE & BASIC INFORMATION
+
+3.1 Preserve existing functionality
+
+Keep all existing Step 1 fields and their working behavior.
+
+Do not unnecessarily remove, rename, or redesign existing fields.
+
+Preserve employee selection, employee information, leave dates, and all valid existing calculations.
+
+3.2 Authoritative quota configuration validation
+
+When an employee is selected:
+
+1. Retrieve the employee's actual quota configuration status from the authoritative existing Firestore data.
+2. Determine whether the required quota setup has been completed successfully.
+3. If the configuration is valid, allow navigation to Step 2.
+4. If the configuration is incomplete or missing, block navigation and display a clear notification.
+
+Use this message or an equivalent:
+
+"Leave Assignment cannot proceed because the selected employee's quota has not been configured. Please complete the employee's quota configuration in Quota Management before assigning leave."
+
+Do not automatically redirect the user to Quota Setup.
+
+Do not determine configuration status by checking whether the employee's quota balance is greater than zero. A correctly configured quota may have a zero balance.
+
+Use the existing authoritative setup records, configuration flags, and established quota setup logic.
+
+Do not create or modify quota records as a side effect of selecting an employee.
+
+---
+
+4. STEP 2 — CARD LEAVES
+
+4.1 Supported leave types
+
+Preserve the existing Card Leave types:
+
+- Annual Leave (AL)
+- Casual Leave (CL)
+- Sick Leave (SL)
+- Leave Without Pay (LWP)
+
+Load identifiers, names, and eligibility requirements from the existing configuration.
+
+4.2 Preserve existing calculations
+
+The current Card Leave calculations are working correctly. Do not replace or rewrite their calculation engine.
+
+Preserve:
+
+- Previous Financial Year carry-forward balance.
+- Current Financial Year quota.
+- Previously used leave.
+- Already assigned leave.
+- Available balance.
+- Carry-forward calculations.
+- Current-year balance calculations.
+- Existing leave eligibility rules.
+- Existing leave date calculations.
+- Existing assignment behavior.
+
+Continue using the existing authoritative quota and transaction data.
+
+Make only the changes necessary to improve eligibility explanations and prevent invalid assignments.
+
+4.3 Eligibility explanations
+
+Disabling an ineligible option is not sufficient. Display a clear explanation directly beside the affected option.
+
+For example:
+
+"Annual Leave is unavailable because the employee has not completed the required 365 days of service."
+
+Read the minimum service requirement dynamically from the existing Leave Types configuration.
+
+Never hard-code service requirements.
+
+Where appropriate, show:
+
+- Configured minimum service days.
+- Employee's relevant service information.
+- Whether the employee satisfies the requirement.
+- The reason the leave is unavailable.
+- Other applicable configured eligibility restrictions.
+
+Apply the same principle to AL, CL, SL, LWP, and any other relevant existing Card Leave eligibility rules.
+
+Do not treat quota configuration as proof that an employee is eligible for a particular leave.
+
+Revalidate eligibility before saving assignments.
+
+---
+
+5. COMMON CARD INTERFACE FOR STEPS 3, 4, AND 5
+
+This section defines mandatory shared behavior for Monthly Off Leaves, Gazetted Leaves, and Islamic Holidays.
+
+5.1 Layout
+
+Use a modern, responsive, mobile-first card-based interface consistent with the existing LMS design system.
+
+At the top, display the selected employee's relevant information, using existing employee data. Include Employee ID, employee name, and relevant service or eligibility information where appropriate.
+
+Below the employee information, display exactly two Financial Year sections in this order:
+
+Section A — Previous Financial Year
+
+Display all relevant leave opportunities belonging to the previous Financial Year.
+
+Section B — Current Financial Year
+
+Display all relevant leave opportunities belonging to the current Financial Year.
+
+Both sections must be visible on the same page, with the previous Financial Year section above the current Financial Year section.
+
+Derive the Financial Years dynamically using the existing Financial Year rules: 1 July through 30 June.
+
+Do not hard-code the current year or assume a fixed year transition.
+
+5.2 No status summary cards and no status filters
+
+Do not add separate Pending, Assigned, or Forfeited summary cards.
+
+Do not add status filters, filter buttons, or a default status filter.
+
+Display all relevant records in both Financial Year sections simultaneously.
+
+Each leave opportunity must remain visible in its correct section, regardless of whether it is pending, assigned, forfeited, or ineligible.
+
+The status must appear as a label inside the individual leave card.
+
+The interface must not hide records because of their status.
+
+5.3 Individual leave cards
+
+Each card must display the information appropriate to its leave category, including:
+
+- Actual configured leave name or Monthly Off month label.
+- Applicable calendar month and year or holiday event identity.
+- Financial Year.
+- Assignment status.
+- Eligibility status.
+- Available leave information, where applicable.
+- Relevant configured dates.
+- Clear validation messages.
+- A three-dot actions menu.
+
+Do not display invented dates, labels, balances, or event identities.
+
+Keep cards readable and avoid unnecessary decoration.
+
+5.4 Card selection for assignment
+
+Clicking the card itself selects or deselects it for assignment.
+
+Do not require the user to select Assign Leave from the three-dot menu.
+
+A selected card must have a clear visual highlight, border, or equivalent accessible selection indicator.
+
+Allow multiple eligible leave cards to be selected together wherever supported by the existing assignment workflow.
+
+Only eligible, available, unassigned records may be selected for new assignments.
+
+The following must not be selectable:
+
+- Already assigned records.
+- Permanently forfeited records.
+- Records that fail applicable eligibility requirements.
+- Records missing mandatory configuration or event data.
+- Records that fail other configured assignment restrictions.
+
+A selected card must not become valid merely because the frontend allows selection. All validation must also be enforced by the backend.
+
+5.5 Three-dot menu — Forfeit only
+
+The three-dot menu on each applicable card must contain the manual Forfeit action only.
+
+Do not put Assign Leave, Undo Forfeit, Restore, or other status-changing actions in this menu.
+
+Use the menu to forfeit an eligible pending leave opportunity that the authorized user decides not to assign.
+
+When the user chooses Forfeit:
+
+1. Display a confirmation dialog identifying the selected leave opportunity.
+2. Clearly warn that forfeiture is permanent.
+3. Require explicit confirmation.
+4. Revalidate the operation on the backend.
+5. Save the forfeited status in the authoritative Firestore data.
+6. Update the card's status label to Forfeited only after the operation succeeds.
+7. Prevent the forfeited opportunity from being selected or assigned again.
+
+If the operation fails, preserve the actual saved status and display a clear error message.
+
+5.6 Permanent forfeiture
+
+Forfeiture is manual, permanent, and never automatic.
+
+Do not automatically forfeit any leave because of attendance, insufficient present days, elapsed time, Financial Year changes, or any other inferred condition.
+
+The authorized user decides whether to forfeit a pending leave opportunity.
+
+Once a leave opportunity has been successfully forfeited, it must never return to Pending and must never become assignable again through the normal application interface or assignment API.
+
+Do not implement Undo Forfeit, Restore, or an equivalent reversal action.
+
+Do not provide a way to reassign a forfeited opportunity by changing frontend state or submitting a manipulated request.
+
+Preserve an appropriate audit trail using the existing architecture where available. Record the employee, leave opportunity, relevant Financial Year or event identity, forfeiture status, timestamp, and acting user as appropriate.
+
+Enforce the permanent status using authoritative backend validation, not merely a disabled frontend card.
+
+Do not delete historical assignment records when forfeiting a leave opportunity.
+
+5.7 Separate assignment and eligibility statuses
+
+Keep assignment status distinct from eligibility status.
+
+Possible assignment states include:
+
+- Pending
+- Assigned
+- Forfeited
+
+Eligibility and availability information must independently indicate conditions such as:
+
+- Eligible and available.
+- Ineligible due to minimum service.
+- Ineligible due to another configured rule.
+- Unavailable because required configuration is missing.
+- Already assigned.
+- Permanently forfeited.
+
+Do not replace an eligibility reason with a generic disabled state.
+
+Examples:
+
+"Not eligible: Minimum service requirement is 365 days."
+
+"Already Assigned: This Monthly Off has already been assigned for February 2027."
+
+"Unavailable: The applicable holiday date has not been configured."
+
+These examples are illustrative. Use actual configuration and employee data.
+
+Do not allow the frontend to overwrite the authoritative assignment status.
+
+5.8 Assignment submission
+
+The card-selection interaction must integrate with the existing wizard flow.
+
+When the user selects eligible cards and proceeds, preserve their selections and any associated day-count values across navigation.
+
+Revalidate all selected opportunities on the backend immediately before saving.
+
+A card's appearance or selection state is not proof that the leave can be assigned.
+
+---
+
+6. STEP 3 — MONTHLY OFF LEAVES
+
+6.1 Redesign the selection interface
+
+Redesign the Monthly Off step using the shared card interface described in Section 5.
+
+Show the Previous Financial Year section first and the Current Financial Year section second.
+
+Display all relevant Monthly Off opportunities in their respective sections without filters.
+
+6.2 Preserve Monthly Off identity
+
+Monthly Off is a monthly entitlement, not an ordinary numeric quota balance.
+
+Use the actual month and year identity from the existing Monthly Off records, assignment records, and Leave Transactions.
+
+Examples:
+
+- January Off — 2026
+- February Off — 2027
+
+Do not label historical records using the currently displayed calendar month.
+
+Do not derive a historical Month/Year from the current date when the actual identity is already available in the source data.
+
+6.3 Monthly Off cards
+
+Each card should display, where available:
+
+- Monthly Off label.
+- Calendar month and year.
+- Applicable Financial Year.
+- Assignment status.
+- Eligibility status.
+- Any relevant restrictions.
+- Available or pending state, as applicable.
+- Three-dot Forfeit menu.
+
+Use existing Monthly Off master identifiers and relationships. Preserve the protected system Monthly Off leave type and its established business rules.
+
+6.4 Pending and assigned states
+
+A pending Monthly Off is available for assignment only when the employee satisfies the configured eligibility rules and no conflicting or duplicate assignment exists.
+
+An already assigned Monthly Off must display Assigned or Already Assigned and must not be selectable again.
+
+Determine assignment status from authoritative saved records, not only frontend state.
+
+6.5 Prevent duplicate Monthly Off assignments
+
+The same employee must not receive the same Monthly Off entitlement more than once for the same applicable month and year.
+
+Use the existing Monthly Off identifiers and authoritative transaction relationships to determine uniqueness.
+
+Implement the appropriate backend duplicate check and, where supported by the existing architecture, an atomic or idempotent write strategy.
+
+Two Monthly Off opportunities for different months or years must remain distinct.
+
+6.6 Eligibility
+
+Apply the existing Leave Types configuration, including minimum service requirements and other applicable configured restrictions.
+
+Display a clear reason whenever a Monthly Off is ineligible.
+
+Do not automatically calculate attendance-based forfeiture.
+
+Only the authorized user's explicit, confirmed Forfeit action may permanently forfeit a pending Monthly Off.
+
+---
+
+7. STEP 4 — GAZETTED LEAVES
+
+7.1 Dynamic configuration
+
+Redesign Gazetted Leaves using the shared card interface.
+
+Load active Gazetted Leave types dynamically from the existing Leave Types module and authoritative Firestore configuration.
+
+Use the existing identifiers and classification rules to distinguish Gazetted Leaves from Card Leaves, Monthly Offs, and Islamic Holidays.
+
+Do not hard-code the current seven Gazetted Leave types.
+
+Newly configured Gazetted Leave types must become available automatically.
+
+Deleted or deactivated master types must not appear as selectable options for new assignments. Preserve existing historical transactions and their displayed identities.
+
+Do not delete or corrupt historical records when master configuration changes.
+
+7.2 Financial Year sections
+
+Display:
+
+Section A — Previous Financial Year Gazetted Leaves
+
+Section B — Current Financial Year Gazetted Leaves
+
+Show all relevant configured opportunities in both sections without status filters.
+
+Determine each opportunity's Financial Year using the actual configured event date and existing Financial Year rules.
+
+Use the established relationship between Gazetted Leave definitions, holiday events, assignments, and transactions.
+
+If a Gazetted Leave is configured as a recurring event, preserve the actual event identity and applicable year.
+
+7.3 Gazetted Leave cards
+
+Each card should show:
+
+- Actual configured Gazetted Leave name.
+- Applicable event date or date range.
+- Financial Year.
+- Assignment status.
+- Eligibility status.
+- Availability and relevant restrictions.
+- Three-dot Forfeit menu.
+
+Do not invent event dates or assume that every Gazetted Leave has a fixed date.
+
+7.4 Selection and duplicate prevention
+
+Clicking an eligible pending card selects it for assignment. Clicking a selected card deselects it.
+
+Multiple eligible Gazetted Leaves may be selected together, subject to the existing assignment workflow.
+
+An already assigned event must not be selected again for the same employee and applicable event or Financial Year.
+
+Check authoritative assignment and transaction records on the backend before saving.
+
+Do not rely solely on the event name if the same name can legitimately occur in different years.
+
+7.5 Eligibility and forfeiture
+
+Apply minimum service days and all relevant existing Leave Types configuration rules.
+
+Show a clear explanation for every disabled card.
+
+Provide only the manual Forfeit action in the three-dot menu.
+
+Forfeiture must follow the shared permanent forfeiture requirements in Section 5.
+
+Once forfeited, the opportunity must never be selectable or assignable again.
+
+Do not automatically forfeit Gazetted Leaves based on attendance or dates.
+
+---
+
+8. STEP 5 — ISLAMIC HOLIDAYS
+
+8.1 Dynamic Islamic Holiday types
+
+Redesign Islamic Holidays using the shared card interface.
+
+Load active Islamic Holiday types dynamically from the existing Leave Types configuration and authoritative Islamic Holiday event records.
+
+Examples may include:
+
+- Muharram.
+- Rabi-ul-Awwal.
+- Eid-ul-Fitr.
+- Eid-ul-Adha.
+
+These are examples, not a hard-coded list.
+
+Newly configured Islamic Holiday types must become available automatically without requiring a code change.
+
+Respect existing identifiers, aliases, and historical data, including any legacy Eid Leaves alias. Do not create duplicate categories or break historical transactions.
+
+8.2 Financial Year sections
+
+Display:
+
+Section A — Previous Financial Year Islamic Holidays
+
+Section B — Current Financial Year Islamic Holidays
+
+Both sections must be visible simultaneously, with all relevant records displayed and no status filters.
+
+Use actual holiday event dates and the existing Financial Year rules to determine the correct section.
+
+Do not assume that two holidays with the same name in different years are duplicates.
+
+8.3 Actual Islamic and Gregorian dates
+
+Every applicable Islamic Holiday card must display both:
+
+- Islamic/Hijri date.
+- English/Gregorian date.
+
+Use the actual saved holiday event dates and existing event data.
+
+Do not calculate Gregorian dates by applying an assumed fixed conversion from a Hijri date.
+
+If an official or configured date has not been established, display a clear message such as:
+
+"Date not configured."
+
+Do not invent a date.
+
+If an event has a configured date range, display the actual start and end dates appropriately.
+
+Preserve the actual holiday event year and identity in the selected card and final assignment data.
+
+8.4 Number of leaves to assign — required input
+
+Islamic Holidays may require different numbers of leave days depending on the company's decision.
+
+For example, the company may assign two Muharram holidays, three Eid-ul-Fitr holidays, or four Eid-ul-Adha holidays. These are examples, not hard-coded limits or defaults.
+
+Provide a numeric input field inside each applicable Islamic Holiday card.
+
+Use a clear label such as:
+
+"Number of Leaves to Assign"
+
+The user must be able to enter the number of leave days to assign for that particular holiday opportunity.
+
+Examples:
+
+- Muharram: 2 days.
+- Eid-ul-Fitr: 3 days.
+- Eid-ul-Adha: 4 days.
+
+These values are illustrative only. The application must not assume that these counts are mandatory.
+
+Each card must retain its own input value independently. Selecting or editing one holiday must not overwrite another holiday's requested day count.
+
+Use a suitable numeric input with integer validation and an appropriate lower bound.
+
+Do not accept zero, negative values, fractions, invalid text, or values that violate the existing configured rules.
+
+Preserve the selected count when the user navigates between wizard steps.
+
+8.5 Apply all existing Leave Type behaviors
+
+Do not treat the Islamic Holiday day-count input as an independent quota system.
+
+Validate the requested count against the existing Leave Types configuration and its established behavior fields.
+
+Where configured and applicable, validate:
+
+- Maximum Quota.
+- Maximum Allowed Per Request.
+- Minimum Service Required.
+- Any other applicable configured eligibility or assignment restriction.
+- Existing event availability.
+- Existing assignment status.
+- Duplicate assignment prevention.
+
+Read actual values dynamically. Do not hard-code maximum counts or service requirements.
+
+For example, if Maximum Quota is configured as four, a request for three days may be permitted if all other rules pass, while a request exceeding the configured limit must be rejected.
+
+The precise validation must follow the existing system's established interpretation of Maximum Quota, Maximum Allowed Per Request, and other behavior fields.
+
+Important: Inspect how these behavior fields are currently interpreted by the application before using them. Do not assume that Maximum Quota and Maximum Allowed Per Request have identical meanings.
+
+Do not recreate or replace the existing quota engine.
+
+If a configured behavior cannot safely be applied to Islamic Holidays because the current schema models it differently, identify the issue and implement the smallest backward-compatible solution.
+
+8.6 Display available leave information
+
+Where the existing data model provides a meaningful availability value, display it clearly on each Islamic Holiday card.
+
+Examples:
+
+- Available Leaves: 4 days.
+- Maximum Allowed Per Request: 3 days.
+- Number of Leaves to Assign: [user-entered value].
+
+The displayed availability must reflect the actual configuration and relevant saved assignment data.
+
+Do not display an invented balance.
+
+Do not confuse a configured maximum, a remaining balance, an event's day count, and the number entered by the user. Label each value accurately.
+
+If the existing schema does not define a separate remaining-balance concept for Islamic Holidays, display the relevant configured limits and actual event information instead of inventing a balance.
+
+The requested number of days must be validated again by the backend before assignment.
+
+8.7 Card selection and forfeiture
+
+Clicking an eligible Islamic Holiday card selects or deselects it for assignment.
+
+The numeric input must remain usable without accidentally changing the card's selection state.
+
+The three-dot menu must contain only the permanent Forfeit action.
+
+A forfeited Islamic Holiday event must never be selectable or assignable again.
+
+Forfeiture must be manual and confirmed, never automatic.
+
+8.8 Duplicate prevention and event identity
+
+Prevent the same employee from receiving the same applicable Islamic Holiday opportunity more than once.
+
+Use authoritative event identifiers, Financial Year associations, saved assignments, and Leave Transactions.
+
+Do not rely only on holiday names.
+
+Preserve distinctions between different holiday events, including recurring events in different years.
+
+Forfeiting an event must not delete its holiday master configuration or historical transactions.
+
+---
+
+9. COMMON ELIGIBILITY AND VALIDATION RULES
+
+Apply existing configured rules consistently across Steps 2, 3, 4, and 5.
+
+9.1 Eligibility is not assignment status
+
+An employee may have a valid quota setup and still be ineligible for a particular leave.
+
+Do not assume that successful quota configuration overrides minimum service requirements or other eligibility restrictions.
+
+9.2 Read authoritative values
+
+Where applicable, read these values from the existing system:
+
+- Leave type identifiers and names.
+- Leave type classification.
+- Minimum service days.
+- Maximum Quota.
+- Maximum Allowed Per Request.
+- Other configured behavior fields.
+- Financial Year boundaries.
+- Monthly Off identity.
+- Gazetted Leave definitions and event dates.
+- Islamic Holiday definitions and event dates.
+- Assignment and forfeiture status.
+- Existing quota and balance information.
+
+Do not create parallel configuration tables unnecessarily.
+
+9.3 Explain disabled cards
+
+Every disabled selection must have a visible reason.
+
+Examples:
+
+"Not eligible: Minimum service requirement is 365 days."
+
+"Not eligible: Employee has completed only 25 days of service; the configured minimum is 30 days."
+
+"Already Assigned: This leave opportunity has already been assigned."
+
+"Forfeited: This leave opportunity has been permanently forfeited and cannot be assigned again."
+
+"Unavailable: The applicable holiday date has not been configured."
+
+Use actual data and configured rules, not these illustrative numbers.
+
+9.4 Backend validation
+
+Revalidate eligibility, requested counts, assignment status, forfeiture status, event availability, permissions, farm scope, and duplicate constraints immediately before writing assignments.
+
+Reject manipulated or invalid requests even when submitted directly to the backend.
+
+The backend must not trust frontend card state, displayed balances, or user-submitted status values.
+
+---
+
+10. STEP 6 — LEAVE PASS
+
+Keep the existing Step 6 requirements unchanged. Do not redesign or remove its established behavior unnecessarily.
+
+The final step must be named exactly:
+
+Leave Pass
+
+10.1 Employee and assignment overview
+
+Display relevant employee information, including Employee ID, employee name, and applicable Financial Year information.
+
+10.2 Complete leave schedule
+
+Display, where applicable:
+
+- Overall leave starting date.
+- Overall leave ending date.
+- Expected return date.
+- Total combined leave duration.
+- Relevant assignment and transaction details.
+
+Use the existing date and return-date calculation logic.
+
+Do not introduce a conflicting date calculation.
+
+10.3 Individual leave breakdown
+
+Display each selected leave component separately.
+
+Examples:
+
+- Annual Leave (AL): 5 days.
+- Casual Leave (CL): 2 days.
+- Sick Leave (SL): 1 day.
+- Leave Without Pay (LWP): 2 days.
+- Monthly Off: February Off — 2027.
+- Gazetted Leave: actual configured name and event date.
+- Islamic Holiday: actual holiday name, applicable year, Hijri date, Gregorian date, and requested number of leave days.
+
+These examples are illustrative.
+
+Use the actual selected records and requested counts.
+
+Do not show only a combined total.
+
+Do not count the same calendar day twice in the combined duration when existing scheduling rules treat overlapping dates as one day. Preserve intentional existing business rules for sequential and overlapping assignments.
+
+10.4 Review and correction
+
+Allow the user to return to the relevant earlier step and correct selections.
+
+The final summary must reflect the latest selections, requested Islamic Holiday day counts, and current validation results.
+
+Opening Step 6 must not save or create assignment transactions.
+
+10.5 Assign Leave
+
+Display a clear button labelled exactly:
+
+Assign Leave
+
+When clicked:
+
+1. Validate the entire assignment.
+2. Revalidate all selected leave opportunities and Islamic Holiday day counts on the backend.
+3. Initiate the existing assignment process.
+4. Prevent duplicate submission.
+5. Save the complete assignment and its component breakdown using the existing architecture.
+
+10.6 Honest processing feedback
+
+During assignment:
+
+- Display a visible loading indicator.
+- Display "Assigning leave, please wait..." or equivalent.
+- Keep the Assign Leave button disabled while processing.
+- Prevent repeated clicks from starting duplicate operations.
+- Show meaningful progress only when it reflects actual completed operations.
+- Use an indeterminate progress indicator if exact progress cannot be measured reliably.
+- Show success only after the operation actually completes successfully.
+- Display a clear error if the operation fails.
+
+On success, provide an appropriate completion confirmation and allow the user to review the saved assignment.
+
+Do not report success after partial failure.
+
+---
+
+11. LEAVE TRANSACTIONS — COMPLETE COMPONENT BREAKDOWN
+
+Update the existing Leave Transactions module to display the complete breakdown of combined leave assignments.
+
+Preserve the current transaction model and introduce only the smallest safe, backward-compatible extension needed.
+
+For each combined assignment, display available information including:
+
+- Employee ID and name.
+- Overall leave start date.
+- Overall leave end date.
+- Expected return date.
+- Total combined leave duration.
+- Individual component name and identifier.
+- Individual component duration or requested count.
+- Applicable Financial Year.
+- Monthly Off month and year.
+- Gazetted Leave name and applicable event date.
+- Islamic Holiday name and applicable event year.
+- Islamic Holiday Hijri date.
+- Islamic Holiday Gregorian date.
+- Relevant saved assignment or event identity.
+
+For example, a combined assignment containing AL, SL, and Monthly Off must preserve which component belongs to each leave type.
+
+For Islamic Holidays, preserve the requested number of leave days and the actual event identity.
+
+Do not store only the overall combined duration while losing the individual components.
+
+Use the authoritative saved assignment and transaction relationships.
+
+Historical transactions without component-level details must remain intact. Display only the information actually available for those records.
+
+Do not invent missing historical data or reinterpret old transactions as if the new structure had always existed.
+
+---
+
+12. ACTIVE LEAVES — COMPLETE COMPONENT BREAKDOWN
+
+Update the existing Active Leaves module so that users can inspect the same saved component-level details as in Leave Transactions.
+
+Display the overall leave dates, expected return date, combined duration, and individual leave components.
+
+Where available, show:
+
+- AL, CL, SL, and LWP with individual durations.
+- Monthly Off with original month and year.
+- Gazetted Leave with its configured name and event date.
+- Islamic Holiday with its name, event year, Hijri date, Gregorian date, and assigned day count.
+
+Use the saved transaction or assignment component data as the authoritative source.
+
+Leave Transactions and Active Leaves must display consistent details for the same assignment.
+
+Do not create independent, conflicting breakdowns for the two modules.
+
+Preserve all existing Active Leaves functions, return/closure behavior, authorization rules, and historical data.
+
+---
+
+13. DATA INTEGRITY AND FIRESTORE
+
+Before implementing changes, inspect the actual Firestore schema and assignment workflow.
+
+Reuse existing collections, identifiers, relationships, services, and validation functions wherever possible.
+
+Do not create an unnecessary new quota system, leave-type registry, or parallel transaction system.
+
+13.1 Preserve existing data
+
+Ensure that:
+
+1. Previous and current Financial Year assignments remain correctly separated.
+2. Historical transactions are preserved.
+3. Deactivated or deleted master types do not erase historical transactions.
+4. Monthly Off month/year identity remains correct.
+5. Islamic Holiday event identity and both calendar dates are preserved where available.
+6. Requested Islamic Holiday day counts are saved correctly.
+7. Forfeiture status is saved authoritatively.
+8. Leave Pass, Leave Transactions, and Active Leaves display consistent component information.
+9. Duplicate assignments and invalid requests are rejected.
+10. Authentication, permissions, farm scope, and Firestore Security Rules remain enforced.
+
+13.2 Permanent forfeiture integrity
+
+Persist forfeiture in the authoritative data model.
+
+Use a stable identifier for each applicable leave opportunity so that its forfeiture cannot be bypassed by changing a display label, frontend state, or submitted request.
+
+Do not allow a forfeited opportunity to become Pending again.
+
+If the existing schema does not have a dedicated forfeiture field or record, introduce the smallest compatible extension and explain how it preserves existing data.
+
+Do not overwrite an existing assigned transaction merely to mark a leave opportunity as forfeited.
+
+Do not silently delete related records.
+
+13.3 Atomicity, idempotency, and concurrent requests
+
+Inspect how the existing workflow writes related records.
+
+Use an appropriate atomic or idempotent strategy consistent with the current architecture.
+
+Where multiple related Firestore documents must be written, use an actual transaction, batch, or other supported strategy where appropriate.
+
+Do not claim that a multi-document operation is atomic unless the implementation guarantees it.
+
+Prevent concurrent requests from assigning the same opportunity twice.
+
+Handle partial failures safely and provide accurate feedback.
+
+Do not silently report success if only part of the required operation completed.
+
+---
+
+14. UI AND RESPONSIVENESS
+
+Use the existing LMS design system and established visual style.
+
+The redesigned wizard must be:
+
+- Mobile-first and responsive.
+- Easy to navigate.
+- Accessible.
+- Consistent across Steps 3, 4, and 5.
+- Organized into Previous Financial Year and Current Financial Year sections.
+- Clear about assignment status and eligibility.
+- Suitable for multiple card selections.
+- Clear about the Islamic Holiday requested day count and configured limits.
+
+Mandatory visual behavior
+
+For Steps 3, 4, and 5:
+
+- Display employee information at the top.
+- Display the Previous Financial Year section above the Current Financial Year section.
+- Display all relevant cards in both sections.
+- Do not add status summary cards.
+- Do not add status filters.
+- Display the status label inside each individual card.
+- Select or deselect an eligible card by clicking the card itself.
+- Use a clear visual highlight for selected cards.
+- Use the three-dot menu exclusively for the permanent Forfeit action.
+- Ask for confirmation before forfeiture.
+- Never provide an Undo Forfeit or Restore action.
+- Do not make forfeiture automatic.
+- Display eligibility explanations directly on or beside the affected card.
+- Keep the Islamic Holiday numeric input independent for each card.
+
+Existing LMS UI rule
+
+Do not add magnifying-glass SVG icons inside searchable text boxes or dropdowns.
+
+Preserve this requirement throughout all affected UI.
+
+Do not add unrelated dashboard cards, modules, navigation links, tabs, or settings pages.
+
+---
+
+15. IMPLEMENTATION PROCEDURE
+
+Follow this sequence.
+
+Phase 1 — Inspect
+
+Before modifying code, identify:
+
+1. Existing Leave Assignment Wizard components and navigation.
+2. Frontend-to-backend assignment flow.
+3. Firestore collections and document relationships.
+4. Authoritative quota configuration status.
+5. Existing Card Leave calculations and carry-forward logic.
+6. Leave Types configuration fields and behavior definitions.
+7. Existing eligibility validation functions.
+8. Monthly Off master records, month/year identities, assignments, and transactions.
+9. Gazetted Leave definitions, events, and assignment records.
+10. Islamic Holiday definitions, events, date fields, and legacy aliases.
+11. Existing representation of combined assignments.
+12. Active Leaves and Leave Transactions data structures.
+13. Existing return-date calculation.
+14. Authentication, permissions, farm scope, and Firestore Security Rules.
+15. Available tests and production build commands.
+
+Phase 2 — Plan
+
+Map each new requirement to the existing implementation.
+
+Identify the smallest necessary modifications.
+
+Confirm how Maximum Quota and Maximum Allowed Per Request are currently interpreted.
+
+Determine how each Monthly Off, Gazetted Leave, and Islamic Holiday opportunity receives a stable identity.
+
+Determine how permanent forfeiture can be enforced without corrupting historical transactions.
+
+Do not invent missing schema details.
+
+Phase 3 — Implement
+
+Implement the six-step wizard changes within the existing architecture.
+
+Preserve working Card Leave calculations.
+
+Implement the shared card interface for Steps 3, 4, and 5.
+
+Implement permanent manual forfeiture with backend enforcement.
+
+Implement dynamic leave-type and holiday-event loading.
+
+Implement Islamic Holiday per-card day-count inputs and configuration-based validation.
+
+Preserve selected state when navigating between steps.
+
+Integrate the complete breakdown with Leave Pass, Leave Transactions, and Active Leaves.
+
+Make the smallest safe, backward-compatible schema changes needed.
+
+Phase 4 — Verify
+
+Run the available automated tests and production build checks.
+
+Fix regressions introduced by the changes.
+
+Inspect the final diff to ensure unrelated modules were not unnecessarily modified.
+
+Do not claim a test or build passed unless it was actually run and succeeded.
+
+If a test cannot be run, identify that limitation clearly.
+
+---
+
+16. REQUIRED TESTS
+
+Test at least the following cases.
+
+Step 1
+
+- An employee with a valid configured quota can proceed to Step 2.
+- An employee without a configured quota cannot proceed and receives a clear notification.
+- A correctly configured quota with zero balance is not incorrectly treated as unconfigured.
+
+Step 2
+
+- Existing Card Leave carry-forward calculations remain unchanged and correct.
+- Current quota, used leave, assigned leave, and available balance remain correct.
+- Minimum service requirements are read dynamically.
+- Ineligible Card Leave options display clear reasons.
+- Existing assignment behavior remains intact.
+
+Step 3 — Monthly Off
+
+- Previous and current Financial Year sections appear in the correct order.
+- All relevant Monthly Off cards are displayed without filters.
+- Each card displays the correct month and year.
+- Pending eligible cards can be selected.
+- Already assigned cards cannot be selected.
+- A Monthly Off cannot be assigned twice for the same employee, month, and year.
+- Forfeiting a pending Monthly Off requires confirmation.
+- A forfeited Monthly Off remains permanently forfeited.
+- A forfeited Monthly Off cannot be selected or assigned through a manipulated request.
+- No automatic attendance-based forfeiture occurs.
+
+Step 4 — Gazetted Leaves
+
+- Gazetted Leave types load dynamically.
+- Newly configured types appear automatically.
+- Deactivated types are not available for new assignments.
+- Historical transactions remain accessible.
+- Previous and current Financial Year sections are correct.
+- Multiple eligible events can be selected together.
+- Duplicate event assignments are rejected.
+- Manual forfeiture requires confirmation and is permanent.
+- Eligibility failures display clear reasons.
+
+Step 5 — Islamic Holidays
+
+- Islamic Holiday types load dynamically.
+- Newly configured types appear automatically.
+- Legacy Eid Leaves aliases remain backward-compatible.
+- Both Financial Year sections are correct.
+- Actual Hijri and Gregorian dates are displayed from saved event data.
+- Missing dates are clearly identified rather than invented.
+- Each applicable card has its own requested day-count input.
+- Changing one card's day count does not affect another card.
+- The entered number persists when navigating between wizard steps.
+- Zero, negative, fractional, or invalid counts are rejected.
+- Maximum Quota is applied according to its existing configured meaning.
+- Maximum Allowed Per Request is applied according to its existing configured meaning.
+- Minimum Service Required and all other relevant configured behaviors are enforced.
+- Displayed availability and configured limits are not confused.
+- Duplicate event assignments are rejected.
+- Manual forfeiture requires confirmation and is permanent.
+- Forfeited events cannot be reassigned through frontend manipulation or direct backend requests.
+
+Step 6 — Leave Pass
+
+- The final summary shows correct employee information.
+- Start date, end date, expected return date, and combined duration are correct.
+- Each selected component displays its own identity and duration.
+- Islamic Holiday requested day counts are displayed accurately.
+- Previous and current Financial Year identities are preserved.
+- Returning to an earlier step updates the summary.
+- Opening Step 6 does not save assignments.
+- Repeated clicks do not create duplicate assignments.
+- Processing indicators reflect the actual operation.
+- Success is displayed only after successful completion.
+- Errors and partial failures are handled accurately.
+
+Leave Transactions and Active Leaves
+
+- Combined assignments retain component-level information.
+- Leave Transactions displays the correct breakdown.
+- Active Leaves displays the same saved breakdown.
+- Monthly Off month/year identity is preserved.
+- Gazetted Leave event identity is preserved.
+- Islamic Holiday event year, Hijri date, Gregorian date, and requested day count are preserved where applicable.
+- Historical transactions without component data remain intact.
+- Existing return/closure behavior remains correct.
+
+Regression and security
+
+- Existing Authentication continues working.
+- Existing roles and permissions remain enforced.
+- Farm scope remains enforced.
+- Firestore Security Rules remain enforced.
+- Existing Employee Management and quota modules continue working.
+- Existing Financial Year logic remains correct.
+- Repeated and concurrent submissions do not create duplicate assignments.
+- Unrelated modules remain unaffected.
+
+---
+
+17. FINAL ACCEPTANCE CRITERIA
+
+The work is complete only when all applicable criteria below are satisfied:
+
+1. The wizard contains exactly six steps with the correct names.
+2. Step 1 validates authoritative quota configuration without confusing zero balance with missing configuration.
+3. Step 2 preserves all existing working Card Leave calculations and provides clear eligibility explanations.
+4. Step 3 displays all Monthly Off opportunities in separate Previous and Current Financial Year sections.
+5. Step 4 loads Gazetted Leave types dynamically and displays both Financial Year sections.
+6. Step 5 loads Islamic Holiday types dynamically and displays both Financial Year sections.
+7. Steps 3, 4, and 5 display all relevant cards without status summary cards or status filters.
+8. Each individual card displays its own status and relevant eligibility information.
+9. Eligible cards can be selected by clicking the card itself.
+10. The three-dot menu provides only the permanent Forfeit action.
+11. Forfeiture is manual, requires confirmation, is persisted authoritatively, and cannot be undone or reassigned.
+12. No leave is automatically forfeited based on attendance or elapsed time.
+13. Islamic Holiday cards support an independent numeric day-count input for each applicable opportunity.
+14. Islamic Holiday counts are validated using the actual existing Leave Types configuration and behavior rules.
+15. Available values and configured limits are displayed accurately without inventing balances.
+16. Leave Pass shows the complete proposed schedule and individual component breakdown.
+17. Leave Transactions retains and displays the saved component-level breakdown.
+18. Active Leaves displays the same saved component-level breakdown.
+19. Duplicate assignments, invalid eligibility, invalid day counts, and forfeited opportunities are rejected by the backend.
+20. Historical transactions, employee data, quota configuration, security rules, and unrelated modules remain intact.
+21. Available automated tests and production build checks have been run, and regressions introduced by the change have been addressed.
+
+---
+
+FINAL INSTRUCTION
+
+Inspect first, implement targeted changes, and verify the results.
+
+Do not perform a wholesale rewrite, reset production data, recreate quota configuration, or modify unrelated modules.
+
+Do not assume the existing schema supports a behavior until the actual implementation has been inspected.
+
+Preserve established business logic and backward compatibility.
+
+If a requirement conflicts with the actual schema or existing business rules, explain the conflict and implement the safest compatible solution.
+
+At completion, provide a concise implementation report stating:
+
+- Files and components modified.
+- Firestore schema changes, if any.
+- How permanent forfeiture is enforced.
+- How Islamic Holiday day-count validation works.
+- How duplicate assignments are prevented.
+- Tests and build commands actually run.
+- Results and any remaining limitations.
+
+Do not claim successful implementation, testing, or deployment unless the corresponding operation has actually completed successfully.
