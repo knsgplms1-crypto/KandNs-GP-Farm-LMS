@@ -4198,8 +4198,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             return copy;
                           });
                         } else {
-                          const defaultDays = ev.approvedDays || (lt.maxAllowedPerRequest ? Math.min(3, lt.maxAllowedPerRequest) : 3);
-                          setAllocatedDays((prev) => ({ ...prev, [key]: defaultDays }));
+                          const approvedDaysToAssign = ev.approvedDays || 3;
+                          setAllocatedDays((prev) => ({ ...prev, [key]: approvedDaysToAssign }));
                         }
                       }
                     }}
@@ -4231,8 +4231,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                   return copy;
                                 });
                               } else {
-                                const defaultDays = ev.approvedDays || (lt.maxAllowedPerRequest ? Math.min(3, lt.maxAllowedPerRequest) : 3);
-                                setAllocatedDays((prev) => ({ ...prev, [key]: defaultDays }));
+                                const approvedDaysToAssign = ev.approvedDays || 3;
+                                setAllocatedDays((prev) => ({ ...prev, [key]: approvedDaysToAssign }));
                               }
                             }}
                             onClick={(e) => e.stopPropagation()}
@@ -4276,7 +4276,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         ) : isSelected ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 border border-purple-300 font-mono">
                             <CheckCircle2 className="w-3 h-3 text-purple-600" />
-                            Selected ({assignedDays}d)
+                            Selected ({ev.approvedDays}d)
                           </span>
                         ) : !isEligible ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
@@ -4351,6 +4351,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         <span className="font-mono font-semibold tabular-nums text-xs text-slate-800 shrink-0">{hYearLabel}</span>
                       </div>
                       <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Islamic Date</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-purple-900 truncate max-w-[180px]" title={hijriDateStr}>{hijriDateStr}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
                         <span className="text-slate-600 font-medium text-[11px]">Approved Duration</span>
                         <span className="font-mono font-semibold tabular-nums text-xs text-purple-900 shrink-0">{ev.approvedDays} Day{ev.approvedDays > 1 ? 's' : ''}</span>
                       </div>
@@ -4358,52 +4362,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         <span className="text-slate-600 font-medium text-[11px]">Min. Service Required</span>
                         <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{islMinService} Days</span>
                       </div>
-                    </div>
-
-                    {/* Unconditional Independent Editable "Number of Leaves to Assign" Textbox on all eligible Pending Islamic Holiday cards */}
-                    {status === 'Pending' && isEligible && lt && (
-                      <div className="mt-2 pt-2 border-t border-purple-200 space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-between">
-                          <label className="text-[11px] font-bold text-purple-950">
-                            Number of Leaves to Assign:
-                          </label>
-                          <span className="text-[10px] text-slate-500 font-mono">
-                            Max: {lt.maxAllowedPerRequest || 10}d
-                          </span>
-                        </div>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={assignedDays > 0 ? String(assignedDays) : (editingAllocatedDays[key] !== undefined ? editingAllocatedDays[key] : '')}
-                          placeholder="0"
-                          onChange={(e) => {
-                            const raw = e.target.value.replace(/[^0-9]/g, '');
-                            setEditingAllocatedDays((prev) => ({ ...prev, [key]: raw }));
-                            const parsed = parseInt(raw, 10) || 0;
-                            const maxLimit = lt.maxAllowedPerRequest || 10;
-                            const clamped = Math.max(0, Math.min(parsed, maxLimit));
-                            if (clamped === 0) {
-                              setAllocatedDays((prev) => {
-                                const copy = { ...prev };
-                                delete copy[key];
-                                return copy;
-                              });
-                            } else {
-                              setAllocatedDays((prev) => ({ ...prev, [key]: clamped }));
-                            }
-                          }}
-                          onBlur={() => {
-                            setEditingAllocatedDays((prev) => {
-                              const copy = { ...prev };
-                              delete copy[key];
-                              return copy;
-                            });
-                          }}
-                          className="w-full px-3 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-mono font-bold text-right text-purple-950 focus:outline-none focus:ring-2 focus:ring-purple-500/20 shadow-2xs"
-                          aria-label={`Number of leaves to assign for ${ev.eventName}`}
-                        />
+                      <div className="flex justify-between items-center gap-2 text-slate-600 border-t border-slate-200/60 pt-1.5">
+                        <span className="text-slate-600 font-medium text-[11px]">Selected Days</span>
+                        <span className={`font-mono font-bold shrink-0 ${isSelected ? 'text-emerald-700' : 'text-slate-400'}`}>
+                          {isSelected ? `${ev.approvedDays} Day${ev.approvedDays > 1 ? 's' : ''}` : 'Not Selected'}
+                        </span>
                       </div>
-                    )}
+                    </div>
 
                     <div className="mt-2 pt-2 border-t border-slate-200/60 text-[10px]">
                       {status === 'Forfeited' ? (
@@ -4419,7 +4384,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       ) : isSelected ? (
                         <span className="inline-flex items-center gap-1 font-bold text-purple-700">
                           <CheckCircle2 className="w-3 h-3 text-purple-600" />
-                          Selected ({assignedDays} Day{assignedDays > 1 ? 's' : ''})
+                          Selected ({ev.approvedDays} Day{ev.approvedDays > 1 ? 's' : ''})
                         </span>
                       ) : !isEligible ? (
                         <span className="inline-flex items-center gap-1 font-bold text-rose-700">
