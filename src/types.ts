@@ -348,6 +348,7 @@ export type IslamicHolidayKey = 'MUHARRAM' | 'RABI_UL_AWWAL' | 'EID_UL_FITR' | '
 export interface IslamicHolidayEvent {
   eventId: string; // ${financialYearId}_${holidayKey}
   financialYearId: string;
+  hijriYear?: string; // e.g. "1448 AH" or "1447 AH"
   holidayKey: IslamicHolidayKey;
   eventName: string;
   category: 'Islamic Holidays';

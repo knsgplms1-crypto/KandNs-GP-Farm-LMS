@@ -15,11 +15,14 @@ import {
   HOLIDAY_KEY_DEFAULTS,
   getSuggestedIslamicHolidayDate,
   validateIslamicHolidayEvent,
+  getPreviousAndCurrentHijriYears,
+  getHijriYearNumber,
+  isIslamicCategory,
 } from '../../utils/islamicLeaveUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
+import { formatDateToDDMonYYYY } from '../../utils/dateUtils';
 import {
   Moon,
-  Plus,
   RefreshCw,
   Edit2,
   Trash2,
@@ -27,19 +30,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   Calendar,
-  Info,
-  Clock,
   Sparkles,
   Search,
+  RotateCcw,
+  Check,
 } from 'lucide-react';
-
-export const DEFAULT_FINANCIAL_YEARS = [
-  'FY-2024-25',
-  'FY-2025-26',
-  'FY-2026-27',
-  'FY-2027-28',
-  'FY-2028-29',
-];
 
 export const IslamicHolidayEventsSubmodule: React.FC = () => {
   const { userProfile } = useAuth();
@@ -48,12 +43,14 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
   // Master Data
   const [events, setEvents] = useState<IslamicHolidayEvent[]>([]);
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
-  const [financialYears, setFinancialYears] = useState<string[]>(DEFAULT_FINANCIAL_YEARS);
-  const [selectedFY, setSelectedFY] = useState<string>('FY-2026-27');
-
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Determine Hijri years automatically
+  const { prevHijriYear, curHijriYear, prevHijriNum, curHijriNum } = useMemo(() => {
+    return getPreviousAndCurrentHijriYears();
+  }, []);
 
   // Modal State
   const [showModal, setShowModal] = useState(false);
@@ -67,6 +64,8 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
 
   // Form State
   const [formData, setFormData] = useState<{
+    eventId: string;
+    hijriYear: string;
     financialYearId: string;
     holidayKey: IslamicHolidayKey;
     relatedLeaveTypeId: string;
@@ -76,6 +75,8 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
     hijriDates: string[];
     status: 'Active' | 'Inactive';
   }>({
+    eventId: '',
+    hijriYear: curHijriYear,
     financialYearId: 'FY-2026-27',
     holidayKey: 'EID_UL_FITR',
     relatedLeaveTypeId: 'LT-ISL-EID_UL_FITR',
@@ -90,14 +91,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      // Fetch FY list from Firestore if available
-      const fySnap = await getDocs(collection(db, 'FinancialYears'));
-      if (!fySnap.empty) {
-        const fyList = fySnap.docs.map((d) => d.id).sort();
-        if (fyList.length > 0) setFinancialYears(fyList);
-      }
-
-      // Fetch Leave Types to match Islamic Holiday leave types
+      // Fetch Leave Types
       const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
       const ltList = ltSnap.docs.map((d) => d.data() as LeaveType);
       setLeaveTypes(ltList);
@@ -118,52 +112,142 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
     loadData();
   }, []);
 
-  // Filtered Events for display
-  const filteredEvents = useMemo(() => {
-    return events.filter((ev) => {
-      if (selectedFY !== 'ALL' && ev.financialYearId !== selectedFY) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchName = (ev.eventName || '').toLowerCase().includes(q);
-        const matchKey = (ev.holidayKey || '').toLowerCase().includes(q);
-        const matchLt = (ev.relatedLeaveTypeId || '').toLowerCase().includes(q);
-        if (!matchName && !matchKey && !matchLt) return false;
-      }
-      return true;
-    });
-  }, [events, selectedFY, searchQuery]);
-
-  // Handle Holiday Key Change in Modal Form
-  const handleHolidayKeyChange = (newKey: IslamicHolidayKey, fy = formData.financialYearId) => {
-    const defaults = HOLIDAY_KEY_DEFAULTS[newKey];
-    const relatedLt = leaveTypes.find(
-      (lt) =>
-        lt.category === 'Islamic Holidays' &&
-        (lt.leaveTypeId.includes(newKey) || (lt.leaveCode && lt.leaveCode.toUpperCase() === newKey))
+  // Active Islamic Leave Types defined in Leave Types module
+  const activeIslamicLeaveTypes = useMemo(() => {
+    const list = leaveTypes.filter(
+      (lt) => lt.status === 'Active' && isIslamicCategory(lt)
     );
+    return list.sort((a, b) => (a.displayOrder ?? 99) - (b.displayOrder ?? 99));
+  }, [leaveTypes]);
 
-    const defaultDays = defaults ? defaults.defaultDays : 3;
-    const suggestion = getSuggestedIslamicHolidayDate(newKey, fy, defaultDays);
+  // Helper to resolve or initialize event card for a given Hijri Year and LeaveType
+  const resolveHijriEventCard = (hijriYearLabel: string, lt: LeaveType): {
+    event: IslamicHolidayEvent;
+    isSavedInFirestore: boolean;
+  } => {
+    const hNum = parseInt(hijriYearLabel.replace(/[^0-9]/g, ''), 10);
+    const holidayKey = (lt.leaveCode && ISLAMIC_HOLIDAY_KEYS.includes(lt.leaveCode.toUpperCase() as any)
+      ? lt.leaveCode.toUpperCase()
+      : lt.leaveTypeId.includes('FITR') ? 'EID_UL_FITR'
+      : lt.leaveTypeId.includes('ADHA') ? 'EID_UL_ADHA'
+      : lt.leaveTypeId.includes('MUHARRAM') ? 'MUHARRAM'
+      : lt.leaveTypeId.includes('RABI') ? 'RABI_UL_AWWAL'
+      : 'EID_UL_FITR') as IslamicHolidayKey;
 
-    const hijriDescs = Array.from({ length: defaultDays }, (_, i) => `${i + 1} Day`);
-
-    setFormData({
-      ...formData,
-      holidayKey: newKey,
-      relatedLeaveTypeId: relatedLt ? relatedLt.leaveTypeId : `LT-ISL-${newKey}`,
-      eventName: defaults ? defaults.eventName : newKey,
-      approvedDays: defaultDays,
-      gregorianDates: suggestion.suggestedDates,
-      hijriDates: hijriDescs,
+    // Search existing event by hijriYear or eventId or startDate
+    const match = events.find((ev) => {
+      if (ev.holidayKey !== holidayKey && ev.relatedLeaveTypeId !== lt.leaveTypeId) return false;
+      if (ev.hijriYear && ev.hijriYear.includes(String(hNum))) return true;
+      if (ev.eventId && ev.eventId.startsWith(String(hNum))) return true;
+      if (ev.startDate && getHijriYearNumber(ev.startDate) === hNum) return true;
+      // Backward compatibility with Financial Year keys
+      if (hNum === 1447 && ev.financialYearId === 'FY-2025-26') return true;
+      if (hNum === 1448 && ev.financialYearId === 'FY-2026-27') return true;
+      return false;
     });
+
+    if (match) {
+      const days = match.approvedDays || match.declaredDays || match.eventDates?.length || 3;
+      return {
+        event: {
+          ...match,
+          hijriYear: match.hijriYear || hijriYearLabel,
+          approvedDays: days,
+          declaredDays: days,
+          eventDates: match.eventDates && match.eventDates.length === days ? match.eventDates : (match.gregorianDates || []),
+          gregorianDates: match.gregorianDates && match.gregorianDates.length === days ? match.gregorianDates : (match.eventDates || []),
+        },
+        isSavedInFirestore: true,
+      };
+    }
+
+    // Auto-initialize proposed event record for this Hijri year
+    const defaults = HOLIDAY_KEY_DEFAULTS[holidayKey];
+    const defaultDays = lt.maxAllowedPerRequest || defaults?.defaultDays || 3;
+    const suggestion = getSuggestedIslamicHolidayDate(holidayKey, hijriYearLabel, defaultDays);
+
+    const generatedId = `${hNum}_${holidayKey}`;
+    const proposed: IslamicHolidayEvent = {
+      eventId: generatedId,
+      financialYearId: hNum === 1448 ? 'FY-2026-27' : hNum === 1447 ? 'FY-2025-26' : `FY-${hNum}`,
+      hijriYear: hijriYearLabel,
+      holidayKey,
+      eventName: defaults?.eventName || lt.leaveTypeName,
+      category: 'Islamic Holidays',
+      declaredDays: defaultDays,
+      approvedDays: defaultDays,
+      eventDates: suggestion.suggestedDates,
+      gregorianDates: suggestion.suggestedDates,
+      hijriDates: Array.from({ length: defaultDays }, (_, i) => `${i + 1} Day`),
+      startDate: suggestion.suggestedStartDate,
+      endDate: suggestion.suggestedDates[suggestion.suggestedDates.length - 1] || suggestion.suggestedStartDate,
+      status: 'Active',
+      relatedLeaveTypeId: lt.leaveTypeId,
+      createdBy: 'System Auto-Init',
+      createdDate: new Date().toISOString(),
+    };
+
+    return {
+      event: proposed,
+      isSavedInFirestore: false,
+    };
   };
 
-  // Handle Approved Days Change
+  // Section A Cards (Previous Hijri Year)
+  const prevYearCards = useMemo(() => {
+    return activeIslamicLeaveTypes.map((lt) => resolveHijriEventCard(prevHijriYear, lt)).filter((card) => {
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.toLowerCase().trim();
+      return (
+        card.event.eventName.toLowerCase().includes(q) ||
+        card.event.holidayKey.toLowerCase().includes(q)
+      );
+    });
+  }, [activeIslamicLeaveTypes, events, prevHijriYear, searchQuery]);
+
+  // Section B Cards (Current Hijri Year)
+  const curYearCards = useMemo(() => {
+    return activeIslamicLeaveTypes.map((lt) => resolveHijriEventCard(curHijriYear, lt)).filter((card) => {
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.toLowerCase().trim();
+      return (
+        card.event.eventName.toLowerCase().includes(q) ||
+        card.event.holidayKey.toLowerCase().includes(q)
+      );
+    });
+  }, [activeIslamicLeaveTypes, events, curHijriYear, searchQuery]);
+
+  // Open Edit Modal for a card
+  const handleOpenEdit = (ev: IslamicHolidayEvent, hYear: string) => {
+    const days = ev.approvedDays || ev.declaredDays || ev.eventDates?.length || 3;
+    const dates = ev.gregorianDates && ev.gregorianDates.length === days
+      ? ev.gregorianDates
+      : ev.eventDates && ev.eventDates.length === days
+      ? ev.eventDates
+      : Array.from({ length: days }, (_, i) => ev.eventDates?.[i] || '');
+
+    setFormData({
+      eventId: ev.eventId,
+      hijriYear: ev.hijriYear || hYear,
+      financialYearId: ev.financialYearId || (hYear.includes('1448') ? 'FY-2026-27' : 'FY-2025-26'),
+      holidayKey: ev.holidayKey,
+      relatedLeaveTypeId: ev.relatedLeaveTypeId || `LT-ISL-${ev.holidayKey}`,
+      eventName: ev.eventName,
+      approvedDays: days,
+      gregorianDates: dates,
+      hijriDates: ev.hijriDates && ev.hijriDates.length === days ? ev.hijriDates : Array.from({ length: days }, (_, i) => `Day ${i + 1}`),
+      status: ev.status || 'Active',
+    });
+    setIsEditing(true);
+    setModalError(null);
+    setShowModal(true);
+  };
+
+  // Handle Approved Days Change inside Edit Modal
   const handleApprovedDaysChange = (days: number) => {
     const numDays = Math.max(1, Math.min(30, days || 1));
-    const suggestion = getSuggestedIslamicHolidayDate(formData.holidayKey, formData.financialYearId, numDays);
+    const suggestion = getSuggestedIslamicHolidayDate(formData.holidayKey, formData.hijriYear, numDays);
 
-    // Adjust date arrays to length N
     const updatedGregorian = [...formData.gregorianDates];
     const updatedHijri = [...formData.hijriDates];
 
@@ -185,68 +269,17 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
     });
   };
 
-  // Auto-fill suggested dates for current form state
+  // Auto-suggest dates inside Modal
   const handleRecalculateSuggestions = () => {
     const suggestion = getSuggestedIslamicHolidayDate(
       formData.holidayKey,
-      formData.financialYearId,
+      formData.hijriYear,
       formData.approvedDays
     );
     setFormData((prev) => ({
       ...prev,
       gregorianDates: suggestion.suggestedDates,
     }));
-  };
-
-  // Open Add Modal
-  const handleOpenAdd = () => {
-    const defaultKey: IslamicHolidayKey = 'EID_UL_FITR';
-    const defaults = HOLIDAY_KEY_DEFAULTS[defaultKey];
-    const suggestion = getSuggestedIslamicHolidayDate(defaultKey, selectedFY, defaults.defaultDays);
-
-    const relatedLt = leaveTypes.find(
-      (lt) =>
-        lt.category === 'Islamic Holidays' &&
-        (lt.leaveTypeId.includes(defaultKey) || (lt.leaveCode && lt.leaveCode.toUpperCase() === defaultKey))
-    );
-
-    setFormData({
-      financialYearId: selectedFY !== 'ALL' ? selectedFY : 'FY-2026-27',
-      holidayKey: defaultKey,
-      relatedLeaveTypeId: relatedLt ? relatedLt.leaveTypeId : `LT-ISL-${defaultKey}`,
-      eventName: defaults.eventName,
-      approvedDays: defaults.defaultDays,
-      gregorianDates: suggestion.suggestedDates,
-      hijriDates: ['1 Shawwal', '2 Shawwal', '3 Shawwal'],
-      status: 'Active',
-    });
-    setIsEditing(false);
-    setModalError(null);
-    setShowModal(true);
-  };
-
-  // Open Edit Modal
-  const handleOpenEdit = (ev: IslamicHolidayEvent) => {
-    const days = ev.approvedDays || ev.declaredDays || ev.eventDates?.length || 1;
-    const dates = ev.gregorianDates && ev.gregorianDates.length === days
-      ? ev.gregorianDates
-      : ev.eventDates && ev.eventDates.length === days
-      ? ev.eventDates
-      : Array.from({ length: days }, (_, i) => ev.eventDates?.[i] || '');
-
-    setFormData({
-      financialYearId: ev.financialYearId,
-      holidayKey: ev.holidayKey,
-      relatedLeaveTypeId: ev.relatedLeaveTypeId || `LT-ISL-${ev.holidayKey}`,
-      eventName: ev.eventName,
-      approvedDays: days,
-      gregorianDates: dates,
-      hijriDates: ev.hijriDates && ev.hijriDates.length === days ? ev.hijriDates : Array.from({ length: days }, (_, i) => `Day ${i + 1}`),
-      status: ev.status || 'Active',
-    });
-    setIsEditing(true);
-    setModalError(null);
-    setShowModal(true);
   };
 
   // Save Event to Firestore
@@ -270,14 +303,16 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
       }
     }
 
-    const eventId = `${formData.financialYearId}_${formData.holidayKey}`;
+    const hNum = parseInt(formData.hijriYear.replace(/[^0-9]/g, ''), 10) || 1448;
+    const docId = formData.eventId || `${hNum}_${formData.holidayKey}`;
     const sortedDates = [...formData.gregorianDates].sort();
     const startDate = sortedDates[0];
     const endDate = sortedDates[sortedDates.length - 1];
 
     const payload: IslamicHolidayEvent = {
-      eventId,
+      eventId: docId,
       financialYearId: formData.financialYearId,
+      hijriYear: formData.hijriYear,
       holidayKey: formData.holidayKey,
       eventName: formData.eventName.trim(),
       category: 'Islamic Holidays',
@@ -292,8 +327,8 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
       status: formData.status,
       lastUpdated: new Date().toISOString(),
       lastUpdatedBy: userProfile?.fullName || 'Production Manager',
-      createdBy: isEditing ? (events.find((e) => e.eventId === eventId)?.createdBy || userProfile?.fullName || 'Production Manager') : (userProfile?.fullName || 'Production Manager'),
-      createdDate: isEditing ? (events.find((e) => e.eventId === eventId)?.createdDate || new Date().toISOString()) : new Date().toISOString(),
+      createdBy: events.find((e) => e.eventId === docId)?.createdBy || userProfile?.fullName || 'Production Manager',
+      createdDate: events.find((e) => e.eventId === docId)?.createdDate || new Date().toISOString(),
     };
 
     const validation = validateIslamicHolidayEvent(payload);
@@ -305,11 +340,11 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
     setSaving(true);
     setModalError(null);
     try {
-      await setDoc(doc(db, 'IslamicHolidayEvents', eventId), removeUndefinedFields(payload), { merge: true });
+      await setDoc(doc(db, 'IslamicHolidayEvents', docId), removeUndefinedFields(payload), { merge: true });
 
       setNotification({
         type: 'success',
-        text: `Islamic Holiday Event "${payload.eventName}" (${payload.financialYearId}) saved successfully.`,
+        text: `Islamic Holiday Event "${payload.eventName}" for ${payload.hijriYear} saved successfully.`,
       });
       setShowModal(false);
       await loadData();
@@ -321,56 +356,107 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
     }
   };
 
-  // Toggle Status
-  const handleToggleStatus = async (ev: IslamicHolidayEvent) => {
-    if (!isPM) return;
-    const nextStatus = ev.status === 'Active' ? 'Inactive' : 'Active';
-    try {
-      await updateDoc(doc(db, 'IslamicHolidayEvents', ev.eventId), {
-        status: nextStatus,
-        lastUpdated: new Date().toISOString(),
-        lastUpdatedBy: userProfile?.fullName || 'Production Manager',
-      });
-      setNotification({
-        type: 'success',
-        text: `Event "${ev.eventName}" status set to ${nextStatus}.`,
-      });
-      await loadData();
-    } catch (err: any) {
-      setNotification({ type: 'error', text: 'Failed to update status: ' + (err.message || '') });
-    }
-  };
+  // Render Card
+  const renderCard = (card: { event: IslamicHolidayEvent; isSavedInFirestore: boolean }, hYearLabel: string) => {
+    const ev = card.event;
+    const days = ev.approvedDays || ev.declaredDays || ev.eventDates?.length || 0;
+    const datesList = ev.gregorianDates || ev.eventDates || [];
 
-  // Delete Event
-  const handleDelete = async () => {
-    if (!isPM || !deletingEvent) return;
-    setIsDeleting(true);
-    try {
-      await deleteDoc(doc(db, 'IslamicHolidayEvents', deletingEvent.eventId));
-      setNotification({
-        type: 'success',
-        text: `Islamic Holiday Event "${deletingEvent.eventName}" deleted successfully.`,
-      });
-      setDeletingEvent(null);
-      await loadData();
-    } catch (err: any) {
-      setNotification({ type: 'error', text: 'Failed to delete event: ' + (err.message || '') });
-    } finally {
-      setIsDeleting(false);
-    }
+    return (
+      <div
+        key={ev.eventId}
+        className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs hover:shadow-md transition space-y-4 flex flex-col justify-between"
+      >
+        <div className="space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Moon className="w-4 h-4 text-purple-600 shrink-0" />
+                <h3 className="font-bold text-slate-900 text-sm">{ev.eventName}</h3>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200 font-mono">
+                  {hYearLabel}
+                </span>
+                <span className="text-[10px] font-mono text-slate-500">{ev.holidayKey}</span>
+              </div>
+            </div>
+
+            <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-purple-50 text-purple-900 border border-purple-200 shrink-0">
+              {days} {days === 1 ? 'Day' : 'Days'} Approved
+            </span>
+          </div>
+
+          {/* Approved Calendar Dates List */}
+          <div className="p-3 bg-purple-50/40 border border-purple-100 rounded-xl space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-bold text-purple-900">
+              <span className="uppercase tracking-wider">Approved Gregorian Calendar Dates</span>
+              <span>{datesList.length} Date{datesList.length === 1 ? '' : 's'}</span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {datesList.map((dStr, idx) => (
+                <span
+                  key={idx}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-purple-200 text-purple-900 text-xs font-mono font-bold shadow-2xs"
+                >
+                  <Calendar className="w-3 h-3 text-purple-500" />
+                  {formatDateToDDMonYYYY(dStr)}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Card Footer & Actions */}
+        <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                ev.status === 'Active'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-slate-100 text-slate-500 border border-slate-200'
+              }`}
+            >
+              {ev.status || 'Active'}
+            </span>
+            {card.isSavedInFirestore ? (
+              <span className="text-[10px] font-semibold text-emerald-600 flex items-center gap-0.5">
+                <Check className="w-3 h-3" /> Saved
+              </span>
+            ) : (
+              <span className="text-[10px] font-semibold text-amber-600 italic">
+                Auto-Initialized
+              </span>
+            )}
+          </div>
+
+          {isPM && (
+            <button
+              type="button"
+              onClick={() => handleOpenEdit(ev, hYearLabel)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer"
+            >
+              <Edit2 className="w-3.5 h-3.5" />
+              <span>Edit Configuration</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 max-w-6xl mx-auto">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Moon className="w-5 h-5 text-purple-600" />
-            Islamic Holiday Events
+            Islamic Holiday Events Module
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Configure Financial Year specific Islamic Holiday dates and company approved leave day entitlements.
+            Configure approved Islamic holiday leave durations and calendar dates organized automatically by Hijri year.
           </p>
         </div>
 
@@ -378,21 +464,11 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
           <button
             type="button"
             onClick={loadData}
-            className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Refresh</span>
+            <span>Refresh Data</span>
           </button>
-          {isPM && (
-            <button
-              type="button"
-              onClick={handleOpenAdd}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Holiday Event</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -418,161 +494,100 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
         </div>
       )}
 
-      {/* Filter and Search Bar */}
-      <div className="p-4 bg-white border border-slate-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">Financial Year:</label>
-          <select
-            value={selectedFY}
-            onChange={(e) => setSelectedFY(e.target.value)}
-            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
-          >
-            <option value="ALL">All Financial Years</option>
-            {financialYears.map((fy) => (
-              <option key={fy} value={fy}>
-                {fy}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="relative w-full sm:w-72">
+      {/* Search Bar */}
+      <div className="p-4 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
+        <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search events or leave types..."
+            placeholder="Search Islamic holiday events..."
             className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
           />
         </div>
-      </div>
-
-      {/* Events Table / Grid */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[750px]">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="py-3 px-4">Financial Year</th>
-                <th className="py-3 px-4">Holiday / Event</th>
-                <th className="py-3 px-4">Related Leave Type</th>
-                <th className="py-3 px-4 text-center">Approved Days</th>
-                <th className="py-3 px-4">Calendar Date(s)</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {filteredEvents.map((ev) => {
-                const days = ev.approvedDays || ev.declaredDays || ev.eventDates?.length || 0;
-                const datesList = ev.gregorianDates || ev.eventDates || [];
-
-                return (
-                  <tr key={ev.eventId} className="hover:bg-purple-50/20 transition">
-                    <td className="py-3 px-4 font-mono font-bold text-purple-700">
-                      {ev.financialYearId}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                        <Moon className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                        <span>{ev.eventName}</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-400">{ev.holidayKey}</span>
-                    </td>
-                    <td className="py-3 px-4 font-mono text-slate-600">
-                      {ev.relatedLeaveTypeId || `LT-ISL-${ev.holidayKey}`}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-800">
-                        {days} {days === 1 ? 'Day' : 'Days'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="flex flex-wrap gap-1">
-                        {datesList.map((dStr, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-mono border border-slate-200"
-                          >
-                            <Calendar className="w-3 h-3 text-slate-400" />
-                            {dStr}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                          ev.status === 'Active'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-slate-100 text-slate-500 border border-slate-200'
-                        }`}
-                      >
-                        {ev.status || 'Active'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {isPM && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(ev)}
-                              className="p-1.5 text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
-                              title="Edit Event Configuration"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleStatus(ev)}
-                              className={`p-1.5 rounded-lg transition cursor-pointer text-xs font-semibold ${
-                                ev.status === 'Active'
-                                  ? 'text-amber-600 hover:bg-amber-50'
-                                  : 'text-emerald-600 hover:bg-emerald-50'
-                              }`}
-                              title={ev.status === 'Active' ? 'Deactivate Event' : 'Activate Event'}
-                            >
-                              {ev.status === 'Active' ? 'Deactivate' : 'Activate'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeletingEvent(ev)}
-                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                              title="Delete Event"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-
-              {filteredEvents.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
-                    <Moon className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                    <p className="text-xs">No Islamic Holiday Events found for the selected filter.</p>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+        <div className="text-xs text-purple-700 font-bold bg-purple-50 px-3 py-1.5 rounded-xl border border-purple-200">
+          Current Hijri Year: {curHijriYear}
         </div>
       </div>
 
-      {/* Add / Edit Modal */}
+      {loading ? (
+        <div className="p-12 text-center bg-white border border-slate-200 rounded-2xl">
+          <RefreshCw className="w-6 h-6 text-purple-600 animate-spin mx-auto mb-2" />
+          <p className="text-xs text-slate-500">Loading Islamic Holiday Events...</p>
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {/* SECTION A — Previous Hijri Year */}
+          <div className="space-y-4 p-5 rounded-2xl bg-amber-50/30 border border-amber-200">
+            <div className="flex items-center justify-between border-b border-amber-200 pb-3">
+              <div className="flex items-center gap-2">
+                <RotateCcw className="w-5 h-5 text-amber-700" />
+                <div>
+                  <h2 className="text-sm font-bold text-amber-950 uppercase tracking-wider">
+                    Section A — Previous Hijri Year ({prevHijriYear})
+                  </h2>
+                  <p className="text-[11px] text-amber-800/80">
+                    Historical event records and approved durations for {prevHijriYear}.
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                {prevYearCards.length} Event Cards
+              </span>
+            </div>
+
+            {prevYearCards.length === 0 ? (
+              <div className="p-8 text-center bg-white/80 border border-dashed border-amber-200 rounded-xl text-xs text-amber-800">
+                No Islamic holiday cards found for previous Hijri year ({prevHijriYear}).
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-4">
+                {prevYearCards.map((card) => renderCard(card, prevHijriYear))}
+              </div>
+            )}
+          </div>
+
+          {/* SECTION B — Current Hijri Year */}
+          <div className="space-y-4 p-5 rounded-2xl bg-purple-50/30 border border-purple-200">
+            <div className="flex items-center justify-between border-b border-purple-200 pb-3">
+              <div className="flex items-center gap-2">
+                <Moon className="w-5 h-5 text-purple-700" />
+                <div>
+                  <h2 className="text-sm font-bold text-purple-950 uppercase tracking-wider">
+                    Section B — Current Hijri Year ({curHijriYear})
+                  </h2>
+                  <p className="text-[11px] text-purple-800/80">
+                    Active event configurations and approved durations for {curHijriYear}.
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-purple-100 text-purple-900 border border-purple-300">
+                {curYearCards.length} Event Cards
+              </span>
+            </div>
+
+            {curYearCards.length === 0 ? (
+              <div className="p-8 text-center bg-white/80 border border-dashed border-purple-200 rounded-xl text-xs text-purple-800">
+                No Islamic holiday cards found for current Hijri year ({curHijriYear}).
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-4">
+                {curYearCards.map((card) => renderCard(card, curHijriYear))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-slate-200 space-y-4 my-8">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Moon className="w-5 h-5 text-purple-600" />
-                <span>{isEditing ? 'Edit Islamic Holiday Event' : 'Configure New Islamic Holiday Event'}</span>
+                <span>Configure {formData.eventName} ({formData.hijriYear})</span>
               </h2>
               <button
                 type="button"
@@ -593,43 +608,25 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
             <form onSubmit={handleSave} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Financial Year <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    disabled={isEditing}
-                    value={formData.financialYearId}
-                    onChange={(e) => {
-                      const fy = e.target.value;
-                      setFormData((prev) => ({ ...prev, financialYearId: fy }));
-                      handleHolidayKeyChange(formData.holidayKey, fy);
-                    }}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-purple-800 disabled:opacity-60"
-                  >
-                    {financialYears.map((fy) => (
-                      <option key={fy} value={fy}>
-                        {fy}
-                      </option>
-                    ))}
-                  </select>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Hijri Year</label>
+                  <input
+                    type="text"
+                    disabled
+                    value={formData.hijriYear}
+                    className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-mono font-bold text-purple-900"
+                  />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Holiday Event Key <span className="text-rose-500">*</span>
+                    Holiday Event Key
                   </label>
-                  <select
-                    disabled={isEditing}
+                  <input
+                    type="text"
+                    disabled
                     value={formData.holidayKey}
-                    onChange={(e) => handleHolidayKeyChange(e.target.value as IslamicHolidayKey)}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono disabled:opacity-60"
-                  >
-                    {ISLAMIC_HOLIDAY_KEYS.map((key) => (
-                      <option key={key} value={key}>
-                        {HOLIDAY_KEY_DEFAULTS[key]?.eventName || key} ({key})
-                      </option>
-                    ))}
-                  </select>
+                    className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-mono text-slate-700"
+                  />
                 </div>
 
                 <div>
@@ -640,21 +637,8 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                     type="text"
                     value={formData.eventName}
                     onChange={(e) => setFormData({ ...formData, eventName: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 font-bold"
                     required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Related Leave Type ID
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.relatedLeaveTypeId}
-                    onChange={(e) => setFormData({ ...formData, relatedLeaveTypeId: e.target.value })}
-                    placeholder="e.g. LT-ISL-EID_UL_FITR"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono text-slate-700"
                   />
                 </div>
 
@@ -668,10 +652,10 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                     max={30}
                     value={formData.approvedDays}
                     onChange={(e) => handleApprovedDaysChange(parseInt(e.target.value, 10) || 1)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono font-bold text-purple-700 focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono font-extrabold text-purple-800 focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
                     required
                   />
-                  <p className="text-[10px] text-slate-400 mt-0.5">Company approved duration for this event in days.</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Approved day count according to company policy.</p>
                 </div>
 
                 <div>
@@ -693,7 +677,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-purple-600" />
                     <span className="text-xs font-bold text-slate-900">
-                      Approved Event Dates ({formData.approvedDays} {formData.approvedDays === 1 ? 'Day' : 'Days'})
+                      Approved Calendar Dates ({formData.approvedDays} {formData.approvedDays === 1 ? 'Day' : 'Days'})
                     </span>
                   </div>
 
@@ -708,7 +692,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                 </div>
 
                 <p className="text-[11px] text-slate-600">
-                  Select the exact Gregorian calendar date for each approved leave day of this holiday event:
+                  Select the exact Gregorian calendar date for each approved day of this Islamic holiday event:
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-60 overflow-y-auto pr-1">
@@ -746,49 +730,10 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                   disabled={saving}
                   className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold shadow-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {saving ? 'Saving...' : isEditing ? 'Update Event' : 'Create Event'}
+                  {saving ? 'Saving...' : 'Save Configuration'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Confirmation Modal */}
-      {deletingEvent && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 space-y-4">
-            <div className="flex items-center gap-3 text-rose-600">
-              <div className="p-2.5 bg-rose-50 rounded-xl">
-                <Trash2 className="w-5 h-5 text-rose-600" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Delete Islamic Holiday Event</h3>
-                <p className="text-xs text-slate-500">This action cannot be undone.</p>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-600">
-              Are you sure you want to delete <span className="font-bold text-slate-900">"{deletingEvent.eventName}"</span> for <span className="font-bold font-mono">{deletingEvent.financialYearId}</span>?
-            </p>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setDeletingEvent(null)}
-                className="px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleDelete}
-                disabled={isDeleting}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold shadow-xs disabled:opacity-50 cursor-pointer"
-              >
-                {isDeleting ? 'Deleting...' : 'Confirm Delete'}
-              </button>
-            </div>
           </div>
         </div>
       )}

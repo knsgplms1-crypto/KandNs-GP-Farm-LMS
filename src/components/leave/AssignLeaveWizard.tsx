@@ -64,6 +64,8 @@ import {
   getSuggestedIslamicHolidayDate,
   HOLIDAY_KEY_DEFAULTS,
   ISLAMIC_HOLIDAY_KEYS,
+  getPreviousAndCurrentHijriYears,
+  getHijriYearNumber,
 } from '../../utils/islamicLeaveUtils';
 import { LeaveBreakdownTable } from '../LeaveBreakdownTable';
 import {
@@ -4145,60 +4147,70 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </div>
           ) : (
             (() => {
-              const { startDate: curStart, endDate: curEnd } = getFinancialYearDateRange(targetFYId);
-              const { startDate: prevStart, endDate: prevEnd } = getFinancialYearDateRange(prevFYId);
+              const { prevHijriYear, curHijriYear, prevHijriNum, curHijriNum } = getPreviousAndCurrentHijriYears(leaveStartDate);
 
-              // Dynamically build Islamic holiday events from eidLeaves and islamicHolidayEvents
-              const buildFyIslEvents = (fyId: string) => {
+              // Dynamically build Islamic holiday events grouped by Hijri Year
+              const buildHijriEvents = (hYearLabel: string, hNum: number) => {
                 const list: any[] = [];
                 if (eidLeaves.length === 0) return list;
 
                 eidLeaves.forEach((lt) => {
+                  const holidayKey = (lt.leaveCode && ISLAMIC_HOLIDAY_KEYS.includes(lt.leaveCode.toUpperCase() as any) ? lt.leaveCode.toUpperCase() : null) ||
+                    (lt.leaveTypeId.includes('FITR') ? 'EID_UL_FITR' :
+                     lt.leaveTypeId.includes('ADHA') ? 'EID_UL_ADHA' :
+                     lt.leaveTypeId.includes('MUHARRAM') ? 'MUHARRAM' :
+                     lt.leaveTypeId.includes('RABI') ? 'RABI_UL_AWWAL' : 'EID_UL_FITR') as IslamicHolidayKey;
+
                   const matchedEvents = (islamicHolidayEvents || []).filter((ev: any) => {
-                    if (ev.leaveTypeId !== lt.leaveTypeId && ev.leaveCode !== lt.leaveCode && ev.holidayKey !== lt.leaveCode) return false;
-                    if (ev.financialYearId === fyId) return true;
-                    const d = ev.startDate || ev.eventDate || '';
-                    const { startDate: fS, endDate: fE } = getFinancialYearDateRange(fyId);
-                    return d >= fS && d <= fE;
+                    if (ev.holidayKey !== holidayKey && ev.leaveTypeId !== lt.leaveTypeId && ev.relatedLeaveTypeId !== lt.leaveTypeId) return false;
+                    if (ev.hijriYear && ev.hijriYear.includes(String(hNum))) return true;
+                    if (ev.eventId && ev.eventId.startsWith(String(hNum))) return true;
+                    if (ev.startDate && getHijriYearNumber(ev.startDate) === hNum) return true;
+                    if (hNum === 1447 && ev.financialYearId === 'FY-2025-26') return true;
+                    if (hNum === 1448 && ev.financialYearId === 'FY-2026-27') return true;
+                    return false;
                   });
 
                   if (matchedEvents.length > 0) {
                     matchedEvents.forEach((ev: any) => {
+                      const approvedDays = ev.approvedDays || ev.declaredDays || ev.eventDates?.length || lt.maxAllowedPerRequest || 3;
                       list.push({
-                        eventId: ev.eventId || ev.id || `${fyId}_${lt.leaveTypeId}_${ev.holidayKey || 'ISL'}`,
+                        eventId: ev.eventId || `${hNum}_${holidayKey}`,
                         leaveTypeId: lt.leaveTypeId,
                         eventName: ev.eventName || lt.leaveTypeName,
-                        startDate: ev.startDate || ev.eventDate || '',
-                        hijriDate: ev.hijriDate || ev.hijriStartDate || '',
-                        financialYearId: fyId,
+                        holidayKey,
+                        hijriYear: hYearLabel,
+                        approvedDays,
+                        eventDates: ev.gregorianDates || ev.eventDates || [],
+                        startDate: ev.startDate || ev.eventDate || (ev.gregorianDates ? ev.gregorianDates[0] : ''),
+                        endDate: ev.endDate || (ev.gregorianDates ? ev.gregorianDates[ev.gregorianDates.length - 1] : ''),
+                        hijriDateStr: ev.hijriDates ? ev.hijriDates.join(', ') : `${hYearLabel} Event`,
                         leaveType: lt,
-                        maxAllowedPerRequest: lt.maxAllowedPerRequest || 3,
                       });
                     });
                   } else {
-                    const holidayKey = (lt.leaveCode && ISLAMIC_HOLIDAY_KEYS.includes(lt.leaveCode.toUpperCase() as any) ? lt.leaveCode.toUpperCase() : null) ||
-                      (lt.leaveTypeId.includes('FITR') ? 'EID_UL_FITR' :
-                       lt.leaveTypeId.includes('ADHA') ? 'EID_UL_ADHA' :
-                       lt.leaveTypeId.includes('MUHARRAM') ? 'MUHARRAM' :
-                       lt.leaveTypeId.includes('RABI') ? 'RABI_UL_AWWAL' : 'EID_UL_FITR');
-                    const suggestion = getSuggestedIslamicHolidayDate(holidayKey as any, fyId);
+                    const suggestion = getSuggestedIslamicHolidayDate(holidayKey, hYearLabel);
+                    const defaultDays = lt.maxAllowedPerRequest || HOLIDAY_KEY_DEFAULTS[holidayKey]?.defaultDays || 3;
                     list.push({
-                      eventId: `${fyId}_${lt.leaveTypeId}`,
+                      eventId: `${hNum}_${holidayKey}`,
                       leaveTypeId: lt.leaveTypeId,
                       eventName: lt.leaveTypeName,
+                      holidayKey,
+                      hijriYear: hYearLabel,
+                      approvedDays: defaultDays,
+                      eventDates: suggestion.suggestedDates,
                       startDate: suggestion.suggestedStartDate || '',
-                      hijriDate: suggestion.hijriDescription || '',
-                      financialYearId: fyId,
+                      endDate: suggestion.suggestedDates[suggestion.suggestedDates.length - 1] || suggestion.suggestedStartDate || '',
+                      hijriDateStr: suggestion.hijriDescription || `${hYearLabel} Event`,
                       leaveType: lt,
-                      maxAllowedPerRequest: lt.maxAllowedPerRequest || 3,
                     });
                   }
                 });
                 return list;
               };
 
-              const prevIslEvents = buildFyIslEvents(prevFYId);
-              const curIslEvents = buildFyIslEvents(targetFYId);
+              const prevIslEvents = buildHijriEvents(prevHijriYear, prevHijriNum);
+              const curIslEvents = buildHijriEvents(curHijriYear, curHijriNum);
 
               const getIslStatus = (evId: string, ltId: string): 'Pending' | 'Assigned' | 'Forfeited' => {
                 const fKey1 = evId;
@@ -4224,7 +4236,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 return assigned ? 'Assigned' : 'Pending';
               };
 
-              const renderIslCard = (ev: any, fyId: string) => {
+              const renderIslCard = (ev: any, hYearLabel: string) => {
                 const evId = ev.eventId;
                 const status = getIslStatus(evId, ev.leaveTypeId);
                 const lt = ev.leaveType;
@@ -4253,7 +4265,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 }
 
                 const gregDate = ev.startDate || '';
-                const hijriDateStr = ev.hijriDate || '';
+                const displayGregDate = gregDate
+                  ? formatDateToDDMonYYYY(gregDate)
+                  : ev.eventDates && ev.eventDates.length > 0
+                  ? ev.eventDates.map(formatDateToDDMonYYYY).join(', ')
+                  : 'Date not configured';
+                const hijriDateStr = ev.hijriDateStr || ev.hijriDate || `${hYearLabel} Event`;
 
                 return (
                   <div
@@ -4268,7 +4285,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             return copy;
                           });
                         } else {
-                          const defaultDays = lt.maxAllowedPerRequest ? Math.min(3, lt.maxAllowedPerRequest) : 3;
+                          const defaultDays = ev.approvedDays || (lt.maxAllowedPerRequest ? Math.min(3, lt.maxAllowedPerRequest) : 3);
                           setAllocatedDays((prev) => ({ ...prev, [key]: defaultDays }));
                         }
                       }
@@ -4301,7 +4318,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                   return copy;
                                 });
                               } else {
-                                const defaultDays = lt.maxAllowedPerRequest ? Math.min(3, lt.maxAllowedPerRequest) : 3;
+                                const defaultDays = ev.approvedDays || (lt.maxAllowedPerRequest ? Math.min(3, lt.maxAllowedPerRequest) : 3);
                                 setAllocatedDays((prev) => ({ ...prev, [key]: defaultDays }));
                               }
                             }}
@@ -4319,14 +4336,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0 space-y-0.5">
-                          <span className="font-bold block text-xs leading-tight truncate" title={ev.eventName}>
+                          <span className="font-bold block text-xs leading-tight truncate text-slate-900" title={ev.eventName}>
                             {ev.eventName}
                           </span>
                           <span className="text-[10px] font-mono text-slate-600 block truncate">
-                            English Date: <strong className="text-slate-800">{gregDate ? formatDateToDDMonYYYY(gregDate) : 'Date not configured'}</strong>
+                            English Date: <strong className="text-slate-800">{displayGregDate}</strong>
                           </span>
                           <span className="text-[10px] font-mono text-purple-700 block truncate font-semibold">
-                            Islamic Date: <strong className="text-purple-900">{hijriDateStr || 'Date not configured'}</strong>
+                            Islamic Date: <strong className="text-purple-900">{hijriDateStr}</strong>
                           </span>
                         </div>
                       </div>
@@ -4385,7 +4402,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                       opportunityId: evId,
                                       leaveTypeName: ev.eventName,
                                       leaveTypeId: lt?.leaveTypeId,
-                                      financialYearId: fyId,
+                                      financialYearId: hYearLabel,
                                       eventDateOrMonth: gregDate,
                                     });
                                   }}
@@ -4417,8 +4434,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     {/* Middle Details Box */}
                     <div className="p-3 rounded-xl border space-y-2 text-xs transition-colors my-2 bg-slate-50 border-slate-200">
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Financial Year</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{fyId}</span>
+                        <span className="text-slate-600 font-medium text-[11px]">Hijri Year</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-800 shrink-0">{hYearLabel}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Approved Duration</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-purple-900 shrink-0">{ev.approvedDays} Day{ev.approvedDays > 1 ? 's' : ''}</span>
                       </div>
                       <div className="flex justify-between items-center gap-2 text-slate-600">
                         <span className="text-slate-600 font-medium text-[11px]">Min. Service Required</span>
@@ -4428,7 +4449,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                     {/* Unconditional Independent Editable "Number of Leaves to Assign" Textbox on all eligible Pending Islamic Holiday cards */}
                     {status === 'Pending' && isEligible && lt && (
-                      <div className="mt-3 pt-2.5 border-t border-purple-200 space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                      <div className="mt-2 pt-2 border-t border-purple-200 space-y-1.5" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-between">
                           <label className="text-[11px] font-bold text-purple-950">
                             Number of Leaves to Assign:
@@ -4471,7 +4492,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     )}
 
-                    <div className="mt-3 pt-2 border-t border-slate-200/60 text-[10px]">
+                    <div className="mt-2 pt-2 border-t border-slate-200/60 text-[10px]">
                       {status === 'Forfeited' ? (
                         <span className="inline-flex items-center gap-1 font-bold text-rose-700">
                           <Ban className="w-3 h-3 text-rose-600" />
@@ -4505,13 +4526,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
               return (
                 <div className="space-y-6">
-                  {/* Section A: Previous Financial Year */}
+                  {/* Section A: Previous Hijri Year */}
                   <div className="space-y-3 p-4 rounded-2xl bg-amber-50/40 border border-amber-200/80">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <RotateCcw className="w-4 h-4 text-amber-700" />
                         <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wider">
-                          Section A: Previous Financial Year ({prevFYId})
+                          Section A: Previous Hijri Year ({prevHijriYear})
                         </h4>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                           Assignment History
@@ -4520,35 +4541,35 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     </div>
                     {prevIslEvents.length === 0 ? (
                       <div className="p-4 bg-white/70 border border-dashed border-amber-200 rounded-xl text-center text-xs text-amber-800/70 italic">
-                        No Islamic holiday events configured for previous financial year ({prevFYId}).
+                        No Islamic holiday events configured for previous Hijri year ({prevHijriYear}).
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                        {prevIslEvents.map((ev: any) => renderIslCard(ev, prevFYId))}
+                        {prevIslEvents.map((ev: any) => renderIslCard(ev, prevHijriYear))}
                       </div>
                     )}
                   </div>
 
-                  {/* Section B: Current Financial Year */}
+                  {/* Section B: Current Hijri Year */}
                   <div className="space-y-3 p-4 rounded-2xl bg-purple-50/40 border border-purple-200/80">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-purple-700" />
                         <h4 className="text-xs font-bold text-purple-950 uppercase tracking-wider">
-                          Section B: Current Financial Year ({targetFYId})
+                          Section B: Current Hijri Year ({curHijriYear})
                         </h4>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300">
-                          Current FY
+                          Current Hijri Year
                         </span>
                       </div>
                     </div>
                     {curIslEvents.length === 0 ? (
                       <div className="p-4 bg-white/70 border border-dashed border-purple-200 rounded-xl text-center text-xs text-purple-800/70 italic">
-                        No active Islamic holiday events configured for {targetFYId}.
+                        No active Islamic holiday events configured for {curHijriYear}.
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                        {curIslEvents.map((ev: any) => renderIslCard(ev, targetFYId))}
+                        {curIslEvents.map((ev: any) => renderIslCard(ev, curHijriYear))}
                       </div>
                     )}
                   </div>

@@ -12,6 +12,23 @@ import {
 import { getFinancialYearDateRange } from './leaveCalculations';
 import { checkLeaveServiceEligibility } from './serviceCalculator';
 
+export const isIslamicCategory = (categoryOrName?: string | LeaveType | null): boolean => {
+  if (!categoryOrName) return false;
+  if (typeof categoryOrName === 'object') {
+    const c = (categoryOrName.category || '').toLowerCase();
+    const n = (categoryOrName.leaveTypeName || '').toLowerCase();
+    const id = (categoryOrName.leaveTypeId || '').toLowerCase();
+    const code = (categoryOrName.leaveCode || '').toLowerCase();
+    return c.includes('islamic') || c.includes('eid') || n.includes('islamic') || n.includes('eid') || id.includes('isl') || id.includes('eid') || code.includes('isl') || code.includes('eid');
+  }
+  const str = String(categoryOrName).toLowerCase();
+  return str.includes('islamic') || str.includes('eid') || str.includes('isl') || str.includes('muharram') || str.includes('rabi');
+};
+
+export const isEidIslamicCategory = (categoryOrName?: string | LeaveType | null): boolean => {
+  return isIslamicCategory(categoryOrName);
+};
+
 export const getPreviousFinancialYearId = (currentFYId: string): string => {
   const match = currentFYId.match(/FY-(\d{4})-(\d{2})/);
   if (!match) return 'FY-2025-26';
@@ -83,21 +100,107 @@ export const ISLAMIC_HOLIDAY_KEYS: IslamicHolidayKey[] = [
 ];
 
 /**
- * Checks whether a LeaveType or category string belongs to Islamic Holidays.
+ * Calculates the numeric Hijri year for a given Gregorian date (or current date if omitted).
  */
-export const isIslamicCategory = (
-  lt?: LeaveType | { category?: string } | string | null
-): boolean => {
-  if (!lt) return false;
-  const cat = typeof lt === 'string' ? lt.toLowerCase().trim() : (lt.category || '').toLowerCase().trim();
-  return cat.includes('islamic') || cat.includes('eid');
+export const getHijriYearNumber = (dateInput?: Date | string): number => {
+  try {
+    const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput || new Date();
+    if (isNaN(d.getTime())) return 1448;
+    const formatter = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { year: 'numeric' });
+    const formatted = formatter.format(d);
+    const num = parseInt(formatted.replace(/[^0-9]/g, ''), 10);
+    if (!isNaN(num) && num > 1400) return num;
+  } catch {
+    // Fallback
+  }
+  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput || new Date();
+  const gYear = d.getFullYear();
+  const approx = Math.round((gYear - 622) * 1.03068);
+  return approx || 1448;
 };
 
 /**
- * Known astronomical Gregorian dates for Islamic holidays across common Financial Years (July 1 to June 30).
+ * Returns formatted Hijri year label, e.g. "1448 AH".
+ */
+export const getHijriYearLabel = (dateInput?: Date | string): string => {
+  const num = getHijriYearNumber(dateInput);
+  return `${num} AH`;
+};
+
+/**
+ * Derives previous and current Hijri year labels and numbers based on a reference Gregorian date.
+ */
+export const getPreviousAndCurrentHijriYears = (
+  referenceDateInput?: Date | string
+): {
+  prevHijriYear: string;
+  curHijriYear: string;
+  prevHijriNum: number;
+  curHijriNum: number;
+} => {
+  const curNum = getHijriYearNumber(referenceDateInput);
+  const prevNum = curNum - 1;
+  return {
+    curHijriNum: curNum,
+    curHijriYear: `${curNum} AH`,
+    prevHijriNum: prevNum,
+    prevHijriYear: `${prevNum} AH`,
+  };
+};
+
+/**
+ * Known astronomical Gregorian dates for Islamic holidays across common Financial Years and Hijri Years.
  * Used as high-reliability fallback when Intl astronomical calendar parser is consulted.
  */
 const KNOWN_ASTRONOMICAL_ISLAMIC_DATES: Record<string, Record<IslamicHolidayKey, { startDate: string; hijriDesc: string }>> = {
+  '1446': {
+    MUHARRAM: { startDate: '2024-07-16', hijriDesc: '9-10 Muharram 1446 AH' },
+    RABI_UL_AWWAL: { startDate: '2024-09-16', hijriDesc: '12 Rabi-ul-Awwal 1446 AH' },
+    EID_UL_FITR: { startDate: '2025-03-31', hijriDesc: '1 Shawwal 1446 AH' },
+    EID_UL_ADHA: { startDate: '2025-06-06', hijriDesc: '10 Dhul-Hijjah 1446 AH' },
+  },
+  '1446 AH': {
+    MUHARRAM: { startDate: '2024-07-16', hijriDesc: '9-10 Muharram 1446 AH' },
+    RABI_UL_AWWAL: { startDate: '2024-09-16', hijriDesc: '12 Rabi-ul-Awwal 1446 AH' },
+    EID_UL_FITR: { startDate: '2025-03-31', hijriDesc: '1 Shawwal 1446 AH' },
+    EID_UL_ADHA: { startDate: '2025-06-06', hijriDesc: '10 Dhul-Hijjah 1446 AH' },
+  },
+  '1447': {
+    MUHARRAM: { startDate: '2025-07-05', hijriDesc: '9-10 Muharram 1447 AH' },
+    RABI_UL_AWWAL: { startDate: '2025-09-05', hijriDesc: '12 Rabi-ul-Awwal 1447 AH' },
+    EID_UL_FITR: { startDate: '2026-03-20', hijriDesc: '1 Shawwal 1447 AH' },
+    EID_UL_ADHA: { startDate: '2026-05-27', hijriDesc: '10 Dhul-Hijjah 1447 AH' },
+  },
+  '1447 AH': {
+    MUHARRAM: { startDate: '2025-07-05', hijriDesc: '9-10 Muharram 1447 AH' },
+    RABI_UL_AWWAL: { startDate: '2025-09-05', hijriDesc: '12 Rabi-ul-Awwal 1447 AH' },
+    EID_UL_FITR: { startDate: '2026-03-20', hijriDesc: '1 Shawwal 1447 AH' },
+    EID_UL_ADHA: { startDate: '2026-05-27', hijriDesc: '10 Dhul-Hijjah 1447 AH' },
+  },
+  '1448': {
+    MUHARRAM: { startDate: '2026-07-24', hijriDesc: '9-10 Muharram 1448 AH' },
+    RABI_UL_AWWAL: { startDate: '2026-08-25', hijriDesc: '12 Rabi-ul-Awwal 1448 AH' },
+    EID_UL_FITR: { startDate: '2027-03-10', hijriDesc: '1 Shawwal 1448 AH' },
+    EID_UL_ADHA: { startDate: '2027-05-17', hijriDesc: '10 Dhul-Hijjah 1448 AH' },
+  },
+  '1448 AH': {
+    MUHARRAM: { startDate: '2026-07-24', hijriDesc: '9-10 Muharram 1448 AH' },
+    RABI_UL_AWWAL: { startDate: '2026-08-25', hijriDesc: '12 Rabi-ul-Awwal 1448 AH' },
+    EID_UL_FITR: { startDate: '2027-03-10', hijriDesc: '1 Shawwal 1448 AH' },
+    EID_UL_ADHA: { startDate: '2027-05-17', hijriDesc: '10 Dhul-Hijjah 1448 AH' },
+  },
+  '1449': {
+    MUHARRAM: { startDate: '2027-07-14', hijriDesc: '9-10 Muharram 1449 AH' },
+    RABI_UL_AWWAL: { startDate: '2027-08-14', hijriDesc: '12 Rabi-ul-Awwal 1449 AH' },
+    EID_UL_FITR: { startDate: '2028-02-27', hijriDesc: '1 Shawwal 1449 AH' },
+    EID_UL_ADHA: { startDate: '2028-05-05', hijriDesc: '10 Dhul-Hijjah 1449 AH' },
+  },
+  '1449 AH': {
+    MUHARRAM: { startDate: '2027-07-14', hijriDesc: '9-10 Muharram 1449 AH' },
+    RABI_UL_AWWAL: { startDate: '2027-08-14', hijriDesc: '12 Rabi-ul-Awwal 1449 AH' },
+    EID_UL_FITR: { startDate: '2028-02-27', hijriDesc: '1 Shawwal 1449 AH' },
+    EID_UL_ADHA: { startDate: '2028-05-05', hijriDesc: '10 Dhul-Hijjah 1449 AH' },
+  },
   'FY-2024-25': {
     MUHARRAM: { startDate: '2024-07-16', hijriDesc: '9-10 Muharram 1446 AH' },
     RABI_UL_AWWAL: { startDate: '2024-09-16', hijriDesc: '12 Rabi-ul-Awwal 1446 AH' },
