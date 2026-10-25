@@ -61,15 +61,14 @@ assert(wizardFile.includes('LeaveForfeitures'), 'Must persist to Firestore Leave
 assert(wizardFile.includes('Permanently Forfeit'), 'Explicit confirmation modal with Permanently Forfeit button must exist');
 console.log('✓ Test 5 Passed: Forfeiture architecture is permanent, manual, persisted to Firestore, and has no undo/restore.');
 
-// [Test 6] Verify Step 5 Islamic Holidays Details (Hijri & Gregorian dates, Quota rules, Independent numeric input)
+// [Test 6] Verify Step 5 Islamic Holidays Details (Hijri & Gregorian dates, Approved Duration, Min Service Required, Selected Days)
 console.log('[Test 6] Verify Step 5 Islamic Holidays Details');
-assert(wizardFile.includes('Number of Leaves to Assign:'), 'Independent label "Number of Leaves to Assign:" must exist');
+assert(wizardFile.includes('Approved Duration:'), 'Approved Duration display must exist');
+assert(wizardFile.includes('Selected Days:'), 'Selected Days display must exist');
 assert(wizardFile.includes('Hijri Date:'), 'Hijri date display must exist');
 assert(wizardFile.includes('Gregorian Date:'), 'Gregorian date display must exist');
-assert(wizardFile.includes('Maximum Quota:'), 'Maximum Quota display must exist');
-assert(wizardFile.includes('Max Allowed / Request:'), 'Max Allowed / Request display must exist');
-assert(wizardFile.includes('Min Service Days:'), 'Min Service Days display must exist');
-console.log('✓ Test 6 Passed: Step 5 includes Hijri/Gregorian dates, Quota rules, and independent numeric inputs.');
+assert(wizardFile.includes('Min Service Required:'), 'Min Service Required display must exist');
+console.log('✓ Test 6 Passed: Step 5 includes Hijri/Gregorian dates, Approved Duration, Min Service Required, and Selected Days.');
 
 // [Test 7] Verify Step 6 (Leave Pass) & Final Action Button Label
 console.log('[Test 7] Verify Step 6 (Leave Pass) & Final Action Button Label');

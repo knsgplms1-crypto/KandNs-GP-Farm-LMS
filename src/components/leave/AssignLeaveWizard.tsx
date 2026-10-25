@@ -627,7 +627,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     } else if (bal && bal.totalQuota !== undefined && bal.totalQuota !== null) {
       baseQuota = bal.totalQuota;
     } else {
-      baseQuota = lt.maximumQuota ?? lt.totalQuota ?? lt.maxAllowedPerRequest ?? 0;
+      baseQuota = lt.maximumQuota ?? lt.totalQuota ?? lt.maxAllowedPerRequest ?? 2;
     }
 
     return Math.max(0, baseQuota - usage.netUsedDays);
@@ -967,6 +967,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     // Available Balance sufficiency & Max Allowed Per Request rule check
     for (const alloc of leavePassAllocations) {
+      const isIslAlloc = alloc.category === 'Islamic Holidays' || alloc.category === 'Eid Leaves' || alloc.ltId?.includes('ISL') || alloc.ltId?.includes('EID') || alloc.ltId?.includes('MUHARRAM') || alloc.ltId?.includes('RABI') || alloc.ltId?.startsWith('CF_');
+      if (isIslAlloc) {
+        if (alloc.maxAllowedPerRequest && alloc.requestedDays > alloc.maxAllowedPerRequest) {
+          return {
+            valid: false,
+            error: `Requested ${alloc.requestedDays} days for "${alloc.leaveTypeName}" exceeds Maximum Request rule of ${alloc.maxAllowedPerRequest} days.`,
+          };
+        }
+        continue;
+      }
       if (!alloc.isUnlimited) {
         const isGaz = gazettedLeaves.some((g) => g.leaveTypeId === alloc.ltId);
         if (!isGaz && alloc.maxAllowedPerRequest && alloc.requestedDays > alloc.maxAllowedPerRequest) {
@@ -1092,7 +1102,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     const remaining = ent ? ent.remainingDays : getIslamicLeaveRemainingBalance(lt);
     const isUnlimited = ent ? !!ent.isUnlimited : lt.quotaType === 'Unlimited';
-    if (!isUnlimited && remaining <= 0) return;
+    const isConsumed = ent ? ent.state === 'CONSUMED' : false;
+    if (isConsumed) return;
 
     const currentAssigned = allocatedDays[key] || 0;
     if (currentAssigned > 0) {
@@ -1271,14 +1282,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         const requested = allocatedDays[lt.leaveTypeId] || 0;
         if (requested > 0) {
           const isUnlimited = lt.quotaType === 'Unlimited';
-          const curEnt = islamicSchedule?.currentFyEntitlements?.find((e) => e.leaveTypeId === lt.leaveTypeId);
-          const remaining = curEnt ? curEnt.remainingDays : getIslamicLeaveRemainingBalance(lt);
-          if (!isUnlimited && requested > remaining) {
-            setStepError(
-              `Requested ${requested} day(s) for "${lt.leaveTypeName}" exceeds remaining available entitlement (${remaining} days available).`
-            );
-            return false;
-          }
           if (!isUnlimited && lt.maxAllowedPerRequest && requested > lt.maxAllowedPerRequest) {
             setStepError(
               `Maximum allowed days per request for "${lt.leaveTypeName}" is ${lt.maxAllowedPerRequest} days (requested: ${requested}).`
@@ -1291,12 +1294,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         for (const cfEnt of islamicSchedule.cfEntitlements) {
           const cfRequested = allocatedDays[cfEnt.token] || 0;
           if (cfRequested > 0) {
-            if (cfRequested > cfEnt.remainingDays) {
-              setStepError(
-                `Requested ${cfRequested} day(s) for "${cfEnt.leaveTypeName} (${cfEnt.sourceLabel})" exceeds available carried-forward entitlement (${cfEnt.remainingDays} days available).`
-              );
-              return false;
-            }
             if (cfEnt.maxAllowedPerRequest && cfRequested > cfEnt.maxAllowedPerRequest) {
               setStepError(
                 `Maximum allowed days per request for "${cfEnt.leaveTypeName} (${cfEnt.sourceLabel})" is ${cfEnt.maxAllowedPerRequest} days (requested: ${cfRequested}).`
@@ -2641,6 +2638,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const key = ent ? (isCF ? ent.token : ent.leaveTypeId) : lt.leaveTypeId;
 
     const isUnlimited = ent ? !!ent.isUnlimited : lt.quotaType === 'Unlimited';
+    const approvedDays = ent ? ent.entitledDays : (lt.maxAllowedPerRequest || lt.maximumQuota || lt.totalQuota || 2);
+    const { prevHijriYear: pHz, curHijriYear: cHz } = getPreviousAndCurrentHijriYears(leaveStartDate || new Date().toISOString().split('T')[0]);
+    const hijriYear = isCF ? pHz : cHz;
 
     const baseQuota = isUnlimited
       ? 999999
@@ -2670,8 +2670,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const hasEnteredValue = assignedNumber > 0;
     const isSelected = assignedNumber > 0;
     const isAvailable = !isForfeited && (isEnt
-      ? (ent!.state === 'CARRIED_FORWARD' || ent!.state === 'EARNED_AVAILABLE') && !isEmpIslamicIneligible && (isUnlimited || remaining > 0)
-      : !!selectedEmployee && !isEmpIslamicIneligible && !isServiceIneligible && (isUnlimited || remaining > 0));
+      ? (ent!.state === 'CARRIED_FORWARD' || ent!.state === 'EARNED_AVAILABLE') && !isEmpIslamicIneligible
+      : !!selectedEmployee && !isEmpIslamicIneligible && !isServiceIneligible);
 
     // Optional Gregorian Dates from configured IslamicHolidayEvents
     const matchingEvent = isEnt && ent!.matchingEvent ? ent!.matchingEvent : (islamicHolidayEvents || []).find((ev) =>
@@ -2863,131 +2863,44 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           </div>
         )}
 
-        {/* Quota Rules & Balances Grid */}
-        <div
-          className={`p-2.5 rounded-xl border space-y-1 text-xs transition-colors ${
-            isForfeited
-              ? 'bg-rose-50/50 border-rose-200'
-              : isSelected
-              ? isCF
-                ? 'bg-amber-50/50 border-amber-200'
-                : 'bg-purple-50/50 border-purple-200'
-              : 'bg-slate-50/80 border-slate-200'
-          }`}
-        >
+        {/* Required Islamic Holiday Card Information */}
+        <div className={`p-3 rounded-xl border space-y-1.5 text-xs transition-colors ${
+          isForfeited
+            ? 'bg-rose-50/50 border-rose-200'
+            : isSelected
+            ? isCF
+              ? 'bg-amber-50/50 border-amber-200'
+              : 'bg-purple-50/50 border-purple-200'
+            : 'bg-slate-50/80 border-slate-200'
+        }`}>
           <div className="flex justify-between items-center text-slate-600 text-[11px]">
-            <span>Available Balance:</span>
-            <strong className={`font-mono ${isUnlimited ? 'text-emerald-700' : remaining > 0 ? (isCF ? 'text-amber-800' : 'text-purple-800') : 'text-slate-400'}`}>
-              {!selectedEmployee ? '—' : isUnlimited ? 'Unlimited' : `${remaining}d`}
-            </strong>
+            <span className="font-semibold text-slate-500">Hijri Year:</span>
+            <span className="font-mono font-bold text-slate-800">{hijriYear}</span>
           </div>
-          <div className="flex justify-between items-center text-slate-500 text-[10px]">
-            <span>Maximum Quota:</span>
-            <span className="font-mono">{isUnlimited ? 'Unlimited' : `${totalEffectiveQuota}d`}</span>
+          <div className="flex justify-between items-center text-slate-600 text-[11px]">
+            <span className="font-semibold text-slate-500">Approved Duration:</span>
+            <strong className="font-mono text-purple-900">{approvedDays} Day(s)</strong>
           </div>
-          {lt.maxAllowedPerRequest ? (
-            <div className="flex justify-between items-center text-slate-500 text-[10px]">
-              <span>Max Allowed / Request:</span>
-              <span className="font-mono">{lt.maxAllowedPerRequest}d</span>
-            </div>
-          ) : null}
-          <div className="flex justify-between items-center text-slate-500 text-[10px]">
-            <span>Min Service Days:</span>
-            <span className="font-mono">{serviceEligibility.requiredDays}d</span>
+          <div className="flex justify-between items-center text-slate-600 text-[11px]">
+            <span className="font-semibold text-slate-500">Min Service Required:</span>
+            <span className="font-mono text-slate-800">{serviceEligibility.requiredDays} Day(s)</span>
+          </div>
+          <div className="flex justify-between items-center text-slate-600 text-[11px] border-t border-slate-200/60 pt-1.5">
+            <span className="font-semibold text-slate-500">Selected Days:</span>
+            <span className={`font-mono font-bold ${isSelected ? 'text-emerald-700' : 'text-slate-400'}`}>
+              {isSelected ? `${assignedNumber} Day(s)` : 'Not Selected'}
+            </span>
           </div>
         </div>
 
-        {/* Independent Quantity Input Area: "Number of Leaves to Assign:" */}
-        <div onClick={(e) => e.stopPropagation()} className="pt-2 border-t border-slate-200/80 space-y-2">
-          {isForfeited ? (
+        {isForfeited && (
+          <div className="pt-2 border-t border-slate-200/80">
             <div className="p-2 bg-rose-100/70 border border-rose-300 rounded-xl text-center text-xs font-bold text-rose-800 flex items-center justify-center gap-1.5">
               <Ban className="w-3.5 h-3.5 text-rose-600" />
               <span>Permanently Forfeited</span>
             </div>
-          ) : (
-            <>
-              <div className="flex items-center justify-between text-xs">
-                <label className="font-semibold text-slate-700 text-[11px]">
-                  Number of Leaves to Assign:
-                </label>
-                <span className="font-mono text-[11px] text-slate-500">
-                  Remaining after: <strong className="text-emerald-700">{!selectedEmployee ? '—' : isUnlimited ? 'Unlimited' : `${remainingAfterAlloc}d`}</strong>
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={currentAlloc}
-                  placeholder="0"
-                  disabled={!selectedEmployee || (!isUnlimited && remaining <= 0) || isServiceIneligible || isEmpIslamicIneligible}
-                  onChange={(e) => {
-                    const raw = e.target.value.replace(/[^0-9]/g, '');
-                    let cleaned = raw;
-                    if (raw.length > 1 && raw.startsWith('0')) {
-                      cleaned = raw.replace(/^0+/, '');
-                    }
-                    setEditingAllocatedDays({ ...editingAllocatedDays, [key]: cleaned });
-
-                    const parsed = parseInt(cleaned, 10) || 0;
-                    const maxVal = isUnlimited
-                      ? 365
-                      : lt.maxAllowedPerRequest
-                      ? Math.min(remaining, lt.maxAllowedPerRequest)
-                      : remaining;
-                    const clamped = Math.min(maxVal, parsed);
-                    setAllocatedDays({ ...allocatedDays, [key]: clamped });
-                    setIslamicDayCounts((idc) => ({ ...idc, [key]: clamped }));
-                  }}
-                  onBlur={() => {
-                    setEditingAllocatedDays((prev) => {
-                      const copy = { ...prev };
-                      delete copy[key];
-                      return copy;
-                    });
-                    if (allocatedDays[key] === undefined) {
-                      setAllocatedDays({ ...allocatedDays, [key]: 0 });
-                    }
-                  }}
-                  className={`flex-1 min-w-0 px-2.5 py-1.5 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
-                    hasEnteredValue && isServiceIneligible
-                      ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
-                      : isCF
-                      ? 'border-slate-300 text-amber-700 focus:ring-amber-500/20 focus:border-amber-500'
-                      : 'border-slate-300 text-purple-700 focus:ring-purple-500/20 focus:border-purple-500'
-                  }`}
-                  aria-label={`Assigned days for ${lt.leaveTypeName}`}
-                />
-                {selectedEmployee && !isServiceIneligible && !isEmpIslamicIneligible && (assignedNumber > 0 || Boolean(editingAllocatedDays[key])) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAllocatedDays((prev) => {
-                        const copy = { ...prev };
-                        delete copy[key];
-                        return copy;
-                      });
-                      setEditingAllocatedDays((prev) => {
-                        const copy = { ...prev };
-                        delete copy[key];
-                        return copy;
-                      });
-                      setIslamicDayCounts((idc) => {
-                        const copy = { ...idc };
-                        delete copy[key];
-                        return copy;
-                      });
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer shrink-0"
-                    title="Clear allocation"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -4544,7 +4457,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         No Islamic holiday events configured for previous Hijri year ({prevHijriYear}).
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                         {prevIslEvents.map((ev: any) => renderIslCard(ev, prevHijriYear))}
                       </div>
                     )}
@@ -4568,7 +4481,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         No active Islamic holiday events configured for {curHijriYear}.
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                         {curIslEvents.map((ev: any) => renderIslCard(ev, curHijriYear))}
                       </div>
                     )}
