@@ -615,7 +615,7 @@ export const checkLeaveServiceEligibility = (
 export const validateLeaveAllocationsServiceEligibility = (
   employee: { joiningDate?: string; employeeName?: string } | null | undefined,
   allocations: { [leaveTypeId: string]: number },
-  leaveTypes: { minimumServiceDays?: number; leaveTypeName: string; leaveTypeId: string }[],
+  leaveTypes: { minimumServiceDays?: number; leaveTypeName: string; leaveTypeId: string; category?: string }[],
   targetDate?: Date | string | null
 ): {
   valid: boolean;
@@ -627,7 +627,46 @@ export const validateLeaveAllocationsServiceEligibility = (
   for (const [rawLtId, days] of Object.entries(allocations)) {
     if (days > 0) {
       const baseLtId = rawLtId.startsWith('CF_') ? rawLtId.split('_').slice(3).join('_') : rawLtId;
-      const lt = leaveTypes.find((l) => l.leaveTypeId === rawLtId || l.leaveTypeId === baseLtId);
+
+      // 1. Monthly Off check
+      const isMo =
+        rawLtId === 'LT-MO' ||
+        rawLtId.startsWith('LT-MO-') ||
+        rawLtId.toLowerCase().includes('monthly');
+      if (isMo) {
+        const moLt = leaveTypes.find(
+          (l) =>
+            l.leaveTypeId === rawLtId ||
+            l.leaveTypeId === baseLtId ||
+            (l.category && l.category.toLowerCase().includes('monthly')) ||
+            l.leaveTypeId.startsWith('LT-MO')
+        );
+        const reqDays =
+          typeof moLt?.minimumServiceDays === 'number' && !isNaN(moLt.minimumServiceDays)
+            ? Math.max(0, moLt.minimumServiceDays)
+            : 30;
+        const currentServiceDays = calculateEmployeeServiceDays(employee?.joiningDate, targetDate);
+        if (currentServiceDays < reqDays) {
+          failedTypes.push({
+            eligible: false,
+            requiredDays: reqDays,
+            currentServiceDays,
+            leaveTypeName: moLt?.leaveTypeName || 'Monthly Off',
+            leaveTypeId: moLt?.leaveTypeId || 'LT-MO',
+            reason: `Employee has ${currentServiceDays} day${currentServiceDays === 1 ? '' : 's'} of service, but "${moLt?.leaveTypeName || 'Monthly Off'}" requires at least ${reqDays} day${reqDays === 1 ? '' : 's'} of service.`,
+          });
+        }
+        continue;
+      }
+
+      // 2. Individual leave type match (including prefixes like `${fyId}_${ltId}`)
+      const lt = leaveTypes.find(
+        (l) =>
+          l.leaveTypeId === rawLtId ||
+          l.leaveTypeId === baseLtId ||
+          rawLtId.endsWith(`_${l.leaveTypeId}`) ||
+          rawLtId.includes(l.leaveTypeId)
+      );
       if (lt) {
         const res = checkLeaveServiceEligibility(employee, lt, targetDate);
         if (!res.eligible) {

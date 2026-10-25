@@ -53,6 +53,8 @@ import {
   getMonthTokenDisplayName,
   getMonthlyOffDisplayName,
   isMonthlyOffLeaveType,
+  getMonthlyOffMinimumServiceDays,
+  getMonthTokenEndDate,
 } from '../../utils/monthlyOffUtils';
 import {
   calculateEmployeeIslamicSchedule,
@@ -473,16 +475,18 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Authoritative dynamic Monthly Off schedule for selected employee across Previous FY and Current FY
   const monthlyOffSchedule: MonthlyOffScheduleResult | null = React.useMemo(() => {
     if (!selectedEmployee) return null;
-    const moLt = leaveTypes.find((l) => l.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID);
+    const moMinService = getMonthlyOffMinimumServiceDays(leaveTypes);
     const targetFY = getFinancialYearFromDate(leaveStartDate);
     const prevFY = getPreviousFinancialYearId(targetFY);
     return getMultiFYMonthlyOffSchedule({
       employee: selectedEmployee,
       financialYearIds: [prevFY, targetFY],
+      monthlyLeaveTypes: leaveTypes.filter(isMonthlyOffLeaveType),
       leaveRecords: allLeaveRecords,
       extensions: employeeExtensions,
       closures: employeeClosures,
-      minimumServiceDays: moLt?.minimumServiceDays ?? 1,
+      minimumServiceDays: moMinService,
+      referenceDate: leaveStartDate,
       carryForwardRecords: employeeCarryForwardRecords,
       employeeQuotas: Object.values(employeeFYQuotas),
     });
@@ -1318,7 +1322,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const serviceVal = validateLeaveAllocationsServiceEligibility(
       selectedEmployee,
       allocatedDays,
-      leaveTypes
+      leaveTypes,
+      leaveStartDate
     );
     if (!serviceVal.valid) {
       return {
@@ -1333,6 +1338,33 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       return { ok: false, message: 'This employee is configured as Not Eligible for Monthly Off in Employee Leave Setup.' };
     }
     if (moDays > 0 || selectedMonthlyOffTokens.length > 0) {
+      const moMinService = getMonthlyOffMinimumServiceDays(leaveTypes);
+      const totalService = calculateEmployeeServiceDays(selectedEmployee.joiningDate, leaveStartDate);
+      if (totalService < moMinService) {
+        return {
+          ok: false,
+          message: `Employee does not meet Minimum Service Required for Monthly Off (${moMinService} days required, employee has ${totalService} days).`,
+        };
+      }
+      for (const tok of selectedMonthlyOffTokens) {
+        if (!tok.startsWith('CF_')) {
+          const tokMinService = getMonthlyOffMinimumServiceDays(leaveTypes, tok);
+          const totalServiceAtTok = calculateEmployeeServiceDays(selectedEmployee.joiningDate, leaveStartDate);
+          if (totalServiceAtTok < tokMinService) {
+            return {
+              ok: false,
+              message: `Employee does not meet Minimum Service Required for Monthly Off (${tokMinService} days required, employee has ${totalServiceAtTok} days).`,
+            };
+          }
+          const mEnd = getMonthTokenEndDate(tok);
+          if (selectedEmployee.joiningDate && mEnd < selectedEmployee.joiningDate) {
+            return {
+              ok: false,
+              message: `Cannot assign Monthly Off for entitlement month ${tok}: this month precedes the employee's joining date.`,
+            };
+          }
+        }
+      }
       if (!monthlyOffSchedule) {
         return { ok: false, message: 'Monthly Off schedule is unavailable for this employee.' };
       }
@@ -1357,6 +1389,27 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (gazDays > 0 || selectedGazettedTokens.length > 0) {
       if (!gazettedSchedule) {
         return { ok: false, message: 'Gazetted holiday schedule is unavailable.' };
+      }
+      for (const tok of selectedGazettedTokens) {
+        const ent = gazettedSchedule.entitlements.find((e) => e.token === tok);
+        if (!ent) {
+          return { ok: false, message: `Gazetted holiday entitlement "${tok}" is not found in schedule.` };
+        }
+        if (!ent.eventDate) {
+          return { ok: false, message: `Gazetted holiday "${ent.leaveTypeName}" does not have a configured event date.` };
+        }
+        if (selectedEmployee.joiningDate && selectedEmployee.joiningDate > ent.eventDate) {
+          return { ok: false, message: `Employee joined on ${selectedEmployee.joiningDate}, after Gazetted holiday event date (${ent.eventDate}).` };
+        }
+        const lt = gazettedLeaves.find((l) => l.leaveTypeId === ent.leaveTypeId);
+        const minReq = typeof lt?.minimumServiceDays === 'number' ? lt.minimumServiceDays : 1;
+        const totalService = calculateEmployeeServiceDays(selectedEmployee.joiningDate);
+        if (totalService < minReq) {
+          return {
+            ok: false,
+            message: `Employee does not meet Minimum Service Days requirement for "${ent.leaveTypeName}" (${minReq} days required, employee has ${totalService} days).`,
+          };
+        }
       }
       if (selectedGazettedTokens.length !== gazDays) {
         return { ok: false, message: `Gazetted holiday selection mismatch: requested ${gazDays} day(s), but selected ${selectedGazettedTokens.length} entitlement token(s).` };
@@ -1639,14 +1692,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           return;
         }
 
-        const moLt = leaveTypes.find((l) => l.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID);
         const freshMoSchedule = getMultiFYMonthlyOffSchedule({
           employee: selectedEmployee,
           financialYearIds: [prevFYId, targetFYId],
+          monthlyLeaveTypes: leaveTypes.filter(isMonthlyOffLeaveType),
           leaveRecords: freshExisting,
           extensions: employeeExtensions,
           closures: employeeClosures,
-          minimumServiceDays: moLt?.minimumServiceDays ?? 1,
+          minimumServiceDays: getMonthlyOffMinimumServiceDays(leaveTypes),
+          referenceDate: leaveStartDate,
           carryForwardRecords: employeeCarryForwardRecords,
           employeeQuotas: Object.values(employeeFYQuotas),
         });
@@ -2219,12 +2273,32 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const assignedNumber = allocatedDays[lt.leaveTypeId] || 0;
     const remainingAfterAlloc = isUnlimited ? 'Unlimited' : (!selectedEmployee ? '—' : Math.max(0, remaining - assignedNumber));
 
-    // Service Days Eligibility Check
-    const serviceEligibility = checkLeaveServiceEligibility(selectedEmployee, lt);
+    // Service Days Eligibility Check (authoritative)
+    const serviceEligibility = checkLeaveServiceEligibility(selectedEmployee, lt, leaveStartDate);
     const isServiceIneligible = !serviceEligibility.eligible;
+    const isInactive = lt.status === 'Inactive';
+    const isQuotaMissing = !isUnlimited && !hasConfig && (bal?.totalQuota === undefined || bal?.totalQuota === 0);
+    const isZeroBalance = !isUnlimited && remaining <= 0;
+
+    // Card Eligibility determination
+    const isEligible = Boolean(selectedEmployee) && !isInactive && !isServiceIneligible && (isUnlimited || remaining > 0);
     const hasEnteredValue = assignedNumber > 0;
     const isSelected = assignedNumber > 0;
-    const isAvailable = !!selectedEmployee && !isServiceIneligible && (isUnlimited || remaining > 0);
+    const isAvailable = isEligible;
+
+    // Specific Ineligibility Reason
+    let ineligibleReason: string | null = null;
+    if (!selectedEmployee) {
+      ineligibleReason = 'Select an employee in Step 1 to calculate eligibility.';
+    } else if (isInactive) {
+      ineligibleReason = 'This leave type is marked Inactive in Leave Types Master.';
+    } else if (isServiceIneligible) {
+      ineligibleReason = `Minimum service required: ${serviceEligibility.requiredDays} Days. Employee current service: ${serviceEligibility.currentServiceDays} Day${serviceEligibility.currentServiceDays === 1 ? '' : 's'}.`;
+    } else if (isZeroBalance) {
+      ineligibleReason = `No leave quota balance remaining (0 Days available in ${targetFYId}).`;
+    } else if (isQuotaMissing) {
+      ineligibleReason = 'Leave quota is not configured for this employee in Quota Management.';
+    }
 
     // Retrieve actual carry-forward amount from authoritative CarryForwardRecords & EmployeeQuotas
     // Match the selected financial year and its immediately preceding financial year
@@ -2281,13 +2355,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           if (isAvailable) toggleCardLeave(lt);
         }}
         className={`p-4 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
-          hasEnteredValue && isServiceIneligible
-            ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-400/30 shadow-sm'
-            : isAvailable
-            ? isSelected
-              ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-md cursor-pointer'
-              : 'bg-white border-slate-300 hover:border-blue-400 hover:shadow-md shadow-xs cursor-pointer'
-            : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
+          !isEligible
+            ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
+            : isSelected
+            ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-md cursor-pointer'
+            : 'bg-white border-slate-300 hover:border-blue-400 hover:shadow-md shadow-xs cursor-pointer'
         } space-y-3.5`}
       >
         {/* Card Header */}
@@ -2329,32 +2401,29 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 <CheckCircle2 className="w-3 h-3 text-blue-600" />
                 {assignedNumber}d
               </span>
-            ) : isServiceIneligible && selectedEmployee ? (
-              <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300">
-                Ineligible
+            ) : !isEligible ? (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                <AlertTriangle className="w-3 h-3 text-rose-600" />
+                Not Eligible
               </span>
-            ) : !isUnlimited && remaining <= 0 && selectedEmployee ? (
-              <span className="inline-block text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-200 text-slate-600">
-                0 Balance
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300">
+                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                Available
               </span>
-            ) : null}
+            )}
           </div>
         </div>
 
-        {/* Entry Feedback: Warning if user enters a value for a leave type where employee is not eligible */}
-        {hasEnteredValue && isServiceIneligible && (
-          <div className="p-2.5 bg-rose-100/90 border border-rose-300 rounded-xl text-[11px] text-rose-900 space-y-1">
-            <div className="flex items-center gap-1 font-bold text-rose-800">
+        {/* In-Card Ineligibility Reason Banner */}
+        {!isEligible && ineligibleReason && (
+          <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1">
+            <div className="flex items-center gap-1.5 font-bold text-rose-800">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
-              <span>Service Requirement Not Met</span>
+              <span>{isServiceIneligible ? 'Service Requirement Not Met' : 'Not Eligible'}</span>
             </div>
-            <div className="leading-tight text-[11px] space-y-0.5">
-              <div>Leave Type: <strong>{lt.leaveTypeName}</strong></div>
-              <div>Required Minimum Service: <strong>{serviceEligibility.requiredDays} Days</strong></div>
-              <div>Employee Current Service: <strong>{serviceEligibility.currentServiceDays} Day{serviceEligibility.currentServiceDays === 1 ? '' : 's'}</strong></div>
-            </div>
-            <p className="text-[10px] text-rose-700 font-medium pt-1 border-t border-rose-200">
-              The Next button will block progression until this value is removed or adjusted.
+            <p className="text-[11px] text-rose-700 leading-tight">
+              {ineligibleReason}
             </p>
           </div>
         )}
@@ -2495,7 +2564,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   : ''
               }
               placeholder="0"
-              disabled={!selectedEmployee || (!isUnlimited && remaining <= 0) || isServiceIneligible}
+              disabled={!isAvailable}
               onChange={(e) => {
                 const raw = e.target.value.replace(/[^0-9]/g, '');
                 let cleaned = raw;
@@ -2526,7 +2595,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               }`}
               aria-label={`Assigned days for ${lt.leaveTypeName}`}
             />
-            {selectedEmployee && !isServiceIneligible && (assignedNumber > 0 || Boolean(editingAllocatedDays[lt.leaveTypeId])) && (
+            {selectedEmployee && isAvailable && (assignedNumber > 0 || Boolean(editingAllocatedDays[lt.leaveTypeId])) && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -3361,31 +3430,75 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 const status = getStatus(token);
                 const isSelected = selectedMonthlyOffTokens.includes(token);
                 const monthName = getMonthTokenDisplayName(token);
-                const serviceCheck = checkLeaveServiceEligibility(selectedEmployee, {
-                  leaveTypeId: MONTHLY_OFF_LEAVE_TYPE_ID,
-                  minimumServiceDays: 1,
-                } as LeaveType);
-                const isEligible = serviceCheck.eligible;
+                const moMinService = getMonthlyOffMinimumServiceDays(leaveTypes, token);
+                const totalServiceDays = selectedEmployee?.joiningDate
+                  ? calculateEmployeeServiceDays(selectedEmployee.joiningDate, leaveStartDate)
+                  : 0;
+
+                // Authoritative dynamic eligibility checks:
+                let isEligible = true;
+                let ineligibleReason: string | null = null;
+
+                if (!selectedEmployee) {
+                  isEligible = false;
+                  ineligibleReason = 'Select an employee in Step 1 to calculate eligibility.';
+                } else if ((selectedEmployee as any)?.monthlyOffEligible === false) {
+                  isEligible = false;
+                  ineligibleReason = 'Employee is configured as Not Eligible for Monthly Off in Employee Leave Setup.';
+                } else if (totalServiceDays < moMinService) {
+                  // 1. Overall service requirement: If overall service < min required, all tokens (past/present/future) are ineligible
+                  isEligible = false;
+                  ineligibleReason = `Minimum service required: ${moMinService} days. Employee service: ${totalServiceDays} day${totalServiceDays === 1 ? '' : 's'}.`;
+                } else if (selectedEmployee.joiningDate) {
+                  const monthEndDate = getMonthTokenEndDate(token);
+                  // 2. Joining date rule: never allow entitlement month before joining date
+                  if (monthEndDate < selectedEmployee.joiningDate) {
+                    isEligible = false;
+                    ineligibleReason = "This entitlement month is before the employee's joining date.";
+                  } else {
+                    // 3. Overlapping month service check
+                    const effectiveStart = (selectedEmployee as any)?.monthlyOffEffectiveDate || selectedEmployee.joiningDate;
+                    const tenureInMonth = calculateEmployeeServiceDays(effectiveStart, monthEndDate);
+                    if (tenureInMonth < moMinService) {
+                      isEligible = false;
+                      ineligibleReason = `Service tenure requirement not met (requires ${moMinService}d service, employee has ${tenureInMonth}d by ${token}).`;
+                    }
+                  }
+                }
+
+                // Also consult monthlyOffSchedule tokens if present
+                const scheduledToken = monthlyOffSchedule?.tokens.find((t) => t.token === token);
+                if (scheduledToken && scheduledToken.state === 'LOCKED') {
+                  isEligible = false;
+                  if (!ineligibleReason && scheduledToken.lockReason) {
+                    ineligibleReason = scheduledToken.lockReason;
+                  }
+                }
+
+                const isSelectable = status === 'Pending' && isEligible;
 
                 return (
                   <div
                     key={token}
                     onClick={() => {
-                      if (status === 'Pending' && isEligible) toggleMonthlyOffToken(token);
+                      if (isSelectable) toggleMonthlyOffToken(token);
                     }}
-                    className={`p-3.5 rounded-2xl border text-xs transition relative select-none flex flex-col justify-between ${
+                    className={`p-4 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
                         ? 'bg-rose-50/70 border-rose-300 text-rose-900 opacity-80 cursor-not-allowed'
                         : status === 'Assigned'
                         ? 'bg-slate-100 border-slate-300 text-slate-600 cursor-not-allowed'
+                        : !isEligible
+                        ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
                         : isSelected
-                        ? 'bg-blue-500/10 border-blue-600 ring-2 ring-blue-400/40 shadow-xs cursor-pointer text-slate-900'
-                        : 'bg-white hover:bg-blue-50/40 border-slate-200 text-slate-900 cursor-pointer shadow-2xs'
-                    }`}
+                        ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-md cursor-pointer text-slate-900'
+                        : 'bg-white hover:border-blue-400 hover:shadow-md border-slate-300 text-slate-900 cursor-pointer shadow-xs'
+                    } space-y-3.5`}
                   >
-                    <div className="flex items-start justify-between gap-1.5">
-                      <div className="flex items-start gap-2 min-w-0 flex-1">
-                        {status === 'Pending' && isEligible ? (
+                    {/* Card Header */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        {isSelectable ? (
                           <input
                             type="checkbox"
                             checked={isSelected}
@@ -3407,16 +3520,45 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0">
-                          <span className="font-bold block text-xs leading-tight truncate" title={monthName}>
+                          <span className="font-bold text-slate-900 text-sm block leading-snug truncate" title={monthName}>
                             {monthName}
                           </span>
-                          <span className="text-[10px] font-mono text-slate-400 block truncate">{token}</span>
+                          <span className="text-[11px] text-slate-500 font-mono font-medium block">
+                            {token}
+                          </span>
                         </div>
                       </div>
 
-                      {/* 3-Dot Forfeit Menu */}
-                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        {status === 'Pending' && (
+                      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {status === 'Forfeited' ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                            <Ban className="w-3 h-3 text-rose-600" />
+                            Forfeited
+                          </span>
+                        ) : status === 'Assigned' ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 border border-slate-300">
+                            <CheckCircle2 className="w-3 h-3 text-slate-500" />
+                            Assigned
+                          </span>
+                        ) : isSelected ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-300 font-mono">
+                            <CheckCircle2 className="w-3 h-3 text-blue-600" />
+                            Selected (1d)
+                          </span>
+                        ) : !isEligible ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                            <AlertTriangle className="w-3 h-3 text-rose-600" />
+                            Not Eligible
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            Available
+                          </span>
+                        )}
+
+                        {/* 3-Dot Forfeit Menu */}
+                        {status === 'Pending' && isEligible && (
                           <div className="relative">
                             <button
                               type="button"
@@ -3457,29 +3599,45 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     </div>
 
-                    {/* Status Badge */}
-                    <div className="mt-2.5 pt-2 border-t border-slate-200/60 text-[10px]">
-                      {status === 'Forfeited' ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-rose-700">
-                          <Ban className="w-3 h-3 text-rose-600" />
-                          Forfeited
-                        </span>
-                      ) : status === 'Assigned' ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-blue-800">
-                          <CheckCircle2 className="w-3 h-3 text-blue-600" />
-                          Assigned
-                        </span>
-                      ) : isSelected ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-blue-700">
-                          <CheckCircle2 className="w-3 h-3 text-blue-600" />
-                          Selected (1 Day)
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                          <CheckCircle2 className="w-3 h-3" />
-                          Pending (Available)
-                        </span>
-                      )}
+                    {/* In-Card Reason Banner */}
+                    {!isEligible && ineligibleReason && status === 'Pending' && (
+                      <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1">
+                        <div className="flex items-center gap-1.5 font-bold text-rose-800">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                          <span>Not Eligible</span>
+                        </div>
+                        <p className="text-[11px] text-rose-700 leading-tight">
+                          {ineligibleReason}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Middle Details Box */}
+                    <div
+                      className={`p-3 rounded-xl border space-y-2 text-xs transition-colors ${
+                        isSelected ? 'bg-white border-blue-200 shadow-2xs' : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Financial Year</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{fyId}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Entitlement</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-900 shrink-0">1 Day</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Min. Service Required</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{moMinService} Days</span>
+                      </div>
+                    </div>
+
+                    {/* Footer / Status Area */}
+                    <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+                      <span className="text-[11px] font-semibold text-slate-600">Allocation</span>
+                      <span className={`font-mono font-bold text-xs ${isSelected ? 'text-blue-700' : 'text-slate-500'}`}>
+                        {isSelected ? '1 Day Selected' : status === 'Assigned' ? 'Already Assigned' : status === 'Forfeited' ? 'Forfeited' : isEligible ? 'Available to Assign' : 'Not Eligible'}
+                      </span>
                     </div>
                   </div>
                 );
@@ -3500,7 +3658,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         </span>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                       {prevMonths.map((token) => renderMonthCard(token, prevFYId))}
                     </div>
                   </div>
@@ -3518,7 +3676,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         </span>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                       {curMonths.map((token) => renderMonthCard(token, targetFYId))}
                     </div>
                   </div>
@@ -3635,15 +3793,58 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 const status = getGazStatus(evId, ev.leaveTypeId);
                 const isSelected = selectedGazettedTokens.includes(evId);
                 const lt = ev.leaveType;
-                const serviceCheck = lt ? checkLeaveServiceEligibility(selectedEmployee, lt) : { eligible: true };
-                const isEligible = serviceCheck.eligible && (selectedEmployee as any)?.gazettedEligible !== false;
                 const gregDate = ev.eventDate || '';
+
+                const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(fyId);
+                const isWithinFY = Boolean(gregDate && gregDate >= fyStart && gregDate <= fyEnd);
+                const isEventActive = ev.status !== 'Inactive' && ev.isActive !== false;
+                const isEmpEligible = (selectedEmployee as any)?.gazettedEligible !== false;
+
+                const gzMinService = typeof lt?.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
+                  ? Math.max(0, lt.minimumServiceDays)
+                  : (typeof (ev as any)?.minimumServiceDays === 'number' && !isNaN((ev as any).minimumServiceDays)
+                  ? Math.max(0, (ev as any).minimumServiceDays)
+                  : 1);
+
+                const serviceAtEvent = selectedEmployee?.joiningDate && gregDate
+                  ? calculateEmployeeServiceDays(selectedEmployee.joiningDate, gregDate)
+                  : 0;
+                const isServiceMet = serviceAtEvent >= gzMinService;
+                const isAfterJoining = Boolean(selectedEmployee?.joiningDate && gregDate && selectedEmployee.joiningDate <= gregDate);
+
+                let isEligible = true;
+                let ineligibleReason: string | null = null;
+
+                if (!selectedEmployee) {
+                  isEligible = false;
+                  ineligibleReason = 'Select an employee in Step 1 to calculate eligibility.';
+                } else if (!isEmpEligible) {
+                  isEligible = false;
+                  ineligibleReason = 'Employee is configured as Not Eligible for Gazetted Holidays in Employee Leave Setup.';
+                } else if (!gregDate) {
+                  isEligible = false;
+                  ineligibleReason = 'Event date is not configured in Gazetted Events Master.';
+                } else if (!isWithinFY) {
+                  isEligible = false;
+                  ineligibleReason = `Event date (${formatDateToDDMonYYYY(gregDate)}) is outside financial year ${fyId} (${fyStart} to ${fyEnd}).`;
+                } else if (!isEventActive) {
+                  isEligible = false;
+                  ineligibleReason = 'This gazetted holiday event is marked Inactive.';
+                } else if (!isAfterJoining) {
+                  isEligible = false;
+                  ineligibleReason = `Event occurred before employee's joining date (${formatDateToDDMonYYYY(selectedEmployee.joiningDate)}).`;
+                } else if (!isServiceMet) {
+                  isEligible = false;
+                  ineligibleReason = `Minimum service required: ${gzMinService} days. Service at event date: ${serviceAtEvent} day${serviceAtEvent === 1 ? '' : 's'}.`;
+                }
+
+                const isSelectable = status === 'Pending' && isEligible && lt;
 
                 return (
                   <div
                     key={evId}
                     onClick={() => {
-                      if (status === 'Pending' && isEligible && lt) {
+                      if (isSelectable) {
                         const current = new Set(selectedGazettedTokens);
                         if (current.has(evId)) current.delete(evId);
                         else current.add(evId);
@@ -3656,19 +3857,22 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         }));
                       }
                     }}
-                    className={`p-4 rounded-2xl border text-xs transition relative select-none flex flex-col justify-between ${
+                    className={`p-4 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
                         ? 'bg-rose-50/70 border-rose-300 text-rose-900 opacity-80 cursor-not-allowed'
                         : status === 'Assigned'
                         ? 'bg-slate-100 border-slate-300 text-slate-600 cursor-not-allowed'
+                        : !isEligible
+                        ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
                         : isSelected
-                        ? 'bg-indigo-500/10 border-indigo-600 ring-2 ring-indigo-400/40 shadow-xs cursor-pointer text-slate-900'
-                        : 'bg-white hover:bg-indigo-50/40 border-slate-200 text-slate-900 cursor-pointer shadow-2xs'
-                    }`}
+                        ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-md cursor-pointer text-slate-900'
+                        : 'bg-white hover:border-blue-400 hover:shadow-md border-slate-300 text-slate-900 cursor-pointer shadow-xs'
+                    } space-y-3.5`}
                   >
-                    <div className="flex items-start justify-between gap-1.5">
-                      <div className="flex items-start gap-2 min-w-0 flex-1">
-                        {status === 'Pending' && isEligible && lt ? (
+                    {/* Card Header */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        {isSelectable ? (
                           <input
                             type="checkbox"
                             checked={isSelected}
@@ -3686,7 +3890,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }));
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 mt-0.5 cursor-pointer shrink-0"
+                            className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 mt-0.5 cursor-pointer shrink-0"
                             aria-label={`Select ${ev.eventName}`}
                           />
                         ) : (
@@ -3699,18 +3903,45 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0">
-                          <span className="font-bold block text-xs leading-tight truncate" title={ev.eventName}>
+                          <span className="font-bold text-slate-900 text-sm block leading-snug truncate" title={ev.eventName}>
                             {ev.eventName}
                           </span>
-                          <span className="text-[10px] font-mono text-slate-500 block truncate mt-0.5">
-                            Date: {gregDate ? formatDateToDDMonYYYY(gregDate) : 'Date not configured'}
+                          <span className="text-[11px] text-slate-500 font-mono font-medium block">
+                            {lt?.leaveCode || ev.leaveTypeId || evId}
                           </span>
                         </div>
                       </div>
 
-                      {/* 3-Dot Forfeit Menu */}
-                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        {status === 'Pending' && (
+                      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {status === 'Forfeited' ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                            <Ban className="w-3 h-3 text-rose-600" />
+                            Forfeited
+                          </span>
+                        ) : status === 'Assigned' ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 border border-slate-300">
+                            <CheckCircle2 className="w-3 h-3 text-slate-500" />
+                            Assigned
+                          </span>
+                        ) : isSelected ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-300 font-mono">
+                            <CheckCircle2 className="w-3 h-3 text-blue-600" />
+                            Selected (1d)
+                          </span>
+                        ) : !isEligible ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                            <AlertTriangle className="w-3 h-3 text-rose-600" />
+                            Not Eligible
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            Available
+                          </span>
+                        )}
+
+                        {/* 3-Dot Forfeit Menu */}
+                        {status === 'Pending' && isEligible && (
                           <div className="relative">
                             <button
                               type="button"
@@ -3752,28 +3983,47 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     </div>
 
-                    <div className="mt-3 pt-2 border-t border-slate-200/60 text-[10px]">
-                      {status === 'Forfeited' ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-rose-700">
-                          <Ban className="w-3 h-3 text-rose-600" />
-                          Forfeited (Permanent)
+                    {/* In-Card Ineligibility Reason Banner */}
+                    {!isEligible && ineligibleReason && status === 'Pending' && (
+                      <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1">
+                        <div className="flex items-center gap-1.5 font-bold text-rose-800">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                          <span>Not Eligible</span>
+                        </div>
+                        <p className="text-[11px] text-rose-700 leading-tight">
+                          {ineligibleReason}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Middle Details Box */}
+                    <div
+                      className={`p-3 rounded-xl border space-y-2 text-xs transition-colors ${
+                        isSelected ? 'bg-white border-blue-200 shadow-2xs' : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Event Date</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-900 shrink-0">
+                          {gregDate ? formatDateToDDMonYYYY(gregDate) : 'Not configured'}
                         </span>
-                      ) : status === 'Assigned' ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-blue-800">
-                          <CheckCircle2 className="w-3 h-3 text-blue-600" />
-                          Assigned
-                        </span>
-                      ) : isSelected ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
-                          <CheckCircle2 className="w-3 h-3 text-indigo-600" />
-                          Selected (1 Day)
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                          <CheckCircle2 className="w-3 h-3" />
-                          Pending (Available)
-                        </span>
-                      )}
+                      </div>
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Financial Year</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{fyId}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Min. Service Required</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{gzMinService} Days</span>
+                      </div>
+                    </div>
+
+                    {/* Footer / Status Area */}
+                    <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+                      <span className="text-[11px] font-semibold text-slate-600">Allocation</span>
+                      <span className={`font-mono font-bold text-xs ${isSelected ? 'text-blue-700' : 'text-slate-500'}`}>
+                        {isSelected ? '1 Day Selected' : status === 'Assigned' ? 'Already Assigned' : status === 'Forfeited' ? 'Forfeited' : isEligible ? 'Available to Assign' : 'Not Eligible'}
+                      </span>
                     </div>
                   </div>
                 );
@@ -3799,7 +4049,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         No Gazetted holiday events configured for previous financial year ({prevFYId}).
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                         {prevEvents.map((ev: any) => renderGazCard(ev, prevFYId))}
                       </div>
                     )}
@@ -3823,7 +4073,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         No active Gazetted holiday events configured for {targetFYId}.
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                         {curEvents.map((ev: any) => renderGazCard(ev, targetFYId))}
                       </div>
                     )}
@@ -3961,8 +4211,27 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 const key = evId;
                 const assignedDays = allocatedDays[key] || 0;
                 const isSelected = assignedDays > 0;
-                const serviceCheck = lt ? checkLeaveServiceEligibility(selectedEmployee, lt) : { eligible: true };
-                const isEligible = serviceCheck.eligible && (selectedEmployee as any)?.islamicEligible !== false;
+                const islMinService = typeof lt?.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
+                  ? Math.max(0, lt.minimumServiceDays)
+                  : 1;
+                const serviceCheck = lt ? checkLeaveServiceEligibility(selectedEmployee, lt, leaveStartDate) : { eligible: true, reason: undefined };
+                const totalServiceDays = selectedEmployee?.joiningDate
+                  ? calculateEmployeeServiceDays(selectedEmployee.joiningDate, leaveStartDate)
+                  : 0;
+
+                let isEligible = true;
+                let ineligibleReason: string | null = null;
+                if (!selectedEmployee) {
+                  isEligible = false;
+                  ineligibleReason = 'Select an employee in Step 1 to calculate eligibility.';
+                } else if ((selectedEmployee as any)?.islamicEligible === false) {
+                  isEligible = false;
+                  ineligibleReason = 'Employee is configured as Not Eligible for Islamic Holidays in Employee Leave Setup.';
+                } else if (!serviceCheck.eligible) {
+                  isEligible = false;
+                  ineligibleReason = serviceCheck.reason || `Minimum service required: ${islMinService} days. Employee service: ${totalServiceDays} day${totalServiceDays === 1 ? '' : 's'}.`;
+                }
+
                 const gregDate = ev.startDate || '';
                 const hijriDateStr = ev.hijriDate || '';
 
@@ -3989,6 +4258,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         ? 'bg-rose-50/70 border-rose-300 text-rose-900 opacity-80 cursor-not-allowed'
                         : status === 'Assigned'
                         ? 'bg-slate-100 border-slate-300 text-slate-600 cursor-not-allowed'
+                        : !isEligible
+                        ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
                         : isSelected
                         ? 'bg-purple-500/10 border-purple-600 ring-2 ring-purple-400/40 shadow-xs cursor-pointer text-slate-900'
                         : 'bg-white hover:bg-purple-50/40 border-slate-200 text-slate-900 cursor-pointer shadow-2xs'
@@ -4040,9 +4311,35 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         </div>
                       </div>
 
-                      {/* 3-Dot Forfeit Menu */}
+                      {/* Status Badges & 3-Dot Forfeit Menu */}
                       <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        {status === 'Pending' && (
+                        {status === 'Forfeited' ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                            <Ban className="w-3 h-3 text-rose-600" />
+                            Forfeited
+                          </span>
+                        ) : status === 'Assigned' ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 border border-slate-300">
+                            <CheckCircle2 className="w-3 h-3 text-slate-500" />
+                            Assigned
+                          </span>
+                        ) : isSelected ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 border border-purple-300 font-mono">
+                            <CheckCircle2 className="w-3 h-3 text-purple-600" />
+                            Selected ({assignedDays}d)
+                          </span>
+                        ) : !isEligible ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                            <AlertTriangle className="w-3 h-3 text-rose-600" />
+                            Not Eligible
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            Available
+                          </span>
+                        )}
+                        {status === 'Pending' && isEligible && (
                           <div className="relative">
                             <button
                               type="button"
@@ -4081,6 +4378,31 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             )}
                           </div>
                         )}
+                      </div>
+                    </div>
+
+                    {/* In-Card Ineligibility Reason Banner */}
+                    {!isEligible && ineligibleReason && status === 'Pending' && (
+                      <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1 my-2">
+                        <div className="flex items-center gap-1.5 font-bold text-rose-800">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                          <span>Not Eligible</span>
+                        </div>
+                        <p className="text-[11px] text-rose-700 leading-tight">
+                          {ineligibleReason}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Middle Details Box */}
+                    <div className="p-3 rounded-xl border space-y-2 text-xs transition-colors my-2 bg-slate-50 border-slate-200">
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Financial Year</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{fyId}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2 text-slate-600">
+                        <span className="text-slate-600 font-medium text-[11px]">Min. Service Required</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{islMinService} Days</span>
                       </div>
                     </div>
 
@@ -4144,6 +4466,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         <span className="inline-flex items-center gap-1 font-bold text-purple-700">
                           <CheckCircle2 className="w-3 h-3 text-purple-600" />
                           Selected ({assignedDays} Day{assignedDays > 1 ? 's' : ''})
+                        </span>
+                      ) : !isEligible ? (
+                        <span className="inline-flex items-center gap-1 font-bold text-rose-700">
+                          <AlertTriangle className="w-3 h-3 text-rose-600" />
+                          Not Eligible
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">

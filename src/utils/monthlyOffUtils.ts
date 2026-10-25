@@ -88,13 +88,24 @@ export const isMonthlyOffCategory = (category?: string | null): boolean => {
  * Returns null if the item is not a month-specific leave type (or is the legacy aggregate LT-MO).
  */
 export const resolveMonthlyOffMetadata = (
-  ltOrIdentifier: Partial<LeaveType> | string | null | undefined
+  ltOrIdentifier: Partial<LeaveType> | string | number | null | undefined
 ): MonthMappingInfo | null => {
-  if (!ltOrIdentifier) return null;
+  if (ltOrIdentifier === null || ltOrIdentifier === undefined) return null;
+
+  if (typeof ltOrIdentifier === 'number') {
+    return CANONICAL_MONTH_MAPPINGS.find((m) => m.monthNumber === ltOrIdentifier) || null;
+  }
 
   if (typeof ltOrIdentifier === 'string') {
     const id = ltOrIdentifier.trim();
     if (id === MONTHLY_OFF_LEAVE_TYPE_ID) return null; // Legacy aggregate container
+    // Check if format is YYYY-MM (e.g. '2026-07')
+    const ymMatch = id.match(/^\d{4}-(\d{2})/);
+    if (ymMatch) {
+      const monthPart = ymMatch[1];
+      const foundByMonthPart = CANONICAL_MONTH_MAPPINGS.find((m) => m.monthToken === monthPart);
+      if (foundByMonthPart) return foundByMonthPart;
+    }
     const found = CANONICAL_MONTH_MAPPINGS.find(
       (m) =>
         m.canonicalId.toLowerCase() === id.toLowerCase() ||
@@ -165,7 +176,8 @@ export const isMonthlyOffLeaveType = (lt: Partial<LeaveType> | any | null | unde
   const cat = typeof lt === 'object' ? (lt.category || '') : '';
   const code = typeof lt === 'object' ? (lt.leaveCode || '') : '';
 
-  if (id === MONTHLY_OFF_LEAVE_TYPE_ID || id === 'LT-003' || id.startsWith('LT-MO')) return true;
+  // Crucial: LT-003 is Sick Leave (SL) in Card Leaves, never Monthly Off!
+  if (id === MONTHLY_OFF_LEAVE_TYPE_ID || (id.startsWith('LT-MO') && id !== 'LT-003')) return true;
   if (isMonthlyOffCategory(cat)) return true;
   const lowerName = name.toLowerCase().trim();
   if (lowerName === 'monthly off' || lowerName.includes('monthly off') || lowerName === 'monthly leave' || lowerName.includes('monthly leave')) return true;
@@ -174,6 +186,56 @@ export const isMonthlyOffLeaveType = (lt: Partial<LeaveType> | any | null | unde
     if (lowerName.includes(m) && lowerName.includes('off')) return true;
   }
   return resolveMonthlyOffMetadata(lt) !== null;
+};
+
+/**
+ * Resolves the authoritative configured Minimum Service Required for Monthly Off.
+ * Checks specific month LeaveType, canonical aggregate LT-MO, or any configured Monthly Off LeaveType.
+ * Defaults to 30 if no specific configuration is found.
+ */
+export const getMonthlyOffMinimumServiceDays = (
+  leaveTypes?: Partial<LeaveType>[] | null,
+  tokenOrMonthNumber?: string | number | null
+): number => {
+  if (!leaveTypes || leaveTypes.length === 0) return 30;
+
+  if (tokenOrMonthNumber !== undefined && tokenOrMonthNumber !== null) {
+    const meta = resolveMonthlyOffMetadata(tokenOrMonthNumber as any);
+    if (meta) {
+      const specific = leaveTypes.find(
+        (lt) =>
+          lt.leaveTypeId === meta.canonicalId ||
+          lt.leaveCode === meta.canonicalCode ||
+          (resolveMonthlyOffMetadata(lt)?.monthNumber === meta.monthNumber)
+      );
+      if (typeof specific?.minimumServiceDays === 'number' && !isNaN(specific.minimumServiceDays)) {
+        return Math.max(0, specific.minimumServiceDays);
+      }
+    }
+  }
+
+  // Look for canonical or aggregate Monthly Off type
+  const moAggregate = leaveTypes.find((lt) => lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID);
+  if (typeof moAggregate?.minimumServiceDays === 'number' && !isNaN(moAggregate.minimumServiceDays)) {
+    return Math.max(0, moAggregate.minimumServiceDays);
+  }
+
+  // Fallback to any active Monthly Off leave type with configured minimumServiceDays
+  const anyActiveMo = leaveTypes.find(
+    (lt) => isMonthlyOffLeaveType(lt) && lt.status === 'Active' && typeof lt.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
+  );
+  if (typeof anyActiveMo?.minimumServiceDays === 'number') {
+    return Math.max(0, anyActiveMo.minimumServiceDays);
+  }
+
+  const anyMo = leaveTypes.find(
+    (lt) => isMonthlyOffLeaveType(lt) && typeof lt.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
+  );
+  if (typeof anyMo?.minimumServiceDays === 'number') {
+    return Math.max(0, anyMo.minimumServiceDays);
+  }
+
+  return 30;
 };
 
 const SHORT_MONTH_OFF_DISPLAY_MAP: Record<number, string> = {
@@ -577,7 +639,7 @@ export const calculateEmployeeMonthlyOffTokens = ({
   extensions = [],
   closures = [],
   referenceDate,
-  minimumServiceDays = 1,
+  minimumServiceDays,
   excludeLeaveId,
   configuredMonths,
   carryForwardRecords,
@@ -646,12 +708,29 @@ export const calculateEmployeeMonthlyOffTokens = ({
   const consumedTokens: string[] = [];
   const lockedTokens: string[] = [];
 
-  const minRequired = Math.max(1, minimumServiceDays || 1);
+  const resolvedDefaultMin = minimumServiceDays !== undefined
+    ? Math.max(0, minimumServiceDays)
+    : getMonthlyOffMinimumServiceDays(monthlyLeaveTypes);
+  const minRequired = resolvedDefaultMin;
   const hasConfiguredList = Array.isArray(configuredMonths);
   const configuredSet = hasConfiguredList ? new Set(configuredMonths) : null;
 
+  // Authoritative Overall service calculation:
+  // Calculate employee's actual service using authoritative service-calculation logic and joining date
+  const totalServiceDays = employee?.joiningDate
+    ? calculateEmployeeServiceDays(employee.joiningDate, referenceDate)
+    : 0;
+
   monthItems.forEach((item) => {
     const { token, monthName, orderInFY, leaveTypeId, leaveTypeName } = item;
+
+    // Check if individual month Leave Type has custom minimumServiceDays
+    const itemLt = (monthlyLeaveTypes || []).find(
+      (lt) => lt.leaveTypeId === leaveTypeId || resolveMonthlyOffMetadata(lt)?.canonicalId === leaveTypeId
+    );
+    const itemMinRequired = typeof itemLt?.minimumServiceDays === 'number' && !isNaN(itemLt.minimumServiceDays)
+      ? itemLt.minimumServiceDays
+      : getMonthlyOffMinimumServiceDays(monthlyLeaveTypes, token);
 
     let isServiceEligible = true;
     let lockReason: string | undefined;
@@ -663,12 +742,28 @@ export const calculateEmployeeMonthlyOffTokens = ({
       lockReason = 'Not entitled in employee quota setup for this Financial Year';
       isServiceEligible = false;
     } else if (employee?.joiningDate) {
-      const effectiveStart = (employee as any)?.monthlyOffEffectiveDate || employee?.joiningDate;
       const monthEndDate = getMonthTokenEndDate(token);
-      const serviceDays = calculateEmployeeServiceDays(effectiveStart, monthEndDate);
-      if (serviceDays < minRequired) {
+      // 1. Overall service requirement:
+      // If employee's overall service is less than configured Minimum Service Required,
+      // do not allow ANY Monthly Off assignment for past, current, or future entitlement months.
+      if (totalServiceDays < itemMinRequired) {
         isServiceEligible = false;
-        lockReason = `Service tenure requirement not met (requires ${minRequired}d service, employee has ${serviceDays}d by ${token})`;
+        lockReason = `Minimum service required: ${itemMinRequired} days. Employee service: ${totalServiceDays} day${totalServiceDays === 1 ? '' : 's'}.`;
+      }
+      // 2. Joining-date restriction:
+      // Never allow a Monthly Off for an entitlement month that falls before the employee's joining date.
+      else if (monthEndDate < employee.joiningDate) {
+        isServiceEligible = false;
+        lockReason = 'This entitlement month is before the employee\'s joining date.';
+      }
+      // 3. For months that overlap the joining date, follow existing policy:
+      else {
+        const effectiveStart = (employee as any)?.monthlyOffEffectiveDate || employee?.joiningDate;
+        const serviceDays = calculateEmployeeServiceDays(effectiveStart, monthEndDate);
+        if (serviceDays < itemMinRequired) {
+          isServiceEligible = false;
+          lockReason = `Service tenure requirement not met (requires ${itemMinRequired}d service, employee has ${serviceDays}d by ${token})`;
+        }
       }
     }
 

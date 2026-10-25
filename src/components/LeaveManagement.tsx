@@ -97,9 +97,12 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           lt.minimumServiceDays === undefined ||
           lt.minimumServiceDays === null ||
           isNaN(lt.minimumServiceDays);
+        const isMO = lt.category?.toLowerCase().includes('monthly') || lt.leaveTypeId.startsWith('LT-MO') || lt.leaveTypeName?.toLowerCase().includes('monthly');
         const minDays = needsMinBackfill
           ? lt.leaveTypeName === 'AL' || lt.leaveTypeId === 'LT-001'
             ? 365
+            : isMO
+            ? 30
             : 1
           : lt.minimumServiceDays;
 

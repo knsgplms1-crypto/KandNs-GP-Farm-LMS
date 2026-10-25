@@ -21,6 +21,7 @@ import {
   getCurrentEntitlementMonth,
   getMonthTokenDisplayName,
   getMonthlyOffDisplayName,
+  getMonthlyOffMinimumServiceDays,
   validateMonthlyOffTokensSelection,
   isMonthlyOffLeaveType,
   isMonthlyOffCategory,
@@ -221,8 +222,7 @@ export const calculateAuthoritativeLeaveUsage = ({
 
   const isTargetMO =
     leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID ||
-    leaveTypeId === 'LT-003' ||
-    leaveTypeId.startsWith('LT-MO') ||
+    (leaveTypeId.startsWith('LT-MO') && leaveTypeId !== 'LT-003') ||
     isMonthlyOffCategory(leaveTypeId);
 
   const isMatchingAllocation = (item: any): boolean => {
@@ -518,12 +518,13 @@ export const reconcileEmployeeQuotasList = ({
     if (isMonthlyOff) {
       const emp = employees.find((e) => e.employeeId === q.employeeId);
       const schedule = calculateEmployeeMonthlyOffTokens({
-        employee: emp || { employeeId: q.employeeId, employeeName: q.employeeName },
+        employee: emp || ({ employeeId: q.employeeId, employeeName: q.employeeName, joiningDate: (emp as Employee | undefined)?.joiningDate } as Employee),
         financialYearId: fyId,
+        monthlyLeaveTypes: leaveTypes.filter(isMonthlyOffLeaveType),
         leaveRecords,
         extensions,
         closures,
-        minimumServiceDays: lt?.minimumServiceDays ?? 1,
+        minimumServiceDays: lt?.minimumServiceDays ?? getMonthlyOffMinimumServiceDays(leaveTypes),
       });
       const cf = Number(q.carryForward || 0);
       const totalEffective = schedule.totalEarned + cf;
@@ -615,7 +616,7 @@ export const isQuotaBasedLeaveType = (ltOrId: LeaveType | string | null | undefi
   const cat = typeof ltOrId === 'object' ? (ltOrId.category || '').toLowerCase().trim() : '';
 
   // 1. Non-quota explicit exclusions
-  if (id === MONTHLY_OFF_LEAVE_TYPE_ID || id === 'LT-003' || id.startsWith('LT-MO') || cat.includes('monthly') || name.includes('monthly')) return false;
+  if (id === MONTHLY_OFF_LEAVE_TYPE_ID || (id.startsWith('LT-MO') && id !== 'LT-003') || cat.includes('monthly') || name.includes('monthly')) return false;
   if (cat.includes('gazetted') || name.includes('gazetted')) return false;
   if (cat.includes('islamic') || cat.includes('eid') || id.includes('ISL') || id.includes('EID') || name.includes('eid') || name.includes('islamic')) return false;
   if (code === 'LWP' || id === 'LT-005' || name.includes('without pay') || name.includes('lwp')) return false;
@@ -718,12 +719,13 @@ export const syncAuthoritativeFirestoreLeaveData = ({
 
     if (isMonthlyOff) {
       const schedule = calculateEmployeeMonthlyOffTokens({
-        employee: employee || (existingQ ? { employeeId: existingQ.employeeId, employeeName: existingQ.employeeName } : { employeeId }),
+        employee: employee || (existingQ ? ({ employeeId: existingQ.employeeId, employeeName: existingQ.employeeName, joiningDate: (employee as Employee | undefined)?.joiningDate } as Employee) : ({ employeeId } as Employee)),
         financialYearId,
+        monthlyLeaveTypes: leaveTypes.filter(isMonthlyOffLeaveType),
         leaveRecords,
         extensions,
         closures,
-        minimumServiceDays: lt.minimumServiceDays ?? 1,
+        minimumServiceDays: lt?.minimumServiceDays ?? getMonthlyOffMinimumServiceDays(leaveTypes),
       });
       originalQuota = schedule.totalEarned;
       adjustments = 0;
