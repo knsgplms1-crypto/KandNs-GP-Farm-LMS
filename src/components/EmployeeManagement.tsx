@@ -497,6 +497,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const qsSnap = await getDocs(query(collection(db, 'EmployeeQuotaSetups'), where('employeeId', '==', empId)));
       const adjSnap = await getDocs(query(collection(db, 'QuotaAdjustments'), where('employeeId', '==', empId)));
       const cfSnap = await getDocs(query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', empId)));
+      const forfeitSnap = await getDocs(query(collection(db, 'LeaveForfeitures'), where('employeeId', '==', empId)));
+      const attSnap = await getDocs(query(collection(db, 'AttendanceRecords'), where('employeeId', '==', empId)));
 
       const totalDocs =
         balSnap.size +
@@ -511,6 +513,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         qsSnap.size +
         adjSnap.size +
         cfSnap.size +
+        forfeitSnap.size +
+        attSnap.size +
         1;
 
       let batch = writeBatch(db);
@@ -544,6 +548,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       for (const d of qsSnap.docs) await addToBatch(d.ref);
       for (const d of adjSnap.docs) await addToBatch(d.ref);
       for (const d of cfSnap.docs) await addToBatch(d.ref);
+      for (const d of forfeitSnap.docs) await addToBatch(d.ref);
+      for (const d of attSnap.docs) await addToBatch(d.ref);
 
       const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
       for (const d of usrSnap.docs) {
