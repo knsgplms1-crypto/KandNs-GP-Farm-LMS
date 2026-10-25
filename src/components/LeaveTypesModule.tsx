@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { LeaveType, LeaveCategory } from '../types';
+import { LeaveType, LeaveCategory, QuotaType } from '../types';
 import { withExponentialBackoff, commitChunkedOperations } from '../utils/firestoreUtils';
 import {
   Layers,
@@ -36,13 +36,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: 'AL',
     leaveCode: 'AL',
     category: 'Card Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Fixed Quota',
     maximumQuota: 37,
     maxAllowedPerRequest: 37,
     minimumServiceDays: 365,
     allowCarryForward: true,
     maximumCarryForward: 10,
-    allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 1,
   },
@@ -51,13 +50,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: 'CL',
     leaveCode: 'CL',
     category: 'Card Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Fixed Quota',
     maximumQuota: 10,
     maxAllowedPerRequest: 10,
     minimumServiceDays: 1,
     allowCarryForward: false,
     maximumCarryForward: 0,
-    allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 2,
   },
@@ -66,13 +64,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: 'SL',
     leaveCode: 'SL',
     category: 'Card Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Fixed Quota',
     maximumQuota: 8,
     maxAllowedPerRequest: 8,
     minimumServiceDays: 1,
     allowCarryForward: false,
     maximumCarryForward: 0,
-    allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 3,
   },
@@ -87,7 +84,6 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     minimumServiceDays: 1,
     allowCarryForward: false,
     maximumCarryForward: 0,
-    allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 4,
   },
@@ -99,13 +95,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: '14 August',
     leaveCode: '14AUG',
     category: 'Gazetted Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Event-Based',
     maximumQuota: 1,
     maxAllowedPerRequest: 1,
     minimumServiceDays: 1,
-    allowCarryForward: true,
-    maximumCarryForward: 1,
-    allowCombinedLeave: true,
+    allowCarryForward: false,
+    maximumCarryForward: 0,
     status: 'Active',
     displayOrder: 20,
   },
@@ -114,13 +109,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: '9 November',
     leaveCode: '9NOV',
     category: 'Gazetted Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Event-Based',
     maximumQuota: 1,
     maxAllowedPerRequest: 1,
     minimumServiceDays: 1,
-    allowCarryForward: true,
-    maximumCarryForward: 1,
-    allowCombinedLeave: true,
+    allowCarryForward: false,
+    maximumCarryForward: 0,
     status: 'Active',
     displayOrder: 21,
   },
@@ -129,13 +123,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: '25 December',
     leaveCode: '25DEC',
     category: 'Gazetted Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Event-Based',
     maximumQuota: 1,
     maxAllowedPerRequest: 1,
     minimumServiceDays: 1,
-    allowCarryForward: true,
-    maximumCarryForward: 1,
-    allowCombinedLeave: true,
+    allowCarryForward: false,
+    maximumCarryForward: 0,
     status: 'Active',
     displayOrder: 22,
   },
@@ -144,13 +137,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: '5 February',
     leaveCode: '5FEB',
     category: 'Gazetted Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Event-Based',
     maximumQuota: 1,
     maxAllowedPerRequest: 1,
     minimumServiceDays: 1,
-    allowCarryForward: true,
-    maximumCarryForward: 1,
-    allowCombinedLeave: true,
+    allowCarryForward: false,
+    maximumCarryForward: 0,
     status: 'Active',
     displayOrder: 23,
   },
@@ -159,13 +151,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: '23 March',
     leaveCode: '23MAR',
     category: 'Gazetted Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Event-Based',
     maximumQuota: 1,
     maxAllowedPerRequest: 1,
     minimumServiceDays: 1,
-    allowCarryForward: true,
-    maximumCarryForward: 1,
-    allowCombinedLeave: true,
+    allowCarryForward: false,
+    maximumCarryForward: 0,
     status: 'Active',
     displayOrder: 24,
   },
@@ -174,13 +165,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: '1 May',
     leaveCode: '1MAY',
     category: 'Gazetted Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Event-Based',
     maximumQuota: 1,
     maxAllowedPerRequest: 1,
     minimumServiceDays: 1,
-    allowCarryForward: true,
-    maximumCarryForward: 1,
-    allowCombinedLeave: true,
+    allowCarryForward: false,
+    maximumCarryForward: 0,
     status: 'Active',
     displayOrder: 25,
   },
@@ -189,13 +179,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: '28 May',
     leaveCode: '28MAY',
     category: 'Gazetted Leaves',
-    quotaType: 'Standard',
+    quotaType: 'Event-Based',
     maximumQuota: 1,
     maxAllowedPerRequest: 1,
     minimumServiceDays: 1,
-    allowCarryForward: true,
-    maximumCarryForward: 1,
-    allowCombinedLeave: true,
+    allowCarryForward: false,
+    maximumCarryForward: 0,
     status: 'Active',
     displayOrder: 26,
   },
@@ -205,13 +194,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: 'Eid-ul-Fitr',
     leaveCode: 'EUF',
     category: 'Islamic Holidays',
-    quotaType: 'Standard',
-    maximumQuota: 5,
+    quotaType: 'Event-Based',
+    maximumQuota: 0,
     maxAllowedPerRequest: 5,
     minimumServiceDays: 1,
     allowCarryForward: false,
     maximumCarryForward: 0,
-    allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 30,
   },
@@ -220,13 +208,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: 'Eid-ul-Adha',
     leaveCode: 'EUA',
     category: 'Islamic Holidays',
-    quotaType: 'Standard',
-    maximumQuota: 5,
+    quotaType: 'Event-Based',
+    maximumQuota: 0,
     maxAllowedPerRequest: 5,
     minimumServiceDays: 1,
     allowCarryForward: false,
     maximumCarryForward: 0,
-    allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 31,
   },
@@ -235,13 +222,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: 'Muharram',
     leaveCode: 'MUH',
     category: 'Islamic Holidays',
-    quotaType: 'Standard',
-    maximumQuota: 2,
+    quotaType: 'Event-Based',
+    maximumQuota: 0,
     maxAllowedPerRequest: 2,
     minimumServiceDays: 1,
     allowCarryForward: false,
     maximumCarryForward: 0,
-    allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 32,
   },
@@ -250,13 +236,12 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
     leaveTypeName: '12 Rabi-ul-Awwal',
     leaveCode: 'RABI',
     category: 'Islamic Holidays',
-    quotaType: 'Standard',
-    maximumQuota: 1,
+    quotaType: 'Event-Based',
+    maximumQuota: 0,
     maxAllowedPerRequest: 1,
     minimumServiceDays: 1,
     allowCarryForward: false,
     maximumCarryForward: 0,
-    allowCombinedLeave: true,
     status: 'Active',
     displayOrder: 33,
   },
@@ -293,13 +278,14 @@ export const LeaveTypesModule: React.FC = () => {
     leaveTypeName: string;
     leaveCode: string;
     category: LeaveCategory;
-    quotaType: 'Standard' | 'Unlimited';
+    quotaType: QuotaType;
+    quotaPeriod: string;
+    allowedOccurrences: number;
     maximumQuota: number;
     maxAllowedPerRequest: number;
     minimumServiceDays: number;
     allowCarryForward: boolean;
     maximumCarryForward: number;
-    allowCombinedLeave: boolean;
     displayOrder: number;
     status: 'Active' | 'Inactive';
   }>({
@@ -307,13 +293,14 @@ export const LeaveTypesModule: React.FC = () => {
     leaveTypeName: '',
     leaveCode: '',
     category: 'Card Leaves',
-    quotaType: 'Standard',
-    maximumQuota: 5,
-    maxAllowedPerRequest: 5,
+    quotaType: 'Fixed Quota',
+    quotaPeriod: 'Monthly',
+    allowedOccurrences: 1,
+    maximumQuota: 10,
+    maxAllowedPerRequest: 10,
     minimumServiceDays: 1,
     allowCarryForward: false,
     maximumCarryForward: 0,
-    allowCombinedLeave: true,
     displayOrder: 1,
     status: 'Active',
   });
@@ -348,6 +335,44 @@ export const LeaveTypesModule: React.FC = () => {
     }
   };
 
+  const handleCategoryChange = (newCat: LeaveCategory) => {
+    let validQuotaType: QuotaType = 'Fixed Quota';
+    let defaultPeriod = formData.quotaPeriod || 'Monthly';
+    let defaultOcc = formData.allowedOccurrences || 1;
+
+    if (newCat === 'Card Leaves') {
+      validQuotaType = formData.quotaType === 'Unlimited' ? 'Unlimited' : 'Fixed Quota';
+    } else if (newCat === 'Monthly Off Leaves') {
+      validQuotaType = 'Periodic Quota';
+      defaultPeriod = 'Monthly';
+      defaultOcc = 1;
+    } else if (newCat === 'Gazetted Leaves' || newCat === 'Islamic Holidays') {
+      validQuotaType = 'Event-Based';
+    }
+
+    const isCarryForwardEligible = newCat === 'Card Leaves' && validQuotaType === 'Fixed Quota';
+
+    setFormData((prev) => ({
+      ...prev,
+      category: newCat,
+      quotaType: validQuotaType,
+      quotaPeriod: defaultPeriod,
+      allowedOccurrences: defaultOcc,
+      allowCarryForward: isCarryForwardEligible ? prev.allowCarryForward : false,
+      maximumCarryForward: isCarryForwardEligible ? prev.maximumCarryForward : 0,
+    }));
+  };
+
+  const handleQuotaTypeChange = (newType: QuotaType) => {
+    const isCarryForwardEligible = formData.category === 'Card Leaves' && newType === 'Fixed Quota';
+    setFormData((prev) => ({
+      ...prev,
+      quotaType: newType,
+      allowCarryForward: isCarryForwardEligible ? prev.allowCarryForward : false,
+      maximumCarryForward: isCarryForwardEligible ? prev.maximumCarryForward : 0,
+    }));
+  };
+
   const loadLeaveTypes = async () => {
     setLoading(true);
     try {
@@ -373,14 +398,13 @@ export const LeaveTypesModule: React.FC = () => {
             minimumServiceDays: base.minimumServiceDays ?? 1,
             allowCarryForward: !!base.allowCarryForward,
             maximumCarryForward: base.maximumCarryForward || 0,
-            allowCombinedLeave: base.allowCombinedLeave !== false,
             status: 'Active',
             displayOrder: base.displayOrder || 1,
             createdBy: 'System Seed',
             createdDate: now,
             lastUpdated: now,
           };
-          ops.push((b) => b.set(doc(db, 'LeaveTypes', docData.leaveTypeId), docData));
+          ops.push((b) => b.set(doc(db, 'LeaveTypes', docData.leaveTypeId), removeUndefinedFields(docData)));
           seededList.push(docData);
         }
         await commitChunkedOperations(db, ops, 15, 150);
@@ -405,6 +429,76 @@ export const LeaveTypesModule: React.FC = () => {
             await commitChunkedOperations(db, ops, 15, 150);
           }
         }
+      }
+
+      // Idempotent Migration: Align all existing Leave Types with standard Category vs QuotaType rules
+      const migrationOps: Array<(b: any) => void> = [];
+      for (let i = 0; i < list.length; i++) {
+        const lt = { ...list[i] };
+        let changed = false;
+
+        const nameUpper = (lt.leaveTypeName || '').toUpperCase();
+        const idUpper = (lt.leaveTypeId || '').toUpperCase();
+        let targetCategory: LeaveCategory = lt.category || 'Card Leaves';
+        let targetQuotaType: QuotaType = lt.quotaType || 'Fixed Quota';
+
+        if (idUpper === 'LT-001' || nameUpper === 'AL' || nameUpper.includes('ANNUAL')) {
+          targetCategory = 'Card Leaves';
+          targetQuotaType = 'Fixed Quota';
+        } else if (idUpper === 'LT-002' || nameUpper === 'CL' || nameUpper.includes('CASUAL')) {
+          targetCategory = 'Card Leaves';
+          targetQuotaType = 'Fixed Quota';
+        } else if (idUpper === 'LT-003' || nameUpper === 'SL' || nameUpper.includes('SICK')) {
+          targetCategory = 'Card Leaves';
+          targetQuotaType = 'Fixed Quota';
+        } else if (idUpper === 'LT-004' || nameUpper === 'LWP' || nameUpper.includes('WITHOUT PAY')) {
+          targetCategory = 'Card Leaves';
+          targetQuotaType = 'Unlimited';
+          if (lt.maximumQuota !== 0) { lt.maximumQuota = 0; changed = true; }
+          if (lt.allowCarryForward !== false) { lt.allowCarryForward = false; changed = true; }
+        } else if (targetCategory === 'Monthly Off Leaves' || idUpper.startsWith('LT-MO') || nameUpper.includes('OFF')) {
+          targetCategory = 'Monthly Off Leaves';
+          targetQuotaType = 'Periodic Quota';
+          if (lt.quotaPeriod !== 'Monthly') { lt.quotaPeriod = 'Monthly'; changed = true; }
+          if (lt.allowedOccurrences !== 1) { lt.allowedOccurrences = 1; changed = true; }
+          if (lt.allowCarryForward !== false) { lt.allowCarryForward = false; changed = true; }
+        } else if (targetCategory === 'Gazetted Leaves' || idUpper.startsWith('LT-GZ')) {
+          targetCategory = 'Gazetted Leaves';
+          targetQuotaType = 'Event-Based';
+          if (lt.allowCarryForward !== false) { lt.allowCarryForward = false; changed = true; }
+        } else if (targetCategory === 'Islamic Holidays' || idUpper.startsWith('LT-ISL') || nameUpper.includes('EID') || nameUpper.includes('MUHARRAM') || nameUpper.includes('RABI')) {
+          targetCategory = 'Islamic Holidays';
+          targetQuotaType = 'Event-Based';
+          if (lt.allowCarryForward !== false) { lt.allowCarryForward = false; changed = true; }
+        } else if (targetCategory === 'Card Leaves') {
+          if (targetQuotaType !== 'Fixed Quota' && targetQuotaType !== 'Unlimited') {
+            targetQuotaType = 'Fixed Quota';
+            changed = true;
+          }
+        }
+
+        if (lt.category !== targetCategory) {
+          lt.category = targetCategory;
+          changed = true;
+        }
+        if (lt.quotaType !== targetQuotaType) {
+          lt.quotaType = targetQuotaType;
+          changed = true;
+        }
+        if (targetQuotaType !== 'Fixed Quota' && lt.allowCarryForward) {
+          lt.allowCarryForward = false;
+          lt.maximumCarryForward = 0;
+          changed = true;
+        }
+
+        if (changed) {
+          list[i] = lt;
+          migrationOps.push((b) => b.set(doc(db, 'LeaveTypes', lt.leaveTypeId), removeUndefinedFields(lt), { merge: true }));
+        }
+      }
+
+      if (migrationOps.length > 0) {
+        await commitChunkedOperations(db, migrationOps, 15, 150);
       }
 
       list.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
@@ -440,13 +534,14 @@ export const LeaveTypesModule: React.FC = () => {
       leaveTypeName: '',
       leaveCode: '',
       category: 'Card Leaves',
-      quotaType: 'Standard',
+      quotaType: 'Fixed Quota',
+      quotaPeriod: 'Monthly',
+      allowedOccurrences: 1,
       maximumQuota: 10,
       maxAllowedPerRequest: 10,
       minimumServiceDays: 1,
       allowCarryForward: false,
       maximumCarryForward: 0,
-      allowCombinedLeave: true,
       displayOrder: leaveTypes.length + 1,
       status: 'Active',
     });
@@ -456,18 +551,23 @@ export const LeaveTypesModule: React.FC = () => {
   };
 
   const handleOpenEdit = (lt: LeaveType) => {
+    const cat = lt.category || 'Card Leaves';
+    let qType: QuotaType = lt.quotaType || 'Fixed Quota';
+    if (qType === ('Standard' as any)) qType = 'Fixed Quota';
+
     setFormData({
       leaveTypeId: lt.leaveTypeId,
       leaveTypeName: lt.leaveTypeName,
       leaveCode: lt.leaveCode || lt.leaveTypeName,
-      category: lt.category || 'Card Leaves',
-      quotaType: lt.quotaType || 'Standard',
+      category: cat,
+      quotaType: qType,
+      quotaPeriod: lt.quotaPeriod || 'Monthly',
+      allowedOccurrences: lt.allowedOccurrences || 1,
       maximumQuota: lt.maximumQuota ?? lt.totalQuota ?? 0,
       maxAllowedPerRequest: lt.maxAllowedPerRequest ?? (lt.maximumQuota || 1),
       minimumServiceDays: lt.minimumServiceDays ?? 1,
       allowCarryForward: !!lt.allowCarryForward,
       maximumCarryForward: lt.maximumCarryForward ?? 0,
-      allowCombinedLeave: lt.allowCombinedLeave !== false,
       displayOrder: lt.displayOrder || 1,
       status: lt.status || 'Active',
     });
@@ -495,6 +595,20 @@ export const LeaveTypesModule: React.FC = () => {
       return;
     }
 
+    // Backend validation for Category vs QuotaType
+    if (formData.category === 'Card Leaves' && !['Fixed Quota', 'Unlimited'].includes(formData.quotaType)) {
+      setModalError('Card Leaves must use either Fixed Quota or Unlimited.');
+      return;
+    }
+    if (formData.category === 'Monthly Off Leaves' && formData.quotaType !== 'Periodic Quota') {
+      setModalError('Monthly Off Leaves must use Periodic Quota.');
+      return;
+    }
+    if ((formData.category === 'Gazetted Leaves' || formData.category === 'Islamic Holidays') && formData.quotaType !== 'Event-Based') {
+      setModalError(`${formData.category} must use Event-Based Quota Type.`);
+      return;
+    }
+
     // Check duplicate name or code (excluding current editing item)
     const duplicate = leaveTypes.some((lt) => {
       if (isEditing && lt.leaveTypeId === formData.leaveTypeId) return false;
@@ -515,19 +629,23 @@ export const LeaveTypesModule: React.FC = () => {
       const now = new Date().toISOString();
       const moMeta = formData.category === 'Monthly Off Leaves' ? resolveMonthlyOffMetadata(cleanName || formData.leaveTypeId) : null;
 
+      const isFixedQuota = formData.quotaType === 'Fixed Quota';
+      const isUnlimited = formData.quotaType === 'Unlimited';
+
       const payload: LeaveType = {
         leaveTypeId: formData.leaveTypeId.trim(),
         leaveTypeName: cleanName,
         leaveCode: cleanCode,
         category: formData.category,
         quotaType: formData.quotaType,
-        maximumQuota: formData.quotaType === 'Unlimited' ? 0 : Number(formData.maximumQuota || 0),
-        totalQuota: formData.quotaType === 'Unlimited' ? 0 : Number(formData.maximumQuota || 0),
+        quotaPeriod: formData.quotaType === 'Periodic Quota' ? formData.quotaPeriod : undefined,
+        allowedOccurrences: formData.quotaType === 'Periodic Quota' ? Number(formData.allowedOccurrences || 1) : undefined,
+        maximumQuota: isUnlimited || formData.quotaType === 'Event-Based' || formData.quotaType === 'Periodic Quota' ? 0 : Number(formData.maximumQuota || 0),
+        totalQuota: isUnlimited || formData.quotaType === 'Event-Based' || formData.quotaType === 'Periodic Quota' ? 0 : Number(formData.maximumQuota || 0),
         maxAllowedPerRequest: Number(formData.maxAllowedPerRequest || 1),
         minimumServiceDays: Number(formData.minimumServiceDays || 0),
-        allowCarryForward: formData.allowCarryForward,
-        maximumCarryForward: formData.allowCarryForward ? Number(formData.maximumCarryForward || 0) : 0,
-        allowCombinedLeave: formData.allowCombinedLeave,
+        allowCarryForward: isFixedQuota ? formData.allowCarryForward : false,
+        maximumCarryForward: isFixedQuota && formData.allowCarryForward ? Number(formData.maximumCarryForward || 0) : 0,
         displayOrder: Number(formData.displayOrder || 1),
         status: formData.status,
         ...(moMeta ? { monthNumber: moMeta.monthNumber, monthToken: moMeta.monthToken, fyMonthOrder: moMeta.fyMonthOrder } : {}),
@@ -920,47 +1038,106 @@ export const LeaveTypesModule: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Category <span className="text-rose-500">*</span></label>
                   <select
                     value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
+                    onChange={(e) => handleCategoryChange(e.target.value as LeaveCategory)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   >
                     <option value="Card Leaves">Card Leaves</option>
                     <option value="Monthly Off Leaves">Monthly Off Leaves</option>
                     <option value="Gazetted Leaves">Gazetted Leaves</option>
                     <option value="Islamic Holidays">Islamic Holidays</option>
-                    <option value="Custom">Custom</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Quota Type</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Quota Type <span className="text-rose-500">*</span></label>
                   <select
                     value={formData.quotaType}
-                    onChange={(e) => setFormData({ ...formData, quotaType: e.target.value as any })}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
+                    onChange={(e) => handleQuotaTypeChange(e.target.value as QuotaType)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   >
-                    <option value="Standard">Standard (Fixed Quota)</option>
-                    <option value="Unlimited">Unlimited (e.g. LWP)</option>
+                    {formData.category === 'Card Leaves' && (
+                      <>
+                        <option value="Fixed Quota">Fixed Quota</option>
+                        <option value="Unlimited">Unlimited</option>
+                      </>
+                    )}
+                    {formData.category === 'Monthly Off Leaves' && (
+                      <option value="Periodic Quota">Periodic Quota</option>
+                    )}
+                    {(formData.category === 'Gazetted Leaves' || formData.category === 'Islamic Holidays') && (
+                      <option value="Event-Based">Event-Based</option>
+                    )}
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Maximum Quota (Entitlement Cap)
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    disabled={formData.quotaType === 'Unlimited'}
-                    value={getFieldValue('maximumQuota', formData.quotaType === 'Unlimited' ? 0 : formData.maximumQuota)}
-                    onChange={(e) => handleFieldChange('maximumQuota', e.target.value)}
-                    onBlur={() => handleFieldBlur('maximumQuota', formData.maximumQuota)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs disabled:opacity-60 font-mono"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-0.5">Maximum entitlement assignable in Quota Setup.</p>
-                </div>
+                {formData.quotaType === 'Fixed Quota' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Maximum Quota (Entitlement Cap) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={getFieldValue('maximumQuota', formData.maximumQuota)}
+                      onChange={(e) => handleFieldChange('maximumQuota', e.target.value)}
+                      onBlur={() => handleFieldBlur('maximumQuota', formData.maximumQuota)}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                    <p className="text-[10px] text-slate-400 mt-0.5">Maximum annual entitlement assignable in Quota Setup.</p>
+                  </div>
+                )}
+
+                {formData.quotaType === 'Periodic Quota' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Quota Period</label>
+                      <input
+                        type="text"
+                        disabled
+                        value={formData.quotaPeriod || 'Monthly'}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700"
+                      />
+                      <p className="text-[10px] text-slate-400 mt-0.5">Fixed period for Monthly Off leaves.</p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Allowed Occurrences</label>
+                      <input
+                        type="text"
+                        disabled
+                        value={formData.allowedOccurrences || 1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-700"
+                      />
+                      <p className="text-[10px] text-slate-400 mt-0.5">Max 1 occurrence per month.</p>
+                    </div>
+                  </>
+                )}
+
+                {formData.quotaType === 'Event-Based' && (
+                  <div className="sm:col-span-2 p-3 bg-blue-50/70 border border-blue-200 rounded-xl flex items-start gap-2 text-xs text-blue-800">
+                    <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold block">Event-Based Entitlement</span>
+                      <p className="text-[11px] text-blue-700">
+                        Leave days and calendar dates for this type are configured per Financial Year under <strong>Gazetted / Islamic Holiday Events</strong>.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {formData.quotaType === 'Unlimited' && (
+                  <div className="sm:col-span-2 p-3 bg-amber-50/70 border border-amber-200 rounded-xl flex items-start gap-2 text-xs text-amber-800">
+                    <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold block">Unlimited Entitlement</span>
+                      <p className="text-[11px] text-amber-700">
+                        Used for Leave Without Pay (LWP). Requests are bound only by maximum per request limit.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1018,51 +1195,39 @@ export const LeaveTypesModule: React.FC = () => {
                 </div>
               </div>
 
-              {/* Carry Forward Section */}
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-semibold text-slate-800">Allow Carry Forward</span>
-                    <p className="text-[10px] text-slate-400">Can unused balance carry over to next Financial Year?</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={formData.allowCarryForward}
-                    onChange={(e) => setFormData({ ...formData, allowCarryForward: e.target.checked })}
-                    className="w-4 h-4 text-blue-600 rounded cursor-pointer"
-                  />
-                </div>
-
-                {formData.allowCarryForward && (
-                  <div className="pt-2 border-t border-slate-200">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Maximum Carry Forward Days
-                    </label>
+              {/* Carry Forward Section - Only for Card Leaves with Fixed Quota */}
+              {formData.category === 'Card Leaves' && formData.quotaType === 'Fixed Quota' && (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-800">Allow Carry Forward</span>
+                      <p className="text-[10px] text-slate-400">Can unused balance carry over to next Financial Year?</p>
+                    </div>
                     <input
-                      type="text"
-                      inputMode="numeric"
-                      value={getFieldValue('maximumCarryForward', formData.maximumCarryForward)}
-                      onChange={(e) => handleFieldChange('maximumCarryForward', e.target.value)}
-                      onBlur={() => handleFieldBlur('maximumCarryForward', formData.maximumCarryForward)}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                      type="checkbox"
+                      checked={formData.allowCarryForward}
+                      onChange={(e) => setFormData({ ...formData, allowCarryForward: e.target.checked })}
+                      className="w-4 h-4 text-blue-600 rounded cursor-pointer"
                     />
                   </div>
-                )}
-              </div>
 
-              {/* Combined Leave Checkbox */}
-              <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                <div>
-                  <span className="text-xs font-semibold text-slate-800">Allow Combined Leave</span>
-                  <p className="text-[10px] text-slate-400">Can be combined with other leave types in one transaction.</p>
+                  {formData.allowCarryForward && (
+                    <div className="pt-2 border-t border-slate-200">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Maximum Carry Forward Days
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={getFieldValue('maximumCarryForward', formData.maximumCarryForward)}
+                        onChange={(e) => handleFieldChange('maximumCarryForward', e.target.value)}
+                        onBlur={() => handleFieldBlur('maximumCarryForward', formData.maximumCarryForward)}
+                        className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                      />
+                    </div>
+                  )}
                 </div>
-                <input
-                  type="checkbox"
-                  checked={formData.allowCombinedLeave}
-                  onChange={(e) => setFormData({ ...formData, allowCombinedLeave: e.target.checked })}
-                  className="w-4 h-4 text-blue-600 rounded cursor-pointer"
-                />
-              </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
                 <button

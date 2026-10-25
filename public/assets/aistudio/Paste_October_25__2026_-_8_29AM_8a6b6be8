@@ -1,0 +1,744 @@
+MASTER COMMAND PROMPT
+
+K&N's GP Poultry Farm Leave Management System (LMS)
+
+Leave Types Configuration + Islamic Holiday Events Enhancement
+
+1. MAIN OBJECTIVE
+
+Enhance the existing K&N's GP Poultry Farm Leave Management System by implementing:
+
+1. Updated Leave Types configuration.
+2. Four category-compatible Quota Types.
+3. Explicit Leave Without Pay (LWP) configuration.
+4. Dynamic Add Leave Type and Edit Leave Type forms.
+5. Safe updates to all existing Leave Types.
+6. Safe compatibility updates to existing Employee Quota configurations.
+7. Enhanced Islamic Holiday Events management within Leave Management.
+8. Correct integration between holiday events and the existing Leave Assignment Wizard.
+9. Backend validation, duplicate prevention, and historical data protection.
+
+This is an enhancement to the EXISTING application.
+
+Do not rebuild the application, replace existing modules, reset the database, or create a parallel quota-management or holiday-event system.
+
+First inspect the actual source code, Firestore collections, existing records, routing, permissions, services, and dependencies. Implement the smallest safe set of changes necessary.
+
+Do not claim any change or migration succeeded unless it was actually executed and verified.
+
+==================================================
+2. STRICT SCOPE
+
+The primary module is:
+
+Leave Management → Leave Types
+
+The related functionality is:
+
+Leave Management → Islamic Holiday Events
+
+Necessary backend, validation, data-model, and Leave Assignment Wizard changes are permitted only when required to implement these features correctly.
+
+Preserve the existing:
+
+- Employee Management
+- Quota Management
+- Employee Quota Setup
+- Leave Assignment Wizard
+- Leave Transactions
+- Active Leaves
+- Leave Return Closure
+- Financial Year Management
+- Gazetted Holiday Events
+- Islamic Holiday Events, where already implemented
+- Authentication and permissions
+- Firebase and Firestore integration
+- Existing UI conventions and application architecture
+
+Do not modify unrelated modules.
+
+Do not create duplicate navigation entries, duplicate event collections, duplicate Leave Types, or duplicate quota records.
+
+==================================================
+3. FOUR EXISTING LEAVE CATEGORIES
+
+Preserve these four Leave Categories exactly:
+
+1. Card Leaves
+2. Monthly Off Leaves
+3. Gazetted Leaves
+4. Islamic Holidays
+
+Do not introduce additional categories.
+
+The application must continue supporting dynamic creation, editing, activation, and deactivation of individual Leave Types according to existing permissions.
+
+Do not hardcode the number of Leave Types, Gazetted Holidays, or Islamic Holidays.
+
+==================================================
+4. FOUR REQUIRED QUOTA TYPES
+
+Support these four Quota Types:
+
+1. Fixed Quota
+2. Unlimited
+3. Periodic Quota
+4. Event-Based
+
+The available Quota Type options must depend on the selected Leave Category.
+
+Required mapping:
+
+Card Leaves:
+
+- Fixed Quota
+- Unlimited
+
+Monthly Off Leaves:
+
+- Periodic Quota
+
+Gazetted Leaves:
+
+- Event-Based
+
+Islamic Holidays:
+
+- Event-Based
+
+When Leave Category changes, immediately update the available Quota Type options.
+
+Clear or revalidate a previously selected Quota Type if it is not valid for the new category.
+
+Enforce the same rules on the backend. Frontend filtering alone is insufficient.
+
+Do not add Date-Based as a separate Quota Type. Use the existing event records for event dates.
+
+Preserve compatible existing stored values and relationships. If a schema mapping is needed, implement it safely without duplicating records.
+
+==================================================
+5. LEAVE WITHOUT PAY (LWP)
+
+Leave Without Pay must use the following configuration:
+
+- Leave Name: Leave Without Pay (LWP)
+- Leave Category: Card Leaves
+- Quota Type: Unlimited
+- Maximum Quota: Not applicable
+- Allow Carry Forward: Disabled
+- Maximum Carry Forward Days: Not applicable
+- Allow Combined Leave: No per-type field; follow the global combined-leave rule.
+
+LWP is a Card Leave with unlimited entitlement, not an Event-Based or Periodic Quota.
+
+Unlimited means there is no fixed entitlement cap. It does not mean that authorization, permissions, existing request restrictions, or applicable business validations should be bypassed.
+
+Preserve the current LWP behavior and inspect its dependencies on balances, assignments, transactions, duration calculations, and combined leave.
+
+If LWP already exists, update its existing record rather than creating a duplicate.
+
+If LWP does not exist, create it only through the existing supported configuration workflow or a verified migration.
+
+Do not classify every future Unlimited Leave Type as LWP. Other valid Unlimited Card Leave Types must remain possible.
+
+==================================================
+6. UPDATE ALL EXISTING LEAVE TYPES
+
+Review every existing Leave Type in the database and update its Category and Quota Type according to the rules in this prompt.
+
+Expected mapping examples:
+
+- Annual Leave (AL): Card Leaves → Fixed Quota
+- Casual Leave (CL): Card Leaves → Fixed Quota
+- Sick Leave (SL): Card Leaves → Fixed Quota
+- Leave Without Pay (LWP): Card Leaves → Unlimited
+- Monthly Off: Monthly Off Leaves → Periodic Quota
+- Existing Gazetted Leave Types: Gazetted Leaves → Event-Based
+- Existing Islamic Holiday Leave Types: Islamic Holidays → Event-Based
+
+These are expected mappings, not permission to overwrite valid existing entitlement values.
+
+Inspect actual records before migration.
+
+Preserve existing document IDs, Leave Type identifiers, employee references, event references, historical assignments, and all unrelated fields.
+
+Do not rename or recreate existing Leave Types unnecessarily.
+
+Do not delete records to simplify migration.
+
+If a record cannot be mapped safely, preserve it and report the issue instead of guessing.
+
+Both Add Leave Type and Edit Leave Type must use the updated configuration rules.
+
+==================================================
+7. MAXIMUM QUOTA / ENTITLEMENT CAP
+
+Make Maximum Quota dependent on the selected Quota Type.
+
+A. Fixed Quota
+
+- Show Maximum Quota.
+- Preserve valid existing entitlement values.
+- Continue existing quota and eligibility calculations.
+- Do not overwrite actual configured values with examples or defaults.
+
+Existing examples include AL = 37, CL = 10, and SL = 8 days. Inspect the actual records before making changes.
+
+B. Unlimited
+
+- Hide or disable Maximum Quota.
+- Represent Unlimited explicitly in the data model.
+- Never assume blank or zero means Unlimited.
+- Preserve existing Unlimited behavior.
+
+C. Periodic Quota
+
+Show the applicable settings:
+
+- Quota Period
+- Allowed Occurrences per Period
+
+For Monthly Off, the intended default is:
+
+- Quota Period: Monthly
+- Allowed Occurrences: 1
+
+D. Event-Based
+
+Do not use Maximum Quota as a generic annual entitlement cap for holiday duration.
+
+Use the relevant existing holiday event records, approved days, and available dates.
+
+==================================================
+8. MONTHLY OFF CONFIGURATION
+
+Monthly Off must use Periodic Quota.
+
+Default rules:
+
+- Quota Period: Monthly
+- Allowed Occurrences: 1
+
+An employee may receive one Monthly Off assignment in each applicable month.
+
+Examples:
+
+- One Monthly Off in July must not block a valid Monthly Off in August.
+- A second Monthly Off for the same employee in July must be rejected.
+
+Enforce duplicate prevention using authoritative persisted backend records.
+
+Inspect the existing LeaveRecords, LeavesTransactions, LeaveBalances, and related services to identify the authoritative source.
+
+Prevent duplicate submissions and concurrent duplicate assignments.
+
+Do not introduce a separate tracking system if the existing records can support this rule.
+
+Preserve historical Monthly Off assignments and their original month/year labels.
+
+Do not interfere with Card Leave calculations or other categories.
+
+==================================================
+9. GAZETTED HOLIDAYS
+
+Gazetted Leaves must use Event-Based.
+
+Continue using the existing Gazetted Holiday Events functionality and records.
+
+Preserve existing event identifiers, dates, Financial Year relationships, permissions, and historical assignments.
+
+Validate assignments against the relevant event dates and approved configuration.
+
+Do not invent missing dates.
+
+Do not create a parallel Gazetted Holiday Events module or duplicate collection.
+
+Do not change historical events merely to match current-year configuration.
+
+==================================================
+10. ISLAMIC HOLIDAY EVENTS MODULE
+
+IMPORTANT:
+
+The Islamic Holiday Events functionality must be available under the existing Leave Management navigation.
+
+Preferred navigation:
+
+Leave Management → Islamic Holiday Events
+
+First inspect whether an Islamic Holiday Events module or equivalent functionality already exists.
+
+If it exists, enhance and reuse it.
+
+If it does not exist, implement the module using the existing application architecture and navigation conventions.
+
+Do not create a duplicate module, duplicate event collection, or parallel event-management system.
+
+This module must manage holiday events independently from the Leave Types master configuration.
+
+The Leave Types module defines the reusable type of leave.
+
+The Islamic Holiday Events module defines the event dates and approved duration for a particular Financial Year.
+
+Examples of Islamic holidays include:
+
+- Eid-ul-Fitr
+- Eid-ul-Adha
+- Muharram
+- Rabi-ul-Awwal
+
+These event names must be configurable using the existing event model where possible. Do not hardcode a fixed number of holidays.
+
+==================================================
+11. ISLAMIC HOLIDAY EVENT CONFIGURATION
+
+The event form must support the following information, reusing existing fields wherever possible:
+
+- Financial Year
+- Islamic Holiday / Event Name
+- Related Leave Type, where applicable
+- Approved Leave Days
+- Individual event dates
+- Hijri date information
+- Gregorian date information
+- Existing event status and other required metadata
+
+The Financial Year runs from July 1 through June 30 and uses the existing format, such as FY-2026-27.
+
+The Production Manager or another appropriately authorized role must be able to configure approved days according to the existing permission model.
+
+Examples:
+
+FY-2026-27:
+
+- Eid-ul-Fitr: 2 approved leave days.
+
+FY-2027-28:
+
+- Eid-ul-Fitr: 4 approved leave days.
+
+These are examples only.
+
+Approved leave days must be configurable independently for each event and Financial Year.
+
+Do not permanently store a particular year's approved days as the universal Maximum Quota in the Leave Type master record.
+
+Changing the current or future Financial Year's event configuration must not silently alter historical event configurations or completed assignments.
+
+If the existing schema stores the Hijri and Gregorian dates, reuse that structure.
+
+Do not introduce duplicate date fields or duplicate event records unnecessarily.
+
+==================================================
+12. DYNAMIC INDIVIDUAL DATE FIELDS
+
+The event form must dynamically generate the required date entries based on Approved Leave Days.
+
+For example:
+
+If Approved Leave Days = 2:
+
+- Show two individual date entries.
+
+If Approved Leave Days = 3:
+
+- Show three individual date entries.
+
+If Approved Leave Days = 4:
+
+- Show four individual date entries.
+
+Each approved leave day must have its own valid date entry.
+
+Use the existing date controls and Hijri/Gregorian conversion or storage logic wherever available.
+
+If the application already stores both Hijri and Gregorian dates, preserve the established relationship between them.
+
+Changing the approved day count must update the visible date-entry fields dynamically.
+
+Before saving, validate that:
+
+- The number of valid event dates equals the approved day count.
+- Required date values are present.
+- Duplicate dates are rejected unless the existing event model explicitly permits them.
+- Dates are valid and belong to the intended event and Financial Year.
+- The event configuration does not create ambiguous or conflicting assignments.
+- Any existing calendar and date validation rules are preserved.
+
+Do not fabricate dates when the approved count exceeds the available valid event dates.
+
+Show a clear validation message when the event configuration is incomplete or inconsistent.
+
+Do not silently delete historical dates when the approved day count changes.
+
+For historical Financial Years, preserve existing saved date entries and assignments.
+
+==================================================
+13. FINANCIAL YEAR-SPECIFIC EVENT HISTORY
+
+The same Islamic holiday Leave Type may be reused across multiple Financial Years.
+
+For example, Eid-ul-Fitr should normally remain a reusable Leave Type, while its event dates and approved days are stored separately for each Financial Year.
+
+Do not create a new Leave Type every year merely because the dates or approved duration change.
+
+A new Financial Year's event configuration must not overwrite the previous Financial Year's event.
+
+When a user selects an event, the system must identify the correct event using its existing identifier and applicable Financial Year.
+
+Do not identify events using only their display name when multiple Financial Years contain the same holiday name.
+
+Preserve historical event IDs, dates, approved days, assignments, and transaction relationships.
+
+==================================================
+14. ISLAMIC HOLIDAY LEAVE ASSIGNMENT
+
+Integrate the Islamic Holiday Events module with the existing Leave Assignment Wizard.
+
+Do not rebuild the wizard.
+
+When an Islamic Holiday Leave Type is selected for assignment:
+
+1. Identify the applicable Islamic Holiday Event.
+2. Identify the relevant Financial Year.
+3. Retrieve that event's approved days and valid event dates.
+4. Display the relevant event details in the existing wizard.
+5. Validate the assignment against the selected event.
+6. Save the assignment using the existing authoritative leave-assignment workflow.
+
+The wizard must use the valid dates associated with the selected event.
+
+Do not silently substitute arbitrary dates unrelated to the event.
+
+If the existing wizard allows the user to select assignment dates, validate those dates against the selected event's permitted dates and the existing assignment policy.
+
+If the business requirement permits an authorized user to choose a subset of event dates, allow only valid dates belonging to that event and never exceed the approved number of days.
+
+Do not allow the assignment to exceed the event's approved duration.
+
+Do not assume that every event's approved days are consecutive unless the existing business rules explicitly require consecutive dates.
+
+If the event is not configured, the dates are missing, or the approved duration is inconsistent, prevent the invalid assignment and show a clear message.
+
+Revalidate the event configuration immediately before saving.
+
+Preserve the existing combined-assignment workflow, component identities, durations, and transaction details.
+
+Do not break previous-year assignments or existing Leave Assignment Wizard functionality.
+
+==================================================
+15. MAXIMUM ALLOWED PER REQUEST
+
+Keep Maximum Allowed Per Request separate from Maximum Quota.
+
+Fixed Quota:
+
+- Respect the request limit and applicable remaining employee entitlement.
+
+Unlimited:
+
+- Preserve Unlimited entitlement behavior and existing request restrictions.
+
+Periodic Quota:
+
+- Enforce the configured periodic occurrence limit.
+
+Event-Based:
+
+- Enforce the event-specific approved days and valid dates.
+
+No request may exceed the applicable entitlement, periodic allowance, or event allowance.
+
+Apply relevant validation in both frontend and backend.
+
+==================================================
+16. CARRY-FORWARD RULES
+
+Carry-forward settings must be available only for eligible Fixed Quota Card Leaves according to existing business rules.
+
+Fixed Quota:
+
+- Show Allow Carry Forward where applicable.
+- Show Maximum Carry Forward Days only when carry forward is enabled.
+- Preserve existing valid settings.
+
+Unlimited:
+
+- Carry forward disabled.
+
+Periodic Quota:
+
+- Carry forward disabled.
+
+Event-Based:
+
+- Carry forward disabled.
+
+Hide or disable inapplicable fields and reject invalid configurations on the backend.
+
+LWP must not have carry-forward settings enabled.
+
+Preserve historical CarryForwardRecords and existing carry-forward calculations.
+
+Do not assume every Fixed Quota Leave Type must allow carry forward.
+
+==================================================
+17. REMOVE PER-TYPE ALLOW COMBINED LEAVE
+
+Combined Leave is governed by the existing global system rule.
+
+Remove the Allow Combined Leave checkbox or field from both Add Leave Type and Edit Leave Type.
+
+Do not allow an individual Leave Type to disable the global combined-leave rule.
+
+Inspect backend and frontend dependencies before removing the form field.
+
+Preserve compatibility with historical records and existing combined-assignment logic.
+
+Do not break component-level identities, durations, transaction details, or the Leave Assignment Wizard.
+
+==================================================
+18. EXISTING EMPLOYEE QUOTA MIGRATION
+
+Existing Employee Quotas have already been assigned.
+
+Do not delete or reset them.
+
+Inspect the existing schema and related records, including where applicable:
+
+- EmployeeQuotaSetups
+- EmployeeQuotas
+- LeaveBalances
+- QuotaAdjustments
+- CarryForwardRecords
+- LeaveRecords
+- LeavesTransactions
+
+Update existing Employee Quota configurations only where necessary to remain compatible with the new Leave Type rules.
+
+Requirements:
+
+- Preserve employee IDs and Leave Type IDs.
+- Preserve valid numeric entitlements.
+- Preserve valid balances and historical adjustments.
+- Preserve Financial Year relationships.
+- Preserve carry-forward values and calculations.
+- Represent Unlimited explicitly.
+- Do not convert zero or blank to Unlimited automatically.
+- Do not create duplicate quota records.
+- Do not delete existing Employee Quota records.
+- Do not introduce a parallel quota engine.
+
+Do not blindly recalculate all employee balances because a Leave Type's configuration changed.
+
+Determine whether recalculation is necessary and use the existing authoritative calculation services.
+
+If any record cannot be migrated safely, preserve it and report the issue.
+
+==================================================
+19. ADD AND EDIT LEAVE TYPE FORMS
+
+Update both Add Leave Type and Edit Leave Type forms.
+
+Required dynamic behavior:
+
+- Card Leaves: Fixed Quota or Unlimited.
+- Monthly Off Leaves: Periodic Quota.
+- Gazetted Leaves: Event-Based.
+- Islamic Holidays: Event-Based.
+
+Field behavior:
+
+Fixed Quota:
+
+- Maximum Quota visible.
+- Carry-forward fields shown only where applicable.
+
+Unlimited:
+
+- Maximum Quota hidden or disabled.
+- Carry-forward disabled.
+
+Periodic Quota:
+
+- Quota Period visible.
+- Allowed Occurrences visible.
+- Maximum Quota not treated as an annual entitlement cap.
+- Carry-forward disabled.
+
+Event-Based:
+
+- Event-based configuration and validation used.
+- Generic Maximum Quota not used to define event duration.
+- Carry-forward disabled.
+
+Remove the per-type Allow Combined Leave checkbox.
+
+LWP must be configurable as Card Leaves → Unlimited.
+
+Do not place Financial Year-specific Islamic Holiday dates or approved-day values in the reusable Leave Type master record when they belong to the event record.
+
+Preserve the existing design, responsive layout, permissions, and validation conventions.
+
+==================================================
+20. BACKEND VALIDATION AND DATA INTEGRITY
+
+Frontend validation alone is insufficient.
+
+Enforce backend validation for:
+
+- Valid Category and Quota Type combinations.
+- Required Fixed Quota values.
+- Explicit Unlimited representation.
+- Periodic Quota configuration.
+- Monthly Off duplicate prevention.
+- Event-specific approved days and dates.
+- Financial Year consistency.
+- Maximum Allowed Per Request.
+- Carry-forward eligibility.
+- Combined Leave compatibility.
+- Employee Quota consistency.
+- Event configuration changes affecting assignments.
+
+Use existing services and authoritative records.
+
+Use Firestore transactions or equivalent atomic operations where needed to prevent duplicate assignments and inconsistent writes.
+
+Preserve authentication, authorization, and security rules.
+
+Do not weaken permissions or bypass existing backend checks.
+
+==================================================
+21. SAFE MIGRATION AND HISTORICAL PROTECTION
+
+Before modifying data:
+
+1. Inspect existing Leave Types.
+2. Inspect existing Employee Quota records and relationships.
+3. Inspect existing Islamic Holiday Event records.
+4. Inspect existing Hijri/Gregorian date storage.
+5. Inspect the Leave Assignment Wizard integration.
+6. Identify necessary schema changes and migrations.
+7. Determine the minimum safe implementation.
+
+Any migration must:
+
+- Be idempotent.
+- Preserve existing document IDs.
+- Update only necessary fields.
+- Preserve unrelated fields and relationships.
+- Avoid duplicate records.
+- Avoid deleting data.
+- Preserve historical assignments and event configurations.
+- Report changes accurately.
+- Provide a practical rollback or recovery approach where possible.
+
+Do not claim that a migration succeeded unless it was executed and verified.
+
+==================================================
+22. REQUIRED TESTS
+
+Run the available relevant tests and build checks.
+
+Verify:
+
+A. Leave Type Configuration
+
+- All four categories expose only their valid Quota Types.
+- Invalid combinations are rejected by the backend.
+- Existing Leave Types are mapped safely.
+- Add and Edit forms use the same rules.
+- No duplicate Leave Types are created.
+
+B. LWP
+
+- LWP maps to Card Leaves → Unlimited.
+- Maximum Quota is not applicable.
+- Carry Forward is disabled.
+- Existing LWP authorization and request rules remain intact.
+
+C. Monthly Off
+
+- One assignment per employee per applicable month.
+- A valid assignment in the following month remains possible.
+- Duplicate assignments in the same month are rejected.
+- Historical labels remain correct.
+
+D. Islamic Holiday Events
+
+- Events are accessible through Leave Management navigation.
+- Existing event functionality is reused where available.
+- Approved day count generates the correct number of individual date entries.
+- Hijri/Gregorian date relationships are correct.
+- Different Financial Years can have different approved days.
+- Historical events are preserved.
+- Duplicate or inconsistent event dates are rejected.
+- Missing or insufficient dates produce clear errors.
+
+E. Leave Assignment Wizard
+
+- The selected Islamic Holiday Event supplies the correct approved days and dates.
+- Invalid dates cannot bypass backend validation.
+- The assignment cannot exceed approved event days.
+- Existing combined assignments continue to work.
+
+F. Employee Quotas
+
+- Existing quota records and valid balances are preserved.
+- Carry-forward calculations remain valid.
+- No duplicate quota records are created.
+- Existing quota calculations continue to work.
+
+G. Regression
+
+- Employee Management remains functional.
+- Quota Management remains functional.
+- Employee Quota Setup remains functional.
+- Leave Transactions and Active Leaves remain functional.
+- Financial Year Management remains functional.
+- Gazetted Holiday Events remain functional.
+- Authentication and permissions remain intact.
+
+Run the existing build, type checks, and relevant tests.
+
+Report only tests that were actually executed and their real results.
+
+==================================================
+23. FINAL REPORT
+
+After implementation, provide a report containing:
+
+1. Leave Types inspected and updated.
+2. Final Category and Quota Type mapping.
+3. Confirmation of LWP configuration.
+4. Employee Quota records inspected and migrated.
+5. Islamic Holiday Events module changes.
+6. Navigation location of the module.
+7. Event fields and dynamic date-entry behavior.
+8. Hijri/Gregorian date handling.
+9. Leave Assignment Wizard integration.
+10. Historical data protection.
+11. Files modified.
+12. Build and test results.
+13. Unresolved issues or manual steps.
+
+Clearly distinguish completed work from recommendations or incomplete tasks.
+
+==================================================
+FINAL IMPLEMENTATION INSTRUCTION
+
+Implement these changes in the existing K&N's GP Poultry Farm Leave Management System.
+
+Inspect the actual source code and stored data first.
+
+Enhance Leave Management → Leave Types and Leave Management → Islamic Holiday Events using the existing architecture.
+
+Update existing Leave Types and relevant Employee Quota configurations safely.
+
+Reuse existing event records and date logic wherever possible.
+
+Preserve all valid quota values, balances, historical assignments, event records, and unrelated modules.
+
+Do not rebuild the application, reset the database, create duplicate modules, or introduce a parallel quota engine.
+
+Run available checks and tests and provide the required final report.

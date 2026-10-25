@@ -19,6 +19,7 @@ import { ActiveLeavesTable } from './leave/ActiveLeavesTable';
 import { LeavesTransactionsTable } from './leave/LeavesTransactionsTable';
 import { LeaveBalanceTable } from './leave/LeaveBalanceTable';
 import { LeaveReturnClosureSubmodule } from './leave/LeaveReturnClosureSubmodule';
+import { IslamicHolidayEventsSubmodule } from './leave/IslamicHolidayEventsSubmodule';
 import { ViewLeaveModal } from './leave/modals/ViewLeaveModal';
 import { EditLeaveModal } from './leave/modals/EditLeaveModal';
 import { DeleteLeaveModal } from './leave/modals/DeleteLeaveModal';
@@ -32,10 +33,11 @@ import {
   RefreshCw,
   AlertCircle,
   CheckCircle2,
+  Moon,
 } from 'lucide-react';
 
 interface LeaveManagementProps {
-  initialTab?: 'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure';
+  initialTab?: 'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events';
 }
 
 export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'assign' }) => {
@@ -44,9 +46,8 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   const isGuest = false;
   const userFarmId = userProfile?.assignedFarmId || '';
 
-  // Exactly 5 Architectural Sub-Modules in exact required order
   const [activeTab, setActiveTab] = useState<
-    'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure'
+    'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'
   >(initialTab);
 
   useEffect(() => {
@@ -170,6 +171,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     { id: 'transactions' as const, label: '3. Leaves Transactions', icon: History },
     { id: 'balance' as const, label: '4. Leave Balance', icon: Scale },
     { id: 'closure' as const, label: '5. Leave Return Closure', icon: CheckSquare },
+    { id: 'islamic_events' as const, label: '6. Islamic Holiday Events', icon: Moon },
   ];
 
   return (
@@ -185,7 +187,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
             Leave Operations Center
           </h1>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-            Authoritative Leave Management system covering assignment wizards, active monitoring, historical transaction logs, live balances, and return closures.
+            Authoritative Leave Management system covering assignment wizards, active monitoring, historical transaction logs, live balances, return closures, and Islamic holiday events.
           </p>
         </div>
 
@@ -231,9 +233,9 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
         </div>
       )}
 
-      {/* Exactly 5 Primary Sub-Modules Navigation Tabs */}
+      {/* Sub-Modules Navigation Tabs */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
           {SUBMODULES.map((sub) => {
             const Icon = sub.icon;
             const isActive = activeTab === sub.id;
@@ -369,6 +371,13 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           preselectedLeaveId={closurePreselectId}
           sourceTab={closureSourceTab}
         />
+      )}
+
+      {/* ========================================================================= */}
+      {/* 6. SUBMODULE 6: ISLAMIC HOLIDAY EVENTS */}
+      {/* ========================================================================= */}
+      {activeTab === 'islamic_events' && (
+        <IslamicHolidayEventsSubmodule />
       )}
 
       {/* ========================================================================= */}

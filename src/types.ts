@@ -90,13 +90,17 @@ export interface Designation {
 
 export type LeaveCategory = 'Card Leaves' | 'Monthly Off Leaves' | 'Gazetted Leaves' | 'Islamic Holidays' | 'Eid Leaves' | 'Custom';
 
+export type QuotaType = 'Fixed Quota' | 'Unlimited' | 'Periodic Quota' | 'Event-Based' | 'Standard';
+
 export interface LeaveType {
   leaveTypeId: string; // Unique, permanent, immutable ID (e.g. LT-001)
   leaveTypeName: string;
   leaveCode?: string;
   category: LeaveCategory;
-  quotaType: 'Standard' | 'Unlimited';
-  maximumQuota: number; // Configured maximum allowed quota (validation limit only)
+  quotaType: QuotaType;
+  quotaPeriod?: 'Monthly' | 'Quarterly' | 'Annual' | string; // Configured period for Periodic Quota (e.g. Monthly)
+  allowedOccurrences?: number; // Configured allowed occurrences per period (e.g. 1)
+  maximumQuota: number; // Configured maximum allowed quota (validation limit for Fixed Quota)
   totalQuota?: number; // Legacy alias preserved for backwards compatibility
   defaultQuota?: number; // Deprecated legacy alias
   maxAllowedPerRequest?: number;
@@ -339,7 +343,7 @@ export interface GazettedHolidayEvent {
   lastUpdated?: string;
 }
 
-export type IslamicHolidayKey = 'MUHARRAM' | 'RABI_UL_AWWAL' | 'EID_UL_FITR' | 'EID_UL_ADHA';
+export type IslamicHolidayKey = 'MUHARRAM' | 'RABI_UL_AWWAL' | 'EID_UL_FITR' | 'EID_UL_ADHA' | string;
 
 export interface IslamicHolidayEvent {
   eventId: string; // ${financialYearId}_${holidayKey}
@@ -348,13 +352,18 @@ export interface IslamicHolidayEvent {
   eventName: string;
   category: 'Islamic Holidays';
   declaredDays: number;
-  eventDates: string[];
+  approvedDays?: number; // Configured approved days for this Financial Year
+  eventDates: string[]; // Individual dates matching approved days
+  hijriDates?: string[]; // Corresponding Hijri date descriptions
+  gregorianDates?: string[]; // Corresponding Gregorian YYYY-MM-DD dates
   startDate: string;
   endDate: string;
   status: 'Active' | 'Inactive';
+  relatedLeaveTypeId?: string;
   createdBy?: string;
   createdDate: string;
   lastUpdated?: string;
+  lastUpdatedBy?: string;
 }
 
 export interface WebsiteSystemSettings {
@@ -421,7 +430,7 @@ export interface EmployeeQuota {
   leaveTypeId: string;
   leaveTypeName: string;
   category: LeaveCategory;
-  quotaType: 'Standard' | 'Unlimited';
+  quotaType: QuotaType;
   originalQuota: number;
   adjustments: number;
   revisedQuota: number; // originalQuota + adjustments
