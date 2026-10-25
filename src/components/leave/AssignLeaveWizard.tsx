@@ -76,7 +76,7 @@ import {
   deriveGazettedEventDate,
 } from '../../utils/gazettedLeaveUtils';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
-import { formatDate, calculateLeaveEndDate, formatDateToDDMonYYYY } from '../../utils/dateUtils';
+import { formatDate, calculateLeaveEndDate, formatDateToDDMonYYYY, parseDateToISO } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff } from '../../utils/firestoreUtils';
@@ -1403,11 +1403,18 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }
         const lt = gazettedLeaves.find((l) => l.leaveTypeId === ent.leaveTypeId);
         const minReq = typeof lt?.minimumServiceDays === 'number' ? lt.minimumServiceDays : 1;
-        const totalService = calculateEmployeeServiceDays(selectedEmployee.joiningDate);
-        if (totalService < minReq) {
+        const totalServiceAtRef = calculateEmployeeServiceDays(selectedEmployee.joiningDate, leaveStartDate);
+        const totalServiceAtEvent = calculateEmployeeServiceDays(selectedEmployee.joiningDate, ent.eventDate);
+        if (totalServiceAtRef < minReq) {
           return {
             ok: false,
-            message: `Employee does not meet Minimum Service Days requirement for "${ent.leaveTypeName}" (${minReq} days required, employee has ${totalService} days).`,
+            message: `Employee does not meet Minimum Service Days requirement for "${ent.leaveTypeName}" (${minReq} days required, employee currently has ${totalServiceAtRef} days).`,
+          };
+        }
+        if (totalServiceAtEvent < minReq) {
+          return {
+            ok: false,
+            message: `Employee does not meet Minimum Service Days requirement for "${ent.leaveTypeName}" (${minReq} days required, employee had ${totalServiceAtEvent} days on event date).`,
           };
         }
       }
@@ -3806,11 +3813,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   ? Math.max(0, (ev as any).minimumServiceDays)
                   : 1);
 
-                const serviceAtEvent = selectedEmployee?.joiningDate && gregDate
-                  ? calculateEmployeeServiceDays(selectedEmployee.joiningDate, gregDate)
+                const cleanJoiningIso = parseDateToISO(selectedEmployee?.joiningDate);
+                const cleanEventIso = parseDateToISO(gregDate) || gregDate;
+                const cleanRefIso = parseDateToISO(leaveStartDate) || leaveStartDate;
+
+                const serviceAtEvent = cleanJoiningIso && cleanEventIso
+                  ? calculateEmployeeServiceDays(cleanJoiningIso, cleanEventIso)
                   : 0;
-                const isServiceMet = serviceAtEvent >= gzMinService;
-                const isAfterJoining = Boolean(selectedEmployee?.joiningDate && gregDate && selectedEmployee.joiningDate <= gregDate);
+                const serviceAtRef = cleanJoiningIso && cleanRefIso
+                  ? calculateEmployeeServiceDays(cleanJoiningIso, cleanRefIso)
+                  : 0;
+
+                const isServiceMetAtEvent = serviceAtEvent >= gzMinService;
+                const isServiceMetAtRef = serviceAtRef >= gzMinService;
+                const isServiceMet = isServiceMetAtEvent && isServiceMetAtRef;
+                const isAfterJoining = Boolean(cleanJoiningIso && cleanEventIso && cleanJoiningIso <= cleanEventIso);
 
                 let isEligible = true;
                 let ineligibleReason: string | null = null;
@@ -3833,9 +3850,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 } else if (!isAfterJoining) {
                   isEligible = false;
                   ineligibleReason = `Event occurred before employee's joining date (${formatDateToDDMonYYYY(selectedEmployee.joiningDate)}).`;
-                } else if (!isServiceMet) {
+                } else if (!isServiceMetAtEvent) {
                   isEligible = false;
                   ineligibleReason = `Minimum service required: ${gzMinService} days. Service at event date: ${serviceAtEvent} day${serviceAtEvent === 1 ? '' : 's'}.`;
+                } else if (!isServiceMetAtRef) {
+                  isEligible = false;
+                  ineligibleReason = `Minimum service required: ${gzMinService} days. Current completed service: ${serviceAtRef} day${serviceAtRef === 1 ? '' : 's'}.`;
                 }
 
                 const isSelectable = status === 'Pending' && isEligible && lt;

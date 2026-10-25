@@ -13,6 +13,10 @@ import {
   validateLeaveAllocationsServiceEligibility,
   calculateEmployeeServiceDays,
 } from '../src/utils/serviceCalculator';
+import {
+  calculateEmployeeGazettedEntitlements,
+  validateGazettedEntitlementsSelection,
+} from '../src/utils/gazettedLeaveUtils';
 
 console.log('--- Running Minimum Service Required Specific Verification Tests ---');
 
@@ -252,4 +256,214 @@ assert.ok(check15d.reason?.includes('30'), 'Reason cites 30 days');
 
 console.log('✓ Test F Passed: Eligibility decision, disabled-card state, and displayed reason always agree on 30 days.');
 
+// ============================================================================
+// TEST G: Step 4 Gazetted Leaves 30-day requirement locks card for employee under 30d service
+// ============================================================================
+console.log('\n[Test G] Step 4 Gazetted Leaves: 30-day requirement locks card when employee service at event date < 30 days');
+const gazType30: LeaveType = {
+  leaveTypeId: 'LT-GZ-14AUG-30D',
+  leaveTypeName: '14 August',
+  leaveCode: '14AUG',
+  category: 'Gazetted Leaves',
+  quotaType: 'Event-Based',
+  maximumQuota: 1,
+  minimumServiceDays: 30, // 30 days configured
+  status: 'Active',
+  displayOrder: 20,
+  createdDate: '2026-07-01',
+};
+
+// Employee joined 2026-08-01 (14 days of service on 14 August 2026 event date)
+const emp14dAtEvent: Employee = {
+  employeeId: 'EMP-GZ-14D',
+  employeeName: 'Tariq Mehmood',
+  joiningDate: '2026-08-01',
+  employeeStatus: 'Present/Active',
+  designation: 'Worker',
+  farm: 'Farm 1',
+  createdDate: '2026-08-01',
+};
+
+const gazSched14d = calculateEmployeeGazettedEntitlements({
+  employee: emp14dAtEvent,
+  financialYearId: 'FY-2026-27',
+  gazettedLeaveTypes: [gazType30],
+  referenceDate: '2026-10-10',
+});
+
+assert.strictEqual(gazSched14d.availableTokens.length, 0, 'Gazetted Leave card MUST be locked when service at event date < 30 days');
+assert.strictEqual(gazSched14d.lockedTokens.length, 1);
+const lockedEnt14d = gazSched14d.entitlements.find((e) => e.leaveTypeId === 'LT-GZ-14AUG-30D');
+assert.ok(lockedEnt14d, 'Entitlement entry must exist');
+assert.strictEqual(lockedEnt14d.state, 'LOCKED');
+assert.ok(
+  lockedEnt14d.lockReason?.includes('requires 30d service, employee had 14d'),
+  `Reason must cite actual configured 30d requirement and 14d actual service. Got: ${lockedEnt14d.lockReason}`
+);
+console.log('✓ Test G Passed: Gazetted Leave card locked with clear explanation when employee has not met 30d requirement.');
+
+// ============================================================================
+// TEST H: Step 4 Gazetted Leaves: Card enabled when employee meets requirement
+// ============================================================================
+console.log('\n[Test H] Step 4 Gazetted Leaves: Card enabled when employee service at event date >= 30 days');
+// Employee joined 2026-07-01 (45 days of service on 14 August 2026 event date)
+const emp45dAtEvent: Employee = {
+  employeeId: 'EMP-GZ-45D',
+  employeeName: 'Noman Riaz',
+  joiningDate: '2026-07-01',
+  employeeStatus: 'Present/Active',
+  designation: 'Worker',
+  farm: 'Farm 1',
+  createdDate: '2026-07-01',
+};
+
+const gazSched45d = calculateEmployeeGazettedEntitlements({
+  employee: emp45dAtEvent,
+  financialYearId: 'FY-2026-27',
+  gazettedLeaveTypes: [gazType30],
+  referenceDate: '2026-10-10',
+});
+
+assert.strictEqual(gazSched45d.availableTokens.length, 1, 'Gazetted Leave card MUST be available when service >= 30 days');
+const availEnt45d = gazSched45d.entitlements.find((e) => e.leaveTypeId === 'LT-GZ-14AUG-30D');
+assert.ok(availEnt45d);
+assert.strictEqual(availEnt45d.state, 'EARNED_AVAILABLE');
+console.log('✓ Test H Passed: Gazetted Leave card is available when employee meets minimum service requirement.');
+
+// ============================================================================
+// TEST I: Preserves joining-date restriction (Event date before joining date)
+// ============================================================================
+console.log('\n[Test I] Preserves joining-date restriction (event before joining date)');
+// Employee joined 2026-09-01 (after 14 August 2026 event date)
+const empJoinedSept: Employee = {
+  employeeId: 'EMP-SEPT-JOIN',
+  employeeName: 'Asad Iqbal',
+  joiningDate: '2026-09-01',
+  employeeStatus: 'Present/Active',
+  designation: 'Worker',
+  farm: 'Farm 1',
+  createdDate: '2026-09-01',
+};
+
+const gazSchedSept = calculateEmployeeGazettedEntitlements({
+  employee: empJoinedSept,
+  financialYearId: 'FY-2026-27',
+  gazettedLeaveTypes: [gazType30],
+  referenceDate: '2026-10-10',
+});
+
+assert.strictEqual(gazSchedSept.availableTokens.length, 0);
+const preJoinEnt = gazSchedSept.entitlements.find((e) => e.leaveTypeId === 'LT-GZ-14AUG-30D');
+assert.ok(preJoinEnt);
+assert.strictEqual(preJoinEnt.state, 'LOCKED');
+assert.ok(
+  preJoinEnt.lockReason?.includes('joined on 01/Sep/2026, after holiday event date'),
+  `Reason must cite joining date restriction. Got: ${preJoinEnt.lockReason}`
+);
+console.log('✓ Test I Passed: Event date before employee joining date remains strictly locked.');
+
+// ============================================================================
+// TEST J: Dynamic minimum service configuration change for Gazetted Leaves
+// ============================================================================
+console.log('\n[Test J] Gazetted Leaves reads configured value dynamically without hardcoding (45 days test)');
+const gazType45: LeaveType = {
+  ...gazType30,
+  minimumServiceDays: 45, // Changed to 45
+};
+
+// Employee joined 2026-07-01 -> 45 days on 14 Aug 2026
+// Employee joined 2026-07-15 -> 31 days on 14 Aug 2026 (meets 30d, but NOT 45d)
+const emp31dAtEvent: Employee = {
+  employeeId: 'EMP-GZ-31D',
+  employeeName: 'Faisal Basheer',
+  joiningDate: '2026-07-15',
+  employeeStatus: 'Present/Active',
+  designation: 'Worker',
+  farm: 'Farm 1',
+  createdDate: '2026-07-15',
+};
+
+const gazSched45Config = calculateEmployeeGazettedEntitlements({
+  employee: emp31dAtEvent,
+  financialYearId: 'FY-2026-27',
+  gazettedLeaveTypes: [gazType45],
+  referenceDate: '2026-10-10',
+});
+
+assert.strictEqual(gazSched45Config.availableTokens.length, 0, '31 days service must NOT pass 45 days requirement');
+const lock45Config = gazSched45Config.entitlements.find((e) => e.leaveTypeId === 'LT-GZ-14AUG-30D');
+assert.ok(lock45Config);
+assert.strictEqual(lock45Config.state, 'LOCKED');
+assert.ok(
+  lock45Config.lockReason?.includes('requires 45d service'),
+  `Reason must dynamically state 45 days requirement. Got: ${lock45Config.lockReason}`
+);
+console.log('✓ Test J Passed: Gazetted Leaves dynamic configuration changes work without hardcoded 30 days.');
+
+// ============================================================================
+// TEST L: Regression test for 27-day service employee with future Gazetted event date
+// ============================================================================
+console.log('\n[Test L] Employee with 27 completed service days, 30d requirement, and future Gazetted event date');
+const gazType9Nov: LeaveType = {
+  leaveTypeId: 'LT-GZ-9NOV-30D',
+  leaveTypeName: '9 November',
+  leaveCode: '9NOV',
+  category: 'Gazetted Leaves',
+  quotaType: 'Event-Based',
+  maximumQuota: 1,
+  minimumServiceDays: 30, // 30 days required
+  status: 'Active',
+  displayOrder: 21,
+  createdDate: '2026-07-01',
+};
+
+// Employee joined 2026-09-25. On reference date 2026-10-22 (28 days service), employee has NOT met 30d requirement.
+// On 9 Nov 2026 event date, projected service would be 46 days.
+const emp27dCurrent: Employee = {
+  employeeId: 'EMP-GZ-27D-FUTURE',
+  employeeName: 'Kamran Ali',
+  joiningDate: '2026-09-25',
+  employeeStatus: 'Present/Active',
+  designation: 'Worker',
+  farm: 'Farm 1',
+  createdDate: '2026-09-25',
+};
+
+const gazSched27dFuture = calculateEmployeeGazettedEntitlements({
+  employee: emp27dCurrent,
+  financialYearId: 'FY-2026-27',
+  gazettedLeaveTypes: [gazType9Nov],
+  referenceDate: '2026-10-22', // Reference / leave start date (28 days completed service)
+});
+
+assert.strictEqual(gazSched27dFuture.availableTokens.length, 0, 'Future Gazetted Leave card MUST be locked when current service < 30 days');
+assert.strictEqual(gazSched27dFuture.lockedTokens.length, 1);
+const lockedEnt27d = gazSched27dFuture.entitlements.find((e) => e.leaveTypeId === 'LT-GZ-9NOV-30D');
+assert.ok(lockedEnt27d, 'Entitlement entry must exist');
+assert.strictEqual(lockedEnt27d.state, 'LOCKED');
+assert.ok(
+  lockedEnt27d.lockReason?.includes('requires 30d service'),
+  `Reason must state required 30d service. Got: ${lockedEnt27d.lockReason}`
+);
+
+// Verify submission validation also rejects assignment at 2026-10-22
+const gazAlloc27d = {
+  'LT-GZ-9NOV-30D': 1,
+};
+
+const gazValResult27d = validateLeaveAllocationsServiceEligibility(
+  emp27dCurrent,
+  gazAlloc27d,
+  [gazType9Nov],
+  '2026-10-22'
+);
+
+assert.strictEqual(gazValResult27d.valid, false, 'Submission validation MUST reject assignment when current service < 30d');
+assert.ok(
+  gazValResult27d.errorMessage?.includes('30'),
+  `Validation error message must cite required 30 days. Got: ${gazValResult27d.errorMessage}`
+);
+console.log('✓ Test L Passed: Employee with 27 completed service days is correctly locked for future Gazetted events and submission validation agrees.');
+
 console.log('\n--- ALL SPECIFIC MINIMUM SERVICE REQUIRED TESTS PASSED SUCCESSFULLY! ---');
+

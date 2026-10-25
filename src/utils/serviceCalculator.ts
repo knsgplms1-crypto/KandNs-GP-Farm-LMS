@@ -609,6 +609,42 @@ export const checkLeaveServiceEligibility = (
   };
 };
 
+export const getGazettedEventDate = (ltName: string, targetDateInput?: Date | string | null): string => {
+  const refDateStr = targetDateInput
+    ? typeof targetDateInput === 'string'
+      ? parseDateToISO(targetDateInput) || targetDateInput
+      : parseDateToISO(targetDateInput)
+    : parseDateToISO(new Date());
+
+  const year = refDateStr ? parseInt(refDateStr.split('-')[0], 10) : new Date().getFullYear();
+  const month = refDateStr ? parseInt(refDateStr.split('-')[1], 10) : new Date().getMonth() + 1;
+  const startYear = month >= 7 ? year : year - 1;
+  const nextYear = startYear + 1;
+
+  const lower = (ltName || '').toLowerCase();
+  const monthMap: Record<string, number> = {
+    jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12
+  };
+  const mMatch = lower.match(/\b(\d{1,2})\s*([a-z]+)\b/) || lower.match(/\b([a-z]+)\s*(\d{1,2})\b/);
+  if (mMatch) {
+    let day = parseInt(mMatch[1], 10);
+    let mStr = mMatch[2];
+    if (isNaN(day)) {
+      mStr = mMatch[1];
+      day = parseInt(mMatch[2], 10);
+    }
+    let mNum = 0;
+    for (const [k, v] of Object.entries(monthMap)) {
+      if (mStr.startsWith(k)) { mNum = v; break; }
+    }
+    if (mNum >= 1 && day >= 1 && day <= 31) {
+      const evYear = mNum >= 7 ? startYear : nextYear;
+      return `${evYear}-${String(mNum).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return refDateStr;
+};
+
 /**
  * Validates all entered leave allocations against each leave type's Minimum Service Days.
  */
@@ -668,7 +704,29 @@ export const validateLeaveAllocationsServiceEligibility = (
           rawLtId.includes(l.leaveTypeId)
       );
       if (lt) {
-        const res = checkLeaveServiceEligibility(employee, lt, targetDate);
+        const isGaz = (lt.category || '').toLowerCase().includes('gazetted') || lt.leaveTypeId.startsWith('LT-GZ');
+        let evalDate = targetDate;
+        if (isGaz) {
+          evalDate = getGazettedEventDate(lt.leaveTypeName, targetDate);
+          const serviceOnEvent = calculateEmployeeServiceDays(employee?.joiningDate, evalDate);
+          const serviceOnTarget = calculateEmployeeServiceDays(employee?.joiningDate, targetDate);
+          const minService = Math.min(serviceOnEvent, serviceOnTarget);
+          const reqDays = typeof lt.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
+            ? Math.max(0, lt.minimumServiceDays)
+            : 1;
+          if (minService < reqDays) {
+            failedTypes.push({
+              eligible: false,
+              requiredDays: reqDays,
+              currentServiceDays: minService,
+              leaveTypeName: lt.leaveTypeName,
+              leaveTypeId: lt.leaveTypeId,
+              reason: `Employee has ${minService} day${minService === 1 ? '' : 's'} of service, but "${lt.leaveTypeName}" requires at least ${reqDays} day${reqDays === 1 ? '' : 's'} of service.`,
+            });
+            continue;
+          }
+        }
+        const res = checkLeaveServiceEligibility(employee, lt, evalDate);
         if (!res.eligible) {
           failedTypes.push(res);
         }

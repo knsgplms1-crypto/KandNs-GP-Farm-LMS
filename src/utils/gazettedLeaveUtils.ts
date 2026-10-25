@@ -10,6 +10,7 @@ import {
 } from '../types';
 import { calculateEmployeeServiceDays } from './serviceCalculator';
 import { getFinancialYearDateRange, getFinancialYearFromDate } from './leaveCalculations';
+import { parseDateToISO, formatDateToDDMonYYYY } from './dateUtils';
 
 export type GazettedEntitlementState = 'LOCKED' | 'EARNED_AVAILABLE' | 'CONSUMED' | 'CARRIED_FORWARD';
 
@@ -505,15 +506,20 @@ export const calculateEmployeeGazettedEntitlements = ({
       lockReason = 'Not entitled in employee quota setup for this Financial Year';
       isServiceEligible = false;
     } else if (employee?.joiningDate) {
-      const cleanJoining = employee.joiningDate.trim();
-      if (cleanJoining > eventDate) {
-        lockReason = `Employee joined on ${cleanJoining}, after holiday event date (${eventDate})`;
+      const cleanJoining = parseDateToISO(employee.joiningDate) || employee.joiningDate.trim();
+      const cleanEventDate = parseDateToISO(eventDate) || eventDate.trim();
+      if (cleanJoining > cleanEventDate) {
+        lockReason = `Employee joined on ${formatDateToDDMonYYYY(cleanJoining)}, after holiday event date (${formatDateToDDMonYYYY(cleanEventDate)})`;
         isServiceEligible = false;
       } else {
-        const serviceDaysOnEvent = calculateEmployeeServiceDays(cleanJoining, eventDate);
+        const serviceDaysOnEvent = calculateEmployeeServiceDays(cleanJoining, cleanEventDate);
+        const serviceDaysAsOfRef = calculateEmployeeServiceDays(cleanJoining, refDateStr);
         if (serviceDaysOnEvent < minRequiredDays) {
           isServiceEligible = false;
-          lockReason = `Service tenure requirement not met (requires ${minRequiredDays}d service, employee had ${serviceDaysOnEvent}d on ${eventDate})`;
+          lockReason = `Service tenure requirement not met (requires ${minRequiredDays}d service, employee had ${serviceDaysOnEvent}d on ${formatDateToDDMonYYYY(cleanEventDate)})`;
+        } else if (serviceDaysAsOfRef < minRequiredDays) {
+          isServiceEligible = false;
+          lockReason = `Service tenure requirement not met (requires ${minRequiredDays}d service, employee had ${serviceDaysAsOfRef}d on ${formatDateToDDMonYYYY(refDateStr)})`;
         }
       }
     }
