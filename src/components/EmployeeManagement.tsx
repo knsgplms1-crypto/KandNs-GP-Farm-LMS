@@ -221,6 +221,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   // Delete Confirmation Modal
   const [employeeToDelete, setEmployeeToDelete] = useState<Employee | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteProgress, setDeleteProgress] = useState<{ processed: number; total: number } | null>(null);
 
   // Alerts & Messages
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
@@ -477,6 +479,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       return;
     }
 
+    setIsDeleting(true);
+    setNotification(null);
+
     try {
       const empId = targetId;
 
@@ -493,12 +498,32 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const adjSnap = await getDocs(query(collection(db, 'QuotaAdjustments'), where('employeeId', '==', empId)));
       const cfSnap = await getDocs(query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', empId)));
 
+      const totalDocs =
+        balSnap.size +
+        recSnap.size +
+        extSnap.size +
+        clsSnap.size +
+        lTxnSnap.size +
+        txnSnap.size +
+        tfSnap.size +
+        usrSnap.size +
+        qSnap.size +
+        qsSnap.size +
+        adjSnap.size +
+        cfSnap.size +
+        1;
+
       let batch = writeBatch(db);
       let count = 0;
+      let totalProcessed = 0;
+
+      setDeleteProgress({ processed: 0, total: totalDocs });
 
       const addToBatch = async (docRef: any) => {
         batch.delete(docRef);
         count++;
+        totalProcessed++;
+        setDeleteProgress({ processed: totalProcessed, total: totalDocs });
         if (count >= 30) {
           await withExponentialBackoff(() => batch.commit());
           await new Promise((res) => setTimeout(res, 100));
@@ -545,21 +570,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         await withExponentialBackoff(() => batch.commit());
       }
 
-      const totalDocs =
-        balSnap.size +
-        recSnap.size +
-        extSnap.size +
-        clsSnap.size +
-        lTxnSnap.size +
-        txnSnap.size +
-        tfSnap.size +
-        usrSnap.size +
-        qSnap.size +
-        qsSnap.size +
-        adjSnap.size +
-        cfSnap.size +
-        1;
-
       setNotification({
         type: 'success',
         text: `Employee ${empId} (${employeeToDelete.employeeName}) and ALL ${totalDocs} associated database records have been permanently deleted.`,
@@ -570,6 +580,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       await loadAllData();
     } catch (err: any) {
       setNotification({ type: 'error', text: 'Failed to permanently delete employee: ' + (err.message || '') });
+    } finally {
+      setIsDeleting(false);
+      setDeleteProgress(null);
     }
   };
 
@@ -3124,22 +3137,32 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   setEmployeeToDelete(null);
                   setConfirmDeleteIdInput('');
                 }}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
+                disabled={isDeleting}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={confirmDeleteIdInput.trim() !== employeeToDelete.employeeId.trim()}
+                disabled={isDeleting || confirmDeleteIdInput.trim() !== employeeToDelete.employeeId.trim()}
                 onClick={handleConfirmDeleteEmployee}
                 className={`px-5 py-2 font-semibold text-xs rounded-xl shadow-xs transition flex items-center gap-1.5 ${
-                  confirmDeleteIdInput.trim() === employeeToDelete.employeeId.trim()
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white cursor-pointer'
-                    : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                  isDeleting || confirmDeleteIdInput.trim() !== employeeToDelete.employeeId.trim()
+                    ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                    : 'bg-rose-600 hover:bg-rose-700 text-white cursor-pointer'
                 }`}
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Confirm Permanent Deletion</span>
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting {deleteProgress ? `${Math.round((deleteProgress.processed / deleteProgress.total) * 100)}%` : '...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Confirm Permanent Deletion</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

@@ -279,8 +279,13 @@ service cloud.firestore {
         getUserData().role == 'Farm Manager' ||
         getUserData().role == 'Office Clerk'
       );
-      // Permanent manual forfeiture: update and delete are strictly forbidden!
-      allow update, delete: if false;
+      // Permanent manual forfeiture: update is forbidden; delete is allowed for Unforfeit!
+      allow update: if false;
+      allow delete: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
     }
   }
 }
