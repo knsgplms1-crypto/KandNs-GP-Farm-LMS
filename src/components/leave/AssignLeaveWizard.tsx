@@ -82,7 +82,13 @@ import {
   deriveGazettedEventDate,
 } from '../../utils/gazettedLeaveUtils';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
-import { formatDate, calculateLeaveEndDate, formatDateToDDMonYYYY, parseDateToISO } from '../../utils/dateUtils';
+import {
+  formatDate,
+  calculateLeaveEndDate,
+  formatDateToDDMonYYYY,
+  parseDateToISO,
+  findConflictingLeaveRecord,
+} from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff } from '../../utils/firestoreUtils';
@@ -1034,6 +1040,20 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       return { valid: false, error: 'Requested leave duration must be at least 1 day.' };
     }
 
+    // Active Record Overlap Check
+    const overlapResult = findConflictingLeaveRecord(
+      leaveStartDate,
+      leaveEndDate,
+      allLeaveRecords,
+      selectedEmployee.employeeId
+    );
+    if (overlapResult) {
+      return {
+        valid: false,
+        error: overlapResult.errorMessage,
+      };
+    }
+
     // Minimum Service Required rule check
     const serviceVal = validateLeaveAllocationsServiceEligibility(selectedEmployee, allocatedDays, leaveTypes);
     if (!serviceVal.valid) {
@@ -1162,6 +1182,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     selectedGazettedTokens,
     eidLeaves,
     gazettedLeaves,
+    leaveStartDate,
+    leaveEndDate,
+    allLeaveRecords,
   ]);
 
   // Toggle Monthly Off token selection and sync allocatedDays
@@ -1713,22 +1736,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     );
     const existingRecords = recSnap.docs.map((d) => d.data() as LeaveRecord);
 
-    const newStart = new Date(leaveStartDate).getTime();
-    const newEnd = new Date(expectedReturnDate).getTime();
-
-    for (const rec of existingRecords) {
-      if (rec.status === 'Returned' || (rec.status as string) === 'Cancelled') continue;
-      const recStart = new Date(rec.leaveStartDate).getTime();
-      const recEnd = new Date(rec.expectedReturnDate).getTime();
-      if (newStart <= recEnd && newEnd >= recStart) {
-        return {
-          ok: false,
-          message: `Dates overlap with an existing active leave record (${rec.leaveId}: ${formatDate(rec.leaveStartDate)} to ${formatDate(rec.expectedReturnDate)}).`,
-        };
-      }
+    const overlapResult = findConflictingLeaveRecord(
+      leaveStartDate,
+      leaveEndDate,
+      existingRecords,
+      selectedEmployee.employeeId
+    );
+    if (overlapResult) {
+      return {
+        ok: false,
+        message: overlapResult.errorMessage,
+      };
     }
 
     // Policy warnings
+    const newStart = new Date(leaveStartDate).getTime();
     const thirtyDaysAgo = new Date(newStart);
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     const thirtyDaysAgoTime = thirtyDaysAgo.getTime();

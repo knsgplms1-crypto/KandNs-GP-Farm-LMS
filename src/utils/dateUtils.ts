@@ -358,4 +358,114 @@ export function calculateLeaveEndDate(startStr: string, days: number): string {
   return `${ny}-${nm}-${nd}`;
 }
 
+/**
+ * Resolves the authoritative leave end date for a leave record.
+ * Uses `rec.leaveEndDate` if present; otherwise calculates it from `leaveStartDate` and `totalLeaveDays`.
+ * If neither is available, derives it from `expectedReturnDate` (the day prior).
+ */
+export function getRecordActualLeaveEndDate(rec: {
+  leaveStartDate?: string;
+  leaveEndDate?: string;
+  expectedReturnDate?: string;
+  totalLeaveDays?: number;
+}): string {
+  if (rec.leaveEndDate) {
+    const iso = parseDateToISO(rec.leaveEndDate);
+    if (iso) return iso;
+  }
+  if (rec.leaveStartDate && typeof rec.totalLeaveDays === 'number' && rec.totalLeaveDays > 0) {
+    return calculateLeaveEndDate(rec.leaveStartDate, rec.totalLeaveDays);
+  }
+  if (rec.expectedReturnDate) {
+    const retIso = parseDateToISO(rec.expectedReturnDate);
+    if (retIso) {
+      const [y, m, d] = retIso.split('-').map(Number);
+      const prevDate = new Date(y, m - 1, d - 1);
+      const ny = prevDate.getFullYear();
+      const nm = String(prevDate.getMonth() + 1).padStart(2, '0');
+      const nd = String(prevDate.getDate()).padStart(2, '0');
+      return `${ny}-${nm}-${nd}`;
+    }
+  }
+  return rec.leaveStartDate ? parseDateToISO(rec.leaveStartDate) : '';
+}
+
+/**
+ * Checks whether a proposed leave period [newStartDate, newEndDate] overlaps with an existing leave record's
+ * actual leave period [recStartDate, recEndDate].
+ *
+ * Rules:
+ * - Compares new leave's Start Date and End Date exclusively against the existing leave record's actual Leave Start Date and actual Leave End Date.
+ * - Expected Return Date (first day back on duty) is EXCLUDED and never used as the leave end boundary for overlap detection.
+ * - Overlap condition: newStartDate <= recEndDate && newEndDate >= recStartDate.
+ * - A new leave starting on the previous leave's Expected Return Date is ALLOWED because it does not overlap actual leave dates.
+ */
+export function checkLeaveDateOverlap(
+  newStartDate: string,
+  newEndDate: string,
+  existingRecord: {
+    leaveId?: string;
+    leaveStartDate?: string;
+    leaveEndDate?: string;
+    expectedReturnDate?: string;
+    totalLeaveDays?: number;
+    status?: string;
+  }
+): { isOverlapping: boolean; actualStartDate: string; actualEndDate: string } {
+  const normNewStart = parseDateToISO(newStartDate);
+  const normNewEnd = parseDateToISO(newEndDate);
+  const recStart = existingRecord.leaveStartDate ? parseDateToISO(existingRecord.leaveStartDate) : '';
+  const recEnd = getRecordActualLeaveEndDate(existingRecord);
+
+  if (!normNewStart || !normNewEnd || !recStart || !recEnd) {
+    return { isOverlapping: false, actualStartDate: recStart, actualEndDate: recEnd };
+  }
+
+  const isOverlapping = normNewStart <= recEnd && normNewEnd >= recStart;
+  return {
+    isOverlapping,
+    actualStartDate: recStart,
+    actualEndDate: recEnd,
+  };
+}
+
+/**
+ * Finds the first conflicting active leave record that overlaps with the proposed leave dates.
+ * Filters out records with status 'Returned', 'Cancelled', or 'Rejected'.
+ */
+export function findConflictingLeaveRecord<T extends {
+  leaveId?: string;
+  employeeId?: string;
+  leaveStartDate?: string;
+  leaveEndDate?: string;
+  expectedReturnDate?: string;
+  totalLeaveDays?: number;
+  status?: string;
+}>(
+  newStartDate: string,
+  newEndDate: string,
+  records: T[],
+  employeeId?: string
+): { conflictingRecord: T; actualStartDate: string; actualEndDate: string; errorMessage: string } | null {
+  if (!newStartDate || !newEndDate || !records || records.length === 0) return null;
+
+  for (const rec of records) {
+    if (employeeId && rec.employeeId && rec.employeeId !== employeeId) continue;
+    const st = String(rec.status || '').toLowerCase();
+    if (st === 'returned' || st === 'cancelled' || st === 'rejected') continue;
+
+    const overlap = checkLeaveDateOverlap(newStartDate, newEndDate, rec);
+    if (overlap.isOverlapping) {
+      return {
+        conflictingRecord: rec,
+        actualStartDate: overlap.actualStartDate,
+        actualEndDate: overlap.actualEndDate,
+        errorMessage: `Dates overlap with an existing active leave record (${rec.leaveId || 'Record'}: ${formatDate(overlap.actualStartDate)} to ${formatDate(overlap.actualEndDate)}).`,
+      };
+    }
+  }
+  return null;
+}
+
+
 
