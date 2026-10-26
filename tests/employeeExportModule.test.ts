@@ -18,21 +18,21 @@ assert.strictEqual(EXPORTABLE_FIELDS_SEQUENCE[15].key, 'totalService', '16th col
 assert.strictEqual(EXPORTABLE_FIELDS_SEQUENCE[16].key, 'employeeAge', '17th column must be employeeAge');
 console.log('✓ Test 1 Passed: Column sequence strictly preserved');
 
-// Test 2: Employee Age Calculation in completed years
-console.log('[Test 2] Employee Age Calculation in completed years');
+// Test 2: Employee Age Calculation in exact Years, Months, and Days
+console.log('[Test 2] Employee Age Calculation in exact Years, Months, and Days');
 // DOB: 1995-05-15
 const ageText = calculateCompletedYearsAge('1995-05-15');
-assert.ok(ageText.endsWith('Years'), 'Age text should end with Years');
+assert.ok(ageText.includes('Years') && ageText.includes('Months') && ageText.includes('Days'), 'Age text should contain Years, Months, and Days');
 const ageNum = calculateCompletedYearsAgeNumber('1995-05-15');
 assert.strictEqual(typeof ageNum, 'number', 'Calculated age should be a number');
 assert.ok(ageNum! >= 30, 'Calculated age should be >= 30 for 1995 DOB');
-console.log('✓ Test 2 Passed: Completed years age calculated:', ageText, `(${ageNum} years)`);
+console.log('✓ Test 2 Passed: Exact age calculated:', ageText, `(${ageNum} years)`);
 
 // Test 3: Invalid/Missing DOB handling for Employee Age
 console.log('[Test 3] Missing & Invalid DOB handling');
-assert.strictEqual(calculateCompletedYearsAge(''), 'Not Available');
-assert.strictEqual(calculateCompletedYearsAge(undefined), 'Not Available');
-assert.strictEqual(calculateCompletedYearsAge('invalid-date'), 'Not Available');
+assert.strictEqual(calculateCompletedYearsAge(''), '');
+assert.strictEqual(calculateCompletedYearsAge(undefined), '');
+assert.strictEqual(calculateCompletedYearsAge('invalid-date'), '');
 assert.strictEqual(calculateCompletedYearsAgeNumber(''), null);
 console.log('✓ Test 3 Passed: Invalid/Missing DOB handled safely');
 

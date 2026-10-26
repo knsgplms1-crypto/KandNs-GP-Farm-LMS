@@ -1,7 +1,7 @@
 import { getAdminInstances, getAdminConfigSummary } from './firebaseAdmin';
 import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 import { hasPermission, canAccessFarm } from '../src/utils/permissionUtils';
-import { calculateTotalService } from '../src/utils/serviceCalculator';
+import { calculateTotalService, calculateCalendarDuration } from '../src/utils/serviceCalculator';
 import { SystemRole, UserProfile } from '../src/types';
 import * as XLSX from 'xlsx';
 
@@ -1226,35 +1226,13 @@ export const EXPORTABLE_FIELDS_SEQUENCE: Array<{ key: string; header: string }> 
 ];
 
 export function calculateCompletedYearsAge(dobStr?: string): string {
-  if (!dobStr || typeof dobStr !== 'string' || !dobStr.trim()) return 'Not Available';
-  const cleanStr = dobStr.trim();
-  let birthY: number, birthM: number, birthD: number;
-  if (cleanStr.includes('-')) {
-    const parts = cleanStr.split('T')[0].split('-');
-    if (parts.length !== 3) return 'Not Available';
-    birthY = parseInt(parts[0], 10);
-    birthM = parseInt(parts[1], 10) - 1;
-    birthD = parseInt(parts[2], 10);
-  } else if (cleanStr.includes('/')) {
-    const parts = cleanStr.split('/');
-    if (parts.length !== 3) return 'Not Available';
-    birthD = parseInt(parts[0], 10);
-    birthM = parseInt(parts[1], 10) - 1;
-    birthY = parseInt(parts[2], 10);
-  } else {
-    return 'Not Available';
-  }
-
-  if (isNaN(birthY) || isNaN(birthM) || isNaN(birthD)) return 'Not Available';
-
-  const now = new Date();
-  let age = now.getFullYear() - birthY;
-  const monthDiff = now.getMonth() - birthM;
-  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < birthD)) {
-    age--;
-  }
-  if (age < 0) return 'Not Available';
-  return `${age} Years`;
+  if (!dobStr || typeof dobStr !== 'string' || !dobStr.trim()) return '';
+  const result = calculateCalendarDuration(dobStr, undefined, {
+    isBirthDate: true,
+    fallbackInvalid: '',
+    fallbackFuture: '',
+  });
+  return (result === 'Not Available' || result === 'N/A') ? '' : result;
 }
 
 export function calculateCompletedYearsAgeNumber(dobStr?: string): number | null {
