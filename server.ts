@@ -12,6 +12,8 @@ import {
   handleReconcileUsers,
   getAdminStatus,
   handlePublicSearch,
+  verifyExportCaller,
+  handleExportEmployees,
 } from './server/adminService';
 import { isAdminConfigured } from './server/firebaseAdmin';
 import fs from 'fs';
@@ -177,6 +179,25 @@ async function startServer() {
     } catch (err: any) {
       console.error('[API PUBLIC SEARCH ERROR]:', err);
       return res.status(500).json({ success: false, error: 'Internal search error.' });
+    }
+  });
+
+  // 7. SECURE CUSTOMIZABLE EMPLOYEE EXCEL EXPORT ENDPOINT
+  app.post('/api/employees/export', async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      const caller = await verifyExportCaller(authHeader);
+      const result = await handleExportEmployees(caller, req.body?.filters, req.body?.selectedColumns);
+
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+      return res.send(result.buffer);
+    } catch (err: any) {
+      const status = err?.status || 500;
+      return res.status(status).json({
+        success: false,
+        error: err?.message || String(err),
+      });
     }
   });
 

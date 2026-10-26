@@ -1,5 +1,9 @@
 import { getAdminInstances, getAdminConfigSummary } from './firebaseAdmin';
 import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
+import { hasPermission, canAccessFarm } from '../src/utils/permissionUtils';
+import { calculateTotalService } from '../src/utils/serviceCalculator';
+import { SystemRole, UserProfile } from '../src/types';
+import * as XLSX from 'xlsx';
 
 export interface AdminCaller {
   uid: string;
@@ -1046,3 +1050,453 @@ export async function handlePublicSearch(queryVal: string) {
     },
   };
 }
+
+export interface ExportCaller {
+  uid: string;
+  email: string;
+  fullName: string;
+  role: SystemRole;
+  assignedFarmId: string;
+  assignedFarmIds: string[];
+  userProfile: UserProfile;
+  token: string;
+}
+
+export async function getAllEmployeesServer(token: string): Promise<any[]> {
+  const { db } = getAdminInstances();
+  if (db) {
+    try {
+      const snap = await db.collection('Employees').get();
+      const list: any[] = [];
+      snap.forEach((docSnap) => {
+        list.push({ employeeId: docSnap.id, ...docSnap.data() });
+      });
+      return list;
+    } catch (e) {
+      console.warn('[FIRESTORE ADMIN EMPLOYEES] Fallback to REST API:', e);
+    }
+  }
+
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Employees?pageSize=1000`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`Failed to fetch employees from Firestore: ${res.status}`);
+  const data = await res.json();
+  const docs = data.documents || [];
+  return docs.map((d: any) => {
+    const parts = d.name.split('/');
+    const docId = parts[parts.length - 1];
+    return { employeeId: docId, ...parseFirestoreFields(d.fields) };
+  });
+}
+
+export async function getAllFarmsServer(token: string): Promise<any[]> {
+  const { db } = getAdminInstances();
+  if (db) {
+    try {
+      const snap = await db.collection('Farms').get();
+      const list: any[] = [];
+      snap.forEach((docSnap) => {
+        list.push({ farmId: docSnap.id, ...docSnap.data() });
+      });
+      return list;
+    } catch (e) {
+      console.warn('[FIRESTORE ADMIN FARMS] Fallback to REST API:', e);
+    }
+  }
+
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Farms?pageSize=1000`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) return [];
+  const data = await res.json();
+  const docs = data.documents || [];
+  return docs.map((d: any) => {
+    const parts = d.name.split('/');
+    const docId = parts[parts.length - 1];
+    return { farmId: docId, ...parseFirestoreFields(d.fields) };
+  });
+}
+
+export async function verifyExportCaller(authHeader: string | undefined): Promise<ExportCaller> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    throw { status: 401, message: 'Unauthorized: Missing or invalid Authorization header.' };
+  }
+  const token = authHeader.split('Bearer ')[1]?.trim();
+  if (!token) {
+    throw { status: 401, message: 'Unauthorized: Empty bearer token provided.' };
+  }
+
+  let uid = '';
+  let email = '';
+
+  const { auth: adminAuth } = getAdminInstances();
+
+  if (adminAuth) {
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      uid = decoded.uid;
+      email = decoded.email || '';
+    } catch {
+      // Fall through to Identity Toolkit REST verification
+    }
+  }
+
+  if (!uid) {
+    try {
+      const restRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseConfig.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token }),
+        }
+      );
+      const restData = await restRes.json();
+      if (restData.users && restData.users[0]) {
+        uid = restData.users[0].localId;
+        email = restData.users[0].email || '';
+      }
+    } catch (err: any) {
+      console.warn('Identity Toolkit verification error:', err);
+    }
+  }
+
+  if (!uid) {
+    throw { status: 401, message: 'Unauthorized: Invalid or expired authentication token. Please re-login.' };
+  }
+
+  const userData = await getFirestoreUserDoc(uid, token);
+  if (!userData) {
+    throw { status: 403, message: 'Forbidden: No authorized user profile found for this account.' };
+  }
+
+  const accountStatus = userData.accountStatus || userData.status || 'Active';
+  if (accountStatus === 'Inactive') {
+    throw { status: 403, message: 'Forbidden: Your account is currently inactive.' };
+  }
+
+  const userProfile: UserProfile = {
+    userId: uid,
+    uid,
+    fullName: userData.fullName || userData.name || 'User',
+    email: email || userData.email || '',
+    role: (userData.role || userData.designation || 'Office Clerk') as SystemRole,
+    assignedFarmId: userData.assignedFarmId || userData.farmId || '',
+    assignedFarmIds: userData.assignedFarmIds || [],
+    accountStatus: accountStatus as 'Active' | 'Inactive',
+    status: accountStatus as 'Active' | 'Inactive',
+    permissions: userData.permissions,
+    createdDate: userData.createdDate || new Date().toISOString(),
+  };
+
+  const allowed = hasPermission(userProfile, 'employees', 'export');
+  if (!allowed) {
+    throw { status: 403, message: 'Forbidden: You do not have permission to export employee data.' };
+  }
+
+  return {
+    uid,
+    email: userProfile.email,
+    fullName: userProfile.fullName,
+    role: userProfile.role,
+    assignedFarmId: userProfile.assignedFarmId,
+    assignedFarmIds: userProfile.assignedFarmIds || [],
+    userProfile,
+    token,
+  };
+}
+
+export const EXPORTABLE_FIELDS_SEQUENCE: Array<{ key: string; header: string }> = [
+  { key: 'employeeId', header: 'Employee ID' },
+  { key: 'employeeName', header: 'Employee Name' },
+  { key: 'fatherName', header: 'Father Name' },
+  { key: 'designation', header: 'Designation' },
+  { key: 'farm', header: 'Farm' },
+  { key: 'joiningDate', header: 'Joining Date' },
+  { key: 'dateOfBirth', header: 'Date of Birth' },
+  { key: 'lastTransferDate', header: 'Last Transfer Date' },
+  { key: 'cnicNumber', header: 'CNIC Number' },
+  { key: 'cnicExpiryDate', header: 'CNIC Expiry Date' },
+  { key: 'location', header: 'Location' },
+  { key: 'mobileNumber', header: 'Mobile Number' },
+  { key: 'employmentStatus', header: 'Employment Status' },
+  { key: 'employeeStatus', header: 'Employee Status' },
+  { key: 'createdDate', header: 'Created Date' },
+  { key: 'totalService', header: 'Total Service' },
+  { key: 'employeeAge', header: 'Employee Age' },
+];
+
+export function calculateCompletedYearsAge(dobStr?: string): string {
+  if (!dobStr || typeof dobStr !== 'string' || !dobStr.trim()) return 'Not Available';
+  const cleanStr = dobStr.trim();
+  let birthY: number, birthM: number, birthD: number;
+  if (cleanStr.includes('-')) {
+    const parts = cleanStr.split('T')[0].split('-');
+    if (parts.length !== 3) return 'Not Available';
+    birthY = parseInt(parts[0], 10);
+    birthM = parseInt(parts[1], 10) - 1;
+    birthD = parseInt(parts[2], 10);
+  } else if (cleanStr.includes('/')) {
+    const parts = cleanStr.split('/');
+    if (parts.length !== 3) return 'Not Available';
+    birthD = parseInt(parts[0], 10);
+    birthM = parseInt(parts[1], 10) - 1;
+    birthY = parseInt(parts[2], 10);
+  } else {
+    return 'Not Available';
+  }
+
+  if (isNaN(birthY) || isNaN(birthM) || isNaN(birthD)) return 'Not Available';
+
+  const now = new Date();
+  let age = now.getFullYear() - birthY;
+  const monthDiff = now.getMonth() - birthM;
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < birthD)) {
+    age--;
+  }
+  if (age < 0) return 'Not Available';
+  return `${age} Years`;
+}
+
+export function calculateCompletedYearsAgeNumber(dobStr?: string): number | null {
+  if (!dobStr || typeof dobStr !== 'string' || !dobStr.trim()) return null;
+  const ageText = calculateCompletedYearsAge(dobStr);
+  if (ageText === 'Not Available') return null;
+  const num = parseInt(ageText, 10);
+  return isNaN(num) ? null : num;
+}
+
+export function calculateTotalServiceYearsNumber(joiningDateStr?: string): number | null {
+  if (!joiningDateStr || typeof joiningDateStr !== 'string' || !joiningDateStr.trim()) return null;
+  const cleanStr = joiningDateStr.trim();
+  let startY: number, startM: number, startD: number;
+  if (cleanStr.includes('-')) {
+    const parts = cleanStr.split('T')[0].split('-');
+    if (parts.length !== 3) return null;
+    startY = parseInt(parts[0], 10);
+    startM = parseInt(parts[1], 10) - 1;
+    startD = parseInt(parts[2], 10);
+  } else if (cleanStr.includes('/')) {
+    const parts = cleanStr.split('/');
+    if (parts.length !== 3) return null;
+    startD = parseInt(parts[0], 10);
+    startM = parseInt(parts[1], 10) - 1;
+    startY = parseInt(parts[2], 10);
+  } else {
+    return null;
+  }
+  if (isNaN(startY) || isNaN(startM) || isNaN(startD)) return null;
+
+  const startDate = new Date(startY, startM, startD);
+  const now = new Date();
+  let years = now.getFullYear() - startY;
+  const monthDiff = now.getMonth() - startM;
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < startD)) {
+    years--;
+  }
+  return years < 0 ? null : years;
+}
+
+export async function handleExportEmployees(
+  caller: ExportCaller,
+  filters: any = {},
+  selectedColumns: string[] = []
+) {
+  if (!Array.isArray(selectedColumns) || selectedColumns.length === 0) {
+    throw { status: 400, message: 'At least one column must be selected for export.' };
+  }
+
+  // 1. Fetch all employees and farms from Firestore
+  const [allEmps, allFarms] = await Promise.all([
+    getAllEmployeesServer(caller.token),
+    getAllFarmsServer(caller.token),
+  ]);
+
+  const farmMap = new Map<string, string>();
+  allFarms.forEach((f) => {
+    if (f.farmId && f.farmName) {
+      farmMap.set(f.farmId.toLowerCase(), `${f.farmName} (${f.farmId})`);
+    }
+  });
+
+  // 2. Strict Farm Scope Enforcement
+  const authorizedEmps = allEmps.filter((emp) => canAccessFarm(caller.userProfile, emp.farm));
+
+  // 3. Check requested farm filter validity
+  const reqFarm = (filters.farm || 'ALL').trim();
+  if (reqFarm !== 'ALL') {
+    if (!canAccessFarm(caller.userProfile, reqFarm)) {
+      throw {
+        status: 403,
+        message: `Forbidden: You are not authorized to access or export records for Farm "${reqFarm}".`,
+      };
+    }
+  }
+
+  // 4. Apply filters
+  const filtered = authorizedEmps.filter((emp) => {
+    // Farm filter
+    if (reqFarm !== 'ALL' && (emp.farm || '').toLowerCase() !== reqFarm.toLowerCase()) {
+      return false;
+    }
+
+    // Designation filter
+    const reqDesig = (filters.designation || 'ALL').trim();
+    if (reqDesig !== 'ALL' && (emp.designation || '').toLowerCase() !== reqDesig.toLowerCase()) {
+      return false;
+    }
+
+    // Employment Status filter
+    const reqEmpStatus = (filters.employmentStatus || 'ALL').trim();
+    if (reqEmpStatus !== 'ALL' && (emp.employmentStatus || 'Active').toLowerCase() !== reqEmpStatus.toLowerCase()) {
+      return false;
+    }
+
+    // Duty / Leave Status filter
+    const reqDutyStatus = (filters.employeeStatus || 'ALL').trim();
+    if (reqDutyStatus !== 'ALL' && (emp.employeeStatus || '').toLowerCase() !== reqDutyStatus.toLowerCase()) {
+      return false;
+    }
+
+    // Employee ID filter
+    const reqId = (filters.employeeId || '').trim().toLowerCase();
+    if (reqId && !(emp.employeeId || '').toLowerCase().includes(reqId)) {
+      return false;
+    }
+
+    // Employee Name filter
+    const reqName = (filters.employeeName || '').trim().toLowerCase();
+    if (reqName && !(emp.employeeName || '').toLowerCase().includes(reqName)) {
+      return false;
+    }
+
+    // Employment Type filter
+    const reqEmpType = (filters.employmentType || 'ALL').trim();
+    if (reqEmpType !== 'ALL' && (emp.employmentType || '').toLowerCase() !== reqEmpType.toLowerCase()) {
+      return false;
+    }
+
+    // Joining Date Range
+    const joinFrom = filters.joiningDateFrom ? String(filters.joiningDateFrom).trim().split('T')[0] : '';
+    const joinTo = filters.joiningDateTo ? String(filters.joiningDateTo).trim().split('T')[0] : '';
+    const empJoin = emp.joiningDate ? String(emp.joiningDate).trim().split('T')[0] : '';
+    if (joinFrom || joinTo) {
+      if (!empJoin) return false;
+      if (joinFrom && empJoin < joinFrom) return false;
+      if (joinTo && empJoin > joinTo) return false;
+    }
+
+    // Date of Birth Range
+    const dobFrom = filters.dobFrom ? String(filters.dobFrom).trim().split('T')[0] : '';
+    const dobTo = filters.dobTo ? String(filters.dobTo).trim().split('T')[0] : '';
+    const empDob = emp.dateOfBirth ? String(emp.dateOfBirth).trim().split('T')[0] : '';
+    if (dobFrom || dobTo) {
+      if (!empDob) return false;
+      if (dobFrom && empDob < dobFrom) return false;
+      if (dobTo && empDob > dobTo) return false;
+    }
+
+    // Age Range (Min / Max completed years)
+    const ageMin = filters.ageMin !== undefined && filters.ageMin !== '' && filters.ageMin !== null ? parseInt(String(filters.ageMin), 10) : null;
+    const ageMax = filters.ageMax !== undefined && filters.ageMax !== '' && filters.ageMax !== null ? parseInt(String(filters.ageMax), 10) : null;
+    if (ageMin !== null || ageMax !== null) {
+      const empAgeYears = calculateCompletedYearsAgeNumber(emp.dateOfBirth);
+      if (empAgeYears === null) return false;
+      if (ageMin !== null && empAgeYears < ageMin) return false;
+      if (ageMax !== null && empAgeYears > ageMax) return false;
+    }
+
+    // Total Service Range (Min / Max years)
+    const sMin = filters.serviceMinYears !== undefined && filters.serviceMinYears !== '' && filters.serviceMinYears !== null ? parseInt(String(filters.serviceMinYears), 10) : null;
+    const sMax = filters.serviceMaxYears !== undefined && filters.serviceMaxYears !== '' && filters.serviceMaxYears !== null ? parseInt(String(filters.serviceMaxYears), 10) : null;
+    if (sMin !== null || sMax !== null) {
+      const empServiceYears = calculateTotalServiceYearsNumber(emp.joiningDate);
+      if (empServiceYears === null) return false;
+      if (sMin !== null && empServiceYears < sMin) return false;
+      if (sMax !== null && empServiceYears > sMax) return false;
+    }
+
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    throw {
+      status: 400,
+      message: 'No employee records match the specified export filters.',
+    };
+  }
+
+  // 5. Build Column Ordering according to EXPORTABLE_FIELDS_SEQUENCE
+  const selectedSet = new Set(selectedColumns);
+  const activeColumns = EXPORTABLE_FIELDS_SEQUENCE.filter((col) => selectedSet.has(col.key));
+
+  if (activeColumns.length === 0) {
+    throw { status: 400, message: 'At least one valid column must be selected for export.' };
+  }
+
+  // 6. Construct Headers and Data Rows
+  const headers = activeColumns.map((col) => col.header);
+  const rows = filtered.map((emp) => {
+    return activeColumns.map((col) => {
+      switch (col.key) {
+        case 'employeeId':
+          return emp.employeeId || '—';
+        case 'employeeName':
+          return emp.employeeName || '—';
+        case 'fatherName':
+          return emp.fatherName || '—';
+        case 'designation':
+          return emp.designation || '—';
+        case 'farm':
+          return farmMap.get((emp.farm || '').toLowerCase()) || emp.farm || '—';
+        case 'joiningDate':
+          return emp.joiningDate ? String(emp.joiningDate).split('T')[0] : '—';
+        case 'dateOfBirth':
+          return emp.dateOfBirth ? String(emp.dateOfBirth).split('T')[0] : '—';
+        case 'lastTransferDate':
+          return emp.lastTransferDate || emp.transferDate ? String(emp.lastTransferDate || emp.transferDate).split('T')[0] : '—';
+        case 'cnicNumber':
+          return emp.cnicNumber || '—';
+        case 'cnicExpiryDate':
+          return emp.cnicExpiryDate ? String(emp.cnicExpiryDate).split('T')[0] : '—';
+        case 'location':
+          return emp.location || '—';
+        case 'mobileNumber':
+          return emp.mobileNumber || '—';
+        case 'employmentStatus':
+          return emp.employmentStatus || 'Active';
+        case 'employeeStatus':
+          return emp.employeeStatus || 'Present/Active';
+        case 'createdDate':
+          return emp.createdDate ? String(emp.createdDate).split('T')[0] : '—';
+        case 'totalService':
+          return calculateTotalService(emp.joiningDate);
+        case 'employeeAge':
+          return calculateCompletedYearsAge(emp.dateOfBirth);
+        default:
+          return (emp as any)[col.key] || '—';
+      }
+    });
+  });
+
+  // 7. Create Excel Worksheet & Workbook
+  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+  worksheet['!cols'] = activeColumns.map((col) => ({
+    wch: Math.max(col.header.length + 4, 16),
+  }));
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Employees');
+
+  const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
+  const dateStr = new Date().toISOString().split('T')[0];
+  const filename = `Employees_Export_${dateStr}.xlsx`;
+
+  return {
+    success: true,
+    buffer,
+    filename,
+    recordCount: filtered.length,
+  };
+}
+

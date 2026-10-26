@@ -72,6 +72,26 @@ export interface BulkImportProgress {
   errors: { row: number; empId?: string; message: string }[];
 }
 
+export const EXPORT_COLUMN_OPTIONS = [
+  { key: 'employeeId', label: 'Employee ID' },
+  { key: 'employeeName', label: 'Employee Name' },
+  { key: 'fatherName', label: 'Father Name' },
+  { key: 'designation', label: 'Designation' },
+  { key: 'farm', label: 'Farm' },
+  { key: 'joiningDate', label: 'Joining Date' },
+  { key: 'dateOfBirth', label: 'Date of Birth' },
+  { key: 'lastTransferDate', label: 'Last Transfer Date' },
+  { key: 'cnicNumber', label: 'CNIC Number' },
+  { key: 'cnicExpiryDate', label: 'CNIC Expiry Date' },
+  { key: 'location', label: 'Location' },
+  { key: 'mobileNumber', label: 'Mobile Number' },
+  { key: 'employmentStatus', label: 'Employment Status' },
+  { key: 'employeeStatus', label: 'Employee Status' },
+  { key: 'createdDate', label: 'Created Date' },
+  { key: 'totalService', label: 'Total Service (Calculated)' },
+  { key: 'employeeAge', label: 'Employee Age (Calculated)' },
+] as const;
+
 interface EmployeeManagementProps {
   initialStatusFilter?: string;
 }
@@ -129,6 +149,55 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   const [allTransfers, setAllTransfers] = useState<FarmTransferRecord[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Export Modal States
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportModalError, setExportModalError] = useState<string | null>(null);
+
+  const [exportFilters, setExportFilters] = useState({
+    farm: isPM ? 'ALL' : userFarmId,
+    designation: 'ALL',
+    employmentStatus: 'ALL',
+    employeeStatus: 'ALL',
+    employeeId: '',
+    employeeName: '',
+    employmentType: 'ALL',
+    joiningDateFrom: '',
+    joiningDateTo: '',
+    dobFrom: '',
+    dobTo: '',
+    ageMin: '',
+    ageMax: '',
+    serviceMinYears: '',
+    serviceMaxYears: '',
+  });
+
+  const [selectedExportColumns, setSelectedExportColumns] = useState<string[]>([
+    'employeeId',
+    'employeeName',
+    'fatherName',
+    'designation',
+    'farm',
+    'joiningDate',
+    'dateOfBirth',
+    'lastTransferDate',
+    'cnicNumber',
+    'cnicExpiryDate',
+    'location',
+    'mobileNumber',
+    'employmentStatus',
+    'employeeStatus',
+    'createdDate',
+    'totalService',
+    'employeeAge',
+  ]);
+
+  useEffect(() => {
+    if (!isPM && userFarmId) {
+      setExportFilters((prev) => ({ ...prev, farm: userFarmId }));
+    }
+  }, [userFarmId, isPM]);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -315,6 +384,104 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     setDobTo('');
     setJoiningDateFrom('');
     setJoiningDateTo('');
+  };
+
+  const handleClearExportFilters = () => {
+    setExportFilters({
+      farm: isPM ? 'ALL' : userFarmId,
+      designation: 'ALL',
+      employmentStatus: 'ALL',
+      employeeStatus: 'ALL',
+      employeeId: '',
+      employeeName: '',
+      employmentType: 'ALL',
+      joiningDateFrom: '',
+      joiningDateTo: '',
+      dobFrom: '',
+      dobTo: '',
+      ageMin: '',
+      ageMax: '',
+      serviceMinYears: '',
+      serviceMaxYears: '',
+    });
+    setExportModalError(null);
+  };
+
+  const handleSelectAllExportColumns = () => {
+    setSelectedExportColumns(EXPORT_COLUMN_OPTIONS.map((c) => c.key));
+    setExportModalError(null);
+  };
+
+  const handleClearExportColumns = () => {
+    setSelectedExportColumns([]);
+    setExportModalError(null);
+  };
+
+  const handleToggleExportColumn = (key: string) => {
+    setExportModalError(null);
+    setSelectedExportColumns((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const handleExecuteExcelExport = async () => {
+    setExportModalError(null);
+
+    if (selectedExportColumns.length === 0) {
+      setExportModalError('Please select at least one column to export.');
+      return;
+    }
+
+    setIsExporting(true);
+    try {
+      const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
+      const response = await fetch('/api/employees/export', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          filters: exportFilters,
+          selectedColumns: selectedExportColumns,
+        }),
+      });
+
+      if (!response.ok) {
+        const errJson = await response.json().catch(() => ({}));
+        throw new Error(errJson.error || `Export failed with HTTP status ${response.status}`);
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get('Content-Disposition');
+      let filename = `Employees_Export_${new Date().toISOString().split('T')[0]}.xlsx`;
+      if (disposition && disposition.includes('filename=')) {
+        const match = disposition.match(/filename="?([^";]+)"?/);
+        if (match && match[1]) {
+          filename = match[1];
+        }
+      }
+
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+
+      setNotification({
+        type: 'success',
+        text: `Excel file "${filename}" downloaded successfully.`,
+      });
+      setIsExportModalOpen(false);
+    } catch (err: any) {
+      console.error('[EXCEL EXPORT ERROR]:', err);
+      setExportModalError(err.message || 'Failed to download Excel export file.');
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   useEffect(() => {
@@ -1430,6 +1597,20 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   <Filter className="w-3.5 h-3.5" />
                   <span>Clear Filters</span>
                 </button>
+
+                {canExportEmployees && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportModalError(null);
+                      setIsExportModalOpen(true);
+                    }}
+                    className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Employees</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -3170,6 +3351,390 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   </>
                 )}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EXPORT EMPLOYEES DIALOG MODAL */}
+      {isExportModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden my-auto animate-fadeIn">
+            {/* Modal Header */}
+            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    Download Employees (Excel Export)
+                  </h3>
+                  <p className="text-xs text-slate-300">
+                    Filter employees and select fields for custom Excel spreadsheet generation.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(false)}
+                disabled={isExporting}
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 overflow-y-auto space-y-6 flex-1 text-xs">
+              {/* Error Alert */}
+              {exportModalError && (
+                <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 font-medium flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{exportModalError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExportModalError(null)}
+                    className="text-rose-500 hover:text-rose-800 font-bold cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              {/* Section 1: Employee Filters */}
+              <div className="space-y-3 bg-slate-50 border border-slate-200 p-4 rounded-xl">
+                <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                  <h4 className="font-bold text-slate-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <Filter className="w-3.5 h-3.5 text-blue-600" />
+                    <span>1. Employee Filters</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={handleClearExportFilters}
+                    disabled={isExporting}
+                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    Clear Export Filters
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Farm Scope
+                    </label>
+                    <select
+                      value={exportFilters.farm}
+                      onChange={(e) => setExportFilters({ ...exportFilters, farm: e.target.value })}
+                      disabled={!isPM || isExporting}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100"
+                    >
+                      {isPM && <option value="ALL">All Authorized Farms</option>}
+                      {farms
+                        .filter((f) => canAccessFarm(userProfile, f.farmId))
+                        .map((f) => (
+                          <option key={f.farmId} value={f.farmId}>
+                            {f.farmName} ({f.farmId})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Designation
+                    </label>
+                    <select
+                      value={exportFilters.designation}
+                      onChange={(e) => setExportFilters({ ...exportFilters, designation: e.target.value })}
+                      disabled={isExporting}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    >
+                      <option value="ALL">All Designations</option>
+                      {designations.map((d) => (
+                        <option key={d.designationId} value={d.designationName}>
+                          {d.designationName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Employment Status
+                    </label>
+                    <select
+                      value={exportFilters.employmentStatus}
+                      onChange={(e) => setExportFilters({ ...exportFilters, employmentStatus: e.target.value })}
+                      disabled={isExporting}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    >
+                      <option value="ALL">All Statuses</option>
+                      <option value="Active">Active</option>
+                      <option value="Inactive">Inactive</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Duty / Leave Status
+                    </label>
+                    <select
+                      value={exportFilters.employeeStatus}
+                      onChange={(e) => setExportFilters({ ...exportFilters, employeeStatus: e.target.value })}
+                      disabled={isExporting}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    >
+                      <option value="ALL">All Duty Statuses</option>
+                      <option value="Present/Active">Present / Active</option>
+                      <option value="On Leave">On Leave</option>
+                      <option value="Overdue">Overdue</option>
+                      <option value="Inactive">Inactive</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Employee ID Search
+                    </label>
+                    <input
+                      type="text"
+                      value={exportFilters.employeeId}
+                      onChange={(e) => setExportFilters({ ...exportFilters, employeeId: e.target.value })}
+                      disabled={isExporting}
+                      placeholder="Search ID..."
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Employee Name Search
+                    </label>
+                    <input
+                      type="text"
+                      value={exportFilters.employeeName}
+                      onChange={(e) => setExportFilters({ ...exportFilters, employeeName: e.target.value })}
+                      disabled={isExporting}
+                      placeholder="Search Name..."
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Joining Date Range (From - To)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <DateInput
+                        value={exportFilters.joiningDateFrom}
+                        onChange={(e) => setExportFilters({ ...exportFilters, joiningDateFrom: e.target.value })}
+                        disabled={isExporting}
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                      <DateInput
+                        value={exportFilters.joiningDateTo}
+                        onChange={(e) => setExportFilters({ ...exportFilters, joiningDateTo: e.target.value })}
+                        disabled={isExporting}
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Date of Birth Range (From - To)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <DateInput
+                        value={exportFilters.dobFrom}
+                        onChange={(e) => setExportFilters({ ...exportFilters, dobFrom: e.target.value })}
+                        disabled={isExporting}
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                      <DateInput
+                        value={exportFilters.dobTo}
+                        onChange={(e) => setExportFilters({ ...exportFilters, dobTo: e.target.value })}
+                        disabled={isExporting}
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Age Range (Years)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={exportFilters.ageMin}
+                        onChange={(e) => setExportFilters({ ...exportFilters, ageMin: e.target.value })}
+                        disabled={isExporting}
+                        placeholder="Min Age"
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={exportFilters.ageMax}
+                        onChange={(e) => setExportFilters({ ...exportFilters, ageMax: e.target.value })}
+                        disabled={isExporting}
+                        placeholder="Max Age"
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                      Total Service Range (Years)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        value={exportFilters.serviceMinYears}
+                        onChange={(e) => setExportFilters({ ...exportFilters, serviceMinYears: e.target.value })}
+                        disabled={isExporting}
+                        placeholder="Min Service Yrs"
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        value={exportFilters.serviceMaxYears}
+                        onChange={(e) => setExportFilters({ ...exportFilters, serviceMaxYears: e.target.value })}
+                        disabled={isExporting}
+                        placeholder="Max Service Yrs"
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Select Excel Columns */}
+              <div className="space-y-3 bg-white border border-slate-200 p-4 rounded-xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                  <div>
+                    <h4 className="font-bold text-slate-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>2. Select Excel Columns</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Check the fields you wish to include. Sequence will follow standard employee record format ({selectedExportColumns.length} of {EXPORT_COLUMN_OPTIONS.length} selected).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllExportColumns}
+                      disabled={isExporting}
+                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-md text-[11px] cursor-pointer disabled:opacity-50"
+                    >
+                      Select All Columns
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearExportColumns}
+                      disabled={isExporting}
+                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-md text-[11px] cursor-pointer disabled:opacity-50"
+                    >
+                      Clear Selection
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+                  {EXPORT_COLUMN_OPTIONS.map((col) => {
+                    const isChecked = selectedExportColumns.includes(col.key);
+                    const isCalculated = col.key === 'totalService' || col.key === 'employeeAge';
+                    return (
+                      <label
+                        key={col.key}
+                        className={`p-2.5 rounded-xl border flex items-center gap-2.5 transition cursor-pointer select-none ${
+                          isChecked
+                            ? isCalculated
+                              ? 'bg-purple-50/70 border-purple-200 text-purple-950 font-semibold'
+                              : 'bg-blue-50/70 border-blue-200 text-blue-950 font-semibold'
+                            : 'bg-slate-50/50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => handleToggleExportColumn(col.key)}
+                          disabled={isExporting}
+                          className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                        <span className="text-xs">{col.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Status / Loading Notification */}
+              {isExporting && (
+                <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-center gap-3 text-blue-900 font-semibold">
+                  <Loader2 className="w-5 h-5 animate-spin text-blue-600 shrink-0" />
+                  <span>Preparing Excel file, please wait...</span>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer / Actions */}
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={handleClearExportFilters}
+                disabled={isExporting}
+                className="w-full sm:w-auto px-4 py-2 text-slate-600 hover:text-slate-900 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
+              >
+                Clear Export Filters
+              </button>
+
+              <div className="w-full sm:w-auto flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsExportModalOpen(false)}
+                  disabled={isExporting}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-xs rounded-xl transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteExcelExport}
+                  disabled={isExporting || selectedExportColumns.length === 0}
+                  className={`px-6 py-2 rounded-xl font-bold text-xs shadow-sm transition flex items-center justify-center gap-2 ${
+                    isExporting || selectedExportColumns.length === 0
+                      ? 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                  }`}
+                >
+                  {isExporting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      <span>Preparing Excel...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      <span>Download Excel</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
