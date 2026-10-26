@@ -621,6 +621,19 @@ export const resolveCanonicalIslamicLeaveType = (
   );
 };
 
+// Helper to resolve canonical Islamic holiday key from LeaveType details
+export const getCanonicalIslamicHolidayKey = (lt: LeaveType): IslamicHolidayKey | null => {
+  const id = lt.leaveTypeId.toUpperCase();
+  const code = (lt.leaveCode || '').toUpperCase();
+  const name = lt.leaveTypeName.toUpperCase();
+
+  if (id.includes('MUHARRAM') || code === 'MUHARRAM' || name.includes('MUHARRAM')) return 'MUHARRAM';
+  if (id.includes('RABI') || code === 'RABI_UL_AWWAL' || name.includes('RABI')) return 'RABI_UL_AWWAL';
+  if (id.includes('FITR') || code === 'EID_UL_FITR' || name.includes('FITR')) return 'EID_UL_FITR';
+  if (id.includes('ADHA') || code === 'EID_UL_ADHA' || name.includes('ADHA')) return 'EID_UL_ADHA';
+  return null;
+};
+
 export interface CalculateIslamicScheduleParams {
   employee?: { employeeId: string; joiningDate?: string; employeeName?: string; islamicEligible?: boolean } | null;
   financialYearId?: string;
@@ -925,13 +938,16 @@ export const calculateEmployeeIslamicSchedule = ({
       const serviceCheck = checkLeaveServiceEligibility(employee, cfItem.lt);
       const isServiceEligible = serviceCheck.eligible;
 
+      const canonicalKey = getCanonicalIslamicHolidayKey(cfItem.lt);
       const matchingEvent = (holidayEvents || []).find(
         (ev) =>
-          ev.eventId === cfItem.leaveTypeId ||
-          (cfItem.lt.leaveCode && ev.holidayKey === cfItem.lt.leaveCode.toUpperCase()) ||
-          (cfItem.leaveTypeId && cfItem.leaveTypeId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
-          (ev.eventName && ev.eventName.toLowerCase().includes(cfItem.leaveTypeName.toLowerCase())) ||
-          (cfItem.leaveTypeName && cfItem.leaveTypeName.toLowerCase().includes(ev.eventName?.toLowerCase()))
+          (canonicalKey
+            ? ev.holidayKey === canonicalKey
+            : ev.eventId === cfItem.leaveTypeId ||
+              (cfItem.lt.leaveCode && ev.holidayKey === cfItem.lt.leaveCode.toUpperCase()) ||
+              (cfItem.leaveTypeId && cfItem.leaveTypeId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
+              (ev.eventName && ev.eventName.toLowerCase().includes(cfItem.leaveTypeName.toLowerCase())) ||
+              (cfItem.leaveTypeName && cfItem.leaveTypeName.toLowerCase().includes(ev.eventName?.toLowerCase())))
       );
 
       let state: 'CARRIED_FORWARD' | 'CONSUMED' | 'LOCKED' = 'CARRIED_FORWARD';
@@ -987,14 +1003,17 @@ export const calculateEmployeeIslamicSchedule = ({
       ? (islSetup.selected ? (islSetup.days || 0) : 0)
       : quotaSetup?.basicQuotas?.[lt.leaveTypeId];
     const bal = balances ? (balances as Record<string, any>)[lt.leaveTypeId] : undefined;
+    const canonicalKey = getCanonicalIslamicHolidayKey(lt);
     const matchingEvent = (holidayEvents || []).find(
       (ev) =>
         (ev.financialYearId ? ev.financialYearId === financialYearId : true) &&
-        (ev.eventId === lt.leaveTypeId ||
-        (lt.leaveCode && ev.holidayKey === lt.leaveCode.toUpperCase()) ||
-        (lt.leaveTypeId && lt.leaveTypeId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
-        (ev.eventName && ev.eventName.toLowerCase().includes(lt.leaveTypeName.toLowerCase())) ||
-        (lt.leaveTypeName && lt.leaveTypeName.toLowerCase().includes(ev.eventName?.toLowerCase())))
+        (canonicalKey
+          ? ev.holidayKey === canonicalKey
+          : ev.eventId === lt.leaveTypeId ||
+            (lt.leaveCode && ev.holidayKey === lt.leaveCode.toUpperCase()) ||
+            (lt.leaveTypeId && lt.leaveTypeId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
+            (ev.eventName && ev.eventName.toLowerCase().includes(lt.leaveTypeName.toLowerCase())) ||
+            (lt.leaveTypeName && lt.leaveTypeName.toLowerCase().includes(ev.eventName?.toLowerCase())))
     );
 
     // Islamic Holidays do not require employee quota setup or individual employee quota records.
@@ -1002,8 +1021,10 @@ export const calculateEmployeeIslamicSchedule = ({
     let baseQuota = 0;
     if (isUnlimited) {
       baseQuota = 999999;
-    } else if (matchingEvent && typeof matchingEvent.declaredDays === 'number') {
-      baseQuota = matchingEvent.declaredDays;
+    } else if (matchingEvent && (typeof matchingEvent.approvedDays === 'number' || typeof matchingEvent.declaredDays === 'number')) {
+      baseQuota = Number(matchingEvent.approvedDays ?? matchingEvent.declaredDays);
+    } else if (matchingEvent && Array.isArray(matchingEvent.eventDates) && matchingEvent.eventDates.length > 0) {
+      baseQuota = matchingEvent.eventDates.length;
     } else if (qDoc) {
       baseQuota = qDoc.revisedQuota !== undefined && qDoc.revisedQuota !== null
         ? qDoc.revisedQuota
@@ -1081,3 +1102,5 @@ export const calculateEmployeeIslamicSchedule = ({
     totalCarriedForward: cfEntitlements.reduce((sum, e) => sum + e.entitledDays, 0),
   };
 };
+
+

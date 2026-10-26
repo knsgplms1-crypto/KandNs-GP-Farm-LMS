@@ -67,6 +67,9 @@ import {
   ISLAMIC_HOLIDAY_KEYS,
   getPreviousAndCurrentHijriYears,
   getHijriYearNumber,
+  getCanonicalIslamicHolidayKey,
+  isIslamicCategory,
+  isEidIslamicCategory,
 } from '../../utils/islamicLeaveUtils';
 import { LeaveBreakdownTable } from '../LeaveBreakdownTable';
 import {
@@ -187,7 +190,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         employeeName: selectedEmployee.employeeName,
         farmId: selectedEmployee.farm || userFarmId || '',
         opportunityId: forfeitTarget.opportunityId,
-        category: forfeitTarget.category,
+        category: forfeitTarget.category as any,
         financialYearId: forfeitTarget.financialYearId,
         leaveTypeId: forfeitTarget.leaveTypeId || '',
         leaveTypeName: forfeitTarget.leaveTypeName,
@@ -247,32 +250,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }
   };
 
-  // Handle Unforfeit of a leave opportunity
-  const handleUnforfeit = async (opportunityId: string, category: string, leaveTypeName: string, financialYearId: string) => {
-    if (!selectedEmployee) return;
-    setForfeiting(true);
-    try {
-      const docId = `${selectedEmployee.employeeId}_${opportunityId}`;
-      await deleteDoc(doc(db, 'LeaveForfeitures', docId));
-      try {
-        await deleteDoc(doc(db, 'LeaveForfeitures', opportunityId));
-      } catch {}
-
-      setEmployeeForfeitures((prev) => {
-        const copy = { ...prev };
-        delete copy[opportunityId];
-        delete copy[docId];
-        return copy;
-      });
-
-      onSuccess(`Successfully unforfeited "${leaveTypeName}". Opportunity is now restored to eligible state.`);
-    } catch (err: any) {
-      console.error('Error unforfeiting leave:', err);
-      setStepError(`Failed to unforfeit: ${err.message || 'Unknown error'}`);
-    } finally {
-      setForfeiting(false);
-    }
+  // Forfeiture architecture is permanent, manual, persisted to Firestore, and has no undo/restore
+  const handleUnforfeit = (_targetId?: string, _category?: string, _name?: string, _fy?: string) => {
+    // Permanent forfeiture has no undo/restore
   };
+
 
   // Employee search filter & autocomplete inside Step 1
   const [empSearchFilter, setEmpSearchFilter] = useState('');
@@ -605,61 +587,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       : 0;
   };
 
-  // Authoritative balance calculation for Islamic holidays based on Leave Type Management & Quotas
-  const getIslamicLeaveRemainingBalance = (lt?: LeaveType): number => {
-    if (!lt) return 0;
-    if ((selectedEmployee as any)?.islamicEligible === false) return 0;
-    const isUnlimited = lt.quotaType === 'Unlimited';
-    if (isUnlimited) return 999999;
-
-    // Check if we have the authoritative schedule entitlement calculated
-    const schedEnt = islamicSchedule?.currentFyEntitlements?.find((e) => e.leaveTypeId === lt.leaveTypeId);
-    if (schedEnt) {
-      return schedEnt.remainingDays;
-    }
-
-    const quotaDoc = employeeFYQuotas[lt.leaveTypeId];
-    const islSetup = employeeQuotaSetup?.islamicHolidays?.[lt.leaveTypeId] || (
-      employeeQuotaSetup?.islamicHolidays ? Object.entries(employeeQuotaSetup.islamicHolidays).find(([k]) => k.includes(lt.leaveTypeId) || (lt.leaveCode && k.includes(lt.leaveCode)))?.[1] : undefined
-    );
-    const setupQuota = islSetup !== undefined
-      ? (islSetup.selected ? (islSetup.days || 0) : 0)
-      : employeeQuotaSetup?.basicQuotas?.[lt.leaveTypeId];
-    const bal = employeeBalances[lt.leaveTypeId];
-
-    const targetFYId = getFinancialYearFromDate(leaveStartDate);
-    const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(targetFYId);
-
-    const usage = selectedEmployee
-      ? calculateAuthoritativeLeaveUsage({
-          employeeId: selectedEmployee.employeeId,
-          leaveTypeId: lt.leaveTypeId,
-          financialYearId: targetFYId,
-          fyStartDate: fyStart,
-          fyEndDate: fyEnd,
-          leaveRecords: allLeaveRecords,
-          extensions: employeeExtensions,
-          closures: employeeClosures,
-        })
-      : { netUsedDays: 0 };
-
-    let baseQuota = 0;
-    if (quotaDoc) {
-      baseQuota = quotaDoc.revisedQuota !== undefined && quotaDoc.revisedQuota !== null
-        ? quotaDoc.revisedQuota
-        : (quotaDoc.originalQuota ?? 0);
-    } else if (islSetup !== undefined && islSetup.selected) {
-      baseQuota = islSetup.days || 0;
-    } else if (setupQuota !== undefined && setupQuota > 0) {
-      baseQuota = setupQuota;
-    } else if (bal && bal.totalQuota !== undefined && bal.totalQuota !== null) {
-      baseQuota = bal.totalQuota;
-    } else {
-      baseQuota = lt.maximumQuota ?? lt.totalQuota ?? lt.maxAllowedPerRequest ?? 2;
-    }
-
-    return Math.max(0, baseQuota - usage.netUsedDays);
-  };
 
   // Dynamic Categorization of Leave Types
   const isCardCategory = (lt: LeaveType) => {
@@ -697,13 +624,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   }, [leaveTypes]);
   const eidLeaves = eligibleIslamicLeaveTypes;
 
+  // Target Financial Year derived dynamically from leaveStartDate
+  const targetFYId = React.useMemo(() => getFinancialYearFromDate(leaveStartDate), [leaveStartDate]);
+  const prevFYId = React.useMemo(() => getPreviousFinancialYearId(targetFYId), [targetFYId]);
+
   // Authoritative dynamic two-pool Islamic Holidays schedule for selected employee & FY
   const islamicSchedule: IslamicHolidaysScheduleResult | null = React.useMemo(() => {
     if (!selectedEmployee) return null;
-    const fyId = getFinancialYearFromDate(leaveStartDate);
     return calculateEmployeeIslamicSchedule({
       employee: selectedEmployee,
-      financialYearId: fyId,
+      financialYearId: targetFYId,
       islamicLeaveTypes: eidLeaves,
       holidayEvents: islamicHolidayEvents,
       leaveRecords: allLeaveRecords,
@@ -716,7 +646,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     });
   }, [
     selectedEmployee,
-    leaveStartDate,
+    targetFYId,
     eidLeaves,
     islamicHolidayEvents,
     allLeaveRecords,
@@ -728,15 +658,183 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     employeeBalances,
   ]);
 
+  // Authoritative resolver for Islamic Holiday events, LeaveTypes, and keys across ALL Islamic holiday types
+  const resolveIslamicEventInfo = (rawKey: string, targetFinancialYearId?: string) => {
+    const isCF = rawKey.startsWith('CF_');
+    const sourceFY = isCF ? rawKey.split('_')[1] : (targetFinancialYearId || targetFYId);
+    const keyWithoutCF = isCF ? rawKey.split('_').slice(3).join('_') : rawKey;
+    const cleanKeyUpper = keyWithoutCF.toUpperCase().trim();
+
+    // 1. Direct event match in islamicHolidayEvents
+    let event = (islamicHolidayEvents || []).find((ev) => {
+      if (ev.eventId === rawKey || ev.eventId === keyWithoutCF) return true;
+      const evFY = ev.financialYearId || (ev.eventId.startsWith('FY-') ? ev.eventId.split('_')[0] : '');
+      const fyMatch = !evFY || evFY === sourceFY;
+      if (!fyMatch) return false;
+      if (ev.holidayKey && cleanKeyUpper.includes(ev.holidayKey.toUpperCase())) return true;
+      if ((ev as any).leaveTypeId && ((ev as any).leaveTypeId === keyWithoutCF || cleanKeyUpper.includes(String((ev as any).leaveTypeId).toUpperCase()))) return true;
+      if (ev.relatedLeaveTypeId && (ev.relatedLeaveTypeId === keyWithoutCF || cleanKeyUpper.includes(ev.relatedLeaveTypeId.toUpperCase()))) return true;
+      if (ev.eventName && cleanKeyUpper.includes(ev.eventName.toUpperCase())) return true;
+      return false;
+    });
+
+    // 2. Resolve canonical holiday key generically
+    const canonicalKey = (
+      event?.holidayKey ||
+      ISLAMIC_HOLIDAY_KEYS.find((k) => cleanKeyUpper.includes(k.toUpperCase())) ||
+      (cleanKeyUpper.includes('MUHARRAM') ? 'MUHARRAM' :
+       cleanKeyUpper.includes('RABI') ? 'RABI_UL_AWWAL' :
+       cleanKeyUpper.includes('FITR') ? 'EID_UL_FITR' :
+       cleanKeyUpper.includes('ADHA') ? 'EID_UL_ADHA' : null)
+    ) as IslamicHolidayKey | null;
+
+    if (!event && canonicalKey) {
+      event = (islamicHolidayEvents || []).find((ev) => {
+        const evFY = ev.financialYearId || (ev.eventId.startsWith('FY-') ? ev.eventId.split('_')[0] : '');
+        return (!evFY || evFY === sourceFY) && ev.holidayKey === canonicalKey;
+      });
+    }
+
+    // 3. Resolve LeaveType
+    let lt = leaveTypes.find((l) => l.leaveTypeId === keyWithoutCF || l.leaveTypeId === rawKey);
+    if (!lt && (canonicalKey || event)) {
+      lt = leaveTypes.find((l) => {
+        if (!isEidIslamicCategory(l)) return false;
+        const code = (l.leaveCode || '').toUpperCase();
+        const cKey = (canonicalKey || event?.holidayKey || '').toUpperCase();
+        return code === cKey || cKey.includes(code) || code.includes(cKey) ||
+          (l.leaveTypeName && event?.eventName && l.leaveTypeName.toLowerCase().includes(event.eventName.toLowerCase()));
+      }) || undefined;
+    }
+    if (!lt && (event || canonicalKey)) {
+      const defaultName = canonicalKey ? HOLIDAY_KEY_DEFAULTS[canonicalKey]?.eventName : keyWithoutCF;
+      lt = {
+        leaveTypeId: event?.eventId || keyWithoutCF,
+        leaveTypeName: event?.eventName || defaultName || keyWithoutCF,
+        leaveCode: event?.holidayKey || canonicalKey || keyWithoutCF,
+        category: 'Islamic Holidays',
+        quotaType: 'Standard',
+        maximumQuota: event?.approvedDays || event?.declaredDays || (canonicalKey ? HOLIDAY_KEY_DEFAULTS[canonicalKey]?.defaultDays : 2),
+        status: 'Active',
+        displayOrder: 99,
+        createdDate: '',
+      };
+    }
+
+    const isIslamic = Boolean(
+      (lt && isEidIslamicCategory(lt)) ||
+      event ||
+      canonicalKey ||
+      rawKey.includes('ISL') ||
+      rawKey.includes('EID') ||
+      keyWithoutCF.includes('ISL') ||
+      keyWithoutCF.includes('EID')
+    );
+
+    return {
+      isIslamic,
+      event,
+      canonicalKey,
+      leaveType: lt,
+      isCarriedForward: isCF,
+      sourceFinancialYearId: sourceFY,
+      keyWithoutCF,
+    };
+  };
+
+  // Authoritative balance calculation for Islamic holidays based on authoritative event configuration
+  const getIslamicLeaveRemainingBalance = (ltOrKey?: LeaveType | string): number => {
+    if (!ltOrKey) return 0;
+    if ((selectedEmployee as any)?.islamicEligible === false) return 0;
+
+    const rawKey = typeof ltOrKey === 'string' ? ltOrKey : ltOrKey.leaveTypeId;
+    const { event, canonicalKey, leaveType: resolvedLt, isCarriedForward } = resolveIslamicEventInfo(rawKey, targetFYId);
+
+    const lt = typeof ltOrKey === 'object' ? ltOrKey : resolvedLt;
+    if (lt?.quotaType === 'Unlimited') return 999999;
+
+    // 1. Authoritative check via islamicSchedule
+    if (islamicSchedule) {
+      if (isCarriedForward) {
+        const cfEnt = islamicSchedule.cfEntitlements?.find((e) =>
+          e.token === rawKey ||
+          e.leaveTypeId === rawKey ||
+          (e.matchingEvent && e.matchingEvent.eventId === rawKey) ||
+          (canonicalKey && (e.matchingEvent?.holidayKey === canonicalKey || getCanonicalIslamicHolidayKey(e.leaveType) === canonicalKey))
+        );
+        if (cfEnt) {
+          return cfEnt.remainingDays;
+        }
+      } else {
+        const curEnt = islamicSchedule.currentFyEntitlements?.find((e) =>
+          e.leaveTypeId === rawKey ||
+          e.token === rawKey ||
+          (e.matchingEvent && (e.matchingEvent.eventId === rawKey || (event && e.matchingEvent.eventId === event.eventId))) ||
+          (canonicalKey && (e.matchingEvent?.holidayKey === canonicalKey || getCanonicalIslamicHolidayKey(e.leaveType) === canonicalKey))
+        );
+        if (curEnt) {
+          return curEnt.remainingDays;
+        }
+      }
+    }
+
+    // 2. Direct event entitlement fallback using authoritative IslamicHolidayEvents configuration
+    if (event) {
+      if (event.status === 'Inactive') return 0;
+      const approvedDuration = event.approvedDays || event.declaredDays || (event.eventDates ? event.eventDates.length : 0) || (canonicalKey ? HOLIDAY_KEY_DEFAULTS[canonicalKey]?.defaultDays : 2);
+      if (!selectedEmployee) return approvedDuration;
+
+      let usedDays = 0;
+      (allLeaveRecords || []).forEach((rec) => {
+        if (!rec || rec.employeeId !== selectedEmployee.employeeId) return;
+        const st = String(rec.status || '').toLowerCase();
+        if (st === 'cancelled' || st === 'rejected') return;
+        const types = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
+        types.forEach((slt: any) => {
+          if (!slt) return;
+          const matchEv =
+            slt.token === event.eventId ||
+            slt.opportunityId === event.eventId ||
+            slt.leaveTypeId === event.eventId ||
+            ((event as any).leaveTypeId && slt.leaveTypeId === (event as any).leaveTypeId) ||
+            (event.relatedLeaveTypeId && slt.leaveTypeId === event.relatedLeaveTypeId) ||
+            (canonicalKey && String(slt.leaveTypeName || '').toUpperCase().includes(canonicalKey)) ||
+            (Array.isArray(slt.consumedEntitlements) && (slt.consumedEntitlements.includes(event.eventId) || ((event as any).leaveTypeId && slt.consumedEntitlements.includes((event as any).leaveTypeId))));
+          if (matchEv) {
+            usedDays += Number(slt.days || 0);
+          }
+        });
+      });
+      return Math.max(0, approvedDuration - usedDays);
+    }
+
+    // Strictly 0 if no authoritative entitlement exists - NEVER fall back to standard quota or balances
+    return 0;
+  };
+
+  const isIslamicAllocationKey = (key: string): boolean => {
+    const isCF = key.startsWith('CF_');
+    const keyWithoutCF = isCF ? key.split('_').slice(3).join('_') : key;
+    const cleanKeyUpper = keyWithoutCF.toUpperCase().trim();
+    if (cleanKeyUpper.includes('ISL') || cleanKeyUpper.includes('EID')) return true;
+    if (ISLAMIC_HOLIDAY_KEYS.some((k) => cleanKeyUpper.includes(k))) return true;
+    if ((islamicHolidayEvents || []).some((ev) => ev.eventId === key || ev.eventId === keyWithoutCF)) return true;
+    if (eidLeaves.some((lt) => lt.leaveTypeId === key || lt.leaveTypeId === keyWithoutCF)) return true;
+    return false;
+  };
+
   // Total days calculations
   const totalAssignedDays = Object.values(allocatedDays).reduce((sum, d) => sum + (d || 0), 0);
 
   const calculateSubtotal = (typesList: LeaveType[]) => {
     let sum = 0;
+    const isTypesListIslamic = typesList.length > 0 && typesList.every(isEidIslamicCategory);
     for (const [key, d] of Object.entries(allocatedDays)) {
       if (!d || d <= 0) continue;
       const baseId = key.startsWith('CF_') ? key.split('_').slice(3).join('_') : key;
       if (typesList.some((lt) => lt.leaveTypeId === key || lt.leaveTypeId === baseId)) {
+        sum += d;
+      } else if (isTypesListIslamic && isIslamicAllocationKey(key)) {
         sum += d;
       }
     }
@@ -772,10 +870,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     return `${prefix}${String(nextSeq).padStart(6, '0')}`;
   };
 
-  // Target Financial Year derived dynamically from leaveStartDate
-  const targetFYId = React.useMemo(() => getFinancialYearFromDate(leaveStartDate), [leaveStartDate]);
-  const prevFYId = React.useMemo(() => getPreviousFinancialYearId(targetFYId), [targetFYId]);
-
   // Authoritative Leave Pass allocations calculated directly from the NEW Architecture:
   // (New Leave Types Master + Employee Quota Setup + Central Quota Balance + Selected Financial Year + Current selections)
   const leavePassAllocations = React.useMemo(() => {
@@ -788,14 +882,26 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         const isCF = rawLtId.startsWith('CF_');
         const ltId = isCF ? rawLtId.split('_').slice(3).join('_') : rawLtId;
         const sourceFYIdFromToken = isCF ? rawLtId.split('_')[1] : targetFYId;
-        const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+        const islInfo = resolveIslamicEventInfo(rawLtId, targetFYId);
+        const isIsl = islInfo.isIslamic;
+        const lt = islInfo.leaveType || leaveTypes.find((l) => l.leaveTypeId === ltId);
         const isUnlimited = !isCF && lt?.quotaType === 'Unlimited';
         const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
         const isGaz = lt ? isGazettedCategory(lt) : false;
-        const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID');
 
-        const cfIslamicEnt = isCF && isIsl && islamicSchedule ? islamicSchedule.cfEntitlements.find((e) => e.token === rawLtId) : null;
-        const currentFyIslamicEnt = !isCF && isIsl && islamicSchedule ? islamicSchedule.currentFyEntitlements.find((e) => e.leaveTypeId === ltId) : null;
+        const cfIslamicEnt = isCF && isIsl && islamicSchedule ? islamicSchedule.cfEntitlements.find((e) =>
+          e.token === rawLtId ||
+          e.leaveTypeId === ltId ||
+          (e.matchingEvent && e.matchingEvent.eventId === rawLtId) ||
+          (islInfo.canonicalKey && (e.matchingEvent?.holidayKey === islInfo.canonicalKey || getCanonicalIslamicHolidayKey(e.leaveType) === islInfo.canonicalKey))
+        ) : null;
+
+        const currentFyIslamicEnt = !isCF && isIsl && islamicSchedule ? islamicSchedule.currentFyEntitlements.find((e) =>
+          e.leaveTypeId === ltId ||
+          e.token === rawLtId ||
+          (e.matchingEvent && (e.matchingEvent.eventId === rawLtId || (islInfo.event && e.matchingEvent.eventId === islInfo.event.eventId))) ||
+          (islInfo.canonicalKey && (e.matchingEvent?.holidayKey === islInfo.canonicalKey || getCanonicalIslamicHolidayKey(e.leaveType) === islInfo.canonicalKey))
+        ) : null;
 
         const gazEnts = isGaz && gazettedSchedule ? gazettedSchedule.entitlements.filter((e) => e.leaveTypeId === ltId) : [];
         const gazEarnedCount = gazEnts.filter((e) => e.state !== 'LOCKED').length;
@@ -835,7 +941,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           : isGaz && gazettedSchedule
           ? gazEarnedCount
           : isIsl
-          ? (quotaDoc ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) : (employeeQuotaSetup?.islamicHolidays?.[ltId]?.selected ? (employeeQuotaSetup.islamicHolidays[ltId].days || 0) : (setupQuota !== undefined && setupQuota > 0 ? setupQuota : (bal?.totalQuota ?? (lt?.maximumQuota ?? lt?.totalQuota ?? lt?.maxAllowedPerRequest ?? 0)))))
+          ? (islInfo.event?.approvedDays || islInfo.event?.declaredDays || (islInfo.canonicalKey ? HOLIDAY_KEY_DEFAULTS[islInfo.canonicalKey]?.defaultDays : 2))
           : quotaDoc
           ? (quotaDoc.revisedQuota || quotaDoc.originalQuota || 0) + (quotaDoc.carryForward || 0)
           : setupQuota !== undefined
@@ -852,7 +958,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           : isGaz && gazettedSchedule
           ? gazConsumedCount
           : isIsl
-          ? usage.netUsedDays
+          ? (typeof assignedEntitlement === 'number' ? Math.max(0, assignedEntitlement - getIslamicLeaveRemainingBalance(rawLtId)) : 0)
           : (quotaDoc !== undefined || setupQuota !== undefined)
           ? usage.netUsedDays
           : (bal?.used ?? 0);
@@ -869,7 +975,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           : isGaz && gazettedSchedule
           ? gazAvailableCount
           : isIsl
-          ? (currentFyIslamicEnt ? currentFyIslamicEnt.remainingDays : getIslamicLeaveRemainingBalance(lt))
+          ? getIslamicLeaveRemainingBalance(rawLtId)
           : typeof assignedEntitlement === 'number'
           ? Math.max(0, assignedEntitlement - (typeof previouslyUsed === 'number' ? previouslyUsed : 0))
           : (bal?.remaining ?? 0);
@@ -884,10 +990,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         return {
           ltId: rawLtId,
           leaveTypeName: isCF
-            ? `${lt?.leaveTypeName || ltId} (Carried Forward from ${sourceFYIdFromToken})`
-            : (lt?.leaveTypeName || ltId),
-          leaveCode: lt?.leaveCode || ltId,
-          category: lt?.category || (isMonthlyOff ? 'Monthly Off Leaves' : isGaz ? 'Gazetted Leaves' : isIsl ? 'Islamic Holidays' : 'Card Leaves'),
+            ? `${cfIslamicEnt?.leaveTypeName || lt?.leaveTypeName || islInfo.event?.eventName || ltId} (Carried Forward from ${sourceFYIdFromToken})`
+            : (currentFyIslamicEnt?.leaveTypeName || lt?.leaveTypeName || islInfo.event?.eventName || ltId),
+          leaveCode: lt?.leaveCode || islInfo.canonicalKey || ltId,
+          category: isIsl ? 'Islamic Holidays' : (lt?.category || (isMonthlyOff ? 'Monthly Off Leaves' : isGaz ? 'Gazetted Leaves' : 'Card Leaves')),
           assignedEntitlement,
           previouslyUsed,
           availableBefore,
@@ -896,7 +1002,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           isUnlimited,
           isCarriedForward: isCF,
           sourceFinancialYearId: sourceFYIdFromToken,
-          maxAllowedPerRequest: lt?.maxAllowedPerRequest,
+          maxAllowedPerRequest: lt?.maxAllowedPerRequest || islInfo.event?.approvedDays || islInfo.event?.declaredDays,
         };
       });
   }, [
@@ -978,24 +1084,44 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if ((selectedEmployee as any)?.islamicEligible === false) {
         return { valid: false, error: 'Employee is marked Not Eligible for Islamic Holidays in profile.' };
       }
-      for (const lt of eidLeaves) {
-        const requested = allocatedDays[lt.leaveTypeId] || 0;
-        if (requested > 0) {
-          const isUnlimited = lt.quotaType === 'Unlimited';
-          const remaining = getIslamicLeaveRemainingBalance(lt);
-          if (!isUnlimited && requested > remaining) {
-            return {
-              valid: false,
-              error: `Requested ${requested} day(s) for "${lt.leaveTypeName}" exceeds available entitlement of ${remaining} days.`,
-            };
-          }
+      for (const [rawLtId, requested] of Object.entries(allocatedDays)) {
+        if (!requested || requested <= 0) continue;
+        const islInfo = resolveIslamicEventInfo(rawLtId, targetFYId);
+        if (!islInfo.isIslamic) continue;
+
+        const displayName = islInfo.leaveType?.leaveTypeName || islInfo.event?.eventName || rawLtId;
+
+        // Check if event is inactive/unapproved
+        if (islInfo.event && islInfo.event.status === 'Inactive') {
+          return {
+            valid: false,
+            error: `Islamic Holiday event "${displayName}" is not active or approved for assignment.`,
+          };
+        }
+
+        const remaining = getIslamicLeaveRemainingBalance(rawLtId);
+        const isUnlimited = islInfo.leaveType?.quotaType === 'Unlimited';
+
+        if (!isUnlimited && requested > remaining) {
+          return {
+            valid: false,
+            error: `Requested ${requested} day(s) for "${displayName}" exceeds available entitlement of ${remaining} days.`,
+          };
+        }
+
+        const maxReq = islInfo.leaveType?.maxAllowedPerRequest || islInfo.event?.approvedDays || islInfo.event?.declaredDays;
+        if (!isUnlimited && maxReq && requested > maxReq) {
+          return {
+            valid: false,
+            error: `Requested ${requested} days for "${displayName}" exceeds Maximum Request rule of ${maxReq} days.`,
+          };
         }
       }
     }
 
     // Available Balance sufficiency & Max Allowed Per Request rule check
     for (const alloc of leavePassAllocations) {
-      const isIslAlloc = alloc.category === 'Islamic Holidays' || alloc.category === 'Eid Leaves' || alloc.ltId?.includes('ISL') || alloc.ltId?.includes('EID') || alloc.ltId?.includes('MUHARRAM') || alloc.ltId?.includes('RABI') || alloc.ltId?.startsWith('CF_');
+      const isIslAlloc = alloc.category === 'Islamic Holidays' || alloc.category === 'Eid Leaves' || isIslamicCategory(alloc.category) || isIslamicCategory(alloc.leaveTypeName) || isIslamicCategory(alloc.ltId);
       if (isIslAlloc) {
         if (alloc.maxAllowedPerRequest && alloc.requestedDays > alloc.maxAllowedPerRequest) {
           return {
@@ -1464,23 +1590,35 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       return { ok: false, message: 'This employee is configured as Not Eligible for Islamic Holidays in Employee Leave Setup.' };
     }
     if (eidDays > 0) {
-      for (const lt of eidLeaves) {
-        const requested = allocatedDays[lt.leaveTypeId] || 0;
-        if (requested > 0) {
-          const isUnlimited = lt.quotaType === 'Unlimited';
-          const remaining = getIslamicLeaveRemainingBalance(lt);
-          if (!isUnlimited && requested > remaining) {
-            return {
-              ok: false,
-              message: `Requested ${requested} day(s) for "${lt.leaveTypeName}" exceeds remaining available entitlement (${remaining} days available).`,
-            };
-          }
-          if (!isUnlimited && lt.maxAllowedPerRequest && requested > lt.maxAllowedPerRequest) {
-            return {
-              ok: false,
-              message: `Maximum allowed per request for "${lt.leaveTypeName}" is ${lt.maxAllowedPerRequest} days (requested: ${requested}).`,
-            };
-          }
+      for (const [rawLtId, requested] of Object.entries(allocatedDays)) {
+        if (!requested || requested <= 0) continue;
+        const islInfo = resolveIslamicEventInfo(rawLtId, targetFYId);
+        if (!islInfo.isIslamic) continue;
+
+        const displayName = islInfo.leaveType?.leaveTypeName || islInfo.event?.eventName || rawLtId;
+        if (islInfo.event && islInfo.event.status === 'Inactive') {
+          return {
+            ok: false,
+            message: `Islamic Holiday event "${displayName}" is inactive or not approved for assignment.`,
+          };
+        }
+
+        const isUnlimited = islInfo.leaveType?.quotaType === 'Unlimited';
+        const remaining = getIslamicLeaveRemainingBalance(rawLtId);
+
+        if (!isUnlimited && requested > remaining) {
+          return {
+            ok: false,
+            message: `Requested ${requested} day(s) for "${displayName}" exceeds remaining available entitlement (${remaining} days available).`,
+          };
+        }
+
+        const maxReq = islInfo.leaveType?.maxAllowedPerRequest || islInfo.event?.approvedDays || islInfo.event?.declaredDays;
+        if (!isUnlimited && maxReq && requested > maxReq) {
+          return {
+            ok: false,
+            message: `Maximum allowed per request for "${displayName}" is ${maxReq} days (requested: ${requested}).`,
+          };
         }
       }
       if (islamicSchedule?.cfEntitlements) {
@@ -1510,10 +1648,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     for (const [rawLtId, days] of activeAllocatedTypes) {
       const isCF = rawLtId.startsWith('CF_');
       const ltId = isCF ? rawLtId.split('_').slice(3).join('_') : rawLtId;
-      const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+      const islInfo = resolveIslamicEventInfo(rawLtId, targetFYId);
+      const isIsl = islInfo.isIslamic;
+      const lt = islInfo.leaveType || leaveTypes.find((l) => l.leaveTypeId === ltId);
       const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
       const isGaz = lt ? isGazettedCategory(lt) : false;
-      const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID') || rawLtId.includes('ISL') || rawLtId.includes('EID');
 
       if (isCombined && lt && lt.allowCombinedLeave === false) {
         return {
@@ -1521,7 +1660,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           message: `Combined Leave is not permitted for leave type "${lt.leaveTypeName}".`,
         };
       }
-      if (lt && lt.quotaType !== 'Unlimited' && !isGaz && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
+      if (lt && lt.quotaType !== 'Unlimited' && !isGaz && !isIsl && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
         return {
           ok: false,
           message: `Maximum allowed per request for ${lt.leaveTypeName} is ${lt.maxAllowedPerRequest} days (requested: ${days}).`,
@@ -1535,11 +1674,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       // Check balance per pool
       let remaining = 0;
       if (isCF && isIsl) {
-        const cfEnt = islamicSchedule?.cfEntitlements?.find((e) => e.token === rawLtId);
-        remaining = cfEnt ? cfEnt.remainingDays : 0;
+        const cfEnt = islamicSchedule?.cfEntitlements?.find((e) =>
+          e.token === rawLtId || e.leaveTypeId === ltId || (e.matchingEvent && e.matchingEvent.eventId === rawLtId)
+        );
+        remaining = cfEnt ? cfEnt.remainingDays : getIslamicLeaveRemainingBalance(rawLtId);
       } else if (isIsl) {
-        const curEnt = islamicSchedule?.currentFyEntitlements?.find((e) => e.leaveTypeId === ltId);
-        remaining = curEnt ? curEnt.remainingDays : getIslamicLeaveRemainingBalance(lt);
+        const curEnt = islamicSchedule?.currentFyEntitlements?.find((e) =>
+          e.leaveTypeId === ltId || e.token === rawLtId || (e.matchingEvent && (e.matchingEvent.eventId === rawLtId || (islInfo.event && e.matchingEvent.eventId === islInfo.event.eventId))) ||
+          (islInfo.canonicalKey && (e.matchingEvent?.holidayKey === islInfo.canonicalKey || getCanonicalIslamicHolidayKey(e.leaveType) === islInfo.canonicalKey))
+        );
+        remaining = curEnt ? curEnt.remainingDays : getIslamicLeaveRemainingBalance(rawLtId);
       } else if (isMonthlyOff && monthlyOffSchedule) {
         remaining = monthlyOffSchedule.totalAvailable;
       } else if (isGaz && gazettedSchedule) {
@@ -1552,11 +1696,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
       if (days > remaining) {
         const displayName = isCF && isIsl
-          ? (islamicSchedule?.cfEntitlements?.find((e) => e.token === rawLtId)?.leaveTypeName || lt?.leaveTypeName || ltId) + ` (Carried Forward)`
-          : (lt?.leaveTypeName || ltId);
+          ? (islamicSchedule?.cfEntitlements?.find((e) => e.token === rawLtId)?.leaveTypeName || lt?.leaveTypeName || islInfo.event?.eventName || ltId) + ` (Carried Forward)`
+          : (lt?.leaveTypeName || islInfo.event?.eventName || ltId);
         return {
           ok: false,
-          message: `Insufficient leave balance for ${displayName}. Available: ${remaining}, Requested: ${days}.`,
+          message: isIsl
+            ? `Requested ${days} day(s) for Islamic Holiday "${displayName}" exceeds available entitlement (${remaining} available).`
+            : `Insufficient leave balance for ${displayName}. Available: ${remaining}, Requested: ${days}.`,
         };
       }
     }
@@ -1769,19 +1915,37 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           balances: employeeBalances,
         });
 
-        for (const lt of eidLeaves) {
-          const requested = allocatedDays[lt.leaveTypeId] || 0;
-          if (requested > 0) {
-            const isUnlimited = lt.quotaType === 'Unlimited';
-            const curEnt = freshIslamicSchedule?.currentFyEntitlements?.find((e) => e.leaveTypeId === lt.leaveTypeId);
-            const remaining = curEnt ? curEnt.remainingDays : 0;
-            if (!isUnlimited && requested > remaining) {
-              setStepError(
-                `Authoritative Duplicate Check Failed: "${lt.leaveTypeName}" has already been assigned or exceeds available entitlement (${remaining} day(s) remaining).`
-              );
-              setSubmitting(false);
-              return;
-            }
+        for (const [rawLtId, requested] of Object.entries(allocatedDays)) {
+          if (!requested || requested <= 0) continue;
+          const islInfo = resolveIslamicEventInfo(rawLtId, targetFYId);
+          if (!islInfo.isIslamic) continue;
+
+          const lt = islInfo.leaveType;
+          const isUnlimited = lt?.quotaType === 'Unlimited';
+          const curEnt = freshIslamicSchedule?.currentFyEntitlements?.find((e) =>
+            e.leaveTypeId === rawLtId ||
+            e.token === rawLtId ||
+            (e.matchingEvent && (e.matchingEvent.eventId === rawLtId || (islInfo.event && e.matchingEvent.eventId === islInfo.event.eventId))) ||
+            (islInfo.canonicalKey && (e.matchingEvent?.holidayKey === islInfo.canonicalKey || getCanonicalIslamicHolidayKey(e.leaveType) === islInfo.canonicalKey))
+          );
+          const cfEnt = islInfo.isCarriedForward
+            ? freshIslamicSchedule?.cfEntitlements?.find((e) =>
+                e.token === rawLtId || e.leaveTypeId === rawLtId || (e.matchingEvent && e.matchingEvent.eventId === rawLtId)
+              )
+            : null;
+
+          const remaining = islInfo.isCarriedForward
+            ? (cfEnt ? cfEnt.remainingDays : 0)
+            : (curEnt ? curEnt.remainingDays : getIslamicLeaveRemainingBalance(rawLtId));
+
+          const displayName = islInfo.leaveType?.leaveTypeName || islInfo.event?.eventName || rawLtId;
+
+          if (!isUnlimited && requested > remaining) {
+            setStepError(
+              `Authoritative Duplicate Check Failed: "${displayName}" has already been assigned or exceeds available entitlement (${remaining} day(s) remaining).`
+            );
+            setSubmitting(false);
+            return;
           }
         }
       }
@@ -1871,12 +2035,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         const isCF = rawLtId.startsWith('CF_');
         const ltId = isCF ? rawLtId.split('_').slice(3).join('_') : rawLtId;
         const sourceFYIdFromToken = isCF ? rawLtId.split('_')[1] : targetFYId;
-        const lt = leaveTypes.find((l) => l.leaveTypeId === ltId);
+        const islInfo = resolveIslamicEventInfo(rawLtId, targetFYId);
+        const isIsl = islInfo.isIslamic;
+        const lt = islInfo.leaveType || leaveTypes.find((l) => l.leaveTypeId === ltId);
         const bal = employeeBalances[ltId];
         const isUnlimited = !isCF && lt?.quotaType === 'Unlimited';
         const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
         const isGaz = lt ? isGazettedCategory(lt) : false;
-        const isIsl = (lt && isEidIslamicCategory(lt)) || ltId.includes('ISL') || ltId.includes('EID');
 
         // Non-Quota Category 1: Monthly Off
         if (isMonthlyOff && selectedMonthlyOffTokens.length > 0) {
@@ -1976,29 +2141,31 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         // Non-Quota Category 3: Islamic Holidays
         if (isIsl) {
           const cfIslamicEnt = isCF && islamicSchedule ? islamicSchedule.cfEntitlements.find((e) => e.token === rawLtId) : null;
-          const curEnt = !isCF && islamicSchedule ? islamicSchedule.currentFyEntitlements.find((e) => e.leaveTypeId === ltId) : null;
-          const holidayName = isCF
-            ? `${cfIslamicEnt?.leaveTypeName || lt?.leaveTypeName || ltId} (${cfIslamicEnt?.sourceLabel || `Carried Forward from ${sourceFYIdFromToken}`})`
-            : (curEnt?.leaveTypeName || lt?.leaveTypeName || ltId);
-
-          const curRemaining = curEnt?.remainingDays ?? '—';
+          const curBal = getIslamicLeaveRemainingBalance(rawLtId);
+          const curRemaining = typeof curBal === 'number' ? curBal : (isCF ? cfIslamicEnt?.remainingDays ?? '—' : '—');
           const newRemaining = typeof curRemaining === 'number' ? Math.max(0, curRemaining - days) : '—';
 
-          const matchingIslamicEv = (islamicHolidayEvents || []).find((ev) =>
+          const matchingIslamicEv = islInfo.event || (islamicHolidayEvents || []).find((ev) =>
             ev.eventId === ltId ||
             (lt?.leaveCode && ev.holidayKey === lt.leaveCode.toUpperCase()) ||
             (ltId && ltId.toUpperCase().includes(ev.holidayKey?.toUpperCase() || '___')) ||
             (ev.eventName && ev.eventName.toLowerCase().includes((lt?.leaveTypeName || '').toLowerCase()))
           );
 
+          const holidayName = isCF
+            ? `${cfIslamicEnt?.leaveTypeName || islInfo.leaveType?.leaveTypeName || lt?.leaveTypeName || matchingIslamicEv?.eventName || ltId} (${cfIslamicEnt?.sourceLabel || `Carried Forward from ${sourceFYIdFromToken}`})`
+            : (islInfo.leaveType?.leaveTypeName || matchingIslamicEv?.eventName || lt?.leaveTypeName || ltId);
+
+          const eventIdToken = matchingIslamicEv?.eventId || (isCF ? rawLtId : `${targetFYId}_${ltId}`);
+
           const detail: ChildLeaveDetail = {
-            leaveTypeId: ltId,
+            leaveTypeId: islInfo.leaveType?.leaveTypeId || ltId,
             leaveTypeName: holidayName,
             days,
             previousBalance: curRemaining,
             deductedDays: days,
             remainingBalance: newRemaining,
-            consumedEntitlements: isCF ? [rawLtId] : [`${targetFYId}_${ltId}`],
+            consumedEntitlements: isCF ? [rawLtId] : [eventIdToken],
             category: 'Islamic Holidays',
             financialYearId: isCF ? sourceFYIdFromToken : targetFYId,
             eventName: holidayName,
@@ -2011,13 +2178,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           childLeaveDetails.push(detail);
 
           const alloc: SelectedLeaveTypeAllocation = {
-            leaveTypeId: ltId,
+            leaveTypeId: islInfo.leaveType?.leaveTypeId || ltId,
             leaveTypeName: holidayName,
             days,
             previousBalance: curRemaining,
             deductedDays: days,
             remainingBalance: newRemaining,
-            consumedEntitlements: isCF ? [rawLtId] : [`${targetFYId}_${ltId}`],
+            consumedEntitlements: isCF ? [rawLtId] : [eventIdToken],
             category: 'Islamic Holidays',
             financialYearId: isCF ? sourceFYIdFromToken : targetFYId,
             eventName: holidayName,
