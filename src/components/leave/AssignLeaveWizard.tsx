@@ -88,6 +88,9 @@ import {
   formatDateToDDMonYYYY,
   parseDateToISO,
   findConflictingLeaveRecord,
+  getActiveOrLatestScheduledLeaveEndDate,
+  checkComprehensiveLeaveOverlap,
+  formatPeriodDate,
 } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
@@ -158,6 +161,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [holidayEvents, setHolidayEvents] = useState<any[]>([]);
   const [islamicHolidayEvents, setIslamicHolidayEvents] = useState<IslamicHolidayEvent[]>([]);
   const [lastReturnFromLastLeaveDate, setLastReturnFromLastLeaveDate] = useState('');
+  const [employeeTransactions, setEmployeeTransactions] = useState<any[]>([]);
 
   // Authoritative Forfeitures & 3-dot actions menu state
   const [employeeForfeitures, setEmployeeForfeitures] = useState<Record<string, LeaveForfeitureRecord>>({});
@@ -380,6 +384,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setEmployeeForfeitures({});
       setQuotaSetupChecked(false);
       setLastReturnFromLastLeaveDate('');
+      setEmployeeTransactions([]);
       return;
     }
 
@@ -487,6 +492,20 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           setEmployeeForfeitures(fMap);
         })
         .catch(() => setEmployeeForfeitures({}));
+
+      // 5. Authoritative completed / historical leave transactions
+      getDocs(query(collection(db, 'LeavesTransactions'), where('employeeId', '==', emp.employeeId)))
+        .then((tSnap) => {
+          const txns = tSnap.docs.map((d) => d.data());
+          if (txns.length > 0) {
+            setEmployeeTransactions(txns);
+          } else {
+            getDocs(query(collection(db, 'LeaveTransactions'), where('employeeId', '==', emp.employeeId)))
+              .then((altSnap) => setEmployeeTransactions(altSnap.docs.map((d) => d.data())))
+              .catch(() => setEmployeeTransactions([]));
+          }
+        })
+        .catch(() => setEmployeeTransactions([]));
     }
   }, [selectedEmpId, leaveStartDate, employees]);
 
@@ -857,6 +876,41 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const expectedReturnDate = calculateExpectedReturn(leaveStartDate, totalAssignedDays);
   const leaveEndDate = calculateLeaveEndDate(leaveStartDate, totalAssignedDays);
 
+  // Active Leave End Date for selected employee (Requirement 1)
+  const activeLeaveEndDate = React.useMemo(() => {
+    if (!selectedEmpId) return '';
+    return getActiveOrLatestScheduledLeaveEndDate({
+      employeeId: selectedEmpId,
+      records: allLeaveRecords,
+      closures: employeeClosures,
+      extensions: employeeExtensions,
+    });
+  }, [selectedEmpId, allLeaveRecords, employeeClosures, employeeExtensions]);
+
+  // Comprehensive Overlap Check for selected employee and proposed leaveStartDate (Requirement 2)
+  const comprehensiveOverlap = React.useMemo(() => {
+    if (!selectedEmpId || !leaveStartDate) return null;
+    return checkComprehensiveLeaveOverlap({
+      employeeId: selectedEmpId,
+      leaveStartDate,
+      totalDays: totalAssignedDays,
+      records: allLeaveRecords,
+      closures: employeeClosures,
+      extensions: employeeExtensions,
+      transactions: employeeTransactions,
+      leaveTypes,
+    });
+  }, [
+    selectedEmpId,
+    leaveStartDate,
+    totalAssignedDays,
+    allLeaveRecords,
+    employeeClosures,
+    employeeExtensions,
+    employeeTransactions,
+    leaveTypes,
+  ]);
+
   // Helper for sequential Leave ID generation
   const generateNextLeaveId = (existingRecords: LeaveRecord[]): string => {
     const currentYear = new Date().getFullYear();
@@ -1051,6 +1105,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       return {
         valid: false,
         error: overlapResult.errorMessage,
+      };
+    }
+    if (comprehensiveOverlap) {
+      return {
+        valid: false,
+        error: comprehensiveOverlap.errorMessage,
       };
     }
 
@@ -1318,6 +1378,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }
     if (!leaveStartDate) {
       setStepError('Please select a valid leave start date.');
+      return false;
+    }
+    if (comprehensiveOverlap) {
+      setStepError(comprehensiveOverlap.errorMessage);
       return false;
     }
     const isQuotaConfigured =
@@ -1746,6 +1810,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       return {
         ok: false,
         message: overlapResult.errorMessage,
+      };
+    }
+    if (comprehensiveOverlap) {
+      return {
+        ok: false,
+        message: comprehensiveOverlap.errorMessage,
       };
     }
 
@@ -3502,14 +3572,36 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Active Leave End Date
+                </label>
+                <input
+                  type="text"
+                  value={activeLeaveEndDate ? formatDateToDDMonYYYY(activeLeaveEndDate) : ''}
+                  readOnly
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-500 cursor-not-allowed"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Leave Start Date <span className="text-rose-500">*</span>
                 </label>
                 <DateInput
                   required
                   value={leaveStartDate}
                   onChange={(e) => setLeaveStartDate(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  className={`w-full px-3 py-2 bg-white border ${
+                    comprehensiveOverlap ? 'border-rose-400 ring-2 ring-rose-400/20' : 'border-slate-300'
+                  } rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500`}
                 />
+                {comprehensiveOverlap && (
+                  <div className="mt-2 p-3 bg-rose-50 border border-rose-300 rounded-xl flex items-start gap-2.5 text-xs text-rose-800">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <span className="font-bold block text-rose-900">Leave Overlap Detected</span>
+                      <p className="text-[11px] text-rose-700 leading-snug">{comprehensiveOverlap.errorMessage}</p>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>

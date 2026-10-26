@@ -467,5 +467,357 @@ export function findConflictingLeaveRecord<T extends {
   return null;
 }
 
+/**
+ * Formats a date string 'YYYY-MM-DD' into 'DD-Mon-YYYY' (e.g. '25-Oct-2026').
+ */
+export function formatPeriodDate(dateStr: string | null | undefined): string {
+  if (!dateStr) return '';
+  const iso = parseDateToISO(dateStr);
+  if (!iso) return dateStr;
+  const [y, m, d] = iso.split('-');
+  const monthIdx = parseInt(m, 10) - 1;
+  return `${d}-${MONTH_NAMES_SHORT[monthIdx]}-${y}`;
+}
+
+/**
+ * Returns the calendar day immediately preceding the given date (ISO 'YYYY-MM-DD').
+ */
+export function getPreviousCalendarDay(dateStr: string): string {
+  const iso = parseDateToISO(dateStr);
+  if (!iso) return dateStr;
+  const [y, m, d] = iso.split('-').map(Number);
+  const prevDate = new Date(y, m - 1, d - 1);
+  const ny = prevDate.getFullYear();
+  const nm = String(prevDate.getMonth() + 1).padStart(2, '0');
+  const nd = String(prevDate.getDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+
+/**
+ * Resolves the Active Leave End Date for an employee.
+ * Rules:
+ * 1. If the employee has an active leave and no later scheduled leave, returns the active leave's end date.
+ * 2. If the employee has a later scheduled leave, returns that scheduled leave's end date instead.
+ * 3. If multiple scheduled leaves exist, returns the latest relevant scheduled assignment's end date.
+ * 4. Excludes cancelled, rejected, deleted, or otherwise ineligible leave records (or returned/closed records).
+ * 5. If no eligible active or scheduled leave exists, returns empty string ('').
+ * 6. Uses actual leave start and end dates (not transaction creation timestamps).
+ */
+export function getActiveOrLatestScheduledLeaveEndDate(options: {
+  employeeId: string;
+  records: any[];
+  closures?: any[];
+  extensions?: any[];
+  referenceDate?: string;
+}): string {
+  const { employeeId, records = [], closures = [], extensions = [], referenceDate } = options;
+  if (!employeeId) return '';
+  const normEmpId = employeeId.trim().toLowerCase();
+  const todayStr = referenceDate || new Date().toISOString().split('T')[0];
+
+  // Map of closures for fast lookup
+  const closedLeaveIds = new Set<string>();
+  closures.forEach((c) => {
+    if (c?.leaveId) closedLeaveIds.add(String(c.leaveId));
+  });
+
+  // Filter eligible active and scheduled records for this employee
+  const candidateAssignments: {
+    leaveId: string;
+    startDate: string;
+    endDate: string;
+    isScheduled: boolean;
+    isActive: boolean;
+  }[] = [];
+
+  for (const rec of records) {
+    if (!rec) continue;
+    const emp = String(rec.employeeId || '').trim().toLowerCase();
+    if (emp !== normEmpId) continue;
+
+    const st = String(rec.status || '').toLowerCase();
+    if (st === 'cancelled' || st === 'rejected') continue;
+    if (st === 'returned' || st === 'closed') continue;
+    if (rec.leaveId && closedLeaveIds.has(String(rec.leaveId))) continue;
+    if (rec.actualReturnDate) continue;
+
+    const startDate = parseDateToISO(rec.leaveStartDate);
+    if (!startDate) continue;
+
+    // Resolve end date considering extensions
+    let endDate = '';
+    const matchingExts = extensions.filter(
+      (e) => (e?.leaveId && e.leaveId === rec.leaveId) || (rec.leaveId && e?.extensionId?.startsWith(rec.leaveId))
+    );
+    if (matchingExts.length > 0) {
+      const sortedExts = [...matchingExts].sort((a, b) =>
+        String(b.newExpectedReturnDate || '').localeCompare(String(a.newExpectedReturnDate || ''))
+      );
+      if (sortedExts[0]?.newExpectedReturnDate) {
+        endDate = getPreviousCalendarDay(sortedExts[0].newExpectedReturnDate);
+      }
+    }
+
+    if (!endDate) {
+      endDate = getRecordActualLeaveEndDate(rec);
+    }
+    if (!endDate) {
+      endDate = startDate;
+    }
+
+    const isScheduled = st === 'scheduled' || startDate > todayStr;
+    const isActive = st === 'active' || st === 'overdue' || (startDate <= todayStr && endDate >= todayStr);
+
+    if (isScheduled || isActive) {
+      candidateAssignments.push({
+        leaveId: rec.leaveId || '',
+        startDate,
+        endDate,
+        isScheduled,
+        isActive,
+      });
+    }
+  }
+
+  if (candidateAssignments.length === 0) return '';
+
+  const scheduledAssignments = candidateAssignments.filter((a) => a.isScheduled);
+  const activeAssignments = candidateAssignments.filter((a) => a.isActive);
+
+  // If there are scheduled leaves, find the latest scheduled leave
+  if (scheduledAssignments.length > 0) {
+    scheduledAssignments.sort((a, b) => {
+      if (a.endDate !== b.endDate) return b.endDate.localeCompare(a.endDate);
+      return b.startDate.localeCompare(a.startDate);
+    });
+    const latestScheduled = scheduledAssignments[0];
+
+    // If there is also an active leave
+    if (activeAssignments.length > 0) {
+      activeAssignments.sort((a, b) => b.endDate.localeCompare(a.endDate));
+      const latestActive = activeAssignments[0];
+      // Rule 1: If active leave and no later scheduled leave, display active leave's end date
+      // Rule 2: If later scheduled leave, display that scheduled leave's end date
+      if (latestScheduled.endDate > latestActive.endDate) {
+        return latestScheduled.endDate;
+      }
+      return latestActive.endDate;
+    }
+
+    // Only scheduled leaves exist
+    return latestScheduled.endDate;
+  }
+
+  // Only active leaves exist
+  if (activeAssignments.length > 0) {
+    activeAssignments.sort((a, b) => b.endDate.localeCompare(a.endDate));
+    return activeAssignments[0].endDate;
+  }
+
+  return '';
+}
+
+export interface ComprehensiveOverlapConflict {
+  conflictingRecord: any;
+  leaveTypeDisplay: string;
+  actualStartDate: string;
+  actualEndDate: string;
+  errorMessage: string;
+}
+
+/**
+ * Validates a proposed leave start date and optional duration against all relevant existing leave assignments
+ * and transactions (active, scheduled, completed, closed, historical).
+ *
+ * Rules:
+ * - Checks whether proposed date / period overlaps with an existing leave period.
+ * - Inspects active leaves, scheduled leaves, completed transactions, and closure records.
+ * - Avoids double-counting assignments, transactions, and closures for the same underlying leave.
+ * - Excludes cancelled and rejected records.
+ * - Identifies conflicting leave type and date range in the message.
+ */
+export function checkComprehensiveLeaveOverlap(options: {
+  employeeId: string;
+  leaveStartDate: string;
+  totalDays?: number;
+  records: any[];
+  closures?: any[];
+  extensions?: any[];
+  transactions?: any[];
+  leaveTypes?: any[];
+}): ComprehensiveOverlapConflict | null {
+  const {
+    employeeId,
+    leaveStartDate,
+    totalDays = 0,
+    records = [],
+    closures = [],
+    extensions = [],
+    transactions = [],
+    leaveTypes = [],
+  } = options;
+
+  if (!employeeId || !leaveStartDate) return null;
+  const proposedStart = parseDateToISO(leaveStartDate);
+  if (!proposedStart) return null;
+
+  const count = Math.max(0, totalDays || 0);
+  const proposedEnd = count > 1 ? calculateLeaveEndDate(proposedStart, count) : proposedStart;
+
+  const normEmpId = employeeId.trim().toLowerCase();
+
+  // Create a type mapping helper for leaveType display
+  const ltMap = new Map<string, string>();
+  (leaveTypes || []).forEach((lt) => {
+    if (lt?.leaveTypeId) {
+      ltMap.set(lt.leaveTypeId, lt.leaveCode || lt.leaveTypeName || lt.leaveTypeId);
+    }
+  });
+
+  // Extract helper for leave type display from record
+  const extractLeaveTypeDisplay = (rec: any): string => {
+    if (Array.isArray(rec?.selectedLeaveTypes) && rec.selectedLeaveTypes.length > 0) {
+      const names = rec.selectedLeaveTypes
+        .map((x: any) => x.leaveCode || x.leaveTypeName || ltMap.get(x.leaveTypeId) || x.leaveTypeId)
+        .filter(Boolean);
+      if (names.length > 0) return names.join(', ');
+    }
+    if (Array.isArray(rec?.leaveTypes) && rec.leaveTypes.length > 0) {
+      const names = rec.leaveTypes
+        .map((x: any) => x.leaveCode || x.leaveTypeName || ltMap.get(x.leaveTypeId) || x.leaveTypeId)
+        .filter(Boolean);
+      if (names.length > 0) return names.join(', ');
+    }
+    if (rec?.leaveTypeId && ltMap.has(rec.leaveTypeId)) {
+      return ltMap.get(rec.leaveTypeId)!;
+    }
+    if (rec?.leaveTypeName) return rec.leaveTypeName;
+    if (rec?.leaveType) return rec.leaveType;
+    if (rec?.leaveCode) return rec.leaveCode;
+    return 'Leave';
+  };
+
+  // Group unified records by leaveId to avoid double-counting
+  const unifiedMap = new Map<string, any>();
+
+  const processRecord = (rec: any, source: 'record' | 'transaction' | 'closure') => {
+    if (!rec) return;
+    const emp = String(rec.employeeId || '').trim().toLowerCase();
+    if (emp !== normEmpId) return;
+
+    const st = String(rec.status || '').toLowerCase();
+    if (st === 'cancelled' || st === 'rejected') return;
+
+    const leaveId = rec.leaveId || rec.id || `${rec.employeeId}_${rec.leaveStartDate}_${rec.expectedReturnDate}`;
+    const existing = unifiedMap.get(leaveId) || {
+      leaveId,
+      employeeId: rec.employeeId,
+      sources: new Set<string>(),
+      extensions: [],
+    };
+
+    existing.sources.add(source);
+    if (rec.leaveStartDate && !existing.leaveStartDate) existing.leaveStartDate = rec.leaveStartDate;
+    if (rec.leaveEndDate && !existing.leaveEndDate) existing.leaveEndDate = rec.leaveEndDate;
+    if (rec.expectedReturnDate && !existing.expectedReturnDate) existing.expectedReturnDate = rec.expectedReturnDate;
+    if (rec.actualReturnDate && !existing.actualReturnDate) existing.actualReturnDate = rec.actualReturnDate;
+    if (rec.status && !existing.status) existing.status = rec.status;
+    if (rec.totalLeaveDays && !existing.totalLeaveDays) existing.totalLeaveDays = rec.totalLeaveDays;
+
+    if (!existing.leaveTypeDisplay) {
+      const display = extractLeaveTypeDisplay(rec);
+      if (display && display !== 'Leave') existing.leaveTypeDisplay = display;
+    }
+
+    unifiedMap.set(leaveId, existing);
+  };
+
+  records.forEach((r) => processRecord(r, 'record'));
+  transactions.forEach((t) => processRecord(t, 'transaction'));
+  closures.forEach((c) => {
+    if (!c) return;
+    const emp = String(c.employeeId || '').trim().toLowerCase();
+    if (emp !== normEmpId) return;
+    const leaveId = c.leaveId;
+    if (leaveId && unifiedMap.has(leaveId)) {
+      const existing = unifiedMap.get(leaveId);
+      existing.hasClosure = true;
+      if (c.actualReturnDate) existing.actualReturnDate = c.actualReturnDate;
+    } else {
+      processRecord(c, 'closure');
+    }
+  });
+
+  // Attach extensions
+  extensions.forEach((e) => {
+    if (!e) return;
+    const emp = String(e.employeeId || '').trim().toLowerCase();
+    if (emp !== normEmpId) return;
+    if (e.leaveId && unifiedMap.has(e.leaveId)) {
+      unifiedMap.get(e.leaveId).extensions.push(e);
+    }
+  });
+
+  // Evaluate overlaps across unified records
+  for (const unified of unifiedMap.values()) {
+    const st = String(unified.status || '').toLowerCase();
+    if (st === 'cancelled' || st === 'rejected') continue;
+
+    const recStart = parseDateToISO(unified.leaveStartDate);
+    if (!recStart) continue;
+
+    // Resolve authoritative actual leave end date
+    let recEnd = '';
+
+    // If actualReturnDate is present (from closure or return details)
+    if (unified.actualReturnDate) {
+      const retIso = parseDateToISO(unified.actualReturnDate);
+      if (retIso) {
+        if (retIso > recStart) {
+          recEnd = getPreviousCalendarDay(retIso);
+        } else {
+          recEnd = recStart;
+        }
+      }
+    }
+
+    // If not resolved from actualReturnDate, check extensions
+    if (!recEnd && unified.extensions && unified.extensions.length > 0) {
+      const sorted = [...unified.extensions].sort((a, b) =>
+        String(b.newExpectedReturnDate || '').localeCompare(String(a.newExpectedReturnDate || ''))
+      );
+      if (sorted[0]?.newExpectedReturnDate) {
+        recEnd = getPreviousCalendarDay(sorted[0].newExpectedReturnDate);
+      }
+    }
+
+    // If still not resolved, use getRecordActualLeaveEndDate
+    if (!recEnd) {
+      recEnd = getRecordActualLeaveEndDate(unified);
+    }
+    if (!recEnd) {
+      recEnd = recStart;
+    }
+
+    // Interval Overlap Check:
+    // proposedStart <= recEnd && proposedEnd >= recStart
+    if (proposedStart <= recEnd && proposedEnd >= recStart) {
+      const ltDisplay = unified.leaveTypeDisplay || extractLeaveTypeDisplay(unified) || 'AL';
+      const startDisplay = formatPeriodDate(recStart);
+      const endDisplay = formatPeriodDate(recEnd);
+      return {
+        conflictingRecord: unified,
+        leaveTypeDisplay: ltDisplay,
+        actualStartDate: recStart,
+        actualEndDate: recEnd,
+        errorMessage: `Selected Leave Start Date overlaps with an existing leave record (Leave Type: ${ltDisplay}, Existing Period: ${startDisplay} to ${endDisplay}). Please select a valid date.`,
+      };
+    }
+  }
+
+  return null;
+}
+
+
 
 
