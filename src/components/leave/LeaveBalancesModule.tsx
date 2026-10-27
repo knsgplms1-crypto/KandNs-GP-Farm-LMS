@@ -151,6 +151,23 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
   // Selected employee for Balance Details page view (null = Main Table View)
   const [selectedEmployeeDetail, setSelectedEmployeeDetail] = useState<Employee | null>(null);
+  const [detailFY, setDetailFY] = useState<string>('');
+
+  const handleOpenBalanceDetail = useCallback((emp: Employee, fy?: string) => {
+    const chosenYear = fy || selectedFY || defaultFY;
+    setDetailFY(chosenYear);
+    setSelectedFY(chosenYear);
+    setSelectedEmployeeDetail(emp);
+  }, [selectedFY, defaultFY]);
+
+  const handleDetailFYChange = useCallback((newFY: string) => {
+    setDetailFY(newFY);
+    setSelectedFY(newFY);
+  }, []);
+
+  const handleBackToBalances = useCallback(() => {
+    setSelectedEmployeeDetail(null);
+  }, []);
 
   // Main Page Filter States (Exact order 1 to 6)
   const [searchQuery, setSearchQuery] = useState('');
@@ -339,7 +356,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
   // Helper to inspect AL, CL, SL quota status for an employee
   const getEmployeeCardLeaveBalances = useCallback(
-    (emp: Employee) => {
+    (emp: Employee, targetFY: string = selectedFY) => {
       const normEmpId = emp.employeeId.trim().toLowerCase();
 
       // Find AL (LT-001 or category 'Card Leaves' & AL)
@@ -396,7 +413,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         const usage = calculateAuthoritativeLeaveUsage({
           employeeId: emp.employeeId,
           leaveTypeId: alLt.leaveTypeId,
-          financialYearId: selectedFY,
+          financialYearId: targetFY,
           leaveRecords,
           extensions: allExtensions,
           closures: allClosures,
@@ -438,7 +455,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         const usage = calculateAuthoritativeLeaveUsage({
           employeeId: emp.employeeId,
           leaveTypeId: clLt.leaveTypeId,
-          financialYearId: selectedFY,
+          financialYearId: targetFY,
           leaveRecords,
           extensions: allExtensions,
           closures: allClosures,
@@ -480,7 +497,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         const usage = calculateAuthoritativeLeaveUsage({
           employeeId: emp.employeeId,
           leaveTypeId: slLt.leaveTypeId,
-          financialYearId: selectedFY,
+          financialYearId: targetFY,
           leaveRecords,
           extensions: allExtensions,
           closures: allClosures,
@@ -598,20 +615,20 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   // =========================================================================
   // INDIVIDUAL BALANCE DETAILS EXCEL DOWNLOAD WORKFLOW
   // =========================================================================
-  const handleDownloadIndividualDetailsExcel = (emp: Employee) => {
-    const cardBalances = getEmployeeCardLeaveBalances(emp);
+  const handleDownloadIndividualDetailsExcel = (emp: Employee, targetFY: string = selectedFY) => {
+    const cardBalances = getEmployeeCardLeaveBalances(emp, targetFY);
     const lastReturn = employeeLastReturnMap.get(emp.employeeId);
     const daysOnDuty = getDaysOnDuty(emp);
     const totalServiceStr = calculateTotalService(emp.joiningDate);
 
-    const prevFY = getPreviousFinancialYearId(selectedFY);
+    const prevFY = getPreviousFinancialYearId(targetFY);
 
     const worksheetData: any[][] = [];
 
     // Title
     worksheetData.push(["K&N's GP POULTRY FARM LEAVE MANAGEMENT SYSTEM"]);
     worksheetData.push([`INDIVIDUAL LEAVE BALANCE DETAILS: ${emp.employeeName.toUpperCase()} (${emp.employeeId})`]);
-    worksheetData.push([`Financial Year: ${selectedFY}  |  Generated On: ${new Date().toLocaleString()} (PKT)`]);
+    worksheetData.push([`Financial Year: ${targetFY}  |  Generated On: ${new Date().toLocaleString()} (PKT)`]);
     worksheetData.push([]);
 
     // 1. Employee Informations
@@ -1045,12 +1062,13 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   // =========================================================================
   if (selectedEmployeeDetail) {
     const emp = selectedEmployeeDetail;
-    const cardBalances = getEmployeeCardLeaveBalances(emp);
+    const activeDetailFY = detailFY || selectedFY || defaultFY;
+    const cardBalances = getEmployeeCardLeaveBalances(emp, activeDetailFY);
     const lastReturnIso = employeeLastReturnMap.get(emp.employeeId);
     const dod = getDaysOnDuty(emp);
     const totalServiceStr = calculateTotalService(emp.joiningDate);
 
-    const prevFY = getPreviousFinancialYearId(selectedFY);
+    const prevFY = getPreviousFinancialYearId(activeDetailFY);
 
     const prevMoSchedule = calculateEmployeeMonthlyOffTokens({
       employee: emp,
@@ -1063,7 +1081,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     });
     const curMoSchedule = calculateEmployeeMonthlyOffTokens({
       employee: emp,
-      financialYearId: selectedFY,
+      financialYearId: activeDetailFY,
       leaveRecords,
       extensions: allExtensions,
       closures: allClosures,
@@ -1098,7 +1116,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     });
     const curGazSchedule = calculateEmployeeGazettedEntitlements({
       employee: emp,
-      financialYearId: selectedFY,
+      financialYearId: activeDetailFY,
       leaveRecords,
       extensions: allExtensions,
       closures: allClosures,
@@ -1108,7 +1126,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       carryForwardRecords,
     });
 
-    const hijriYears = getPreviousAndCurrentHijriYears(selectedFY);
+    const hijriYears = getPreviousAndCurrentHijriYears(activeDetailFY);
     const prevIslSchedule = calculateEmployeeIslamicSchedule({
       employee: emp,
       financialYearId: prevFY,
@@ -1121,7 +1139,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     });
     const curIslSchedule = calculateEmployeeIslamicSchedule({
       employee: emp,
-      financialYearId: selectedFY,
+      financialYearId: activeDetailFY,
       islamicLeaveTypes: leaveTypes,
       leaveRecords,
       extensions: allExtensions,
@@ -1130,6 +1148,13 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       employeeQuotas,
     });
 
+    // Detail FY Options guaranteed to contain activeDetailFY, selectedFY, defaultFY, and availableFYs
+    const detailFYOptions = Array.from(
+      new Set([activeDetailFY, selectedFY, defaultFY, ...availableFYs])
+    )
+      .filter(Boolean)
+      .sort((a, b) => b.localeCompare(a));
+
     return (
       <div className="space-y-6 max-w-7xl mx-auto pb-12">
         {/* Navigation & Header */}
@@ -1137,7 +1162,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           <div>
             <button
               type="button"
-              onClick={() => setSelectedEmployeeDetail(null)}
+              onClick={handleBackToBalances}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-blue-300 hover:text-white text-xs font-semibold rounded-xl border border-slate-700 transition mb-3 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -1158,13 +1183,13 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               <Calendar className="w-3.5 h-3.5 text-blue-400 shrink-0" />
               <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">Financial Year:</span>
               <select
-                value={selectedFY}
-                onChange={(e) => setSelectedFY(e.target.value)}
+                value={activeDetailFY}
+                onChange={(e) => handleDetailFYChange(e.target.value)}
                 className="bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-white px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
                 aria-label="Select Financial Year"
               >
-                {availableFYs.map((fy, idx) => (
-                  <option key={`fy-${fy}-${idx}`} value={fy}>
+                {detailFYOptions.map((fy, idx) => (
+                  <option key={`detail-fy-${fy}-${idx}`} value={fy} className="bg-slate-900 text-white">
                     {fy} {fy === defaultFY ? '(Current)' : ''}
                   </option>
                 ))}
@@ -1173,7 +1198,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
             <button
               type="button"
-              onClick={() => handleDownloadIndividualDetailsExcel(emp)}
+              onClick={() => handleDownloadIndividualDetailsExcel(emp, activeDetailFY)}
               className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
             >
               <Download className="w-4 h-4" />
@@ -1267,7 +1292,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               <Scale className="w-4 h-4 text-blue-600" />
               2. Card Leave Balance
               <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
-                {selectedFY}
+                {activeDetailFY}
               </span>
             </h2>
           </div>
@@ -1395,13 +1420,13 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
                     <th className="px-4 py-3">Leave Name</th>
                     <th className="px-4 py-3">Previous Financial Year ({prevFY})</th>
-                    <th className="px-4 py-3">Selected Financial Year ({selectedFY})</th>
+                    <th className="px-4 py-3">Selected Financial Year ({activeDetailFY})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
                   {CANONICAL_MONTH_MAPPINGS.map((meta) => {
                     const prevTokenStr = `${prevFY.slice(3, 7)}-${meta.monthToken}`;
-                    const curTokenStr = `${selectedFY.slice(3, 7)}-${meta.monthToken}`;
+                    const curTokenStr = `${activeDetailFY.slice(3, 7)}-${meta.monthToken}`;
 
                     const renderStatusBadge = (
                       schedule: typeof curMoSchedule,
@@ -1473,7 +1498,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
                     <th className="px-4 py-3">Leave Name</th>
                     <th className="px-4 py-3">Previous Financial Year ({prevFY})</th>
-                    <th className="px-4 py-3">Selected Financial Year ({selectedFY})</th>
+                    <th className="px-4 py-3">Selected Financial Year ({activeDetailFY})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1524,7 +1549,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                       <tr key={lt.leaveTypeId} className="hover:bg-slate-50/80 transition">
                         <td className="px-4 py-3 font-bold text-slate-900">{lt.leaveTypeName}</td>
                         <td className="px-4 py-3">{renderGazBadge(prevGazSchedule, prevFY)}</td>
-                        <td className="px-4 py-3">{renderGazBadge(curGazSchedule, selectedFY)}</td>
+                        <td className="px-4 py-3">{renderGazBadge(curGazSchedule, activeDetailFY)}</td>
                       </tr>
                     );
                   })}
@@ -1614,7 +1639,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               </span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Live employee roster showing actual remaining AL/CL/SL balances, Date of Return, and Days on Duty.
+              Live employee roster showing actual remaining AL/CL/SL balances for active staff.
             </p>
           </div>
 
@@ -1628,11 +1653,14 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                 className="bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer shadow-2xs"
                 aria-label="Select Financial Year"
               >
-                {availableFYs.map((fy, idx) => (
-                  <option key={`fy-${fy}-${idx}`} value={fy}>
-                    {fy} {fy === defaultFY ? '(Current)' : ''}
-                  </option>
-                ))}
+                {Array.from(new Set([selectedFY, defaultFY, ...availableFYs]))
+                  .filter(Boolean)
+                  .sort((a, b) => b.localeCompare(a))
+                  .map((fy, idx) => (
+                    <option key={`fy-${fy}-${idx}`} value={fy}>
+                      {fy} {fy === defaultFY ? '(Current)' : ''}
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -1813,26 +1841,22 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                 <th className="px-3 py-3 whitespace-nowrap">2. Employee Name</th>
                 <th className="px-3 py-3 whitespace-nowrap">3. Farm</th>
                 <th className="px-3 py-3 whitespace-nowrap">4. Designation</th>
-                <th className="px-3 py-3 whitespace-nowrap">5. Date of Return</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">6. Days on Duty</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">7. AL Balance</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">8. CL Balance</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">9. SL Balance</th>
-                <th className="px-3.5 py-3 text-center whitespace-nowrap">10. Actions</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">5. AL Balance</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">6. CL Balance</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">7. SL Balance</th>
+                <th className="px-3.5 py-3 text-center whitespace-nowrap">8. Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     No active employees match the selected filter criteria.
                   </td>
                 </tr>
               ) : (
                 filteredEmployees.map((emp) => {
                   const cardBalances = getEmployeeCardLeaveBalances(emp);
-                  const lastReturnIso = employeeLastReturnMap.get(emp.employeeId);
-                  const dod = getDaysOnDuty(emp);
 
                   return (
                     <tr key={emp.employeeId} className="hover:bg-slate-50/80 transition">
@@ -1856,17 +1880,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                         {emp.designation}
                       </td>
 
-                      {/* 5. Date of Return */}
-                      <td className="px-3 py-3 font-mono text-slate-700 whitespace-nowrap">
-                        {lastReturnIso ? formatDate(lastReturnIso) : '—'}
-                      </td>
-
-                      {/* 6. Days on Duty */}
-                      <td className="px-3 py-3 text-right font-mono font-semibold text-emerald-700 whitespace-nowrap">
-                        {dod} Days
-                      </td>
-
-                      {/* 7. AL Balance */}
+                      {/* 5. AL Balance */}
                       <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
                         {cardBalances.isALConfigured ? (
                           <span className="font-extrabold text-blue-900 text-sm">
@@ -1879,7 +1893,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                         )}
                       </td>
 
-                      {/* 8. CL Balance */}
+                      {/* 6. CL Balance */}
                       <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
                         {cardBalances.isCLConfigured ? (
                           <span className="font-extrabold text-blue-900 text-sm">
@@ -1892,7 +1906,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                         )}
                       </td>
 
-                      {/* 9. SL Balance */}
+                      {/* 7. SL Balance */}
                       <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
                         {cardBalances.isSLConfigured ? (
                           <span className="font-extrabold text-blue-900 text-sm">
@@ -1905,23 +1919,15 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                         )}
                       </td>
 
-                      {/* 10. Actions */}
-                      <td className="px-3.5 py-3 whitespace-nowrap">
+                      {/* 8. Actions */}
+                      <td className="px-3.5 py-3 whitespace-nowrap text-center">
                         <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setSelectedEmployeeDetail(emp)}
+                            onClick={() => handleOpenBalanceDetail(emp, selectedFY)}
                             className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px]"
                           >
-                            Balance Details
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onAssignLeave(emp.employeeId, emp.farm)}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition cursor-pointer text-[11px] flex items-center gap-1"
-                          >
-                            <PlusCircle className="w-3 h-3" />
-                            <span>Assign Leave</span>
+                            Balance Detail
                           </button>
                         </div>
                       </td>
