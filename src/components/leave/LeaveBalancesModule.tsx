@@ -91,9 +91,44 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   userFarmId,
   onAssignLeave,
 }) => {
-  // Current FY default
-  const defaultFY = getFinancialYearFromDate(new Date().toISOString().split('T')[0]);
+  // Current FY default calculated dynamically
+  const defaultFY = useMemo(() => getFinancialYearFromDate(new Date().toISOString().split('T')[0]), []);
   const [selectedFY, setSelectedFY] = useState<string>(defaultFY || 'FY-2026-27');
+  const [availableFYs, setAvailableFYs] = useState<string[]>([]);
+
+  // Load available Financial Years from Firestore and historical records
+  useEffect(() => {
+    const loadFinancialYears = async () => {
+      try {
+        const fySnap = await getDocs(collection(db, 'FinancialYears'));
+        const fyDocs = fySnap.docs.map((d) => d.data() as { id: string });
+        const fetchedIds = fyDocs.map((f) => f.id).filter(Boolean);
+
+        const yearSet = new Set<string>([
+          defaultFY,
+          'FY-2023-24',
+          'FY-2024-25',
+          'FY-2025-26',
+          'FY-2026-27',
+          'FY-2027-28',
+          ...fetchedIds,
+        ]);
+
+        (leaveRecords || []).forEach((r) => {
+          if (r.leaveStartDate) {
+            yearSet.add(getFinancialYearFromDate(r.leaveStartDate));
+          }
+        });
+
+        const sorted = Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+        setAvailableFYs(sorted);
+      } catch (e) {
+        console.warn('Error fetching FinancialYears:', e);
+        setAvailableFYs(['FY-2027-28', 'FY-2026-27', 'FY-2025-26', 'FY-2024-25', 'FY-2023-24']);
+      }
+    };
+    loadFinancialYears();
+  }, [defaultFY, leaveRecords]);
 
   // Supplementary data fetched from Firestore
   const [loading, setLoading] = useState(false);
@@ -609,7 +644,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
     // 3. Monthly Off
     worksheetData.push(['3. MONTHLY OFF']);
-    worksheetData.push(['Leave Name', `Previous Financial Year (${prevFY})`, `Current Financial Year (${selectedFY})`]);
+    worksheetData.push(['Leave Name', `Previous Financial Year (${prevFY})`, `Selected Financial Year (${selectedFY})`]);
 
     const prevMoSchedule = calculateEmployeeMonthlyOffTokens({
       employee: emp,
@@ -659,7 +694,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
     // 4. Gazetted Leaves
     worksheetData.push(['4. GAZETTED LEAVES']);
-    worksheetData.push(['Leave Name', `Previous Financial Year (${prevFY})`, `Current Financial Year (${selectedFY})`]);
+    worksheetData.push(['Leave Name', `Previous Financial Year (${prevFY})`, `Selected Financial Year (${selectedFY})`]);
 
     const gazTypes = leaveTypes.filter((lt) => lt.category === 'Gazetted Leaves');
     const displayGazTypes =
@@ -731,7 +766,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     worksheetData.push([
       'Leave Name',
       `Previous Hijri Year (${hijriYears.prevHijriYear})`,
-      `Current Hijri Year (${hijriYears.curHijriYear})`,
+      `Selected Hijri Year (${hijriYears.curHijriYear})`,
     ]);
 
     const prevIslSchedule = calculateEmployeeIslamicSchedule({
@@ -1108,7 +1143,24 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5 bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-700">
+              <Calendar className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+              <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">Financial Year:</span>
+              <select
+                value={selectedFY}
+                onChange={(e) => setSelectedFY(e.target.value)}
+                className="bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-white px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
+                aria-label="Select Financial Year"
+              >
+                {availableFYs.map((fy) => (
+                  <option key={fy} value={fy}>
+                    {fy} {fy === defaultFY ? '(Current)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <button
               type="button"
               onClick={() => handleDownloadIndividualDetailsExcel(emp)}
@@ -1333,7 +1385,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
                     <th className="px-4 py-3">Leave Name</th>
                     <th className="px-4 py-3">Previous Financial Year ({prevFY})</th>
-                    <th className="px-4 py-3">Current Financial Year ({selectedFY})</th>
+                    <th className="px-4 py-3">Selected Financial Year ({selectedFY})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1411,7 +1463,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
                     <th className="px-4 py-3">Leave Name</th>
                     <th className="px-4 py-3">Previous Financial Year ({prevFY})</th>
-                    <th className="px-4 py-3">Current Financial Year ({selectedFY})</th>
+                    <th className="px-4 py-3">Selected Financial Year ({selectedFY})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1488,7 +1540,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
                     <th className="px-4 py-3">Leave Name</th>
                     <th className="px-4 py-3">Previous Hijri Year ({hijriYears.prevHijriYear})</th>
-                    <th className="px-4 py-3">Current Hijri Year ({hijriYears.curHijriYear})</th>
+                    <th className="px-4 py-3">Selected Hijri Year ({hijriYears.curHijriYear})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1556,7 +1608,24 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-300">
+              <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Financial Year:</span>
+              <select
+                value={selectedFY}
+                onChange={(e) => setSelectedFY(e.target.value)}
+                className="bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer shadow-2xs"
+                aria-label="Select Financial Year"
+              >
+                {availableFYs.map((fy) => (
+                  <option key={fy} value={fy}>
+                    {fy} {fy === defaultFY ? '(Current)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <button
               type="button"
               onClick={fetchSupplementaryData}

@@ -23,13 +23,13 @@ import { Loader2 } from 'lucide-react';
 const MainApp: React.FC = () => {
   const { currentUser, userProfile, loading } = useAuth();
   const [currentModule, setCurrentModule] = useState<MainNavModule>('Dashboard');
-  const [leaveInitialTab, setLeaveInitialTab] = useState<'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure'>('assign');
+  const [leaveInitialTab, setLeaveInitialTab] = useState<'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'>('balance');
   const [employeeInitialStatus, setEmployeeInitialStatus] = useState<string>('ALL');
 
   const handleNavigate = (mod: MainNavModule, param?: string) => {
     setCurrentModule(mod);
     if (mod === 'Leave Management') {
-      setLeaveInitialTab((param as any) || 'assign');
+      setLeaveInitialTab((param as any) || 'balance');
     } else if (mod === 'Employee Management') {
       setEmployeeInitialStatus(param || 'ALL');
     }

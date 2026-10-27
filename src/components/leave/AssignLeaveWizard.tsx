@@ -157,15 +157,29 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     return null;
   });
 
+  const lastProcessedPreselectIdRef = React.useRef<string | undefined>(preselectedEmployeeId);
+
   useEffect(() => {
-    if (preselectedEmployeeId && employees.length > 0 && !selectedEmpId) {
+    if (preselectedEmployeeId && preselectedEmployeeId !== lastProcessedPreselectIdRef.current) {
+      lastProcessedPreselectIdRef.current = preselectedEmployeeId;
       const emp = employees.find((e) => e.employeeId === preselectedEmployeeId);
       if (emp) {
         setSelectedEmpId(emp.employeeId);
         setSelectedEmployee(emp);
+        setEmpSearchFilter(`${emp.employeeName} (${emp.employeeId})`);
+        setStepError(null);
+      }
+    } else if (preselectedEmployeeId && employees.length > 0 && (!selectedEmpId || !selectedEmployee)) {
+      const emp = employees.find((e) => e.employeeId === preselectedEmployeeId);
+      if (emp) {
+        lastProcessedPreselectIdRef.current = preselectedEmployeeId;
+        setSelectedEmpId(emp.employeeId);
+        setSelectedEmployee(emp);
+        setEmpSearchFilter(`${emp.employeeName} (${emp.employeeId})`);
+        setStepError(null);
       }
     }
-  }, [preselectedEmployeeId, employees, selectedEmpId]);
+  }, [preselectedEmployeeId, employees, selectedEmpId, selectedEmployee]);
   const [employeeBalances, setEmployeeBalances] = useState<{ [ltId: string]: LeaveBalance }>({});
   const [leaveStartDate, setLeaveStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [remarks, setRemarks] = useState('');
@@ -284,7 +298,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
 
   // Employee search filter & autocomplete inside Step 1
-  const [empSearchFilter, setEmpSearchFilter] = useState('');
+  const [empSearchFilter, setEmpSearchFilter] = useState(() =>
+    selectedEmployee ? `${selectedEmployee.employeeName} (${selectedEmployee.employeeId})` : preselectedEmployeeId || ''
+  );
   const [isSuggestionsOpen, setIsSuggestionsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const searchContainerRef = React.useRef<HTMLDivElement>(null);
