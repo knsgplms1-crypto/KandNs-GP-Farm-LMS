@@ -17,7 +17,7 @@ import {
 import { AssignLeaveWizard } from './leave/AssignLeaveWizard';
 import { ActiveLeavesTable } from './leave/ActiveLeavesTable';
 import { LeavesTransactionsTable } from './leave/LeavesTransactionsTable';
-import { LeaveBalanceTable } from './leave/LeaveBalanceTable';
+import { LeaveBalancesModule } from './leave/LeaveBalancesModule';
 import { LeaveReturnClosureSubmodule } from './leave/LeaveReturnClosureSubmodule';
 import { IslamicHolidayEventsSubmodule } from './leave/IslamicHolidayEventsSubmodule';
 import { ViewLeaveModal } from './leave/modals/ViewLeaveModal';
@@ -37,18 +37,20 @@ import {
 } from 'lucide-react';
 
 interface LeaveManagementProps {
-  initialTab?: 'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events';
+  initialTab?: 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events';
 }
 
-export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'assign' }) => {
+export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'balance' }) => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;
   const userFarmId = userProfile?.assignedFarmId || '';
 
   const [activeTab, setActiveTab] = useState<
-    'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'
+    'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events'
   >(initialTab);
+
+  const [assignPreselectEmpId, setAssignPreselectEmpId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (initialTab) {
@@ -167,12 +169,17 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     setActiveTab('closure');
   };
 
-  // Submodule definitions in exact specified order
+  const handleAssignLeaveForEmployee = (employeeId: string, farmId: string) => {
+    setAssignPreselectEmpId(employeeId);
+    setActiveTab('assign');
+  };
+
+  // Submodule definitions in exact specified order (Leave Balances is #1)
   const SUBMODULES = [
-    { id: 'assign' as const, label: '1. Assign Leave', icon: PlusCircle },
-    { id: 'active_leaves' as const, label: '2. Active Leaves', icon: Clock },
-    { id: 'transactions' as const, label: '3. Leaves Transactions', icon: History },
-    { id: 'balance' as const, label: '4. Leave Balance', icon: Scale },
+    { id: 'balance' as const, label: '1. Leave Balances', icon: Scale },
+    { id: 'assign' as const, label: '2. Assign Leave', icon: PlusCircle },
+    { id: 'active_leaves' as const, label: '3. Active Leaves', icon: Clock },
+    { id: 'transactions' as const, label: '4. Leaves Transactions', icon: History },
     { id: 'closure' as const, label: '5. Leave Return Closure', icon: CheckSquare },
     { id: 'islamic_events' as const, label: '6. Islamic Holiday Events', icon: Moon },
   ];
@@ -190,7 +197,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
             Leave Operations Center
           </h1>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-            Authoritative Leave Management system covering assignment wizards, active monitoring, historical transaction logs, live balances, return closures, and Islamic holiday events.
+            Authoritative Leave Management system covering live balances, assignment wizards, active monitoring, historical transaction logs, return closures, and Islamic holiday events.
           </p>
         </div>
 
@@ -269,7 +276,25 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       </div>
 
       {/* ========================================================================= */}
-      {/* 1. SUBMODULE 1: ASSIGN LEAVE */}
+      {/* 1. SUBMODULE 1: LEAVE BALANCES */}
+      {/* ========================================================================= */}
+      {activeTab === 'balance' && (
+        <LeaveBalancesModule
+          employees={employees}
+          farms={farms}
+          leaveTypes={leaveTypes}
+          leaveRecords={leaveRecords}
+          allExtensions={allExtensions}
+          allClosures={allClosures}
+          isPM={isPM}
+          isGuest={isGuest}
+          userFarmId={userFarmId}
+          onAssignLeave={handleAssignLeaveForEmployee}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* 2. SUBMODULE 2: ASSIGN LEAVE */}
       {/* ========================================================================= */}
       {activeTab === 'assign' && (
         <AssignLeaveWizard
@@ -280,64 +305,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           isPM={isPM}
           userFarmId={userFarmId}
           onSuccess={handleSuccess}
-        />
-      )}
-
-      {/* ========================================================================= */}
-      {/* 2. SUBMODULE 2: ACTIVE LEAVES */}
-      {/* ========================================================================= */}
-      {activeTab === 'active_leaves' && (
-        <ActiveLeavesTable
-          leaveRecords={leaveRecords}
-          allExtensions={allExtensions}
-          allClosures={allClosures}
-          employees={employees}
-          farms={farms}
-          leaveTypes={leaveTypes}
-          isPM={isPM}
-          isGuest={isGuest}
-          userFarmId={userFarmId}
-          onView={(rec) => setViewTarget(rec)}
-          onEdit={(rec) => setEditTarget(rec)}
-          onReturn={(rec) => handleOpenReturnFromRow(rec, 'active_leaves')}
-          onDelete={(rec) => setDeleteTarget(rec)}
-        />
-      )}
-
-      {/* ========================================================================= */}
-      {/* 3. SUBMODULE 3: LEAVES TRANSACTIONS */}
-      {/* ========================================================================= */}
-      {activeTab === 'transactions' && (
-        <LeavesTransactionsTable
-          leaveRecords={leaveRecords}
-          allExtensions={allExtensions}
-          allClosures={allClosures}
-          employees={employees}
-          farms={farms}
-          leaveTypes={leaveTypes}
-          isPM={isPM}
-          isGuest={isGuest}
-          userFarmId={userFarmId}
-          onView={(rec) => setViewTarget(rec)}
-          onReturn={(rec) => handleOpenReturnFromRow(rec, 'transactions')}
-          onDelete={(rec) => setDeleteTarget(rec)}
-        />
-      )}
-
-      {/* ========================================================================= */}
-      {/* 4. SUBMODULE 4: LEAVE BALANCE */}
-      {/* ========================================================================= */}
-      {activeTab === 'balance' && (
-        <LeaveBalanceTable
-          employees={employees}
-          farms={farms}
-          leaveTypes={leaveTypes}
-          leaveRecords={leaveRecords}
-          allExtensions={allExtensions}
-          allClosures={allClosures}
-          isPM={isPM}
-          isGuest={isGuest}
-          userFarmId={userFarmId}
+          preselectedEmployeeId={assignPreselectEmpId}
         />
       )}
 

@@ -130,6 +130,7 @@ interface AssignLeaveWizardProps {
   userFarmId: string;
   onSuccess: (msg: string) => void;
   onNavigateToActive?: () => void;
+  preselectedEmployeeId?: string;
 }
 
 export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
@@ -140,6 +141,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   isPM,
   userFarmId,
   onSuccess,
+  preselectedEmployeeId,
 }) => {
   const { userProfile } = useAuth();
 
@@ -147,8 +149,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [currentStep, setCurrentStep] = useState<number>(1);
 
   // Form State (Preserved across all Back/Next transitions)
-  const [selectedEmpId, setSelectedEmpId] = useState('');
-  const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+  const [selectedEmpId, setSelectedEmpId] = useState(preselectedEmployeeId || '');
+  const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(() => {
+    if (preselectedEmployeeId && employees.length > 0) {
+      return employees.find((e) => e.employeeId === preselectedEmployeeId) || null;
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    if (preselectedEmployeeId && employees.length > 0 && !selectedEmpId) {
+      const emp = employees.find((e) => e.employeeId === preselectedEmployeeId);
+      if (emp) {
+        setSelectedEmpId(emp.employeeId);
+        setSelectedEmployee(emp);
+      }
+    }
+  }, [preselectedEmployeeId, employees, selectedEmpId]);
   const [employeeBalances, setEmployeeBalances] = useState<{ [ltId: string]: LeaveBalance }>({});
   const [leaveStartDate, setLeaveStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [remarks, setRemarks] = useState('');
