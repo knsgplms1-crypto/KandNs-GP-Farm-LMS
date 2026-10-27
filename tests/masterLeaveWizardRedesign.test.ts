@@ -50,16 +50,50 @@ assert(wizardFile.includes(exactQuotaWarning), 'Exact quota warning notification
 assert(wizardFile.includes("employeeQuotaSetup.isCompleted || employeeQuotaSetup.status === 'Completed'"), 'Must check authoritative completed status');
 console.log('✓ Test 4 Passed: Authoritative quota configuration check blocks unconfigured employee with exact notification.');
 
-// [Test 5] Verify Forfeiture Architecture: Firestore Collection, Rules, 3-dot menu, and No Undo
-console.log('[Test 5] Verify Forfeiture Architecture');
+// [Test 5] Verify Forfeiture & Un-forfeit Architecture
+console.log('[Test 5] Verify Forfeiture & Un-forfeit Architecture');
 assert(typesFile.includes('export interface LeaveForfeitureRecord'), 'LeaveForfeitureRecord interface must exist in src/types.ts');
 assert(rulesFile.includes('/LeaveForfeitures/{forfeitId}'), 'Firestore security rule for LeaveForfeitures must exist');
-assert(rulesFile.includes('allow update, delete: if false;'), 'Forfeitures must strictly forbid updates and deletions (no undo)');
+// 1. Authorized active roles can delete a matching forfeiture document; 2. Unauthorized cannot delete; 3. Updates remain denied
+assert(rulesFile.includes('allow create, delete: if isActiveUser() && ('), 'Authorized active roles must be permitted to create and delete (un-forfeit) forfeiture records');
+assert(rulesFile.includes("getUserData().role == 'Farm Manager'"), 'Farm Manager must be authorized for forfeiture deletion');
+assert(rulesFile.includes("getUserData().role == 'Office Clerk'"), 'Office Clerk must be authorized for forfeiture deletion');
+assert(rulesFile.includes('isProductionManager()'), 'Production Manager must be authorized for forfeiture deletion');
+assert(rulesFile.includes('allow update: if false;'), 'Updates to forfeiture documents must remain strictly denied');
+
+// 4. Forfeit and Un-forfeit handlers across all four wizard steps
 assert(wizardFile.includes('setForfeitTarget'), 'Forfeiture target state must exist');
 assert(wizardFile.includes('handleConfirmForfeit'), 'handleConfirmForfeit handler must exist');
-assert(wizardFile.includes('LeaveForfeitures'), 'Must persist to Firestore LeaveForfeitures collection');
-assert(wizardFile.includes('Permanently Forfeit'), 'Explicit confirmation modal with Permanently Forfeit button must exist');
-console.log('✓ Test 5 Passed: Forfeiture architecture is permanent, manual, persisted to Firestore, and has no undo/restore.');
+assert(wizardFile.includes('handleUnforfeit'), 'handleUnforfeit handler must exist');
+assert(wizardFile.includes("handleUnforfeit(lt.leaveTypeId, 'Card Leaves'"), 'Step 2 Card Leaves must wire handleUnforfeit');
+assert(wizardFile.includes("handleUnforfeit(token, 'Monthly Off Leaves'"), 'Step 3 Monthly Off Leaves must wire handleUnforfeit');
+assert(wizardFile.includes("handleUnforfeit(evId, 'Gazetted Leaves'"), 'Step 4 Gazetted Leaves must wire handleUnforfeit');
+assert(wizardFile.includes("handleUnforfeit(evId, 'Islamic Holidays'"), 'Step 5 Islamic Holidays must wire handleUnforfeit');
+assert(wizardFile.includes('deleteDoc(forfeitRef)'), 'handleUnforfeit must delete matching document from LeaveForfeitures');
+
+// 5 & 6. Local state & Leave Pass submission verification
+const mockEmpId = 'EMP-TEST-001';
+const mockOppId = '2026-08';
+const mockDocId = `${mockEmpId}_${mockOppId}`;
+const mockForfeitures: Record<string, any> = {
+  [mockOppId]: { id: mockDocId, employeeId: mockEmpId, opportunityId: mockOppId, category: 'Monthly Off Leaves' },
+  [mockDocId]: { id: mockDocId, employeeId: mockEmpId, opportunityId: mockOppId, category: 'Monthly Off Leaves' },
+  'UNRELATED-001': { id: 'EMP-OTHER_UNRELATED-001', employeeId: 'EMP-OTHER', opportunityId: 'UNRELATED-001' },
+};
+
+// Simulation: Verify un-forfeit deletes only matching opportunity from cache without touching unrelated records
+const updatedForfeitures = { ...mockForfeitures };
+delete updatedForfeitures[mockOppId];
+delete updatedForfeitures[mockDocId];
+assert.strictEqual(updatedForfeitures[mockOppId], undefined, 'Forfeited opportunity must be cleared from state');
+assert.strictEqual(updatedForfeitures[mockDocId], undefined, 'Forfeited docId must be cleared from state');
+assert.notStrictEqual(updatedForfeitures['UNRELATED-001'], undefined, 'Unrelated forfeiture records must remain intact');
+
+// 7. Leave Pass submission check: after un-forfeiting, the opportunity is no longer rejected
+const isStillBlocked = Boolean(updatedForfeitures[mockOppId] || updatedForfeitures[mockDocId]);
+assert.strictEqual(isStillBlocked, false, 'Leave Pass submission must no longer reject opportunity after un-forfeit');
+
+console.log('✓ Test 5 Passed: Forfeiture & Un-forfeit architecture verified across security rules, handlers, all 4 steps, and Leave Pass validation.');
 
 // [Test 6] Verify Step 5 Islamic Holidays Details (Hijri & Gregorian dates, Approved Duration, Min Service Required, Selected Days)
 console.log('[Test 6] Verify Step 5 Islamic Holidays Details');

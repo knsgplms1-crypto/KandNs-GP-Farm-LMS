@@ -206,6 +206,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     eventDateOrMonth?: string;
   } | null>(null);
   const [forfeiting, setForfeiting] = useState(false);
+  const [unforfeiting, setUnforfeiting] = useState(false);
+  const [stepSuccess, setStepSuccess] = useState<string | null>(null);
 
   // Independent Islamic Holiday requested day-count state per opportunity
   const [islamicDayCounts, setIslamicDayCounts] = useState<Record<string, number>>({});
@@ -291,9 +293,77 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }
   };
 
-  // Forfeiture architecture is permanent, manual, persisted to Firestore, and has no undo/restore
-  const handleUnforfeit = (_targetId?: string, _category?: string, _name?: string, _fy?: string) => {
-    // Permanent forfeiture has no undo/restore
+  // Handle un-forfeit / restoring a forfeited leave opportunity
+  const handleUnforfeit = async (
+    targetId?: string,
+    category?: string,
+    name?: string,
+    fy?: string,
+    leaveTypeId?: string
+  ) => {
+    if (!selectedEmployee || !targetId) {
+      setStepError('Cannot un-forfeit: missing employee or opportunity reference.');
+      return;
+    }
+    if (unforfeiting || forfeiting) return;
+
+    setUnforfeiting(true);
+    setStepError(null);
+    setStepSuccess(null);
+
+    const docId = `${selectedEmployee.employeeId}_${targetId}`;
+    try {
+      const existingRec = employeeForfeitures[targetId] || (leaveTypeId ? employeeForfeitures[leaveTypeId] : undefined);
+      const knownDocId = existingRec?.id;
+
+      const forfeitRef = doc(db, 'LeaveForfeitures', docId);
+      const snap = await getDoc(forfeitRef);
+      if (snap.exists()) {
+        await withExponentialBackoff(() => deleteDoc(forfeitRef));
+      } else if (knownDocId && knownDocId !== docId) {
+        const knownRef = doc(db, 'LeaveForfeitures', knownDocId);
+        const knownSnap = await getDoc(knownRef);
+        if (knownSnap.exists()) {
+          await withExponentialBackoff(() => deleteDoc(knownRef));
+        }
+      } else if (leaveTypeId && leaveTypeId !== targetId) {
+        // Fallback: also check if document was keyed by leaveTypeId
+        const altDocId = `${selectedEmployee.employeeId}_${leaveTypeId}`;
+        const altRef = doc(db, 'LeaveForfeitures', altDocId);
+        const altSnap = await getDoc(altRef);
+        if (altSnap.exists()) {
+          await withExponentialBackoff(() => deleteDoc(altRef));
+        }
+      } else {
+        // Direct attempt in case getDoc had offline cache lag
+        await withExponentialBackoff(() => deleteDoc(forfeitRef));
+      }
+
+      // Immediately update local state so card becomes selectable without requiring page refresh
+      setEmployeeForfeitures((prev) => {
+        const next = { ...prev };
+        delete next[targetId];
+        delete next[docId];
+        if (knownDocId) delete next[knownDocId];
+        if (leaveTypeId) {
+          delete next[leaveTypeId];
+          delete next[`${selectedEmployee.employeeId}_${leaveTypeId}`];
+        }
+        return next;
+      });
+
+      const displayName = name || targetId;
+      const successMsg = `Leave opportunity "${displayName}" successfully un-forfeited! It is now restored and available for assignment.`;
+      setStepSuccess(successMsg);
+      if (onSuccess) {
+        onSuccess(successMsg);
+      }
+    } catch (err: any) {
+      console.error('Error removing forfeiture:', err);
+      setStepError(`Failed to un-forfeit opportunity: ${err.message || 'Unknown error'}`);
+    } finally {
+      setUnforfeiting(false);
+    }
   };
 
 
@@ -2606,11 +2676,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const isQuotaMissing = !isUnlimited && !hasConfig && (bal?.totalQuota === undefined || bal?.totalQuota === 0);
     const isZeroBalance = !isUnlimited && remaining <= 0;
 
+    const isForfeited = Boolean(
+      employeeForfeitures[lt.leaveTypeId] ||
+      (selectedEmployee ? employeeForfeitures[`${selectedEmployee.employeeId}_${lt.leaveTypeId}`] : false)
+    );
+
     // Card Eligibility determination
     const isEligible = Boolean(selectedEmployee) && !isInactive && !isServiceIneligible && (isUnlimited || remaining > 0);
     const hasEnteredValue = assignedNumber > 0;
     const isSelected = assignedNumber > 0;
-    const isAvailable = isEligible;
+    const isAvailable = isEligible && !isForfeited;
 
     // Specific Ineligibility Reason
     let ineligibleReason: string | null = null;
@@ -2681,7 +2756,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           if (isAvailable) toggleCardLeave(lt);
         }}
         className={`p-4 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
-          !isEligible
+          isForfeited
+            ? 'bg-rose-50/70 border-rose-300 text-rose-900 opacity-80 cursor-not-allowed'
+            : !isEligible
             ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
             : isSelected
             ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-md cursor-pointer'
@@ -2722,7 +2799,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-            {isSelected ? (
+            {isForfeited ? (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                <Ban className="w-3 h-3 text-rose-600" />
+                Forfeited
+              </span>
+            ) : isSelected ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-300 font-mono">
                 <CheckCircle2 className="w-3 h-3 text-blue-600" />
                 {assignedNumber}d
@@ -2740,7 +2822,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             )}
 
             {/* 3-Dot Forfeit Menu */}
-            {isEligible && (
+            {(isEligible || isForfeited) && (
               <div className="relative">
                 <button
                   type="button"
@@ -2758,12 +2840,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
                     <button
                       type="button"
+                      disabled={unforfeiting || forfeiting}
                       onClick={(e) => {
                         e.stopPropagation();
                         setActiveMenuToken(null);
-                        const isForfeited = Boolean(employeeForfeitures[lt.leaveTypeId] || (selectedEmployee ? employeeForfeitures[`${selectedEmployee.employeeId}_${lt.leaveTypeId}`] : false));
                         if (isForfeited) {
-                           handleUnforfeit(lt.leaveTypeId, 'Card Leaves', lt.leaveTypeName, targetFYId);
+                           handleUnforfeit(lt.leaveTypeId, 'Card Leaves', lt.leaveTypeName, targetFYId, lt.leaveTypeId);
                         } else {
                            setForfeitTarget({
                              category: 'Card Leaves',
@@ -2774,10 +2856,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                            });
                         }
                       }}
-                      className="w-full text-left px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 cursor-pointer"
+                      className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${isForfeited ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
                     >
-                      <Ban className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                      <span>{Boolean(employeeForfeitures[lt.leaveTypeId] || (selectedEmployee ? employeeForfeitures[`${selectedEmployee.employeeId}_${lt.leaveTypeId}`] : false)) ? 'Unforfeit' : 'Forfeit'}</span>
+                      <Ban className={`w-3.5 h-3.5 ${isForfeited ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
+                      <span>{isForfeited ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
                     </button>
                   </div>
                 )}
@@ -3317,6 +3399,24 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           })}
         </div>
       </div>
+
+      {/* Success Notification Banner */}
+      {stepSuccess && (
+        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-start justify-between gap-3 text-xs text-emerald-800 animate-in fade-in">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            <div className="font-semibold">{stepSuccess}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStepSuccess(null)}
+            className="text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+            title="Dismiss notification"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Error / Warning Alert Banner */}
       {stepError && (
@@ -3885,6 +3985,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
                                 <button
                                   type="button"
+                                  disabled={unforfeiting || forfeiting}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setActiveMenuToken(null);
@@ -3900,10 +4001,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                        });
                                     }
                                   }}
-                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer`}
+                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
                                 >
                                   <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
-                                  <span>{status === 'Forfeited' ? 'Unforfeit' : 'Forfeit'}</span>
+                                  <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
                                 </button>
                               </div>
                             )}
@@ -4285,11 +4386,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
                                 <button
                                   type="button"
+                                  disabled={unforfeiting || forfeiting}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setActiveMenuToken(null);
                                     if (status === 'Forfeited') {
-                                       handleUnforfeit(evId, 'Gazetted Leaves', ev.eventName, fyId);
+                                       handleUnforfeit(evId, 'Gazetted Leaves', ev.eventName, fyId, lt?.leaveTypeId);
                                     } else {
                                        setForfeitTarget({
                                          category: 'Gazetted Leaves',
@@ -4301,10 +4403,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                        });
                                     }
                                   }}
-                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer`}
+                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
                                 >
                                   <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
-                                  <span>{status === 'Forfeited' ? 'Unforfeit' : 'Forfeit'}</span>
+                                  <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
                                 </button>
                               </div>
                             )}
@@ -4703,11 +4805,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
                                 <button
                                   type="button"
+                                  disabled={unforfeiting || forfeiting}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setActiveMenuToken(null);
                                     if (status === 'Forfeited') {
-                                       handleUnforfeit(evId, 'Islamic Holidays', ev.eventName, hYearLabel);
+                                       handleUnforfeit(evId, 'Islamic Holidays', ev.eventName, hYearLabel, lt?.leaveTypeId);
                                     } else {
                                        setForfeitTarget({
                                          category: 'Islamic Holidays',
@@ -4719,10 +4822,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                        });
                                     }
                                   }}
-                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer`}
+                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
                                 >
                                   <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
-                                  <span>{status === 'Forfeited' ? 'Unforfeit' : 'Forfeit'}</span>
+                                  <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
                                 </button>
                               </div>
                             )}
@@ -4774,7 +4877,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       {status === 'Forfeited' ? (
                         <span className="inline-flex items-center gap-1 font-bold text-rose-700">
                           <Ban className="w-3 h-3 text-rose-600" />
-                          Forfeited (Permanent)
+                          Forfeited
                         </span>
                       ) : status === 'Assigned' ? (
                         <span className="inline-flex items-center gap-1 font-bold text-blue-800">

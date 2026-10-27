@@ -271,15 +271,15 @@ service cloud.firestore {
       );
     }
 
-    // 20. LeaveForfeitures Collection (Permanent Forfeiture)
+    // 20. LeaveForfeitures Collection
     match /LeaveForfeitures/{forfeitId} {
       allow read: if isAuthenticated();
-      allow create: if isActiveUser() && (
+      allow create, delete: if isActiveUser() && (
         isProductionManager() ||
         getUserData().role == 'Farm Manager' ||
         getUserData().role == 'Office Clerk'
       );
-      allow update, delete: if false;
+      allow update: if false;
     }
   }
 }
