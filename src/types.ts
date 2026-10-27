@@ -1,6 +1,8 @@
 export type SystemRole = 'Production Manager' | 'Farm Manager' | 'Office Clerk';
 
-export type EmployeeStatus = 'Present/Active' | 'On Leave' | 'Overdue' | 'Inactive';
+export type EmployeeStatus = 'Active' | 'Inactive';
+
+export type DutyStatus = 'Present on Duty' | 'Present / On Duty' | 'On Leave';
 
 export type LeaveRecordStatus = 'Scheduled' | 'Active' | 'Overdue' | 'Returned';
 
@@ -142,8 +144,9 @@ export interface Employee {
   district?: string; // Optional District (Historical field preserved)
   cityArea?: string; // Optional City/Area (Historical field preserved)
   employmentType?: string; // Historical field preserved for backward compatibility
-  employmentStatus?: 'Active' | 'Inactive'; // Overall company record status
-  employeeStatus: EmployeeStatus; // Leave / Duty status
+  employmentStatus?: EmployeeStatus; // Preserved for backward compatibility, synchronized with employeeStatus
+  employeeStatus: EmployeeStatus; // Authoritative employment status: Active | Inactive
+  dutyStatus?: DutyStatus; // Authoritative duty/leave status: Present / On Duty | On Leave | Overdue
   createdDate: string;
   lastUpdated?: string;
   // Centralized Employee Leave / Quota Setup eligibility fields

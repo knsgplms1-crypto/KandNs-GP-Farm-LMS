@@ -120,12 +120,23 @@ export const EmployeeSearchSelect: React.FC<EmployeeSearchSelectProps> = ({
                   </span>
                   <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                      selectedEmployee.employeeStatus === 'Present/Active'
-                        ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
-                        : 'bg-amber-950 text-amber-300 border-amber-700'
+                      (selectedEmployee.employeeStatus || selectedEmployee.employmentStatus) === 'Inactive'
+                        ? 'bg-rose-950 text-rose-300 border-rose-700'
+                        : 'bg-emerald-950 text-emerald-300 border-emerald-700'
                     }`}
                   >
-                    {selectedEmployee.employeeStatus || 'Active'}
+                    {selectedEmployee.employeeStatus || selectedEmployee.employmentStatus || 'Active'}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'On Leave'
+                        ? 'bg-amber-950 text-amber-300 border-amber-700'
+                        : (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'Overdue'
+                        ? 'bg-rose-950 text-rose-300 border-rose-700'
+                        : 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                    }`}
+                  >
+                    {selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string) || 'Present / On Duty'}
                   </span>
                 </div>
                 <h3 className="text-lg font-bold text-white tracking-tight mt-0.5">

@@ -207,7 +207,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       if (otherActive.length === 0) {
         const empRef = doc(db, 'Employees', record.employeeId);
         batch.update(empRef, {
-          employeeStatus: 'Present/Active',
+          dutyStatus: 'Present on Duty',
           lastUpdated: new Date().toISOString(),
         });
       }

@@ -252,7 +252,8 @@ const importedEmp1: Employee = {
   location: 'Rawalpindi',
   mobileNumber: '03001234567',
   employmentStatus: 'Active',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   createdDate: new Date().toISOString(),
   lastUpdated: new Date().toISOString(),
 };
@@ -273,7 +274,8 @@ const importedEmp2: Employee = {
   location: 'Abbottabad',
   mobileNumber: '03129876543',
   employmentStatus: 'Active',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   createdDate: new Date().toISOString(),
   lastUpdated: new Date().toISOString(),
 };

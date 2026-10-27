@@ -26,7 +26,8 @@ const testEmployeeFresh: Employee = {
   farm: 'Farm Alpha',
   designation: 'Supervisor',
   joiningDate: '2026-09-26',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   createdDate: '2026-09-26',
 };
 
@@ -146,7 +147,8 @@ const testEmployeeAug = {
   employeeId: 'EMP-002',
   employeeName: 'Bilal Siddiqui',
   joiningDate: '2026-08-01',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
 };
 
 const moScheduleAug = calculateEmployeeMonthlyOffTokens({

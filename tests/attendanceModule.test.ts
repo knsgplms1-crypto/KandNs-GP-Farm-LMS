@@ -81,7 +81,8 @@ const activeEmpWithQuota: Employee = {
   designation: 'Farm Officer',
   farm: 'GP-01',
   joiningDate: '2024-05-10',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   employmentStatus: 'Active',
   createdDate: '2024-05-10',
 };
@@ -92,7 +93,8 @@ const activeEmpWithoutQuota: Employee = {
   designation: 'Flock Man',
   farm: 'GP-01',
   joiningDate: '2026-08-01',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   employmentStatus: 'Active',
   createdDate: '2026-08-01',
 };
@@ -376,7 +378,8 @@ const midMonthJoiner: Employee = {
   designation: 'Bio Man',
   farm: 'GP-01',
   joiningDate: '2026-10-15',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   employmentStatus: 'Active',
   createdDate: '2026-10-15',
 };

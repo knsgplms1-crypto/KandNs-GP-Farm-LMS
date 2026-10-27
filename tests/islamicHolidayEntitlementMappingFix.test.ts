@@ -14,7 +14,8 @@ const mockEmployee: Employee = {
   farm: 'Farm Alpha',
   designation: 'Supervisor',
   joiningDate: '2023-01-01',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   createdDate: '2023-01-01',
   islamicEligible: true,
 };

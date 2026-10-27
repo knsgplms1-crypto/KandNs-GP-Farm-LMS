@@ -79,9 +79,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
   // Key metrics
   const totalEmployees = employees.length;
-  const onDutyCount = employees.filter((e) => e.employeeStatus === 'Present/Active').length;
-  const onLeaveCount = employees.filter((e) => e.employeeStatus === 'On Leave').length;
-  const overdueCount = employees.filter((e) => e.employeeStatus === 'Overdue').length;
+  const onDutyCount = employees.filter((e) => (e.dutyStatus || (e.employeeStatus as string)) === 'Present / On Duty' || (e.dutyStatus || (e.employeeStatus as string)) === 'Present/Active').length;
+  const onLeaveCount = employees.filter((e) => (e.dutyStatus || (e.employeeStatus as string)) === 'On Leave').length;
+  const overdueCount = employees.filter((e) => (e.dutyStatus || (e.employeeStatus as string)) === 'Overdue').length;
 
   const totalFarms = farms.length;
   const activeFarmsCount = farms.filter((f) => f.farmStatus === 'Active').length;
@@ -233,9 +233,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {(isPM ? farms : farms.filter((f) => f.farmId === userFarmId)).map((farm) => {
             const farmEmployees = employees.filter((e) => e.farm === farm.farmId);
-            const farmOnDuty = farmEmployees.filter((e) => e.employeeStatus === 'Present/Active').length;
-            const farmOnLeave = farmEmployees.filter((e) => e.employeeStatus === 'On Leave').length;
-            const farmOverdue = farmEmployees.filter((e) => e.employeeStatus === 'Overdue').length;
+            const farmOnDuty = farmEmployees.filter((e) => (e.dutyStatus || (e.employeeStatus as string)) === 'Present / On Duty' || (e.dutyStatus || (e.employeeStatus as string)) === 'Present/Active').length;
+            const farmOnLeave = farmEmployees.filter((e) => (e.dutyStatus || (e.employeeStatus as string)) === 'On Leave').length;
+            const farmOverdue = farmEmployees.filter((e) => (e.dutyStatus || (e.employeeStatus as string)) === 'Overdue').length;
 
             return (
               <div key={farm.farmId} className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">

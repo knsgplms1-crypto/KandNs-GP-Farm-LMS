@@ -16,7 +16,8 @@ const mockEmployee: Employee = {
   farm: 'GP Farm B',
   designation: 'Poultry Officer',
   joiningDate: '2024-01-01',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   createdDate: '2024-01-01',
 };
 

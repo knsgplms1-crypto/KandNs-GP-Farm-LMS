@@ -81,7 +81,8 @@ const mockEmployees: Employee[] = [
     designation: 'Farm Supervisor',
     farm: 'Farm 01',
     joiningDate: '2020-01-01',
-    employeeStatus: 'Present/Active',
+    employeeStatus: 'Active',
+    dutyStatus: 'Present / On Duty',
     createdDate: '2020-01-01',
   },
   {
@@ -90,7 +91,8 @@ const mockEmployees: Employee[] = [
     designation: 'Technical Operator',
     farm: 'Farm 02',
     joiningDate: '2021-06-01',
-    employeeStatus: 'Present/Active',
+    employeeStatus: 'Active',
+    dutyStatus: 'Present / On Duty',
     createdDate: '2021-06-01',
   },
 ];

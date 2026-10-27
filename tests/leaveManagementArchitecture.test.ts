@@ -26,7 +26,8 @@ const mockEmployee: Employee = {
   designation: 'Senior Supervisor',
   farm: 'GP-Farm-01',
   joiningDate: '2023-01-10',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   createdDate: '2023-01-10',
 };
 

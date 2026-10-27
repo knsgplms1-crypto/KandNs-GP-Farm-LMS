@@ -76,9 +76,11 @@ export const FarmWiseLeaveReport: React.FC<FarmWiseLeaveReportProps> = ({
       });
 
       const totalEmployees = farmEmployees.length;
-      const onDuty = farmEmployees.filter((e) => e.employeeStatus === 'Present/Active').length;
+      const onDuty = farmEmployees.filter(
+        (e) => (e.dutyStatus || (e.employeeStatus as string)) === 'Present / On Duty' || (e.dutyStatus || (e.employeeStatus as string)) === 'Present/Active'
+      ).length;
       const onLeave = farmEmployees.filter(
-        (e) => e.employeeStatus === 'On Leave' || e.employeeStatus === 'Overdue'
+        (e) => (e.dutyStatus || (e.employeeStatus as string)) === 'On Leave' || (e.dutyStatus || (e.employeeStatus as string)) === 'Overdue'
       ).length;
 
       // Quotas in this farm & FY

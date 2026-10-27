@@ -178,7 +178,8 @@ const existingLegacyEmp: Employee = {
   designation: 'Poultry Attendant',
   farm: 'GP-Farm-01',
   joiningDate: '2024-05-10',
-  employeeStatus: 'Present/Active',
+  employeeStatus: 'Active',
+  dutyStatus: 'Present / On Duty',
   createdDate: '2024-05-10T00:00:00.000Z',
 };
 assert.strictEqual(existingLegacyEmp.fatherName, undefined);

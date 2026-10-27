@@ -46,7 +46,8 @@ const emp = {
   designation: 'Manager',
   farm: 'FARM-01',
   joiningDate: '2025-01-01',
-  employeeStatus: 'Present/Active' as const,
+  employeeStatus: 'Active' as const,
+  dutyStatus: 'Present / On Duty' as const,
   createdDate: '2025-01-01',
 };
 const leaveRecords = [

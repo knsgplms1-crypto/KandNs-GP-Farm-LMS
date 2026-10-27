@@ -330,8 +330,8 @@ export const EmployeeLeaveHistoryReport: React.FC<EmployeeLeaveHistoryReportProp
               <div className="flex items-center gap-2 text-xs">
                 <span className="px-3 py-1 bg-slate-800 border border-slate-700 rounded-xl text-slate-300">
                   Duty Status:{' '}
-                  <strong className={employeeData.employeeStatus === 'Present/Active' ? 'text-emerald-400' : 'text-amber-400'}>
-                    {employeeData.employeeStatus}
+                  <strong className={(employeeData.dutyStatus || (employeeData.employeeStatus as string)) === 'Present / On Duty' || (employeeData.dutyStatus || (employeeData.employeeStatus as string)) === 'Present/Active' ? 'text-emerald-400' : 'text-amber-400'}>
+                    {employeeData.dutyStatus || (employeeData.employeeStatus as string) || 'Present / On Duty'}
                   </strong>
                 </span>
               </div>

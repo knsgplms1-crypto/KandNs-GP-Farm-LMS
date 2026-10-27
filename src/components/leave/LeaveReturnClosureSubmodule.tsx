@@ -369,17 +369,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         })
       );
 
-      // 4. Update Employee document duty status to Present/Active
-      const empRef = doc(db, 'Employees', targetRecord.employeeId);
-      batch.update(
-        empRef,
-        removeUndefinedFields({
-          employeeStatus: 'Present/Active',
-          lastUpdated: now,
-        })
-      );
-
-      // 5. Fetch dependencies and synchronize authoritative leave balance & quota ledgers
+      // 4. Fetch dependencies and synchronize authoritative leave balance & quota ledgers
       const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
       const activeLeaveTypes = ltSnap.docs
         .map((d) => d.data() as LeaveType)
@@ -409,6 +399,29 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         ...empClosuresSnap.docs.map((d) => d.data() as LeaveClosure),
         closureData,
       ];
+
+      // Recalculate employee's effective duty status using all relevant leave transactions
+      const remainingActiveLeaves = freshRecords.filter((r) => {
+        const liveSt = getAuthoritativeLeaveStatus(r, freshClosures);
+        return (
+          liveSt !== 'Returned' &&
+          liveSt !== 'Closed' &&
+          liveSt !== 'Cancelled' &&
+          liveSt !== 'Rejected' &&
+          !freshClosures.some((c) => c.leaveId === r.leaveId)
+        );
+      });
+
+      const effectiveDutyStatus = remainingActiveLeaves.length > 0 ? 'On Leave' : 'Present on Duty';
+
+      const empRef = doc(db, 'Employees', targetRecord.employeeId);
+      batch.update(
+        empRef,
+        removeUndefinedFields({
+          dutyStatus: effectiveDutyStatus,
+          lastUpdated: now,
+        })
+      );
 
       const qSnap = await getDocs(
         query(

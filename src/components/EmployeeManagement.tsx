@@ -203,12 +203,36 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const [searchQuery, setSearchQuery] = useState('');
   const [filterFarm, setFilterFarm] = useState(isPM ? 'ALL' : userFarmId);
   const [filterDesignation, setFilterDesignation] = useState('ALL');
-  const [filterStatus, setFilterStatus] = useState(initialStatusFilter);
+  const [filterEmployeeStatus, setFilterEmployeeStatus] = useState<string>(
+    initialStatusFilter === 'Active' || initialStatusFilter === 'Inactive' ? initialStatusFilter : 'ALL'
+  );
+  const [filterDutyStatus, setFilterDutyStatus] = useState<string>(
+    initialStatusFilter === 'Present on Duty' || initialStatusFilter === 'Present / On Duty' || initialStatusFilter === 'On Leave'
+      ? (initialStatusFilter === 'Present / On Duty' ? 'Present on Duty' : initialStatusFilter)
+      : initialStatusFilter === 'Present/Active'
+      ? 'Present on Duty'
+      : 'ALL'
+  );
   const [filterTimeInFarm, setFilterTimeInFarm] = useState('ALL');
 
   useEffect(() => {
     if (initialStatusFilter) {
-      setFilterStatus(initialStatusFilter);
+      if (initialStatusFilter === 'Active' || initialStatusFilter === 'Inactive') {
+        setFilterEmployeeStatus(initialStatusFilter);
+      } else if (
+        initialStatusFilter === 'Present on Duty' ||
+        initialStatusFilter === 'Present / On Duty' ||
+        initialStatusFilter === 'On Leave'
+      ) {
+        setFilterDutyStatus(
+          initialStatusFilter === 'Present / On Duty' ? 'Present on Duty' : initialStatusFilter
+        );
+      } else if (initialStatusFilter === 'Present/Active') {
+        setFilterDutyStatus('Present on Duty');
+      } else if (initialStatusFilter === 'ALL') {
+        setFilterEmployeeStatus('ALL');
+        setFilterDutyStatus('ALL');
+      }
     }
   }, [initialStatusFilter]);
 
@@ -273,6 +297,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     cnicExpiryDate: string;
     location: string;
     mobileNumber: string;
+    employeeStatus: 'Active' | 'Inactive';
     employmentStatus: 'Active' | 'Inactive';
   }>({
     employeeName: '',
@@ -285,6 +310,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     cnicExpiryDate: '',
     location: '',
     mobileNumber: '',
+    employeeStatus: 'Active',
     employmentStatus: 'Active',
   });
 
@@ -378,7 +404,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     setSearchQuery('');
     setFilterFarm(isPM ? 'ALL' : userFarmId);
     setFilterDesignation('ALL');
-    setFilterStatus('ALL');
+    setFilterEmployeeStatus('ALL');
+    setFilterDutyStatus('ALL');
     setFilterTimeInFarm('ALL');
     setDobFrom('');
     setDobTo('');
@@ -536,7 +563,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         location: addForm.location ? addForm.location.trim() : '',
         mobileNumber: addForm.mobileNumber ? addForm.mobileNumber.trim() : '',
         employmentStatus: 'Active',
-        employeeStatus: 'Present/Active',
+        employeeStatus: 'Active',
+        dutyStatus: 'Present on Duty',
         createdDate: now,
         lastUpdated: now,
       };
@@ -607,7 +635,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         cnicExpiryDate: cnicExpVal,
         location: editForm.location ? editForm.location.trim() : '',
         mobileNumber: editForm.mobileNumber ? editForm.mobileNumber.trim() : '',
-        employmentStatus: editForm.employmentStatus || 'Active',
+        employeeStatus: editForm.employeeStatus || editForm.employmentStatus || 'Active',
+        employmentStatus: editForm.employeeStatus || editForm.employmentStatus || 'Active',
         lastUpdated: new Date().toISOString(),
       });
       setNotification({ type: 'success', text: 'Success: Employee profile and employment status updated successfully.' });
@@ -1196,7 +1225,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           location: locationRaw,
           mobileNumber: mobileNumRaw,
           employmentStatus: 'Active',
-          employeeStatus: 'Present/Active',
+          employeeStatus: 'Active',
+          dutyStatus: 'Present on Duty',
           createdDate: now,
           lastUpdated: now,
         };
@@ -1335,7 +1365,25 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
     const matchesFarm = filterFarm === 'ALL' || emp.farm === filterFarm;
     const matchesDesig = filterDesignation === 'ALL' || emp.designation === filterDesignation;
-    const matchesStatus = filterStatus === 'ALL' || emp.employeeStatus === filterStatus;
+
+    const matchesEmpStatus =
+      filterEmployeeStatus === 'ALL' ||
+      (emp.employeeStatus || emp.employmentStatus || 'Active') === filterEmployeeStatus;
+
+    const currentDuty = emp.dutyStatus || (emp.employeeStatus as string) || 'Present on Duty';
+    const isPresentDuty =
+      currentDuty === 'Present on Duty' ||
+      currentDuty === 'Present / On Duty' ||
+      currentDuty === 'Present' ||
+      currentDuty === 'Present/Active' ||
+      currentDuty === 'Active';
+
+    const isLeaveDuty = currentDuty === 'On Leave';
+
+    const matchesDutyStatus =
+      filterDutyStatus === 'ALL' ||
+      (filterDutyStatus === 'Present on Duty' && isPresentDuty) ||
+      (filterDutyStatus === 'On Leave' && isLeaveDuty);
 
     let matchesDob = true;
     if (dobFrom || dobTo) {
@@ -1369,7 +1417,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
     const matchesTimeInFarm = matchesTimeInCurrentFarmFilter(emp, allTransfers, filterTimeInFarm);
 
-    return matchesSearch && matchesFarm && matchesDesig && matchesStatus && matchesDob && matchesJoining && matchesTimeInFarm;
+    return matchesSearch && matchesFarm && matchesDesig && matchesEmpStatus && matchesDutyStatus && matchesDob && matchesJoining && matchesTimeInFarm;
   });
 
   const selectedEmployee = selectedEmployeeId
@@ -1615,7 +1663,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             </div>
 
             {/* Row 1: Selectors */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-slate-100">
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Farm</label>
                 <select
@@ -1650,17 +1698,28 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               </div>
 
               <div>
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Employment Status</label>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Employee Status</label>
                 <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  value={filterEmployeeStatus}
+                  onChange={(e) => setFilterEmployeeStatus(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
                 >
                   <option value="ALL">All Statuses</option>
-                  <option value="Present/Active">Present/Active</option>
-                  <option value="On Leave">On Leave</option>
-                  <option value="Overdue">Overdue</option>
+                  <option value="Active">Active</option>
                   <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Duty Status</label>
+                <select
+                  value={filterDutyStatus}
+                  onChange={(e) => setFilterDutyStatus(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
+                >
+                  <option value="ALL">All Status</option>
+                  <option value="Present on Duty">Present on Duty</option>
+                  <option value="On Leave">On Leave</option>
                 </select>
               </div>
 
@@ -1748,45 +1807,72 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     <th className="px-4 py-3 font-semibold">Employee Name</th>
                     <th className="px-4 py-3 font-semibold">Farm Name</th>
                     <th className="px-4 py-3 font-semibold">Designation</th>
+                    <th className="px-4 py-3 font-semibold">Employee Status</th>
+                    <th className="px-4 py-3 font-semibold">Duty Status</th>
                     <th className="px-4 py-3 font-semibold">Employee Joining Date</th>
                     <th className="px-4 py-3 font-semibold">Total Service</th>
                     <th className="px-4 py-3 font-semibold">Age</th>
-                    <th className="px-4 py-3 font-semibold">Employee Location</th>
                     <th className="px-4 py-3 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
                         Loading employee records...
                       </td>
                     </tr>
                   ) : filteredEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
                         No employees found matching the specified filters.
                       </td>
                     </tr>
                   ) : (
-                    filteredEmployees.map((emp) => (
-                      <tr
-                        key={emp.employeeId}
-                        onClick={() => handleSelectEmployee(emp)}
-                        className="hover:bg-blue-50/50 transition cursor-pointer group"
-                      >
-                        <td className="px-4 py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
-                          {emp.employeeId}
-                        </td>
-                        <td className="px-4 py-3 font-medium text-slate-900">
-                          {emp.employeeName}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] text-slate-700 font-medium">
-                            {getFarmDisplayName(emp.farm)}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-slate-600">{emp.designation}</td>
+                    filteredEmployees.map((emp) => {
+                      const empStatusVal = emp.employeeStatus || emp.employmentStatus || 'Active';
+                      const isLeaveDuty = emp.dutyStatus === 'On Leave';
+                      const displayDutyStatus = isLeaveDuty ? 'On Leave' : 'Present on Duty';
+                      return (
+                        <tr
+                          key={emp.employeeId}
+                          onClick={() => handleSelectEmployee(emp)}
+                          className="hover:bg-blue-50/50 transition cursor-pointer group"
+                        >
+                          <td className="px-4 py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
+                            {emp.employeeId}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-slate-900">
+                            {emp.employeeName}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] text-slate-700 font-medium">
+                              {getFarmDisplayName(emp.farm)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-600">{emp.designation}</td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                empStatusVal === 'Inactive'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}
+                            >
+                              {empStatusVal}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                isLeaveDuty
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}
+                            >
+                              {displayDutyStatus}
+                            </span>
+                          </td>
                         <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{formatDate(emp.joiningDate)}</td>
                         <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
                           {calculateTotalService(emp.joiningDate)}
@@ -1822,7 +1908,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           </div>
                         </td>
                       </tr>
-                    ))
+                    );
+                  })
                   )}
                 </tbody>
               </table>
@@ -1869,15 +1956,21 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
                       {selectedEmployee.employeeId}
                     </span>
-                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                      selectedEmployee.employmentStatus === 'Inactive'
-                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                      (selectedEmployee.employeeStatus || selectedEmployee.employmentStatus) === 'Inactive'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     }`}>
-                      {selectedEmployee.employmentStatus || 'Active'}
+                      Status: {selectedEmployee.employeeStatus || selectedEmployee.employmentStatus || 'Active'}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                      {selectedEmployee.employeeStatus}
+                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                      (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'On Leave'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'Overdue'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}>
+                      Duty: {selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string) || 'Present / On Duty'}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 mt-1">
@@ -1937,7 +2030,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           cnicExpiryDate: selectedEmployee.cnicExpiryDate || '',
                           location: selectedEmployee.location || '',
                           mobileNumber: selectedEmployee.mobileNumber || '',
-                          employmentStatus: selectedEmployee.employmentStatus || 'Active',
+                          employeeStatus: (selectedEmployee.employeeStatus === 'Inactive' || selectedEmployee.employmentStatus === 'Inactive') ? 'Inactive' : 'Active',
+                          employmentStatus: (selectedEmployee.employeeStatus === 'Inactive' || selectedEmployee.employmentStatus === 'Inactive') ? 'Inactive' : 'Active',
                         });
                       }}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-2xs transition cursor-pointer"
@@ -2082,12 +2176,34 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Employment Status</dt>
-                      <dd className="font-semibold text-slate-800 mt-0.5">{selectedEmployee.employmentStatus || 'Active'}</dd>
+                      <dt className="text-slate-400 font-medium text-[11px]">Employee Status</dt>
+                      <dd className="font-semibold text-slate-800 mt-0.5">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                            (selectedEmployee.employeeStatus || selectedEmployee.employmentStatus) === 'Inactive'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          {selectedEmployee.employeeStatus || selectedEmployee.employmentStatus || 'Active'}
+                        </span>
+                      </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Duty / Leave Status</dt>
-                      <dd className="font-semibold text-slate-800 mt-0.5">{selectedEmployee.employeeStatus}</dd>
+                      <dt className="text-slate-400 font-medium text-[11px]">Duty Status</dt>
+                      <dd className="font-semibold text-slate-800 mt-0.5">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                            (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'On Leave'
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'Overdue'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          {selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string) || 'Present / On Duty'}
+                        </span>
+                      </dd>
                     </div>
                     <div>
                       <dt className="text-slate-400 font-medium text-[11px]">Record Created</dt>
@@ -2446,15 +2562,18 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Employment Status <span className="text-rose-500">*</span>
+                  Employee Status <span className="text-rose-500">*</span>
                 </label>
                 <select
-                  value={editForm.employmentStatus || 'Active'}
-                  onChange={(e) => setEditForm({ ...editForm, employmentStatus: e.target.value as 'Active' | 'Inactive' })}
+                  value={editForm.employeeStatus || editForm.employmentStatus || 'Active'}
+                  onChange={(e) => {
+                    const val = e.target.value as 'Active' | 'Inactive';
+                    setEditForm({ ...editForm, employeeStatus: val, employmentStatus: val });
+                  }}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
                 >
-                  <option value="Active">Active (Company Employee Record Active)</option>
-                  <option value="Inactive">Inactive (Company Employee Record Retained / Discontinued)</option>
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
                 </select>
               </div>
             </div>

@@ -343,7 +343,8 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   const isEmployeeOnLeave = useCallback(
     (emp: Employee): boolean => {
       const normEmpId = emp.employeeId.trim().toLowerCase();
-      if (emp.employeeStatus === 'On Leave' || emp.employeeStatus === 'Overdue') {
+      const duty = emp.dutyStatus || (emp.employeeStatus as string);
+      if (duty === 'On Leave' || duty === 'Overdue') {
         return true;
       }
       return leaveRecords.some((r) => {

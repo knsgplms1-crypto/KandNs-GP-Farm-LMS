@@ -173,9 +173,11 @@ export const ActiveLeavesReport: React.FC<ActiveLeavesReportProps> = ({
 
     const totalEmployees = scopedEmployees.length;
     const employeesOnLeave = scopedEmployees.filter(
-      (e) => e.employeeStatus === 'On Leave' || e.employeeStatus === 'Overdue'
+      (e) => (e.dutyStatus || (e.employeeStatus as string)) === 'On Leave' || (e.dutyStatus || (e.employeeStatus as string)) === 'Overdue'
     ).length;
-    const employeesOnDuty = scopedEmployees.filter((e) => e.employeeStatus === 'Present/Active').length;
+    const employeesOnDuty = scopedEmployees.filter(
+      (e) => (e.dutyStatus || (e.employeeStatus as string)) === 'Present / On Duty' || (e.dutyStatus || (e.employeeStatus as string)) === 'Present/Active'
+    ).length;
     const overdueCount = activeLeaveRows.filter((r) => r.status === 'Overdue').length;
 
     return {

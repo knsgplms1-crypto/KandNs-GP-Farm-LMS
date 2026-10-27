@@ -2521,7 +2521,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (!isFuture) {
         const empRef = doc(db, 'Employees', selectedEmployee.employeeId);
         batch.update(empRef, {
-          employeeStatus: 'On Leave',
+          dutyStatus: 'On Leave',
           lastUpdated: now,
         });
       }
@@ -2601,12 +2601,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               </span>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                  selectedEmployee.employeeStatus === 'Present/Active'
-                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                    : 'bg-amber-100 text-amber-800 border border-amber-300'
+                  (selectedEmployee.employeeStatus || selectedEmployee.employmentStatus) === 'Inactive'
+                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                 }`}
               >
-                {selectedEmployee.employeeStatus || 'Active'}
+                {selectedEmployee.employeeStatus || selectedEmployee.employmentStatus || 'Active'}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'On Leave'
+                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                    : (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'Overdue'
+                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                }`}
+              >
+                {selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string) || 'Present / On Duty'}
               </span>
             </div>
             <div className="flex items-center gap-2 text-slate-500 text-[11px] mt-0.5 truncate">
@@ -3572,17 +3583,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                         </span>
                                       </>
                                     )}
-                                    {emp.employeeStatus && (
+                                    {(emp.dutyStatus || emp.employeeStatus) && (
                                       <>
                                         <span aria-hidden="true" className="text-slate-300">·</span>
                                         <span
                                           className={`font-medium ${
-                                            emp.employeeStatus === 'Present/Active'
+                                            (emp.dutyStatus || (emp.employeeStatus as string)) === 'Present / On Duty' || (emp.dutyStatus || (emp.employeeStatus as string)) === 'Present/Active'
                                               ? 'text-emerald-700'
+                                              : (emp.dutyStatus || (emp.employeeStatus as string)) === 'Overdue'
+                                              ? 'text-rose-700'
                                               : 'text-amber-700'
                                           }`}
                                         >
-                                          {emp.employeeStatus}
+                                          {emp.dutyStatus || (emp.employeeStatus as string) || 'Present / On Duty'}
                                         </span>
                                       </>
                                     )}
@@ -3630,15 +3643,29 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <strong className="text-slate-900">{selectedEmployee.designation}</strong>
                     </div>
                     <div>
+                      <span className="text-slate-500 block text-[10px]">Employee Status:</span>
+                      <span
+                        className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          (selectedEmployee.employeeStatus || selectedEmployee.employmentStatus) === 'Inactive'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {selectedEmployee.employeeStatus || selectedEmployee.employmentStatus || 'Active'}
+                      </span>
+                    </div>
+                    <div>
                       <span className="text-slate-500 block text-[10px]">Duty Status:</span>
                       <span
                         className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          selectedEmployee.employeeStatus === 'Present/Active'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
+                          (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'On Leave'
+                            ? 'bg-amber-100 text-amber-800'
+                            : (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'Overdue'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        {selectedEmployee.employeeStatus}
+                        {selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string) || 'Present / On Duty'}
                       </span>
                     </div>
                     <div>

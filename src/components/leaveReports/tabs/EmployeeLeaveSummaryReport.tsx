@@ -175,7 +175,7 @@ export const EmployeeLeaveSummaryReport: React.FC<EmployeeLeaveSummaryReportProp
           totalRemaining: isUnlimitedTotal ? 'Unlimited' : totalRemaining,
           numericRemaining: totalRemaining,
           typeUsage,
-          status: emp.employeeStatus,
+          status: emp.dutyStatus || (emp.employeeStatus as string) || 'Present / On Duty',
         };
       });
   }, [
@@ -514,7 +514,7 @@ export const EmployeeLeaveSummaryReport: React.FC<EmployeeLeaveSummaryReportProp
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <span
                         className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                          r.status === 'Present/Active'
+                          r.status === 'Present / On Duty' || r.status === 'Present/Active'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : r.status === 'On Leave'
                             ? 'bg-amber-50 text-amber-700 border-amber-200'
