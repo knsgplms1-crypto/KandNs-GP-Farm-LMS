@@ -310,6 +310,47 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       )}
 
       {/* ========================================================================= */}
+      {/* 3. SUBMODULE 3: ACTIVE LEAVES */}
+      {/* ========================================================================= */}
+      {activeTab === 'active_leaves' && (
+        <ActiveLeavesTable
+          leaveRecords={leaveRecords}
+          allExtensions={allExtensions}
+          allClosures={allClosures}
+          employees={employees}
+          farms={farms}
+          leaveTypes={leaveTypes}
+          isPM={isPM}
+          isGuest={isGuest}
+          userFarmId={userFarmId}
+          onView={(rec) => setViewTarget(rec)}
+          onEdit={(rec) => setEditTarget(rec)}
+          onReturn={(rec) => handleOpenReturnFromRow(rec, 'active_leaves')}
+          onDelete={(rec) => setDeleteTarget(rec)}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* 4. SUBMODULE 4: LEAVES TRANSACTIONS */}
+      {/* ========================================================================= */}
+      {activeTab === 'transactions' && (
+        <LeavesTransactionsTable
+          leaveRecords={leaveRecords}
+          allExtensions={allExtensions}
+          allClosures={allClosures}
+          employees={employees}
+          farms={farms}
+          leaveTypes={leaveTypes}
+          isPM={isPM}
+          isGuest={isGuest}
+          userFarmId={userFarmId}
+          onView={(rec) => setViewTarget(rec)}
+          onReturn={(rec) => handleOpenReturnFromRow(rec, 'transactions')}
+          onDelete={(rec) => setDeleteTarget(rec)}
+        />
+      )}
+
+      {/* ========================================================================= */}
       {/* 5. SUBMODULE 5: LEAVE RETURN CLOSURE */}
       {/* ========================================================================= */}
       {activeTab === 'closure' && (

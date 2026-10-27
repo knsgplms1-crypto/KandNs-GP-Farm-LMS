@@ -94,7 +94,16 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   // Current FY default calculated dynamically
   const defaultFY = useMemo(() => getFinancialYearFromDate(new Date().toISOString().split('T')[0]), []);
   const [selectedFY, setSelectedFY] = useState<string>(defaultFY || 'FY-2026-27');
-  const [availableFYs, setAvailableFYs] = useState<string[]>([]);
+  const [availableFYs, setAvailableFYs] = useState<string[]>(() =>
+    Array.from(new Set([
+      defaultFY || 'FY-2026-27',
+      'FY-2027-28',
+      'FY-2026-27',
+      'FY-2025-26',
+      'FY-2024-25',
+      'FY-2023-24',
+    ]))
+  );
 
   // Load available Financial Years from Firestore and historical records
   useEffect(() => {
@@ -105,6 +114,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         const fetchedIds = fyDocs.map((f) => f.id).filter(Boolean);
 
         const yearSet = new Set<string>([
+          selectedFY,
           defaultFY,
           'FY-2023-24',
           'FY-2024-25',
@@ -124,11 +134,11 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         setAvailableFYs(sorted);
       } catch (e) {
         console.warn('Error fetching FinancialYears:', e);
-        setAvailableFYs(['FY-2027-28', 'FY-2026-27', 'FY-2025-26', 'FY-2024-25', 'FY-2023-24']);
+        setAvailableFYs(Array.from(new Set([selectedFY, 'FY-2027-28', 'FY-2026-27', 'FY-2025-26', 'FY-2024-25', 'FY-2023-24'])));
       }
     };
     loadFinancialYears();
-  }, [defaultFY, leaveRecords]);
+  }, [defaultFY, leaveRecords, selectedFY]);
 
   // Supplementary data fetched from Firestore
   const [loading, setLoading] = useState(false);
@@ -1153,8 +1163,8 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                 className="bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-white px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
                 aria-label="Select Financial Year"
               >
-                {availableFYs.map((fy) => (
-                  <option key={fy} value={fy}>
+                {availableFYs.map((fy, idx) => (
+                  <option key={`fy-${fy}-${idx}`} value={fy}>
                     {fy} {fy === defaultFY ? '(Current)' : ''}
                   </option>
                 ))}
@@ -1618,8 +1628,8 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                 className="bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer shadow-2xs"
                 aria-label="Select Financial Year"
               >
-                {availableFYs.map((fy) => (
-                  <option key={fy} value={fy}>
+                {availableFYs.map((fy, idx) => (
+                  <option key={`fy-${fy}-${idx}`} value={fy}>
                     {fy} {fy === defaultFY ? '(Current)' : ''}
                   </option>
                 ))}
