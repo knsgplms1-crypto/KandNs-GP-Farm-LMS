@@ -226,6 +226,25 @@ export interface LeaveForfeitureRecord {
   remarks?: string;
 }
 
+export interface LeaveEncashmentRecord {
+  id: string; // `${employeeId}_${financialYearId}_${leaveTypeId}`
+  employeeId: string;
+  employeeName: string;
+  employeeRecordCreatedDate?: string;
+  farmId: string;
+  leaveTypeId: string;
+  leaveTypeCode: string;
+  leaveTypeName: string;
+  financialYearId: string;
+  status: 'Encashed' | 'Cancelled';
+  encashedDate: string;
+  encashedBy: string;
+  cancelledDate?: string;
+  cancelledBy?: string;
+  remarks?: string;
+  lastUpdated?: string;
+}
+
 export interface LeaveRecord {
   leaveId: string;
   employeeId: string;

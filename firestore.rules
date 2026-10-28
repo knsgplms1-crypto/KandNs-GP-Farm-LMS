@@ -281,5 +281,15 @@ service cloud.firestore {
       );
       allow update: if false;
     }
+
+    // 21. LeaveEncashments Collection
+    match /LeaveEncashments/{encashmentId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isActiveUser() && (
+        isProductionManager() ||
+        getUserData().role == 'Farm Manager' ||
+        getUserData().role == 'Office Clerk'
+      );
+    }
   }
 }
