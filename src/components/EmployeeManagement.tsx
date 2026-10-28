@@ -213,7 +213,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       ? 'Present on Duty'
       : 'ALL'
   );
-  const [filterTimeInFarm, setFilterTimeInFarm] = useState('ALL');
 
   useEffect(() => {
     if (initialStatusFilter) {
@@ -406,7 +405,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     setFilterDesignation('ALL');
     setFilterEmployeeStatus('ALL');
     setFilterDutyStatus('ALL');
-    setFilterTimeInFarm('ALL');
     setDobFrom('');
     setDobTo('');
     setJoiningDateFrom('');
@@ -1415,9 +1413,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       }
     }
 
-    const matchesTimeInFarm = matchesTimeInCurrentFarmFilter(emp, allTransfers, filterTimeInFarm);
-
-    return matchesSearch && matchesFarm && matchesDesig && matchesEmpStatus && matchesDutyStatus && matchesDob && matchesJoining && matchesTimeInFarm;
+    return matchesSearch && matchesFarm && matchesDesig && matchesEmpStatus && matchesDutyStatus && matchesDob && matchesJoining;
   });
 
   const selectedEmployee = selectedEmployeeId
@@ -1663,7 +1659,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             </div>
 
             {/* Row 1: Selectors */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-slate-100">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Farm</label>
                 <select
@@ -1720,23 +1716,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   <option value="ALL">All Status</option>
                   <option value="Present on Duty">Present on Duty</option>
                   <option value="On Leave">On Leave</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Time in Current Farm</label>
-                <select
-                  value={filterTimeInFarm}
-                  onChange={(e) => setFilterTimeInFarm(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                >
-                  <option value="ALL">All Durations (Clear)</option>
-                  <option value="<1M">Less than 1 month</option>
-                  <option value="1M-6M">1 month to less than 6 months</option>
-                  <option value="6M-1Y">6 months to less than 1 year</option>
-                  <option value="1Y-3Y">1 year to less than 3 years</option>
-                  <option value="3Y-5Y">3 years to less than 5 years</option>
-                  <option value=">=5Y">5 years or more</option>
                 </select>
               </div>
             </div>
@@ -1800,15 +1779,13 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           {/* Table without row-level Edit/Delete buttons; rows are selectable */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-700">
+              <table className="w-full text-left text-xs text-slate-700 border-collapse">
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Employee ID</th>
                     <th className="px-4 py-3 font-semibold">Employee Name</th>
                     <th className="px-4 py-3 font-semibold">Farm Name</th>
                     <th className="px-4 py-3 font-semibold">Designation</th>
-                    <th className="px-4 py-3 font-semibold">Employee Status</th>
-                    <th className="px-4 py-3 font-semibold">Duty Status</th>
                     <th className="px-4 py-3 font-semibold">Employee Joining Date</th>
                     <th className="px-4 py-3 font-semibold">Total Service</th>
                     <th className="px-4 py-3 font-semibold">Age</th>
@@ -1818,21 +1795,18 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
                         Loading employee records...
                       </td>
                     </tr>
                   ) : filteredEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
                         No employees found matching the specified filters.
                       </td>
                     </tr>
                   ) : (
                     filteredEmployees.map((emp) => {
-                      const empStatusVal = emp.employeeStatus || emp.employmentStatus || 'Active';
-                      const isLeaveDuty = emp.dutyStatus === 'On Leave';
-                      const displayDutyStatus = isLeaveDuty ? 'On Leave' : 'Present on Duty';
                       return (
                         <tr
                           key={emp.employeeId}
@@ -1851,65 +1825,40 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                             </span>
                           </td>
                           <td className="px-4 py-3 text-slate-600">{emp.designation}</td>
-                          <td className="px-4 py-3">
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
-                                empStatusVal === 'Inactive'
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              }`}
-                            >
-                              {empStatusVal}
-                            </span>
+                          <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{formatDate(emp.joiningDate)}</td>
+                          <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
+                            {calculateTotalService(emp.joiningDate)}
                           </td>
-                          <td className="px-4 py-3">
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
-                                isLeaveDuty
-                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              }`}
-                            >
-                              {displayDutyStatus}
-                            </span>
+                          <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
+                            {calculateTotalAge(emp.dateOfBirth)}
                           </td>
-                        <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{formatDate(emp.joiningDate)}</td>
-                        <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
-                          {calculateTotalService(emp.joiningDate)}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
-                          {calculateTotalAge(emp.dateOfBirth)}
-                        </td>
-                        <td className="px-4 py-3 text-slate-700 font-medium text-[11px]">
-                          {emp.location || getFarmDisplayName(emp.farm) || '—'}
-                        </td>
-                        <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleSelectEmployee(emp)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-blue-200 hover:border-blue-600"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>View Profile</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTransferEmpId(emp.employeeId);
-                                setActiveSubTab('transfer');
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-600 text-amber-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-amber-200 hover:border-amber-600"
-                              title="Transfer Employee"
-                            >
-                              <ArrowRightLeft className="w-3.5 h-3.5" />
-                              <span>Transfer</span>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
+                          <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleSelectEmployee(emp)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-blue-200 hover:border-blue-600"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>View Profile</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTransferEmpId(emp.employeeId);
+                                  setActiveSubTab('transfer');
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-blue-200 hover:border-blue-600"
+                                title="Transfer Employee"
+                              >
+                                <ArrowRightLeft className="w-3.5 h-3.5" />
+                                <span>Transfer</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

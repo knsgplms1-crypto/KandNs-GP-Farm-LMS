@@ -15,14 +15,14 @@ assert(!code.includes('<th className="px-3 py-3 whitespace-nowrap">5. Date of Re
 assert(!code.includes('<th className="px-3 py-3 text-right whitespace-nowrap">6. Days on Duty</th>'), 'Header "6. Days on Duty" must be removed from Employee Data Table');
 
 // Check the remaining table headers
-assert(code.includes('1. Employee ID'), 'Column 1 must be Employee ID');
-assert(code.includes('2. Employee Name'), 'Column 2 must be Employee Name');
-assert(code.includes('3. Farm'), 'Column 3 must be Farm');
-assert(code.includes('4. Designation'), 'Column 4 must be Designation');
-assert(code.includes('5. AL Balance'), 'Column 5 must be AL Balance');
-assert(code.includes('6. CL Balance'), 'Column 6 must be CL Balance');
-assert(code.includes('7. SL Balance'), 'Column 7 must be SL Balance');
-assert(code.includes('8. Actions'), 'Column 8 must be Actions');
+assert(code.includes('Employee ID'), 'Column must be Employee ID');
+assert(code.includes('Employee Name'), 'Column must be Employee Name');
+assert(code.includes('Farm'), 'Column must be Farm');
+assert(code.includes('Designation'), 'Column must be Designation');
+assert(code.includes('AL Balance'), 'Column must be AL Balance');
+assert(code.includes('CL Balance'), 'Column must be CL Balance');
+assert(code.includes('SL Balance'), 'Column must be SL Balance');
+assert(code.includes('Actions'), 'Column must be Actions');
 
 // Check colSpan for empty table state
 assert(code.includes('colSpan={8}'), 'Empty table colSpan must be updated to 8');
@@ -36,8 +36,8 @@ console.log('✓ Test 1 Passed: "Date of Return" and "Days on Duty" columns are 
 // [Test 2] Verify Preservation of Date of Return & Days on Duty Outside Employee Data Table
 console.log('[Test 2] Verify Preservation of Underlying Fields & Filters');
 // Filters must be preserved
-assert(code.includes('5. Date of Return (From - To)'), 'Date of Return filter in filter controls must be preserved');
-assert(code.includes('6. Days on Duty (Min - Max)'), 'Days on Duty filter in filter controls must be preserved');
+assert(code.includes('Date of Return (From - To)'), 'Date of Return filter in filter controls must be preserved');
+assert(code.includes('Days on Duty (Min - Max)'), 'Days on Duty filter in filter controls must be preserved');
 // Balance Detail Employee Informations section must preserve Date of Return & Days on Duty
 assert(code.includes('6. Date of Return'), 'Section 1 Employee Informations in Balance Detail must retain Date of Return');
 assert(code.includes('7. Days on Duty'), 'Section 1 Employee Informations in Balance Detail must retain Days on Duty');

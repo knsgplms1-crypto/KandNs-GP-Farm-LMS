@@ -271,9 +271,8 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   // Filter ONLY active employees according to LMS rules
   const activeEmployees = useMemo(() => {
     return employees.filter((emp) => {
-      const isInactive =
-        emp.employmentStatus === 'Inactive' || (emp.employeeStatus as string) === 'Inactive';
-      if (isInactive) return false;
+      const status = emp.employeeStatus || emp.employmentStatus || 'Active';
+      if (status !== 'Active') return false;
       if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
       return true;
     });
@@ -1158,39 +1157,42 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
     return (
       <div className="space-y-6 max-w-7xl mx-auto pb-12">
-        {/* Navigation & Header */}
-        <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 text-white shadow-sm">
+        {/* Simplified Page Header */}
+        <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl text-white shadow-sm space-y-1">
+          <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
+            <User className="w-6 h-6 text-blue-400" />
+            Employee Balance Detail
+          </h1>
+          <p className="text-base font-semibold text-slate-200">
+            {emp.employeeName}
+          </p>
+        </div>
+
+        {/* Separate Control Section Below Header */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <button
               type="button"
               onClick={handleBackToBalances}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-blue-300 hover:text-white text-xs font-semibold rounded-xl border border-slate-700 transition mb-3 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 text-xs font-bold rounded-xl border border-slate-300 transition cursor-pointer shadow-2xs"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-4 h-4 text-slate-500" />
               <span>Back to Leave Balances</span>
             </button>
-            <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
-              <User className="w-6 h-6 text-blue-400" />
-              Employee Balance Details — {emp.employeeName}
-            </h1>
-            <p className="text-xs text-slate-300 mt-1">
-              Comprehensive leave record and balance history for Employee ID:{' '}
-              <span className="font-mono font-bold text-blue-300">{emp.employeeId}</span> ({emp.designation} @ {emp.farm})
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1.5 bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-700">
-              <Calendar className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-              <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">Financial Year:</span>
+            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-2 rounded-xl border border-slate-300">
+              <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Financial Year:</span>
               <select
                 value={activeDetailFY}
                 onChange={(e) => handleDetailFYChange(e.target.value)}
-                className="bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-white px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
+                className="bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer shadow-2xs"
                 aria-label="Select Financial Year"
               >
                 {detailFYOptions.map((fy, idx) => (
-                  <option key={`detail-fy-${fy}-${idx}`} value={fy} className="bg-slate-900 text-white">
+                  <option key={`detail-fy-${fy}-${idx}`} value={fy}>
                     {fy} {fy === defaultFY ? '(Current)' : ''}
                   </option>
                 ))}
@@ -1200,7 +1202,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
             <button
               type="button"
               onClick={() => handleDownloadIndividualDetailsExcel(emp, activeDetailFY)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
+              className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
             >
               <Download className="w-4 h-4" />
               <span>Download Excel</span>
@@ -1702,10 +1704,10 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-            {/* 1. Search Staff */}
+            {/* Search Staff */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                1. Search Staff
+                Search Staff
               </label>
               <div className="relative">
                 <input
@@ -1719,10 +1721,10 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               </div>
             </div>
 
-            {/* 2. Farm */}
+            {/* Farm */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                2. Farm
+                Farm
               </label>
               <select
                 value={farmFilter}
@@ -1739,10 +1741,10 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               </select>
             </div>
 
-            {/* 3. Designation */}
+            {/* Designation */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                3. Designation
+                Designation
               </label>
               <select
                 value={designationFilter}
@@ -1758,10 +1760,10 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               </select>
             </div>
 
-            {/* 4. Employee Status */}
+            {/* Duty Status */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                4. Employee Status
+                Duty Status
               </label>
               <select
                 value={statusFilter}
@@ -1774,10 +1776,10 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               </select>
             </div>
 
-            {/* 5. Date of Return */}
+            {/* Date of Return */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                5. Date of Return (From - To)
+                Date of Return (From - To)
               </label>
               <div className="flex items-center gap-1">
                 <DateInput
@@ -1795,10 +1797,10 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               </div>
             </div>
 
-            {/* 6. Days on Duty */}
+            {/* Days on Duty */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                6. Days on Duty (Min - Max)
+                Days on Duty (Min - Max)
               </label>
               <div className="flex items-center gap-1">
                 <input
@@ -1838,14 +1840,14 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold select-none">
-                <th className="px-3.5 py-3 whitespace-nowrap">1. Employee ID</th>
-                <th className="px-3 py-3 whitespace-nowrap">2. Employee Name</th>
-                <th className="px-3 py-3 whitespace-nowrap">3. Farm</th>
-                <th className="px-3 py-3 whitespace-nowrap">4. Designation</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">5. AL Balance</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">6. CL Balance</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">7. SL Balance</th>
-                <th className="px-3.5 py-3 text-center whitespace-nowrap">8. Actions</th>
+                <th className="px-3.5 py-3 whitespace-nowrap">Employee ID</th>
+                <th className="px-3 py-3 whitespace-nowrap">Employee Name</th>
+                <th className="px-3 py-3 whitespace-nowrap">Farm</th>
+                <th className="px-3 py-3 whitespace-nowrap">Designation</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">AL Balance</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">CL Balance</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">SL Balance</th>
+                <th className="px-3.5 py-3 text-center whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1929,6 +1931,12 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                             className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px]"
                           >
                             Balance Detail
+                          </button>
+                          <button
+                            type="button"
+                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px]"
+                          >
+                            Leave Card
                           </button>
                         </div>
                       </td>
