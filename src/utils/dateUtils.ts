@@ -319,26 +319,39 @@ export function isLeaveOverlappingMonthRange(
     totalLeaveDays?: number;
   },
   monthFrom: string,
-  monthTo: string
+  monthTo?: string
 ): boolean {
-  if (!monthFrom || !monthTo) return true;
-  const normFrom = parseMonthYearToken(monthFrom);
-  const normTo = parseMonthYearToken(monthTo);
-  if (!normFrom || !normTo) return true;
+  if (!monthFrom && !monthTo) return true;
 
-  if (normFrom > normTo) return false;
+  const normFrom = monthFrom ? parseMonthYearToken(monthFrom) : '';
+  const normTo = monthTo ? parseMonthYearToken(monthTo) : '';
+
+  if (normFrom && normTo && normFrom > normTo) return false;
 
   const boundaries = getLeavePeriodBoundaries(rec);
   if (!boundaries) return false;
 
-  const rangeStart = `${normFrom}-01`;
-  const [toYearStr, toMonthStr] = normTo.split('-');
-  const toYear = parseInt(toYearStr, 10);
-  const toMonth = parseInt(toMonthStr, 10);
-  const daysInToMonth = new Date(toYear, toMonth, 0).getDate();
-  const rangeEnd = `${toYear}-${String(toMonth).padStart(2, '0')}-${String(daysInToMonth).padStart(2, '0')}`;
+  // Lower date boundary check (Month From)
+  if (normFrom) {
+    const rangeStart = `${normFrom}-01`;
+    if (boundaries.returnDate <= rangeStart) {
+      return false;
+    }
+  }
 
-  return boundaries.startDate <= rangeEnd && boundaries.returnDate > rangeStart;
+  // Upper date boundary check (Month To)
+  if (normTo) {
+    const [toYearStr, toMonthStr] = normTo.split('-');
+    const toYear = parseInt(toYearStr, 10);
+    const toMonth = parseInt(toMonthStr, 10);
+    const daysInToMonth = new Date(toYear, toMonth, 0).getDate();
+    const rangeEnd = `${toYear}-${String(toMonth).padStart(2, '0')}-${String(daysInToMonth).padStart(2, '0')}`;
+    if (boundaries.startDate > rangeEnd) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /**

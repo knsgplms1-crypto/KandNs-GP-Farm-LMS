@@ -385,7 +385,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setStepError(null);
     setStepSuccess(null);
 
-    const currentFY = getFinancialYearFromDate(leaveStartDate);
+    const currentFY = getFinancialYearFromDate(new Date().toISOString().split('T')[0]);
     const docId = `${selectedEmployee.employeeId}_${currentFY}_${lt.leaveTypeId}`;
     const key = `${currentFY}_${lt.leaveTypeId}`;
 
@@ -453,7 +453,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setStepError(null);
     setStepSuccess(null);
 
-    const currentFY = getFinancialYearFromDate(leaveStartDate);
+    const currentFY = getFinancialYearFromDate(new Date().toISOString().split('T')[0]);
     const docId = `${selectedEmployee.employeeId}_${currentFY}_${lt.leaveTypeId}`;
     const key = `${currentFY}_${lt.leaveTypeId}`;
 
@@ -598,7 +598,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [employeeCarryForwardRecords, setEmployeeCarryForwardRecords] = useState<CarryForwardRecord[]>([]);
   const [quotaSetupChecked, setQuotaSetupChecked] = useState(false);
 
-  // Fetch balances, quota setup, and history docs when selected employee or leaveStartDate changes
+  // Dynamic Current Financial Year and Previous Financial Year derived dynamically from today's date
+  const todayDateStr = React.useMemo(() => new Date().toISOString().split('T')[0], []);
+  const currentFYId = React.useMemo(() => getFinancialYearFromDate(todayDateStr), [todayDateStr]);
+  const prevFYId = React.useMemo(() => getPreviousFinancialYearId(currentFYId), [currentFYId]);
+  const targetFYId = currentFYId;
+
+  // Fetch balances, quota setup, and history docs for current financial year when selected employee changes
   useEffect(() => {
     if (!selectedEmpId) {
       setSelectedEmployee(null);
@@ -635,7 +641,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setSelectedGazettedTokens([]);
 
     if (emp) {
-      const targetFYId = getFinancialYearFromDate(leaveStartDate);
       const setupDocId = `${emp.employeeId}_${targetFYId}`;
 
       // 1. Fetch EmployeeQuotaSetup for the target FY
@@ -680,7 +685,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       )
         .then((cfSnap) => {
           const allCf = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
-          const prevFYId = getPreviousFinancialYearId(targetFYId);
           const relevant = allCf.filter(
             (r) =>
               (r.newFinancialYearId === targetFYId ||
@@ -751,14 +755,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch(() => setEmployeeTransactions([]));
     }
-  }, [selectedEmpId, leaveStartDate, employees]);
+  }, [selectedEmpId, employees, targetFYId, prevFYId]);
 
   // Authoritative dynamic Monthly Off schedule for selected employee across Previous FY and Current FY
   const monthlyOffSchedule: MonthlyOffScheduleResult | null = React.useMemo(() => {
     if (!selectedEmployee) return null;
     const moMinService = getMonthlyOffMinimumServiceDays(leaveTypes);
-    const targetFY = getFinancialYearFromDate(leaveStartDate);
-    const prevFY = getPreviousFinancialYearId(targetFY);
+    const targetFY = targetFYId;
+    const prevFY = prevFYId;
     return getMultiFYMonthlyOffSchedule({
       employee: selectedEmployee,
       financialYearIds: [prevFY, targetFY],
@@ -773,6 +777,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     });
   }, [
     selectedEmployee,
+    targetFYId,
+    prevFYId,
     leaveStartDate,
     allLeaveRecords,
     employeeExtensions,
@@ -785,8 +791,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Authoritative dynamic Gazetted Holidays schedule for selected employee across Previous FY and Current FY
   const gazettedSchedule: GazettedScheduleResult | null = React.useMemo(() => {
     if (!selectedEmployee) return null;
-    const targetFY = getFinancialYearFromDate(leaveStartDate);
-    const prevFY = getPreviousFinancialYearId(targetFY);
+    const targetFY = targetFYId;
+    const prevFY = prevFYId;
     const gazettedTypes = leaveTypes.filter((lt) => {
       const c = (lt.category || '').toLowerCase();
       return c.includes('gazetted') || c === 'gazetted leaves';
@@ -805,6 +811,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     });
   }, [
     selectedEmployee,
+    targetFYId,
+    prevFYId,
     leaveStartDate,
     leaveTypes,
     holidayEvents,
@@ -825,7 +833,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const setupQuota = employeeQuotaSetup?.basicQuotas?.[lt.leaveTypeId];
     const bal = employeeBalances[lt.leaveTypeId];
 
-    const targetFYId = getFinancialYearFromDate(leaveStartDate);
     const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(targetFYId);
 
     const usage = selectedEmployee
@@ -892,10 +899,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     return Array.from(map.values()).sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
   }, [leaveTypes]);
   const eidLeaves = eligibleIslamicLeaveTypes;
-
-  // Target Financial Year derived dynamically from leaveStartDate
-  const targetFYId = React.useMemo(() => getFinancialYearFromDate(leaveStartDate), [leaveStartDate]);
-  const prevFYId = React.useMemo(() => getPreviousFinancialYearId(targetFYId), [targetFYId]);
 
   // Authoritative dynamic two-pool Islamic Holidays schedule for selected employee & FY
   const islamicSchedule: IslamicHolidaysScheduleResult | null = React.useMemo(() => {
@@ -2223,7 +2226,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
       const isFuture = leaveStartDate > todayStr;
       const leaveStatus = isFuture ? 'Scheduled' : 'Active';
-      const targetFYId = getFinancialYearFromDate(leaveStartDate);
 
       // Re-validate gazetted entitlements against fresh database records to prevent duplicate consumption
       const gazDaysTotal = calculateSubtotal(gazettedLeaves);
@@ -2853,7 +2855,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const setupQuota = employeeQuotaSetup?.basicQuotas?.[lt.leaveTypeId];
     const bal = employeeBalances[lt.leaveTypeId];
 
-    const targetFYId = getFinancialYearFromDate(leaveStartDate);
     const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(targetFYId);
 
     const usage = selectedEmployee
@@ -3334,7 +3335,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     const isUnlimited = ent ? !!ent.isUnlimited : lt.quotaType === 'Unlimited';
     const approvedDays = ent ? ent.entitledDays : (lt.maxAllowedPerRequest || lt.maximumQuota || lt.totalQuota || 2);
-    const { prevHijriYear: pHz, curHijriYear: cHz } = getPreviousAndCurrentHijriYears(leaveStartDate || new Date().toISOString().split('T')[0]);
+    const { prevHijriYear: pHz, curHijriYear: cHz } = getPreviousAndCurrentHijriYears(todayDateStr);
     const hijriYear = isCF ? pHz : cHz;
 
     const baseQuota = isUnlimited
@@ -3919,7 +3920,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </span>
                     </div>
                     <div className="col-span-2 pt-1 border-t border-blue-200/40 flex items-center justify-between">
-                      <span className="text-slate-500 text-[10px]">Quota Setup ({getFinancialYearFromDate(leaveStartDate)}):</span>
+                      <span className="text-slate-500 text-[10px]">Quota Setup ({targetFYId}):</span>
                       {employeeQuotaSetup && (employeeQuotaSetup.isCompleted || employeeQuotaSetup.status === 'Completed') ? (
                         <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 text-[10px] bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -4821,7 +4822,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </div>
           ) : (
             (() => {
-              const { prevHijriYear, curHijriYear, prevHijriNum, curHijriNum } = getPreviousAndCurrentHijriYears(leaveStartDate);
+              const { prevHijriYear, curHijriYear, prevHijriNum, curHijriNum } = getPreviousAndCurrentHijriYears(todayDateStr);
 
               // Dynamically build Islamic holiday events grouped by Hijri Year
               const buildHijriEvents = (hYearLabel: string, hNum: number) => {
@@ -4840,8 +4841,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     if (ev.hijriYear && ev.hijriYear.includes(String(hNum))) return true;
                     if (ev.eventId && ev.eventId.startsWith(String(hNum))) return true;
                     if (ev.startDate && getHijriYearNumber(ev.startDate) === hNum) return true;
-                    if (hNum === 1447 && ev.financialYearId === 'FY-2025-26') return true;
-                    if (hNum === 1448 && ev.financialYearId === 'FY-2026-27') return true;
+                    if (hNum === prevHijriNum && (ev.financialYearId === prevFYId || ev.financialYearId === 'FY-2025-26')) return true;
+                    if (hNum === curHijriNum && (ev.financialYearId === targetFYId || ev.financialYearId === 'FY-2026-27')) return true;
                     return false;
                   });
 

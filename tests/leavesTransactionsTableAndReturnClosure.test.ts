@@ -20,9 +20,9 @@ const leaveMgmtCode = fs.readFileSync(leaveMgmtFilePath, 'utf8');
 console.log('[Test 1] Verify Employee ID column inserted immediately after Leave ID');
 assert(tableCode.includes('Employee ID'), 'LeavesTransactionsTable must contain "Employee ID" header');
 
-const leaveIdThIndex = tableCode.indexOf('<th className="px-3.5 py-3">Leave ID</th>');
-const empIdThIndex = tableCode.indexOf('<span>Employee ID</span>');
-const empThIndex = tableCode.indexOf('<span>Employee</span>');
+const leaveIdThIndex = tableCode.indexOf('<span>Leave ID</span>');
+const empIdThIndex = tableCode.indexOf('<th className="px-3 py-3 whitespace-nowrap">Employee ID</th>');
+const empThIndex = tableCode.indexOf('<th className="px-3 py-3">Employee</th>');
 
 assert(leaveIdThIndex !== -1, 'Leave ID header must be present');
 assert(empIdThIndex !== -1, 'Employee ID header must be present');
@@ -48,27 +48,28 @@ assert(
 console.log('  ✓ Last Leave Date column is not present in table presentation.');
 
 // =========================================================================
-// TEST 3: Preservation of Other Table Columns
+// TEST 3: Verification of Column Removals and Preservation
 // =========================================================================
-console.log('[Test 3] Verify all other columns are preserved in exact required order');
+console.log('[Test 3] Verify Expected Return & Closure Reference are removed and other columns preserved');
+assert(!tableCode.includes('<th className="px-3 py-3">Expected Return</th>'), 'Expected Return header must be removed from table');
+assert(!tableCode.includes('<th className="px-3 py-3">Closure Reference</th>'), 'Closure Reference header must be removed from table');
+
 const expectedHeaders = [
   'Leave ID',
   'Employee ID',
   'Employee',
   'Farm',
   'Start Date',
-  'Expected Return',
   'Actual Return',
   'Days',
   'Status',
-  'Closure Reference',
   'Actions',
 ];
 
 for (const header of expectedHeaders) {
   assert(tableCode.includes(header), `Header "${header}" must be present in LeavesTransactionsTable`);
 }
-console.log('  ✓ All required table columns are preserved in proper sequence.');
+console.log('  ✓ Column removals and remaining required table columns verified.');
 
 // =========================================================================
 // TEST 4: Authoritative Employee ID Resolution

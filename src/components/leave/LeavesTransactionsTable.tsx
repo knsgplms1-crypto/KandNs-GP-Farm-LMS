@@ -1,32 +1,20 @@
 import React, { useState, useMemo } from 'react';
+import * as XLSX from 'xlsx';
 import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
 import {
   formatDate,
   formatMonthYearDisplay,
-  getCurrentMonthYearToken,
   isLeaveOverlappingMonthRange,
   calculateLeaveEndDate,
 } from '../../utils/dateUtils';
-import { getAuthoritativeLeaveStatus, getFinancialYearFromDate } from '../../utils/leaveCalculations';
+import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
 import { MonthYearPicker } from '../common/MonthYearPicker';
 import {
   History,
-  Printer,
+  Download,
   Copy,
   Check,
   Eye,
-  Filter,
-  X,
-  Calendar,
-  Building2,
-  ChevronLeft,
-  ChevronRight,
-  Layers,
-  FileText,
-  User,
-  Clock,
-  ArrowUpDown,
-  CheckCircle2,
   AlertCircle,
   Trash2,
   CheckSquare,
@@ -38,7 +26,7 @@ interface LeavesTransactionsTableProps {
   allClosures?: LeaveClosure[];
   employees: Employee[];
   farms: Farm[];
-  leaveTypes: LeaveType[];
+  leaveTypes?: LeaveType[];
   isPM: boolean;
   isGuest: boolean;
   userFarmId: string;
@@ -53,7 +41,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   allClosures = [],
   employees,
   farms,
-  leaveTypes,
+  leaveTypes = [],
   isPM,
   isGuest,
   userFarmId,
@@ -61,30 +49,27 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   onReturn,
   onDelete,
 }) => {
-  // Default both filters to current calendar month and year (e.g. "2026-10" / "Oct 2026")
-  const defaultCurrentMonth = useMemo(() => getCurrentMonthYearToken(), []);
+  // Calculate dynamic Month From (July of current FY)
+  const defaultMonthFrom = useMemo(() => {
+    const d = new Date();
+    const year = d.getFullYear();
+    const month = d.getMonth() + 1;
+    const fyStartYear = month >= 7 ? year : year - 1;
+    return `${fyStartYear}-07`;
+  }, []);
 
-  // Search and filter states
+  // Search and filter states - strictly Farms, Month From, Month To (Month To empty by default)
   const [searchTerm, setSearchTerm] = useState('');
   const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [closureStatusFilter, setClosureStatusFilter] = useState<'ALL' | 'Closed' | 'Pending'>('ALL');
-  const [leaveTypeFilter, setLeaveTypeFilter] = useState('ALL');
-  const [fyFilter, setFyFilter] = useState('ALL');
-  const [monthFrom, setMonthFrom] = useState<string>(defaultCurrentMonth);
-  const [monthTo, setMonthTo] = useState<string>(defaultCurrentMonth);
+  const [monthFrom, setMonthFrom] = useState<string>(defaultMonthFrom);
+  const [monthTo, setMonthTo] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Month range validity
   const isInvalidMonthRange = Boolean(monthFrom && monthTo && monthFrom > monthTo);
 
-  // Sorting
-  const [sortField, setSortField] = useState<'date' | 'employee' | 'employeeId' | 'days' | 'status'>('date');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-
-  // Pagination
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(15);
+  // Sorting - Ascending Leave ID order by default
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   // Detail Modal for a single transaction
   const [inspectRecord, setInspectRecord] = useState<LeaveRecord | null>(null);
@@ -99,25 +84,10 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   const handleClearFilters = () => {
     setSearchTerm('');
     setFarmFilter(isPM ? 'ALL' : userFarmId || 'ALL');
-    setStatusFilter('ALL');
-    setClosureStatusFilter('ALL');
-    setLeaveTypeFilter('ALL');
-    setFyFilter('ALL');
-    setMonthFrom(defaultCurrentMonth);
-    setMonthTo(defaultCurrentMonth);
-    setCurrentPage(1);
+    setMonthFrom(defaultMonthFrom);
+    setMonthTo('');
+    setSortOrder('asc');
   };
-
-  // Unique Financial Years from leave records
-  const availableFYs = useMemo(() => {
-    const s = new Set<string>();
-    leaveRecords.forEach((r) => {
-      if (r.leaveStartDate) {
-        s.add(getFinancialYearFromDate(r.leaveStartDate));
-      }
-    });
-    return Array.from(s).sort().reverse();
-  }, [leaveRecords]);
 
   // Map of closures keyed by leaveId for quick O(1) lookup
   const closureMap = useMemo(() => {
@@ -141,49 +111,27 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     return map;
   }, [allExtensions]);
 
-  // Filtered dataset across ALL historical transactions
+  // Filtered dataset using only Farms, Month From, and Month To
   const filteredRecords = useMemo(() => {
     return leaveRecords.filter((rec) => {
-      const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
-      const closure = closureMap.get(rec.leaveId);
-      const isClosed = liveStatus === 'Returned' || liveStatus === 'Closed' || !!closure;
-
-      // 1. Farm scope
+      // 1. Farm scope & Farm filter
       if (!isPM && userFarmId && rec.farmId !== userFarmId) return false;
       if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
 
-      // 2. Status filter
-      if (statusFilter !== 'ALL' && liveStatus !== statusFilter) return false;
-
-      // 3. Closure Status filter
-      if (closureStatusFilter === 'Closed' && !isClosed) return false;
-      if (closureStatusFilter === 'Pending' && isClosed) return false;
-
-      // 4. Financial Year filter
-      if (fyFilter !== 'ALL') {
-        const fy = getFinancialYearFromDate(rec.leaveStartDate);
-        if (fy !== fyFilter) return false;
-      }
-
-      // 5. Leave Type filter
-      if (leaveTypeFilter !== 'ALL') {
-        const hasLt = rec.selectedLeaveTypes?.some((s) => s.leaveTypeId === leaveTypeFilter);
-        if (!hasLt) return false;
-      }
-
-      // 6. Month Range Filter (Overlap Check)
+      // 2. Month Range Filter (Overlap Check)
       if (isInvalidMonthRange) {
         return false;
       }
-      if (monthFrom && monthTo) {
+      if (monthFrom) {
         if (!isLeaveOverlappingMonthRange(rec, monthFrom, monthTo)) {
           return false;
         }
       }
 
-      // 7. Search query
+      // 3. Search query
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase();
+        const closure = closureMap.get(rec.leaveId);
         const matchId = rec.leaveId?.toLowerCase().includes(q);
         const matchEmpId = rec.employeeId?.toLowerCase().includes(q);
         const matchEmpName = rec.employeeName?.toLowerCase().includes(q);
@@ -199,60 +147,333 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     });
   }, [
     leaveRecords,
-    allClosures,
     closureMap,
     isPM,
     userFarmId,
     farmFilter,
-    statusFilter,
-    closureStatusFilter,
-    fyFilter,
-    leaveTypeFilter,
     monthFrom,
     monthTo,
     isInvalidMonthRange,
     searchTerm,
   ]);
 
-  // Sorted dataset
+  // Sorted dataset - Ascending Leave ID order by default, with natural numeric sorting
   const sortedRecords = useMemo(() => {
     return [...filteredRecords].sort((a, b) => {
-      let cmp = 0;
-      if (sortField === 'date') {
-        const dateA = a.createdDate || a.leaveStartDate || '';
-        const dateB = b.createdDate || b.leaveStartDate || '';
-        cmp = dateA.localeCompare(dateB);
-      } else if (sortField === 'employee') {
-        cmp = (a.employeeName || '').localeCompare(b.employeeName || '');
-      } else if (sortField === 'employeeId') {
-        const idA = a.employeeId || employees.find((e) => e.employeeName === a.employeeName)?.employeeId || '';
-        const idB = b.employeeId || employees.find((e) => e.employeeName === b.employeeName)?.employeeId || '';
-        cmp = idA.localeCompare(idB);
-      } else if (sortField === 'days') {
-        cmp = (a.totalLeaveDays || 0) - (b.totalLeaveDays || 0);
-      } else if (sortField === 'status') {
-        const stA = getAuthoritativeLeaveStatus(a, allClosures);
-        const stB = getAuthoritativeLeaveStatus(b, allClosures);
-        cmp = stA.localeCompare(stB);
-      }
+      const idA = String(a.leaveId || '').trim();
+      const idB = String(b.leaveId || '').trim();
+      const cmp = idA.localeCompare(idB, undefined, { numeric: true, sensitivity: 'base' });
       return sortOrder === 'asc' ? cmp : -cmp;
     });
-  }, [filteredRecords, sortField, sortOrder, allClosures, employees]);
+  }, [filteredRecords, sortOrder]);
 
-  // Pagination calculation
-  const totalRecords = sortedRecords.length;
-  const totalPages = Math.ceil(totalRecords / pageSize) || 1;
-  const clampedPage = Math.min(currentPage, totalPages);
-  const startIndex = (clampedPage - 1) * pageSize;
-  const paginatedRecords = sortedRecords.slice(startIndex, startIndex + pageSize);
+  // Categorized Excel column interface
+  interface CategorizedCol {
+    id: string;
+    header: string;
+    category: 'card' | 'monthly_off' | 'gazetted' | 'islamic';
+    subOrder: number;
+  }
 
-  const toggleSort = (field: 'date' | 'employee' | 'employeeId' | 'days' | 'status') => {
-    if (sortField === field) {
-      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortField(field);
-      setSortOrder('desc');
+  // Helper to classify leave items into strict prompt category order
+  const classifyLeaveItem = (
+    item: { leaveTypeId?: string; leaveTypeName?: string; eventName?: string; category?: string; leaveCode?: string },
+    masterLeaveTypes: LeaveType[]
+  ): CategorizedCol => {
+    const name = (item.eventName || item.leaveTypeName || item.leaveTypeId || '').trim();
+    const lower = name.toLowerCase();
+
+    // Find master LeaveType if available
+    const master = masterLeaveTypes.find(
+      (lt) => lt.leaveTypeId === item.leaveTypeId || lt.leaveTypeName.toLowerCase() === lower
+    );
+
+    const rawCat = (item.category || master?.category || '').toLowerCase();
+
+    // 1. CARD LEAVES
+    if (
+      rawCat === 'card leaves' ||
+      lower === 'al' || lower === 'annual leave' ||
+      lower === 'cl' || lower === 'casual leave' ||
+      lower === 'sl' || lower === 'sick leave' ||
+      lower === 'lwp' || lower === 'leave without pay'
+    ) {
+      let header = name;
+      let subOrder = 99;
+      if (lower === 'al' || lower === 'annual leave') { header = 'AL'; subOrder = 1; }
+      else if (lower === 'cl' || lower === 'casual leave') { header = 'CL'; subOrder = 2; }
+      else if (lower === 'sl' || lower === 'sick leave') { header = 'SL'; subOrder = 3; }
+      else if (lower === 'lwp' || lower === 'leave without pay') { header = 'LWP'; subOrder = 4; }
+      else { subOrder = master?.displayOrder ?? 10; }
+
+      return { id: header, header, category: 'card', subOrder };
     }
+
+    // 2. MONTHLY OFF LEAVES
+    const isMonthlyOff =
+      rawCat === 'monthly off leaves' ||
+      lower.includes('off') ||
+      lower.includes('monthly');
+
+    if (isMonthlyOff) {
+      let header = name;
+      let subOrder = 99;
+
+      // Standard July-to-June sequence (FY sequence)
+      const monthlyOrderMap: Record<string, number> = {
+        'jul': 1, 'july': 1, 'jul off': 1, 'july off': 1,
+        'aug': 2, 'august': 2, 'aug off': 2, 'august off': 2,
+        'sep': 3, 'september': 3, 'sep off': 3, 'september off': 3,
+        'oct': 4, 'october': 4, 'oct off': 4, 'october off': 4,
+        'nov': 5, 'november': 5, 'nov off': 5, 'november off': 5,
+        'dec': 6, 'december': 6, 'dec off': 6, 'december off': 6,
+        'jan': 7, 'january': 7, 'jan off': 7, 'january off': 7,
+        'feb': 8, 'february': 8, 'feb off': 8, 'february off': 8,
+        'mar': 9, 'march': 9, 'mar off': 9, 'march off': 9,
+        'apr': 10, 'april': 10, 'apr off': 10, 'april off': 10,
+        'may': 11, 'may off': 11,
+        'jun': 12, 'june': 12, 'jun off': 12, 'june off': 12,
+      };
+
+      for (const [key, order] of Object.entries(monthlyOrderMap)) {
+        if (lower === key || lower.startsWith(key)) {
+          subOrder = order;
+          break;
+        }
+      }
+
+      if (master?.fyMonthOrder) {
+        subOrder = master.fyMonthOrder;
+      }
+
+      return { id: header, header, category: 'monthly_off', subOrder };
+    }
+
+    // 3. GAZETTED HOLIDAYS
+    const isGazetted =
+      rawCat === 'gazetted leaves' ||
+      lower.includes('14 august') || lower.includes('august') ||
+      lower.includes('9 november') || lower.includes('november') ||
+      lower.includes('25 december') || lower.includes('december') ||
+      lower.includes('5 february') || lower.includes('february') ||
+      lower.includes('23 march') || lower.includes('march') ||
+      lower.includes('1 may') || lower.includes('28 may') || lower.includes('may');
+
+    if (isGazetted) {
+      let header = name;
+      let subOrder = 99;
+
+      const gazettedOrderMap: Record<string, number> = {
+        '14 august': 1,
+        '9 november': 2,
+        '25 december': 3,
+        '5 february': 4,
+        '23 march': 5,
+        '1 may': 6,
+        '28 may': 7,
+      };
+
+      for (const [key, order] of Object.entries(gazettedOrderMap)) {
+        if (lower.includes(key)) {
+          subOrder = order;
+          break;
+        }
+      }
+
+      if (subOrder === 99 && master?.displayOrder) {
+        subOrder = master.displayOrder;
+      }
+
+      return { id: header, header, category: 'gazetted', subOrder };
+    }
+
+    // 4. ISLAMIC HOLIDAYS
+    const isIslamic =
+      rawCat === 'islamic holidays' ||
+      rawCat === 'eid leaves' ||
+      lower.includes('muharram') ||
+      lower.includes('rabi') ||
+      lower.includes('fitr') ||
+      lower.includes('adha') ||
+      lower.includes('eid') ||
+      lower.includes('ashura');
+
+    if (isIslamic) {
+      let header = name;
+      let subOrder = 99;
+
+      const islamicOrderMap: Record<string, number> = {
+        'muharram': 1,
+        '12 rabi-ul-awwal': 2,
+        'rabi': 2,
+        'eid-ul-fitr': 3,
+        'fitr': 3,
+        'eid-ul-adha': 4,
+        'adha': 4,
+      };
+
+      for (const [key, order] of Object.entries(islamicOrderMap)) {
+        if (lower.includes(key)) {
+          subOrder = order;
+          break;
+        }
+      }
+
+      if (subOrder === 99 && master?.displayOrder) {
+        subOrder = master.displayOrder;
+      }
+
+      return { id: header, header, category: 'islamic', subOrder };
+    }
+
+    // Fallback to Card Leaves
+    return { id: name || 'Leave', header: name || 'Leave', category: 'card', subOrder: 99 };
+  };
+
+  // Helper to get allocations for a record
+  const getAllocationsForRecord = (rec: LeaveRecord) => {
+    if (rec.selectedLeaveTypes && rec.selectedLeaveTypes.length > 0) {
+      return rec.selectedLeaveTypes;
+    }
+    if (rec.leaveTypeName || rec.leaveTypeId) {
+      return [{
+        leaveTypeId: rec.leaveTypeId || '',
+        leaveTypeName: rec.leaveTypeName || rec.leaveTypeId || 'Leave',
+        days: rec.totalLeaveDays || 0,
+      }];
+    }
+    return [];
+  };
+
+  // Download Excel Handler with dynamic Leave-Type columns categorized in strict prompt order
+  const handleDownloadExcel = () => {
+    if (sortedRecords.length === 0) return;
+
+    // 1. Identify all dynamic leave type columns
+    const dynamicColsMap = new Map<string, CategorizedCol>();
+
+    // Add active leave types from system config
+    leaveTypes.forEach((lt) => {
+      const cls = classifyLeaveItem(lt, leaveTypes);
+      if (!dynamicColsMap.has(cls.header)) {
+        dynamicColsMap.set(cls.header, cls);
+      }
+    });
+
+    // Add any leave types or specific holiday events from exported transaction records
+    sortedRecords.forEach((rec) => {
+      const allocs = getAllocationsForRecord(rec);
+      allocs.forEach((a) => {
+        const cls = classifyLeaveItem(a, leaveTypes);
+        if (!dynamicColsMap.has(cls.header)) {
+          dynamicColsMap.set(cls.header, cls);
+        }
+      });
+    });
+
+    // 2. Sort dynamic columns into strict category sequence:
+    // Card Leaves (1) -> Monthly Off (2) -> Gazetted Holidays (3) -> Islamic Holidays (4)
+    const categoryPriority = {
+      card: 1,
+      monthly_off: 2,
+      gazetted: 3,
+      islamic: 4,
+    };
+
+    const sortedDynamicCols = Array.from(dynamicColsMap.values()).sort((a, b) => {
+      const catDiff = categoryPriority[a.category] - categoryPriority[b.category];
+      if (catDiff !== 0) return catDiff;
+      if (a.subOrder !== b.subOrder) return a.subOrder - b.subOrder;
+      return a.header.localeCompare(b.header);
+    });
+
+    // 3. Build rows with fixed 8 first columns + dynamic category columns + Leave Status
+    const data = sortedRecords.map((rec) => {
+      const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
+      const closure = closureMap.get(rec.leaveId);
+      const authoritativeEmployeeId =
+        rec.employeeId ||
+        employees.find((e) => e.employeeName === rec.employeeName)?.employeeId ||
+        '—';
+
+      const actualReturnStr =
+        rec.actualReturnDate || closure?.actualReturnDate
+          ? formatDate(rec.actualReturnDate || closure?.actualReturnDate)
+          : '—';
+
+      const leaveEndDateStr = formatDate(
+        rec.leaveEndDate || calculateLeaveEndDate(rec.leaveStartDate, rec.totalLeaveDays)
+      );
+
+      // Sum assigned days per dynamic leave type header for this record
+      const daysMap: Record<string, number> = {};
+      const allocs = getAllocationsForRecord(rec);
+      allocs.forEach((a) => {
+        const cls = classifyLeaveItem(a, leaveTypes);
+        const dayVal = typeof a.days === 'number' ? a.days : 0;
+        daysMap[cls.header] = (daysMap[cls.header] || 0) + dayVal;
+      });
+
+      // Fixed First 8 Columns in exact order:
+      // 1. Leave ID, 2. Employee ID, 3. Employee Name, 4. Farm,
+      // 5. Leave Start Date, 6. Leave End Date, 7. Actual Return Date, 8. Total Days
+      const rowObj: Record<string, any> = {
+        'Leave ID': rec.leaveId || '—',
+        'Employee ID': authoritativeEmployeeId,
+        'Employee Name': rec.employeeName || '—',
+        'Farm': rec.farmId || '—',
+        'Leave Start Date': formatDate(rec.leaveStartDate),
+        'Leave End Date': leaveEndDateStr,
+        'Actual Return Date': actualReturnStr,
+        'Total Days': rec.totalLeaveDays ?? 0,
+      };
+
+      // Map dynamic category columns: assigned days or blank cell
+      sortedDynamicCols.forEach((col) => {
+        const days = daysMap[col.header] || 0;
+        rowObj[col.header] = days > 0 ? days : '';
+      });
+
+      // Final Column: Leave Status
+      rowObj['Leave Status'] = liveStatus;
+
+      return rowObj;
+    });
+
+    const worksheet = XLSX.utils.json_to_sheet(data);
+
+    // Apply dynamic column widths
+    const baseCols = [
+      { wch: 18 }, // Leave ID
+      { wch: 16 }, // Employee ID
+      { wch: 24 }, // Employee Name
+      { wch: 14 }, // Farm
+      { wch: 16 }, // Leave Start Date
+      { wch: 16 }, // Leave End Date
+      { wch: 18 }, // Actual Return Date
+      { wch: 12 }, // Total Days
+    ];
+
+    const dynamicColWidths = sortedDynamicCols.map((col) => ({
+      wch: Math.max(col.header.length + 4, 10),
+    }));
+
+    worksheet['!cols'] = [...baseCols, ...dynamicColWidths, { wch: 16 }]; // Leave Status
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Leaves Transactions');
+
+    // Dynamic Financial Year string calculation
+    const d = new Date();
+    const year = d.getFullYear();
+    const month = d.getMonth() + 1;
+    const startYear = month >= 7 ? year : year - 1;
+    const endYear = startYear + 1;
+    const fyStr = `FY-${startYear}-${String(endYear).slice(-2)}`;
+
+    const fileName = `Leaves_Transactions_${fyStr}.xlsx`;
+
+    XLSX.writeFile(workbook, fileName);
   };
 
   return (
@@ -266,7 +487,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               <History className="w-4 h-4 text-blue-600" />
               Leaves Transactions
               <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
-                {totalRecords} Historical Records
+                {sortedRecords.length} Historical Records
               </span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -277,18 +498,19 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => window.print()}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-xl border border-slate-300 transition cursor-pointer"
+              onClick={handleDownloadExcel}
+              disabled={sortedRecords.length === 0}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-xs transition cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print Audit</span>
+              <Download className="w-3.5 h-3.5" />
+              <span>Download Excel</span>
             </button>
           </div>
         </div>
 
-        {/* Filter Controls */}
+        {/* Filter Controls - Only Farms, Month From, Month To */}
         <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
             {/* Search */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Search Employee / Leave ID</label>
@@ -297,29 +519,23 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                   type="text"
                   data-search-box="true"
                   value={searchTerm}
-                  onChange={(e) => {
-                    setSearchTerm(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  placeholder="ID, Name, Leave ID, Closure..."
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="ID, Name, Leave ID..."
                   className="w-full pl-3 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
               </div>
             </div>
 
-            {/* Farm Filter */}
+            {/* 1. Farm Filter */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Farm</label>
               <select
                 value={farmFilter}
-                disabled={!isPM}
-                onChange={(e) => {
-                  setFarmFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
+                disabled={!isPM && !!userFarmId}
+                onChange={(e) => setFarmFilter(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100"
               >
-                {isPM && <option value="ALL">All Farms</option>}
+                {(isPM || !userFarmId) && <option value="ALL">All Farms</option>}
                 {farms.map((f) => (
                   <option key={f.farmId} value={f.farmId}>
                     {f.farmName} ({f.farmId})
@@ -328,109 +544,24 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               </select>
             </div>
 
-            {/* Financial Year Filter */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Financial Year</label>
-              <select
-                value={fyFilter}
-                onChange={(e) => {
-                  setFyFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              >
-                <option value="ALL">All Financial Years</option>
-                {availableFYs.map((fy) => (
-                  <option key={fy} value={fy}>
-                    {fy}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Leave Type Filter */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Leave Type</label>
-              <select
-                value={leaveTypeFilter}
-                onChange={(e) => {
-                  setLeaveTypeFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              >
-                <option value="ALL">All Leave Types</option>
-                {leaveTypes.map((lt) => (
-                  <option key={lt.leaveTypeId} value={lt.leaveTypeId}>
-                    {lt.leaveTypeName} ({lt.leaveCode || lt.leaveTypeId})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1 border-t border-slate-200/60">
-            {/* Status Filter */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Leave Status</label>
-              <select
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="Active">Active</option>
-                <option value="Returned">Returned / Closed</option>
-                <option value="Scheduled">Scheduled</option>
-                <option value="Overdue">Overdue</option>
-                <option value="Cancelled">Cancelled</option>
-              </select>
-            </div>
-
-            {/* Closure Status */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Closure Status</label>
-              <select
-                value={closureStatusFilter}
-                onChange={(e) => {
-                  setClosureStatusFilter(e.target.value as any);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              >
-                <option value="ALL">All Closure Records</option>
-                <option value="Closed">Formally Closed</option>
-                <option value="Pending">Open / Pending Closure</option>
-              </select>
-            </div>
-
-            {/* Month From */}
+            {/* 2. Month From */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month From</label>
               <MonthYearPicker
                 value={monthFrom}
-                onChange={(val) => {
-                  setMonthFrom(val);
-                  setCurrentPage(1);
-                }}
+                onChange={(val) => setMonthFrom(val)}
                 data-testid="month-from-picker"
                 placeholder="Month From"
               />
             </div>
 
-            {/* Month To & Clear */}
+            {/* 3. Month To & Clear */}
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month To</label>
                 <MonthYearPicker
                   value={monthTo}
-                  onChange={(val) => {
-                    setMonthTo(val);
-                    setCurrentPage(1);
-                  }}
+                  onChange={(val) => setMonthTo(val)}
                   data-testid="month-to-picker"
                   placeholder="Month To"
                 />
@@ -475,64 +606,30 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-semibold select-none">
-                  <th className="px-3.5 py-3">Leave ID</th>
                   <th
-                    className="px-3 py-3 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
-                    onClick={() => toggleSort('employeeId')}
+                    onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                    className="px-3.5 py-3 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
                   >
                     <div className="flex items-center gap-1">
-                      <span>Employee ID</span>
-                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                      <span>Leave ID</span>
+                      <span>{sortOrder === 'asc' ? '↑' : '↓'}</span>
                     </div>
                   </th>
-                  <th
-                    className="px-3 py-3 cursor-pointer hover:bg-slate-100 transition"
-                    onClick={() => toggleSort('employee')}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Employee</span>
-                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                    </div>
-                  </th>
+                  <th className="px-3 py-3 whitespace-nowrap">Employee ID</th>
+                  <th className="px-3 py-3">Employee</th>
                   <th className="px-3 py-3">Farm</th>
-                  <th
-                    className="px-3 py-3 cursor-pointer hover:bg-slate-100 transition"
-                    onClick={() => toggleSort('date')}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Start Date</span>
-                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                    </div>
-                  </th>
-                  <th className="px-3 py-3">Leave End Date</th>
-                  <th className="px-3 py-3">Expected Return</th>
-                  <th className="px-3 py-3">Actual Return</th>
-                  <th
-                    className="px-3 py-3 text-right cursor-pointer hover:bg-slate-100 transition"
-                    onClick={() => toggleSort('days')}
-                  >
-                    <div className="flex items-center justify-end gap-1">
-                      <span>Days</span>
-                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                    </div>
-                  </th>
-                  <th
-                    className="px-3 py-3 cursor-pointer hover:bg-slate-100 transition"
-                    onClick={() => toggleSort('status')}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Status</span>
-                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                    </div>
-                  </th>
-                  <th className="px-3 py-3">Closure Reference</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Start Date</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Leave End Date</th>
+                  <th className="px-3 py-3 whitespace-nowrap">Actual Return</th>
+                  <th className="px-3 py-3 text-right">Days</th>
+                  <th className="px-3 py-3">Status</th>
                   <th className="px-3.5 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800">
                 {isInvalidMonthRange ? (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-slate-500">
+                    <td colSpan={10} className="py-12 text-center text-slate-500">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <AlertCircle className="w-8 h-8 text-rose-500" />
                         <p className="text-sm font-semibold text-rose-700">Invalid Month Range</p>
@@ -550,14 +647,14 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                       </div>
                     </td>
                   </tr>
-                ) : paginatedRecords.length === 0 ? (
+                ) : sortedRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-slate-400 italic">
+                    <td colSpan={10} className="py-12 text-center text-slate-400 italic">
                       No leave transactions found matching current criteria.
                     </td>
                   </tr>
                 ) : (
-                  paginatedRecords.map((rec) => {
+                  sortedRecords.map((rec) => {
                     const closure = closureMap.get(rec.leaveId);
                     const linkedExts = extensionsMap.get(rec.leaveId) || [];
                     const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
@@ -628,11 +725,6 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                           {formatDate(rec.leaveEndDate || calculateLeaveEndDate(rec.leaveStartDate, rec.totalLeaveDays))}
                         </td>
 
-                        {/* 6. Expected Return Date */}
-                        <td className="px-3 py-2.5 font-mono font-bold text-emerald-700 whitespace-nowrap">
-                          {formatDate(rec.expectedReturnDate)}
-                        </td>
-
                         {/* 7. Actual Return Date */}
                         <td className="px-3 py-2.5 font-mono whitespace-nowrap">
                           {rec.actualReturnDate || closure?.actualReturnDate ? (
@@ -673,23 +765,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                           </span>
                         </td>
 
-                        {/* 10. Closure Reference */}
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {closure ? (
-                            <div className="space-y-0.5">
-                              <span className="font-mono text-[10px] font-bold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                                {closure.returnId}
-                              </span>
-                              <div className="text-[9px] text-slate-500 font-mono">
-                                {formatDate(closure.closureDate || closure.actualReturnDate)} ({closure.returnStatus})
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-slate-400 text-[10px] italic">Not Closed</span>
-                          )}
-                        </td>
-
-                        {/* 11. Actions */}
+                        {/* 10. Actions */}
                         <td className="px-3.5 py-2.5 text-right whitespace-nowrap space-x-1.5">
                           <button
                             type="button"
@@ -735,59 +811,19 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
             </table>
           </div>
 
-          {/* Pagination bar */}
-          <div className="bg-slate-50 border-t border-slate-200 px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
-            <div className="flex items-center gap-2">
-              <span>Showing</span>
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
-              >
-                <option value={10}>10</option>
-                <option value={15}>15</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
-              <span>per page</span>
-              <span className="text-slate-400">|</span>
-              <span className="font-mono font-semibold">
-                {totalRecords === 0
-                  ? '0 records'
-                  : `${startIndex + 1}–${Math.min(startIndex + pageSize, totalRecords)} of ${totalRecords}`}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
-                title="Previous Page"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="px-3 py-1 font-mono font-semibold text-slate-700">
-                Page {clampedPage} of {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={currentPage >= totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="p-1.5 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
-                title="Next Page"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+          {/* Footer bar */}
+          <div className="bg-slate-50 border-t border-slate-200 px-4 py-3 flex items-center justify-between text-xs text-slate-600">
+            <span className="font-semibold text-slate-700">
+              Total Transactions: <strong className="font-mono text-blue-700">{sortedRecords.length}</strong>
+            </span>
+            <span className="text-[11px] text-slate-400">
+              Showing all matching records in single view
+            </span>
           </div>
         </div>
       </div>
     </div>
   );
 };
+
+
