@@ -1837,17 +1837,17 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full text-left border-collapse text-xs" style={{ tableLayout: 'auto' }}>
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold select-none">
-                <th className="px-3.5 py-3 whitespace-nowrap">Employee ID</th>
-                <th className="px-3 py-3 whitespace-nowrap">Employee Name</th>
-                <th className="px-3 py-3 whitespace-nowrap">Farm</th>
-                <th className="px-3 py-3 whitespace-nowrap">Designation</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">AL Balance</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">CL Balance</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap">SL Balance</th>
-                <th className="px-3.5 py-3 text-center whitespace-nowrap">Actions</th>
+                <th className="px-3.5 py-3 whitespace-nowrap w-28">Employee ID</th>
+                <th className="px-3 py-3 w-48">Employee Name</th>
+                <th className="px-3 py-3 w-32">Farm</th>
+                <th className="px-3 py-3 w-44">Designation</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap w-24">AL Balance</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap w-24">CL Balance</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap w-24">SL Balance</th>
+                <th className="px-3.5 py-3 text-center whitespace-nowrap w-44">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1869,17 +1869,17 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                       </td>
 
                       {/* 2. Employee Name */}
-                      <td className="px-3 py-3 font-bold text-slate-900 whitespace-nowrap">
+                      <td className="px-3 py-3 font-bold text-slate-900 break-words">
                         {emp.employeeName}
                       </td>
 
                       {/* 3. Farm */}
-                      <td className="px-3 py-3 text-slate-600 whitespace-nowrap">
+                      <td className="px-3 py-3 text-slate-600 break-words">
                         {emp.farm}
                       </td>
 
                       {/* 4. Designation */}
-                      <td className="px-3 py-3 text-slate-600 whitespace-nowrap">
+                      <td className="px-3 py-3 text-slate-600 break-words">
                         {emp.designation}
                       </td>
 
@@ -1928,13 +1928,13 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenBalanceDetail(emp, selectedFY)}
-                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px]"
+                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px] whitespace-nowrap"
                           >
                             Balance Detail
                           </button>
                           <button
                             type="button"
-                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px]"
+                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px] whitespace-nowrap"
                           >
                             Leave Card
                           </button>
