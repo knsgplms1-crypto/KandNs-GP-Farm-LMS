@@ -23,7 +23,7 @@ interface QuotaDashboardTabProps {
   employees: Employee[];
   quotaSetups: EmployeeQuotaSetup[];
   carryForwardRecords: CarryForwardRecord[];
-  onNavigateTab: (tab: 'dashboard' | 'setup' | 'balance' | 'carry_forward' | 'fy', filterState?: any) => void;
+  onNavigateTab: (tab: 'dashboard' | 'setup' | 'carry_forward' | 'fy', filterState?: any) => void;
   isPM: boolean;
 }
 
@@ -155,10 +155,10 @@ export const QuotaDashboardTab: React.FC<QuotaDashboardTabProps> = ({
           <div className="mt-4 pt-3 border-t border-slate-100">
             <button
               type="button"
-              onClick={() => onNavigateTab('balance')}
+              onClick={() => onNavigateTab('setup', { filter: 'configured' })}
               className="w-full flex items-center justify-center gap-1.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"
             >
-              <span>View Quota Balance</span>
+              <span>View Completed Setups</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

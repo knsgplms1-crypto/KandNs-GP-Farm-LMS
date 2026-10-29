@@ -16,9 +16,12 @@ const futureLeave: LeaveRecord = {
   farmId: 'GP-A',
   leaveStartDate: '2026-11-15',
   leaveEndDate: '2026-11-20',
+  expectedReturnDate: '2026-11-21',
+  selectedLeaveTypes: [],
+  createdBy: 'System',
   totalLeaveDays: 6,
   status: 'Scheduled',
-  createdAt: '2026-10-25T00:00:00Z',
+  createdDate: '2026-10-25T00:00:00Z',
 };
 
 // Month From = "2026-07", Month To = ""

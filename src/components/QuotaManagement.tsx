@@ -33,7 +33,6 @@ import { reconcileEmployeeQuotasList } from '../utils/leaveCalculations';
 import { withExponentialBackoff } from '../utils/firestoreUtils';
 import { QuotaDashboardTab } from './quota/QuotaDashboardTab';
 import { EmployeeQuotaSetupTab } from './quota/EmployeeQuotaSetupTab';
-import { BalanceAndHistoryTab } from './quota/BalanceAndHistoryTab';
 import { CarryForwardTab } from './quota/CarryForwardTab';
 import { FinancialYearTab } from './quota/FinancialYearTab';
 
@@ -44,9 +43,9 @@ export const QuotaManagement: React.FC = () => {
   const userFarmId = userProfile?.assignedFarmId || '';
   const userName = userProfile?.fullName || 'System User';
 
-  // EXACT 5 Modules in exact order
+  // EXACT 4 Modules in exact order
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'setup' | 'balance' | 'carry_forward' | 'fy'
+    'dashboard' | 'setup' | 'carry_forward' | 'fy'
   >('dashboard');
 
   // Navigation Filter Context
@@ -322,7 +321,7 @@ export const QuotaManagement: React.FC = () => {
             Quota Management System
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Year-based Quota Architecture: Dashboard, Employee Quota Setup Wizard, Quota Balance, Carry Forward, and Financial Year Management.
+            Year-based Quota Architecture: Dashboard, Employee Quota Setup, Carry Forward, and Financial Year Management.
           </p>
         </div>
 
@@ -363,7 +362,7 @@ export const QuotaManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Exactly 5 Main Modules Navigation Tabs in Exact Order */}
+      {/* Exactly 4 Main Modules Navigation Tabs in Exact Order */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200">
         <button
           onClick={() => {
@@ -397,21 +396,6 @@ export const QuotaManagement: React.FC = () => {
 
         <button
           onClick={() => {
-            setActiveTab('balance');
-            setNavTargetFilter(null);
-          }}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'balance'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Coins className="w-4 h-4" />
-          <span>3. Quota Balance</span>
-        </button>
-
-        <button
-          onClick={() => {
             setActiveTab('carry_forward');
             setNavTargetFilter(null);
           }}
@@ -422,7 +406,7 @@ export const QuotaManagement: React.FC = () => {
           }`}
         >
           <ArrowRight className="w-4 h-4" />
-          <span>4. Carry Forward</span>
+          <span>3. Carry Forward</span>
         </button>
 
         <button
@@ -437,7 +421,7 @@ export const QuotaManagement: React.FC = () => {
           }`}
         >
           <Calendar className="w-4 h-4" />
-          <span>5. Financial Year Management</span>
+          <span>4. Financial Year Management</span>
         </button>
       </div>
 
@@ -456,7 +440,7 @@ export const QuotaManagement: React.FC = () => {
         />
       )}
 
-      {/* Module 2: Employee Quota Setup (6-Step Wizard) */}
+      {/* Module 2: Employee Quota Setup */}
       {activeTab === 'setup' && (
         <EmployeeQuotaSetupTab
           employees={employees}
@@ -479,27 +463,7 @@ export const QuotaManagement: React.FC = () => {
         />
       )}
 
-      {/* Module 3: Quota Balance */}
-      {activeTab === 'balance' && (
-        <BalanceAndHistoryTab
-          employees={employees}
-          farms={farms}
-          designations={designations}
-          leaveTypes={leaveTypes}
-          financialYears={financialYears}
-          selectedFYId={selectedFYId}
-          onSelectFY={setSelectedFYId}
-          quotas={quotas}
-          quotaSetups={quotaSetups}
-          leaveRecords={leaveRecords}
-          isPM={isPM}
-          userFarmId={userFarmId}
-          onRefreshData={loadMasterData}
-          userName={userName}
-        />
-      )}
-
-      {/* Module 4: Carry Forward Wizard */}
+      {/* Module 3: Carry Forward Wizard */}
       {activeTab === 'carry_forward' && (
         <CarryForwardTab
           employees={employees}
@@ -517,7 +481,7 @@ export const QuotaManagement: React.FC = () => {
         />
       )}
 
-      {/* Module 5: Financial Year Management */}
+      {/* Module 4: Financial Year Management */}
       {activeTab === 'fy' && (
         <FinancialYearTab
           financialYears={financialYears}

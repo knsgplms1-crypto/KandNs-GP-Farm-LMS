@@ -1,0 +1,585 @@
+Complete Rebuild of Assign Leave Wizard — Step 5: Islamic Holidays
+
+Project: K&N’s GP Poultry Farm Leave Management System
+
+Task Type: Targeted module rebuild, data-flow correction, assignment-history repair, and regression testing.
+
+1. Main Objective
+
+Completely rebuild the existing Step 5 — Islamic Holidays section of the Assign Leave Wizard because it has recurring issues involving event identification, assignment saving, historical retrieval, Hijri-year matching, balance updates, and transaction breakdowns.
+
+The rebuilt Step 5 must be reliable, maintainable, and fully compatible with the existing Leave Management System.
+
+Do not simply redesign the cards or patch the visible symptoms. Inspect the existing implementation, identify the actual root causes, and rebuild the Step 5 component and its supporting logic where necessary.
+
+The most important requirement is:
+
+An Islamic holiday selected under the Previous Hijri Year must be saved, retrieved, displayed, balanced, and deleted as that exact Previous Hijri Year event. It must never be silently converted into or confused with the corresponding Current Hijri Year event.
+
+Apply the same rule in reverse for Current Hijri Year assignments.
+
+2. Existing Leave Management Structure
+
+The existing Leave Management navigation contains these modules:
+
+1. Leave Balances
+2. Assign Leave
+3. Active Leaves
+4. Leaves Transactions
+5. Leave Return Closure
+6. Islamic Holiday Events
+
+Preserve the existing navigation, module names, permissions, employee selection, and unrelated functionality.
+
+The Assign Leave Wizard has six steps:
+
+- Step 1: Employee Information and leave dates.
+- Step 2: Card Leaves.
+- Step 3: Monthly Off.
+- Step 4: Gazetted Leaves.
+- Step 5: Islamic Holidays.
+- Step 6: Final Leave Pass / Combined Leave Summary.
+
+Rebuild Step 5 only, except for minimal supporting changes that are demonstrably necessary to correct its data flow.
+
+Do not rebuild the other wizard steps.
+
+3. Preserve the Existing Combined Leave Mechanism
+
+Step 5 is part of the existing combined leave assignment workflow.
+
+Employees may have leave selections from Step 2, Step 3, Step 4, and Step 5 combined into the final summary in Step 6.
+
+The rebuilt Step 5 must integrate correctly with the existing combined leave mechanism.
+
+Requirements:
+
+- Preserve selections from earlier steps.
+- Allow Islamic holiday selections to be combined with other eligible leave selections according to existing business rules.
+- Pass the correct Islamic holiday event identity and assigned duration to Step 6.
+- Ensure the final summary displays the correct holiday name, Hijri year, dates, and assigned days.
+- Ensure that Step 6 submits the correct data to the existing save workflow.
+- Do not duplicate assignments or consume the same entitlement twice.
+- Do not change existing rules for Card Leaves, Monthly Off, or Gazetted Leaves.
+- Do not break existing leave overlap validation, employee eligibility, leave date validation, or expected return date behavior.
+- Preserve all existing non-Islamic leave assignment behavior.
+
+4. Use Hijri Year as the Primary Classification
+
+Section A and Section B must be separated by Hijri Year, not Financial Year or Gregorian calendar year.
+
+- Section A: Previous Hijri Year
+- Section B: Current Hijri Year
+
+Determine the intended Previous and Current Hijri Years using the existing Islamic holiday configuration and established application behavior.
+
+Do not assume that the Hijri year is the same as the Gregorian year or Financial Year.
+
+The Islamic calendar and Gregorian calendar have different year boundaries. A particular Islamic holiday can occur in different Gregorian dates and can fall into different Financial Years in different years.
+
+Therefore:
+
+1. The Hijri year must be the primary identity of each Islamic holiday occurrence.
+2. The configured Islamic holiday event must determine its corresponding date or dates.
+3. The Gregorian date must be associated with that exact configured event.
+4. Financial Year must not replace Hijri Year when determining the identity of an Islamic holiday.
+5. Leave Start Date must not silently change the identity of an event selected in Step 5.
+
+Preserve the existing rule that Step 5 has Previous Hijri Year and Current Hijri Year sections.
+
+5. Use the Existing Islamic Holiday Events Module as the Source of Truth
+
+The existing "IslamicHolidayEvents" module already contains the configuration for Islamic holiday events.
+
+Use that existing configuration as the authoritative source for the cards displayed in both sections.
+
+Do not create a duplicate Islamic holiday configuration or a second event collection.
+
+Section A — Previous Hijri Year
+
+Load all applicable configured Islamic holiday events belonging to the Previous Hijri Year.
+
+Section B — Current Hijri Year
+
+Load all applicable configured Islamic holiday events belonging to the Current Hijri Year.
+
+For each section:
+
+- Retrieve the correct year-specific event records.
+- Display the actual configured holiday name.
+- Display the correct Hijri year.
+- Display the configured Islamic date or dates.
+- Display the corresponding configured Gregorian date or dates, where available.
+- Display the approved number of days.
+- Retrieve assignment history for the exact event.
+- Determine its current status using the exact event identity.
+
+Do not use hardcoded cards, dates, year values, or approved-day counts when the information is already available from the existing configuration.
+
+If configuration data is missing or inconsistent, handle it safely and report the issue rather than inventing values.
+
+6. Standardize Every Islamic Holiday Card
+
+All cards in Section A and Section B must use the same design, fields, information order, and formatting.
+
+There must be no difference in the display standard between the two sections.
+
+Each card must clearly display:
+
+1. Islamic Holiday Name
+2. Hijri Year, for example, "1447 AH" or "1448 AH"
+3. Islamic Date, using the actual configured date or dates
+4. Gregorian Date, using a consistent format such as "16 June 2027", where reliably available
+5. Approved Days, such as "1 Day", "2 Days", or "3 Days"
+6. Assignment Status, such as Available, Assigned, or Forfeited, according to the existing applicable rules
+7. Three-dot action menu, where the existing rules allow the user to forfeit or un-forfeit the opportunity
+
+The example values above illustrate the format only. Never hardcode them.
+
+Card Display Rules
+
+- Always show the holiday name.
+- Always identify the associated Hijri year.
+- Clearly distinguish the Hijri year from the Islamic date.
+- Display the Gregorian date separately from the Islamic date.
+- Display the configured approved duration accurately.
+- Use the same labels and date formats in both sections.
+- Do not show a date in a field intended for a day count.
+- Do not show a raw database ID or internal event token as the holiday name.
+- Do not display duplicated or contradictory information.
+- Do not confuse approved days with the number of days assigned to an employee.
+- Preserve the existing card styling as much as practical while making the information clear and consistent.
+
+7. Preserve Available, Assigned, Forfeited, and Un-forfeited Behavior
+
+The rebuilt cards must correctly represent the status of each individual Islamic holiday event.
+
+Available
+
+Show Available when the exact event has no applicable assignment or forfeiture that prevents assignment.
+
+Assigned
+
+Show Assigned only when the exact event for that employee and Hijri year has already been assigned according to the existing business rules.
+
+An assignment of Muharram in one Hijri year must not automatically mark Muharram in another Hijri year as Assigned.
+
+Apply the same rule to Rabi-ul-Awwal, Eid-ul-Fitr, Eid-ul-Adha, and all other configured events.
+
+Forfeited
+
+Preserve the existing three-dot action menu and the ability to forfeit an eligible Islamic holiday opportunity.
+
+The forfeiture must apply to the correct employee and exact event identity.
+
+Un-forfeit
+
+Preserve the existing ability to reverse an eligible forfeiture.
+
+Un-forfeiting must restore the correct event's availability without affecting another Hijri year's event.
+
+Status Rules
+
+- Keep assignment status and forfeiture status logically consistent.
+- Do not mark an event Available when a valid assignment for that exact event exists.
+- Do not mark an event Assigned solely because another year's event shares the same master "leaveTypeId".
+- Prevent duplicate assignments according to the existing business rules.
+- Preserve the existing permission and validation rules.
+- Ensure the status is correct after saving, reopening the wizard, reloading the page, and deleting an assignment.
+
+8. Critical Fix: Correct Event Identity and Firestore Saving
+
+This is the highest-priority technical requirement.
+
+The existing system has exhibited behavior in which a card selected under Section A, Previous Hijri Year, appears in transaction history as belonging to Section B, Current Hijri Year.
+
+Investigate and fix the complete data flow.
+
+Inspect the existing implementation, especially:
+
+- "src/components/leave/AssignLeaveWizard.tsx"
+- "buildHijriEvents()"
+- "renderIslCard()"
+- "getIslStatus()"
+- "handleConfirmAndAssign()"
+- Step 5 selection state.
+- Step 6 combined summary and assignment payload.
+- Event ID and token generation.
+- "leaveTypeId" and "consumedEntitlements" handling.
+- Firestore write and read operations.
+- Assignment-history retrieval and status matching.
+- Relevant helper functions in "src/utils/islamicLeaveUtils.ts".
+- The functions used by Leave Balances, Active Leaves, and Leaves Transactions to retrieve Islamic holiday information.
+
+These are investigation targets, not assumptions. Identify the actual root cause from the code and available data.
+
+Required Saving Behavior
+
+When a user selects a card in Section A:
+
+1. Preserve the selected card's exact year-specific event identity.
+2. Preserve its actual Hijri year.
+3. Preserve its configured Islamic date and Gregorian date, where available.
+4. Preserve the correct assigned duration.
+5. Pass that same event identity through the combined leave summary.
+6. Save the assignment using the existing data model and compatible event identifiers.
+7. Ensure subsequent retrieval identifies it as the Previous Hijri Year event.
+
+When a user selects a card in Section B, apply the same rules to the Current Hijri Year event.
+
+Do not reconstruct the selected event from the master "leaveTypeId" alone.
+
+Do not replace the selected Hijri year with the current Hijri year during saving.
+
+Do not derive the event identity from the Financial Year or Leave Start Date alone.
+
+The saved transaction must retain enough reliable information to identify the exact holiday occurrence.
+
+If the existing schema already supports year-specific event IDs or tokens, use them consistently. Do not introduce a competing identifier format without demonstrating that it is necessary.
+
+9. Correct Assignment History Retrieval
+
+When the same employee opens Assign Leave Wizard again, Step 5 must load the actual assignment history for that employee.
+
+For every configured event, determine its status using the correct combination of:
+
+- Employee identity.
+- Year-specific Islamic holiday event identity.
+- Existing valid assignment records.
+- Existing forfeiture records and rules.
+
+A shared master "leaveTypeId" must not be sufficient to identify an assignment to a specific year's event.
+
+Check whether the existing implementation has:
+
+- Overly broad matching conditions.
+- Missing Hijri-year-specific checks.
+- Incorrect event-token matching.
+- Incorrect fallback behavior.
+- Incorrect date-range filtering.
+- Shared or stale state between the two sections.
+- Incorrect mappings between event configuration and saved transactions.
+
+Fix the verified issue without weakening existing duplicate-assignment protection or other business rules.
+
+Historical records that lack reliable event-year information must not be assigned to an arbitrary Hijri year. Preserve those records and report any unresolved ambiguity.
+
+10. Correct Leave Balances After Islamic Holiday Assignment
+
+The Leave Balances module is one of the most important affected modules.
+
+The existing Leave Balances page already has sections for:
+
+- Employee Information.
+- Card Leave.
+- Monthly Off.
+- Gazetted Leaves.
+- Islamic Holidays.
+
+Other leave categories generally calculate correctly, but Islamic holiday balances can be associated with the wrong Hijri year.
+
+Fix the Islamic Holidays balance calculation without changing the other categories.
+
+Required Behavior
+
+After an Islamic holiday is assigned:
+
+- Update the balance for the correct employee and exact Islamic holiday event.
+- Associate the assignment with the correct Hijri year.
+- Deduct or consume the correct assigned duration according to the existing balance model.
+- Keep Previous Hijri Year and Current Hijri Year balances separate.
+- Do not deduct the Previous Hijri Year assignment from the Current Hijri Year balance.
+- Do not deduct the Current Hijri Year assignment from the Previous Hijri Year balance.
+- Ensure the balance shown after saving agrees with the actual saved transaction and applicable configuration.
+- Refresh or recalculate the balance using the established application pattern.
+- Preserve all existing Card Leave, Monthly Off, and Gazetted Leave calculations.
+
+Do not invent a new balance formula or modify unrelated balance rules.
+
+First inspect how the existing Islamic holiday balance is defined and calculated. Then correct the event identity and balance mapping.
+
+11. Standardize Islamic Holiday Breakdown in Active Leaves
+
+After an assignment is saved, the Active Leaves module must display the correct Islamic holiday details.
+
+The breakdown must be clean, readable, and understandable without exposing internal database identifiers.
+
+Display the following information where applicable:
+
+- Islamic Holiday Name
+- Hijri Year
+- Islamic Date
+- Gregorian Date
+- Assigned Days
+- Leave Start Date
+- Leave End Date
+
+Use consistent date formats and field labels.
+
+Active Leaves Requirements
+
+- Display the actual holiday name, such as Muharram, Rabi-ul-Awwal, Eid-ul-Fitr, or Eid-ul-Adha.
+- Display the Hijri year associated with the event that was actually assigned.
+- Display the correct configured Islamic date.
+- Display the corresponding Gregorian date where reliably available.
+- Display the number of days actually assigned in the transaction.
+- Do not confuse approved event days with assigned days.
+- Do not display unrelated event tokens, malformed IDs, or contradictory dates.
+- Do not associate a Previous Hijri Year transaction with the Current Hijri Year event.
+- Preserve all unrelated Active Leaves behavior.
+
+12. Standardize Islamic Holiday Breakdown in Leaves Transactions
+
+The existing Leaves Transactions module must display the same accurate Islamic holiday details.
+
+When a transaction is opened or its breakdown is inspected, show:
+
+- Islamic holiday name.
+- Correct Hijri year.
+- Islamic date.
+- Gregorian date, where reliably available.
+- Actual assigned days.
+- Leave Start Date and Leave End Date, where applicable.
+
+Leaves Transactions Requirements
+
+- Use the same display standard as Active Leaves.
+- Display the same event identity for the same saved transaction in both modules.
+- Preserve the Hijri year selected in Step 5.
+- Do not infer the event's Hijri year from Financial Year alone.
+- Do not reconstruct the event using an ambiguous master "leaveTypeId".
+- Do not show unexplained IDs, tokens, duplicated values, or incorrect dates.
+- If a transaction contains multiple Islamic holiday events, display each event separately with its own correct identity and assigned days.
+- Preserve the existing filters, ordering, exports, and other unrelated functionality.
+
+Both modules must display the actual saved transaction and its correctly associated event details, not independently guess which event was assigned.
+
+13. Correct Transaction Deletion and Balance Recovery
+
+Deleting an Islamic holiday assignment must completely and correctly reverse its effects according to the existing transaction model.
+
+Investigate the current deletion workflow and all related state or balance updates.
+
+When a valid Islamic holiday transaction is deleted:
+
+1. Delete the intended transaction using the existing deletion workflow and permission rules.
+2. Reverse the associated Islamic holiday balance consumption exactly once.
+3. Restore the correct employee's balance for the exact Hijri-year event.
+4. Remove the deleted assignment from the relevant assignment-history calculations.
+5. Ensure the corresponding card status is recalculated correctly.
+6. Restore availability only for the event that was actually deleted, where the existing business rules permit it.
+7. Do not alter the corresponding event in another Hijri year.
+8. Do not change unrelated leave balances or transactions.
+9. Prevent duplicate restoration or double reversal if the deletion workflow is retried.
+10. Ensure Active Leaves, Leaves Transactions, and Leave Balances remain consistent after deletion.
+
+If the system derives balances from transaction history rather than maintaining a separate balance counter, preserve that established approach and ensure recalculation is correct.
+
+Do not blindly increment a balance if the existing data model calculates it from records. Avoid double restoration.
+
+Reassignment After Deletion
+
+After deleting an assignment:
+
+- Reopen Assign Leave Wizard for the same employee.
+- Navigate to Step 5.
+- Verify that the deleted event has the correct status.
+- Verify that the corresponding event in the other Hijri year remains unaffected.
+- Reassign the same eligible event if permitted by the existing business rules.
+- Save the assignment and verify that its event identity, history, and balance are correct again.
+
+14. Correct Data Lifecycle and State Refresh
+
+The rebuilt Step 5 must remain accurate throughout the complete lifecycle of an Islamic holiday assignment.
+
+Verify the following sequence:
+
+1. Load configured Islamic holiday events.
+2. Generate Previous and Current Hijri Year cards.
+3. Load the employee's assignment history.
+4. Select an eligible event.
+5. Add the selection to the combined leave summary.
+6. Validate the selection using existing business rules.
+7. Save the assignment.
+8. Refresh or retrieve assignment history.
+9. Update Leave Balances.
+10. Display the assignment in Active Leaves.
+11. Display the transaction in Leaves Transactions.
+12. Delete the transaction when requested.
+13. Restore or recalculate the affected balance correctly.
+14. Reopen the wizard and verify that the correct event status is displayed.
+
+Ensure that stale component state, cached event lists, or outdated history do not cause incorrect statuses after saving or deleting a transaction.
+
+Follow the application's existing state-management and data-refresh patterns rather than introducing an unnecessary new architecture.
+
+15. Preserve Historical Data and Existing Firestore Structure
+
+Do not delete, overwrite, or arbitrarily modify existing historical assignments.
+
+Before changing event identity matching, inspect the existing Firestore data model and the relevant record fields.
+
+- Preserve valid historical assignments.
+- Use reliable year-specific event identifiers when available.
+- Use existing reliable dates and event metadata when resolving historical event identity.
+- Do not guess the Hijri year of ambiguous legacy records.
+- Do not mark a valid historical assignment as Available merely because a new matching rule cannot identify it.
+- Do not treat an ambiguous legacy record as proof that all corresponding yearly events are assigned.
+- Do not perform destructive bulk updates or migrations.
+
+Reuse existing collections and compatible data structures wherever possible.
+
+Do not create duplicate collections or introduce a new schema merely to avoid fixing the existing data flow.
+
+If a schema change or migration is genuinely necessary, first explain why, identify the exact fields affected, and propose the safest minimal solution.
+
+16. Regression Tests Required
+
+Add or run focused tests using the existing testing infrastructure. Do not rely only on visual inspection.
+
+Test A — Previous Hijri Year Assignment
+
+Select Muharram from Section A and save it.
+
+Verify that:
+
+- The selected event retains its Previous Hijri Year identity.
+- The saved transaction contains the correct event-specific information.
+- Assignment history retrieves it as a Previous Hijri Year assignment.
+- The Current Hijri Year Muharram card is not incorrectly marked Assigned.
+- Leave Balances updates only the correct event.
+- Active Leaves displays the correct holiday breakdown.
+- Leaves Transactions displays the same correct breakdown.
+
+Test B — Current Hijri Year Assignment
+
+Select Muharram from Section B and save it.
+
+Verify that:
+
+- The Current Hijri Year identity is preserved.
+- The Previous Hijri Year card is not incorrectly affected.
+- The correct balance and transaction breakdown are displayed.
+
+Test C — Rabi-ul-Awwal
+
+Repeat Tests A and B for Rabi-ul-Awwal.
+
+Test D — Other Islamic Holidays
+
+Test Eid-ul-Fitr, Eid-ul-Adha, and other configured Islamic holiday events.
+
+Verify that each event retains its correct year-specific identity.
+
+Test E — Multiple Islamic Holiday Selections
+
+Select more than one eligible Islamic holiday where permitted by the existing business rules.
+
+Verify that the Step 6 combined summary, save payload, persisted transaction data, and breakdowns retain each event's correct identity and assigned days without duplication.
+
+Test F — Combined Leave Regression
+
+Assign a valid combination of Card Leave, Monthly Off, Gazetted Leave, and Islamic Holiday selections according to the existing business rules.
+
+Verify that Step 6 still summarizes the combined assignment correctly and that the rebuild does not break the other steps.
+
+Test G — Leave Balances
+
+After assigning Islamic holidays in both Hijri years, verify that each balance is updated against the correct event and year.
+
+Confirm that one year's assignment does not change the other year's balance incorrectly.
+
+Test H — Active Leaves and Leaves Transactions
+
+Open the same saved Islamic holiday transaction in both modules.
+
+Verify that the holiday name, Hijri year, Islamic date, Gregorian date, and assigned days agree.
+
+Test I — Forfeit and Un-forfeit
+
+For an eligible event, test the existing three-dot menu.
+
+Verify that forfeiting and un-forfeiting affect only the correct employee and exact year-specific event.
+
+Test J — Delete and Reassign
+
+Assign an Islamic holiday, delete its transaction, and reopen Step 5 for the same employee.
+
+Verify that the affected balance is restored or recalculated correctly, the deleted assignment no longer incorrectly blocks the event, and the other Hijri year's event remains unchanged.
+
+Reassign the event if permitted and verify that it saves correctly again.
+
+Test K — Reload and Reopen
+
+Reload the application or reopen the relevant pages after assignment.
+
+Verify that the correct assignment history, balance, and card status persist.
+
+Test L — Historical Records
+
+Verify that existing historical assignments remain intact and do not cause false cross-year assignment status.
+
+Test M — Existing Functionality
+
+Confirm that other wizard steps, employee selection, date validation, existing permissions, leave overlap checks, return closure behavior, filters, and exports continue working.
+
+Use actual available test infrastructure and data. Do not fabricate test results or claim that Firestore persistence was verified if the relevant operation was not inspected.
+
+17. Strict Scope Restrictions
+
+- Rebuild the Islamic Holidays implementation within Assign Leave Wizard Step 5.
+- Make minimal supporting changes to related functions only when necessary.
+- Do not rebuild the entire Leave Management System.
+- Do not redesign unrelated modules.
+- Do not modify Employee Management, Leave Type Management, Quota Management, Financial Year Management, authentication, or permissions unless a direct, necessary dependency is established.
+- Do not change the existing Card Leave, Monthly Off, or Gazetted Leave business rules.
+- Do not change the existing Combined Leave mechanism except for the minimum integration changes needed to pass correct Islamic holiday event data.
+- Do not delete historical records.
+- Do not create duplicate Islamic holiday configuration collections.
+- Do not hardcode dates, event identities, or approved day counts.
+- Preserve existing navigation and module behavior.
+- Do not make speculative changes unrelated to the verified root cause.
+
+18. Implementation and Production Verification
+
+After implementing the rebuild:
+
+1. Review the final code changes for correctness and scope.
+2. Run the relevant tests.
+3. Run the project's existing production build command.
+4. Fix any errors introduced by the changes.
+5. Confirm that the production build succeeds.
+6. List every modified file and the purpose of each modification.
+7. Explain the actual root cause of the Previous/Current Hijri Year mix-up.
+8. Explain how the selected event identity is now preserved from card selection through Firestore saving and subsequent retrieval.
+9. Explain how Leave Balances, Active Leaves, and Leaves Transactions remain consistent.
+10. Explain how transaction deletion restores or recalculates the correct balance.
+11. Report the actual results of the regression tests.
+12. Identify any test that could not be run and any unresolved legacy-data ambiguity.
+
+Do not claim that the rebuild is complete or successful without evidence.
+
+If the root cause cannot be established from the available code or data, stop before making speculative changes and report exactly what is missing.
+
+Final Acceptance Criteria
+
+The rebuild is accepted only when all of the following are satisfied:
+
+- Step 5 contains consistent Islamic holiday cards in both sections.
+- Section A represents the Previous Hijri Year.
+- Section B represents the Current Hijri Year.
+- Both sections load their actual event information from "IslamicHolidayEvents".
+- Every selected event retains its correct year-specific identity during saving.
+- Previous and Current Hijri Year assignments never contaminate each other's status or balance.
+- Assignment history is accurate when the wizard is reopened.
+- Step 6's Combined Leave Summary continues to work correctly.
+- Leave Balances reflect the correct Islamic holiday assignments.
+- Active Leaves displays a clean and accurate Islamic holiday breakdown.
+- Leaves Transactions displays the same correct information.
+- Forfeit and un-forfeit operate on the correct event.
+- Deleting a transaction correctly reverses its effects without double restoration.
+- Reassignment after deletion works correctly.
+- Historical records remain protected.
+- Relevant tests pass and the production build succeeds.
+
+Final instruction: Focus on rebuilding Step 5 correctly from event loading through persistence, history retrieval, balance updates, transaction display, and deletion. Fix the actual data-identity problem instead of merely changing how the cards look. Keep the rest of the production system intact.

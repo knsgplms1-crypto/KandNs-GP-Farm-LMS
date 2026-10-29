@@ -45,7 +45,6 @@ const componentsToCheck = [
   { file: 'src/components/EmployeeManagement.tsx', label: 'EmployeeManagement' },
   { file: 'src/components/quota/CarryForwardTab.tsx', label: 'CarryForwardTab' },
   { file: 'src/components/quota/EmployeeQuotaSetupTab.tsx', label: 'EmployeeQuotaSetupTab' },
-  { file: 'src/components/quota/BalanceAndHistoryTab.tsx', label: 'BalanceAndHistoryTab' },
   { file: 'src/components/leave/AssignLeaveWizard.tsx', label: 'AssignLeaveWizard' },
   { file: 'src/components/leave/ActiveLeavesTable.tsx', label: 'ActiveLeavesTable' },
   { file: 'src/components/leave/LeavesTransactionsTable.tsx', label: 'LeavesTransactionsTable' },

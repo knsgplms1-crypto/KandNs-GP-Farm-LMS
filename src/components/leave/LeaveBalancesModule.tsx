@@ -796,17 +796,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       `Selected Hijri Year (${hijriYears.curHijriYear})`,
     ]);
 
-    const prevIslSchedule = calculateEmployeeIslamicSchedule({
-      employee: emp,
-      financialYearId: prevFY,
-      islamicLeaveTypes: leaveTypes,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      holidayEvents: islamicEvents,
-      employeeQuotas,
-    });
-    const curIslSchedule = calculateEmployeeIslamicSchedule({
+    const islSchedule = calculateEmployeeIslamicSchedule({
       employee: emp,
       financialYearId: selectedFY,
       islamicLeaveTypes: leaveTypes,
@@ -819,23 +809,22 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
     const islNames = ['Muharram', 'Rabi-ul-Awwal', 'Eid-ul-Fitr', 'Eid-ul-Adha'];
     islNames.forEach((islName) => {
-      const getIslStatus = (schedule: typeof curIslSchedule) => {
-        const ent = schedule.entitlements.find(
+      const getIslStatusFromList = (list: typeof islSchedule.cfEntitlements) => {
+        const ent = list.find(
           (e) =>
             e.leaveTypeName?.toLowerCase().includes(islName.toLowerCase()) ||
             e.leaveCode?.toLowerCase().includes(islName.toLowerCase())
         );
         if (!ent) return '';
         const dCount = ent.entitledDays || ent.matchingEvent?.approvedDays || 1;
-        if (ent.state === 'CONSUMED') return `Assigned — ${dCount} Day${dCount > 1 ? 's' : ''}`;
-        if (ent.state === 'EARNED_AVAILABLE') return `Available — ${dCount} Day${dCount > 1 ? 's' : ''}`;
-        return '';
+        if (ent.state === 'CONSUMED' || ent.remainingDays <= 0) return `Assigned — ${dCount} Day${dCount > 1 ? 's' : ''}`;
+        return `Available — ${dCount} Day${dCount > 1 ? 's' : ''}`;
       };
 
       worksheetData.push([
         islName,
-        getIslStatus(prevIslSchedule),
-        getIslStatus(curIslSchedule),
+        getIslStatusFromList(islSchedule.cfEntitlements),
+        getIslStatusFromList(islSchedule.currentFyEntitlements),
       ]);
     });
 
@@ -1127,17 +1116,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     });
 
     const hijriYears = getPreviousAndCurrentHijriYears(activeDetailFY);
-    const prevIslSchedule = calculateEmployeeIslamicSchedule({
-      employee: emp,
-      financialYearId: prevFY,
-      islamicLeaveTypes: leaveTypes,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      holidayEvents: islamicEvents,
-      employeeQuotas,
-    });
-    const curIslSchedule = calculateEmployeeIslamicSchedule({
+    const islSchedule = calculateEmployeeIslamicSchedule({
       employee: emp,
       financialYearId: activeDetailFY,
       islamicLeaveTypes: leaveTypes,
@@ -1583,36 +1562,33 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
                   {['Muharram', 'Rabi-ul-Awwal', 'Eid-ul-Fitr', 'Eid-ul-Adha'].map((islName) => {
-                    const renderIslBadge = (schedule: typeof curIslSchedule) => {
-                      const ent = schedule.entitlements.find(
+                    const renderIslBadge = (entList: typeof islSchedule.cfEntitlements) => {
+                      const ent = entList.find(
                         (e) =>
                           e.leaveTypeName?.toLowerCase().includes(islName.toLowerCase()) ||
                           e.leaveCode?.toLowerCase().includes(islName.toLowerCase())
                       );
                       if (!ent) return <span className="text-slate-400 font-mono">—</span>;
                       const dCount = ent.entitledDays || ent.matchingEvent?.approvedDays || 1;
-                      if (ent.state === 'CONSUMED') {
+                      if (ent.state === 'CONSUMED' || ent.remainingDays <= 0) {
                         return (
                           <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
                             Assigned — {dCount} Day{dCount > 1 ? 's' : ''}
                           </span>
                         );
                       }
-                      if (ent.state === 'EARNED_AVAILABLE') {
-                        return (
-                          <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Available — {dCount} Day{dCount > 1 ? 's' : ''}
-                          </span>
-                        );
-                      }
-                      return <span className="text-slate-400 font-mono">—</span>;
+                      return (
+                        <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Available — {dCount} Day{dCount > 1 ? 's' : ''}
+                        </span>
+                      );
                     };
 
                     return (
                       <tr key={islName} className="hover:bg-slate-50/80 transition">
                         <td className="px-4 py-3 font-bold text-slate-900">{islName}</td>
-                        <td className="px-4 py-3">{renderIslBadge(prevIslSchedule)}</td>
-                        <td className="px-4 py-3">{renderIslBadge(curIslSchedule)}</td>
+                        <td className="px-4 py-3">{renderIslBadge(islSchedule.cfEntitlements)}</td>
+                        <td className="px-4 py-3">{renderIslBadge(islSchedule.currentFyEntitlements)}</td>
                       </tr>
                     );
                   })}

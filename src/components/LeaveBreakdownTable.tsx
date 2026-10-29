@@ -184,28 +184,48 @@ export const LeaveBreakdownTable: React.FC<LeaveBreakdownTableProps> = ({
                     Event Date: {row.eventDate}
                   </span>
                 )}
-                {(row.hijriDate || row.gregorianDate) && (
-                  <div className="text-[10px] text-purple-700 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                    {row.hijriDate && <span className="font-semibold">{row.hijriDate}</span>}
-                    {row.gregorianDate && (
-                      <span className="font-mono text-purple-900 bg-purple-50 px-1.5 py-0.2 rounded border border-purple-200">
-                        {row.gregorianDate}
-                      </span>
+                {/* Islamic Holiday Component Details */}
+                {(row.category === 'Islamic Holidays' || row.leaveTypeId?.includes('ISL') || row.leaveTypeName?.toLowerCase().includes('muharram') || row.leaveTypeName?.toLowerCase().includes('rabi') || row.leaveTypeName?.toLowerCase().includes('eid')) ? (
+                  <div className="text-[10px] text-purple-700 mt-0.5 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {row.hijriDate && (
+                        <span className="font-semibold text-purple-900 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
+                          {row.hijriDate}
+                        </span>
+                      )}
+                      {row.gregorianDate && (
+                        <span className="font-mono text-slate-700 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200">
+                          English Date: {row.gregorianDate}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {(row.hijriDate || row.gregorianDate) && (
+                      <div className="text-[10px] text-purple-700 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        {row.hijriDate && <span className="font-semibold">{row.hijriDate}</span>}
+                        {row.gregorianDate && (
+                          <span className="font-mono text-purple-900 bg-purple-50 px-1.5 py-0.2 rounded border border-purple-200">
+                            {row.gregorianDate}
+                          </span>
+                        )}
+                      </div>
                     )}
-                  </div>
-                )}
 
-                {row.consumedEntitlements && row.consumedEntitlements.length > 0 && !row.monthYearLabel && (
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {row.consumedEntitlements.map((tok) => (
-                      <span
-                        key={tok}
-                        className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 font-mono"
-                      >
-                        {getMonthTokenDisplayName(tok)}
-                      </span>
-                    ))}
-                  </div>
+                    {row.consumedEntitlements && row.consumedEntitlements.length > 0 && !row.monthYearLabel && (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {row.consumedEntitlements.map((tok) => (
+                          <span
+                            key={tok}
+                            className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 font-mono"
+                          >
+                            {getMonthTokenDisplayName(tok)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
               </td>
 

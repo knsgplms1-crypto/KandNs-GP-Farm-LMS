@@ -335,10 +335,11 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     if (rec.selectedLeaveTypes && rec.selectedLeaveTypes.length > 0) {
       return rec.selectedLeaveTypes;
     }
-    if (rec.leaveTypeName || rec.leaveTypeId) {
+    const r = rec as any;
+    if (r.leaveTypeName || r.leaveTypeId) {
       return [{
-        leaveTypeId: rec.leaveTypeId || '',
-        leaveTypeName: rec.leaveTypeName || rec.leaveTypeId || 'Leave',
+        leaveTypeId: r.leaveTypeId || '',
+        leaveTypeName: r.leaveTypeName || r.leaveTypeId || 'Leave',
         days: rec.totalLeaveDays || 0,
       }];
     }

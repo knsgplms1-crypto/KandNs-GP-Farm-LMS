@@ -139,6 +139,75 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     });
   }, [leaveTypes]);
 
+  // Specific AL, CL, SL leave type resolvers for table columns
+  const alLeaveType = useMemo(() => {
+    return leaveTypes.find((lt) => {
+      const name = (lt.leaveTypeName || '').toUpperCase();
+      const code = (lt.leaveCode || '').toUpperCase();
+      return code === 'AL' || name.includes('ANNUAL') || name === 'AL';
+    });
+  }, [leaveTypes]);
+
+  const clLeaveType = useMemo(() => {
+    return leaveTypes.find((lt) => {
+      const name = (lt.leaveTypeName || '').toUpperCase();
+      const code = (lt.leaveCode || '').toUpperCase();
+      return code === 'CL' || name.includes('CASUAL') || name === 'CL';
+    });
+  }, [leaveTypes]);
+
+  const slLeaveType = useMemo(() => {
+    return leaveTypes.find((lt) => {
+      const name = (lt.leaveTypeName || '').toUpperCase();
+      const code = (lt.leaveCode || '').toUpperCase();
+      return code === 'SL' || name.includes('SICK') || name === 'SL';
+    });
+  }, [leaveTypes]);
+
+  // Helper to resolve configured quota for AL, CL, and SL for a given employee and selected FY
+  const getQuotaDisplay = (empId: string, lt: LeaveType | undefined): string | number => {
+    if (!lt) return '—';
+
+    // 1. Check EmployeeQuotaSetup master record
+    const setup = quotaSetups.find(
+      (s) => s.employeeId === empId && s.financialYearId === wizardFYId && s.isCompleted
+    );
+
+    if (setup && setup.basicQuotas) {
+      let val: number | undefined = undefined;
+      if (setup.basicQuotas[lt.leaveTypeId] !== undefined) {
+        val = setup.basicQuotas[lt.leaveTypeId];
+      } else if (lt.leaveCode && setup.basicQuotas[lt.leaveCode] !== undefined) {
+        val = setup.basicQuotas[lt.leaveCode];
+      } else if (lt.leaveTypeName && setup.basicQuotas[lt.leaveTypeName] !== undefined) {
+        val = setup.basicQuotas[lt.leaveTypeName];
+      }
+
+      if (val !== undefined && val !== null) {
+        return val;
+      }
+    }
+
+    // 2. Check EmployeeQuotas ledger
+    const matchingQuota = quotas.find(
+      (q) =>
+        q.employeeId === empId &&
+        q.financialYearId === wizardFYId &&
+        (q.leaveTypeId === lt.leaveTypeId ||
+          (lt.leaveCode && q.leaveTypeId === lt.leaveCode) ||
+          (lt.leaveTypeName && q.leaveTypeName?.toUpperCase() === lt.leaveTypeName.toUpperCase()))
+    );
+
+    if (matchingQuota) {
+      const val = matchingQuota.originalQuota ?? matchingQuota.revisedQuota;
+      if (val !== undefined && val !== null) {
+        return val;
+      }
+    }
+
+    return '—';
+  };
+
   // Load employee configuration helper
   const loadEmployeeSetupData = (empId: string, fyId: string) => {
     if (!empId || !fyId) {
@@ -599,13 +668,16 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                       <th className="py-2.5 px-3">Farm</th>
                       <th className="py-2.5 px-3">Designation</th>
                       <th className="py-2.5 px-3">Quota Status</th>
+                      <th className="py-2.5 px-3 text-center">AL</th>
+                      <th className="py-2.5 px-3 text-center">CL</th>
+                      <th className="py-2.5 px-3 text-center">SL</th>
                       <th className="py-2.5 px-3 text-center">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {paginatedEmployees.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
+                        <td colSpan={9} className="py-8 text-center text-slate-400 text-xs">
                           No employees found matching the selected filters.
                         </td>
                       </tr>
@@ -614,6 +686,10 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                         const hasSetup = quotaSetups.some(
                           (s) => s.employeeId === emp.employeeId && s.financialYearId === wizardFYId && s.isCompleted
                         );
+                        const alQuota = getQuotaDisplay(emp.employeeId, alLeaveType);
+                        const clQuota = getQuotaDisplay(emp.employeeId, clLeaveType);
+                        const slQuota = getQuotaDisplay(emp.employeeId, slLeaveType);
+
                         return (
                           <tr
                             key={emp.employeeId}
@@ -633,6 +709,15 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                                   Pending Setup
                                 </span>
                               )}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-700">
+                              {alQuota}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-700">
+                              {clQuota}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-700">
+                              {slQuota}
                             </td>
                             <td className="py-2.5 px-3 text-center">
                               <button

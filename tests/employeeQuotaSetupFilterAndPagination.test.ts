@@ -58,4 +58,28 @@ assert.ok(
 );
 console.log('✓ Test 3 Passed: Pagination reset to Page 1 on filter change verified.');
 
+// Test 4: Verify AL, CL, and SL table columns and missing quota fallback
+console.log('[Test 4] Verify AL, CL, SL columns and missing quota fallback');
+assert.ok(
+  tabFileContent.includes('<th className="py-2.5 px-3 text-center">AL</th>'),
+  'Table must contain AL column header'
+);
+assert.ok(
+  tabFileContent.includes('<th className="py-2.5 px-3 text-center">CL</th>'),
+  'Table must contain CL column header'
+);
+assert.ok(
+  tabFileContent.includes('<th className="py-2.5 px-3 text-center">SL</th>'),
+  'Table must contain SL column header'
+);
+assert.ok(
+  tabFileContent.includes('getQuotaDisplay'),
+  'Component must define getQuotaDisplay function to resolve AL, CL, and SL values'
+);
+assert.ok(
+  tabFileContent.includes("return '—';") || tabFileContent.includes('return "—";'),
+  'Missing quota values must return em dash'
+);
+console.log('✓ Test 4 Passed: AL, CL, SL table columns and em dash fallback verified.');
+
 console.log('--- ALL EMPLOYEE QUOTA SETUP FILTER & PAGINATION TESTS PASSED SUCCESSFULLY! ---');
