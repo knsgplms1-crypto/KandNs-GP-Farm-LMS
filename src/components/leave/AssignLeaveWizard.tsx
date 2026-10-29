@@ -598,11 +598,32 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [employeeCarryForwardRecords, setEmployeeCarryForwardRecords] = useState<CarryForwardRecord[]>([]);
   const [quotaSetupChecked, setQuotaSetupChecked] = useState(false);
 
-  // Dynamic Current Financial Year and Previous Financial Year derived dynamically from today's date
+  // Dynamic Current Financial Year derived from today's date (for Step 1 minimum date boundary)
   const todayDateStr = React.useMemo(() => new Date().toISOString().split('T')[0], []);
   const currentFYId = React.useMemo(() => getFinancialYearFromDate(todayDateStr), [todayDateStr]);
-  const prevFYId = React.useMemo(() => getPreviousFinancialYearId(currentFYId), [currentFYId]);
-  const targetFYId = currentFYId;
+  const { startDate: currentFYStartDate } = React.useMemo(() => getFinancialYearDateRange(currentFYId), [currentFYId]);
+
+  // Target Financial Year and Previous Financial Year derived directly from the selected Leave Start Date
+  const targetFYId = React.useMemo(
+    () => getFinancialYearFromDate(leaveStartDate || todayDateStr),
+    [leaveStartDate, todayDateStr]
+  );
+  const prevFYId = React.useMemo(() => getPreviousFinancialYearId(targetFYId), [targetFYId]);
+
+  // When Leave Start Date changes, clear stale selection data to prevent invalid cross-year assignments
+  const prevLeaveStartDateRef = React.useRef(leaveStartDate);
+  useEffect(() => {
+    if (prevLeaveStartDateRef.current !== leaveStartDate) {
+      prevLeaveStartDateRef.current = leaveStartDate;
+      setSelectedMonthlyOffTokens([]);
+      setSelectedGazettedTokens([]);
+      setAllocatedDays({});
+      setEditingAllocatedDays({});
+      setIslamicDayCounts({});
+      setStepError(null);
+      setPolicyWarning(null);
+    }
+  }, [leaveStartDate]);
 
   // Fetch balances, quota setup, and history docs for current financial year when selected employee changes
   useEffect(() => {
@@ -1640,6 +1661,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }
     if (!leaveStartDate) {
       setStepError('Please select a valid leave start date.');
+      return false;
+    }
+    if (leaveStartDate < currentFYStartDate) {
+      setStepError(
+        `Invalid Leave Start Date: Selecting dates belonging to a previous, closed financial year (prior to ${currentFYStartDate}) is not permitted.`
+      );
       return false;
     }
     if (comprehensiveOverlap) {
@@ -3335,7 +3362,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     const isUnlimited = ent ? !!ent.isUnlimited : lt.quotaType === 'Unlimited';
     const approvedDays = ent ? ent.entitledDays : (lt.maxAllowedPerRequest || lt.maximumQuota || lt.totalQuota || 2);
-    const { prevHijriYear: pHz, curHijriYear: cHz } = getPreviousAndCurrentHijriYears(todayDateStr);
+    const { prevHijriYear: pHz, curHijriYear: cHz } = getPreviousAndCurrentHijriYears(leaveStartDate || todayDateStr);
     const hijriYear = isCF ? pHz : cHz;
 
     const baseQuota = isUnlimited
@@ -4024,16 +4051,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
             <div>
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Layers className="w-4 h-4 text-blue-600" />
-                Step 2 — Card Leaves
-              </h3>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-blue-600" />
+                  Step 2 — Card Leaves
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300 font-mono">
+                  Financial Year: {targetFYId}
+                </span>
+              </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Annual (AL), Casual (CL), Sick (SL), Leave Without Pay (LWP), and other card categories.
+                Annual (AL), Casual (CL), Sick (SL), Leave Without Pay (LWP), and other card categories for {targetFYId}.
               </p>
             </div>
-            <div className="text-xs font-mono font-bold text-blue-700 bg-blue-50 px-3 py-1 rounded-xl border border-blue-200">
-              Subtotal: {calculateSubtotal(cardLeaves)} Days
+            <div className="flex items-center gap-2">
+              <div className="text-xs font-mono font-bold text-blue-700 bg-blue-50 px-3 py-1 rounded-xl border border-blue-200">
+                Subtotal: {calculateSubtotal(cardLeaves)} Days
+              </div>
             </div>
           </div>
 
@@ -4822,7 +4856,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </div>
           ) : (
             (() => {
-              const { prevHijriYear, curHijriYear, prevHijriNum, curHijriNum } = getPreviousAndCurrentHijriYears(todayDateStr);
+              const { prevHijriYear, curHijriYear, prevHijriNum, curHijriNum } = getPreviousAndCurrentHijriYears(leaveStartDate || todayDateStr);
 
               // Dynamically build Islamic holiday events grouped by Hijri Year
               const buildHijriEvents = (hYearLabel: string, hNum: number) => {

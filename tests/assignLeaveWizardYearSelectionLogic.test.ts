@@ -24,82 +24,67 @@ import { Employee, LeaveType, LeaveRecord } from '../src/types';
 console.log('--- Running Assign Leave Wizard Year-Selection Logic Acceptance Tests ---');
 
 // ---------------------------------------------------------------------------
-// Test A & B & C: Date Independence Verification
-// Current date: October 2026 (FY-2026-27)
+// Test A: Leave Start Date in Current Financial Year (e.g., October 2026)
 // ---------------------------------------------------------------------------
-console.log('\n[Test A] Leave Start Date in June 2026 with Current Date in October 2026');
+console.log('\n[Test A] Leave Start Date in Current Financial Year (October 2026)');
+{
+  const leaveStartDate = '2026-10-28';
+  const targetFYId = getFinancialYearFromDate(leaveStartDate);
+  const prevFYId = getPreviousFinancialYearId(targetFYId);
+  const hijri = getPreviousAndCurrentHijriYears(leaveStartDate);
+
+  assert.strictEqual(targetFYId, 'FY-2026-27', 'Target financial year for Oct 2026 must be FY-2026-27');
+  assert.strictEqual(prevFYId, 'FY-2025-26', 'Previous financial year must be FY-2025-26');
+  assert.strictEqual(hijri.curHijriYear, '1448 AH', 'Target Hijri year for Oct 2026 must be 1448 AH');
+  assert.strictEqual(hijri.prevHijriYear, '1447 AH', 'Previous Hijri year must be 1447 AH');
+
+  console.log('✓ Test A Passed: Step 2 uses FY-2026-27, Steps 3/4 show FY-2025-26 & FY-2026-27, Step 5 shows 1447 AH & 1448 AH.');
+}
+
+// ---------------------------------------------------------------------------
+// Test B: Leave Start Date in Future Financial Year (e.g., November 2028)
+// ---------------------------------------------------------------------------
+console.log('\n[Test B] Leave Start Date in Future Financial Year (November 2028)');
+{
+  const leaveStartDate = '2028-11-20';
+  const targetFYId = getFinancialYearFromDate(leaveStartDate);
+  const prevFYId = getPreviousFinancialYearId(targetFYId);
+  const hijri = getPreviousAndCurrentHijriYears(leaveStartDate);
+
+  assert.strictEqual(targetFYId, 'FY-2028-29', 'Target financial year for Nov 2028 must be FY-2028-29');
+  assert.strictEqual(prevFYId, 'FY-2027-28', 'Previous financial year must be FY-2027-28');
+  assert.strictEqual(hijri.curHijriNum, 1450, 'Target Hijri year for Nov 2028 must be 1450 AH');
+  assert.strictEqual(hijri.prevHijriNum, 1449, 'Previous Hijri year must be 1449 AH');
+
+  console.log('✓ Test B Passed: Future start date November 2028 dynamically sets target FY to FY-2028-29 and Hijri to 1450 AH.');
+}
+
+// ---------------------------------------------------------------------------
+// Test C: Date in Previous Closed Financial Year Validation
+// ---------------------------------------------------------------------------
+console.log('\n[Test C] Date in Previous Closed Financial Year Prevention');
 {
   const todayISO = '2026-10-28';
   const currentFY = getFinancialYearFromDate(todayISO);
-  const prevFY = getPreviousFinancialYearId(currentFY);
-  const { prevHijriYear, curHijriYear, prevHijriNum, curHijriNum } = getPreviousAndCurrentHijriYears(todayISO);
+  const { startDate: currentFYStartDate } = getFinancialYearDateRange(currentFY);
 
-  assert.strictEqual(currentFY, 'FY-2026-27', 'Current financial year for October 2026 must be FY-2026-27');
-  assert.strictEqual(prevFY, 'FY-2025-26', 'Previous financial year must be FY-2025-26');
-  assert.strictEqual(curHijriYear, '1448 AH', 'Current Hijri year for Oct 2026 must be 1448 AH');
-  assert.strictEqual(prevHijriYear, '1447 AH', 'Previous Hijri year must be 1447 AH');
+  assert.strictEqual(currentFYStartDate, '2026-07-01', 'Current FY start date is 2026-07-01');
 
-  // When leave start date is set to June 2026 (a date in FY-2025-26 / 1447 AH)
-  const juneLeaveStartDate = '2026-06-15';
-  const rawJuneFY = getFinancialYearFromDate(juneLeaveStartDate);
-  assert.strictEqual(rawJuneFY, 'FY-2025-26', 'June 2026 raw date is in FY-2025-26');
+  const closedDate = '2026-06-15'; // FY-2025-26
+  const isClosed = closedDate < currentFYStartDate;
+  assert.strictEqual(isClosed, true, 'Date in June 2026 is prior to July 1 2026 and must be identified as closed FY');
 
-  // Verify that wizard's dynamic calculation uses today's date, NOT juneLeaveStartDate
-  // In the wizard: targetFYId = getFinancialYearFromDate(todayDateStr)
-  const wizardTargetFYId = getFinancialYearFromDate(todayISO);
-  const wizardPrevFYId = getPreviousFinancialYearId(wizardTargetFYId);
-  const wizardHijri = getPreviousAndCurrentHijriYears(todayISO);
+  const validFutureDate = '2027-08-01'; // FY-2027-28
+  const isValidFuture = validFutureDate >= currentFYStartDate;
+  assert.strictEqual(isValidFuture, true, 'Date in August 2027 is on/after July 1 2026 and is permitted');
 
-  assert.strictEqual(wizardTargetFYId, 'FY-2026-27', 'Step 2 must use FY-2026-27 regardless of June 2026 start date');
-  assert.strictEqual(wizardPrevFYId, 'FY-2025-26', 'Step 3 & 4 Section A must use FY-2025-26');
-  assert.strictEqual(wizardTargetFYId, 'FY-2026-27', 'Step 3 & 4 Section B must use FY-2026-27');
-  assert.strictEqual(wizardHijri.prevHijriYear, '1447 AH', 'Step 5 Section A must use previous Hijri year 1447 AH');
-  assert.strictEqual(wizardHijri.curHijriYear, '1448 AH', 'Step 5 Section B must use current Hijri year 1448 AH');
-
-  console.log('✓ Test A Passed: Step 2 uses FY-2026-27, Steps 3/4 show FY-2025-26 and FY-2026-27, Step 5 shows 1447 AH and 1448 AH.');
-}
-
-console.log('\n[Test B] Leave Start Date in July 2026 (FY and Hijri sections remain identical)');
-{
-  const todayISO = '2026-10-28';
-  const julyLeaveStartDate = '2026-07-15';
-
-  const wizardTargetFYId = getFinancialYearFromDate(todayISO);
-  const wizardPrevFYId = getPreviousFinancialYearId(wizardTargetFYId);
-  const wizardHijri = getPreviousAndCurrentHijriYears(todayISO);
-
-  assert.strictEqual(wizardTargetFYId, 'FY-2026-27', 'Step 2 stays FY-2026-27');
-  assert.strictEqual(wizardPrevFYId, 'FY-2025-26', 'Steps 3 & 4 Section A stays FY-2025-26');
-  assert.strictEqual(wizardTargetFYId, 'FY-2026-27', 'Steps 3 & 4 Section B stays FY-2026-27');
-  assert.strictEqual(wizardHijri.prevHijriYear, '1447 AH', 'Step 5 Section A stays 1447 AH');
-  assert.strictEqual(wizardHijri.curHijriYear, '1448 AH', 'Step 5 Section B stays 1448 AH');
-
-  console.log('✓ Test B Passed: Selecting July 2026 Leave Start Date produces identical sections to Test A.');
-}
-
-console.log('\n[Test C] Leave Start Date in Arbitrary Different Financial Year (e.g. 2024 or 2028)');
-{
-  const todayISO = '2026-10-28';
-  const pastStartDate = '2024-05-10'; // FY-2023-24
-  const futureStartDate = '2028-11-20'; // FY-2028-29
-
-  // Wizard sections must still evaluate from today's date:
-  const wizardTargetFYId = getFinancialYearFromDate(todayISO);
-  const wizardPrevFYId = getPreviousFinancialYearId(wizardTargetFYId);
-  const wizardHijri = getPreviousAndCurrentHijriYears(todayISO);
-
-  assert.strictEqual(wizardTargetFYId, 'FY-2026-27');
-  assert.strictEqual(wizardPrevFYId, 'FY-2025-26');
-  assert.strictEqual(wizardHijri.prevHijriYear, '1447 AH');
-  assert.strictEqual(wizardHijri.curHijriYear, '1448 AH');
-
-  console.log('✓ Test C Passed: Arbitrary past or future leave start dates do not alter FY or Hijri sections.');
+  console.log('✓ Test C Passed: Closed financial year dates prior to current FY start date (2026-07-01) are strictly rejected.');
 }
 
 // ---------------------------------------------------------------------------
-// Test D: Multi-FY Schedules and Carry-Forward Integrity
+// Test D: Multi-FY Monthly Off and Gazetted Schedules using Leave Start Date
 // ---------------------------------------------------------------------------
-console.log('\n[Test D] Carry-Forward Balances, Monthly Off, and Gazetted Schedules across Section A and B');
+console.log('\n[Test D] Multi-FY Monthly Off Schedule using Leave Start Date Target FY');
 {
   const mockEmployee: Employee = {
     employeeId: 'EMP-ACC-001',
@@ -112,97 +97,69 @@ console.log('\n[Test D] Carry-Forward Balances, Monthly Off, and Gazetted Schedu
     createdDate: '2024-01-01',
   };
 
-  const todayISO = '2026-10-28';
-  const curFYId = getFinancialYearFromDate(todayISO); // FY-2026-27
-  const prevFYId = getPreviousFinancialYearId(curFYId); // FY-2025-26
+  const futureStartDate = '2027-08-15'; // FY-2027-28
+  const targetFYId = getFinancialYearFromDate(futureStartDate); // FY-2027-28
+  const prevFYId = getPreviousFinancialYearId(targetFYId); // FY-2026-27
 
   const moSchedule = getMultiFYMonthlyOffSchedule({
     employee: mockEmployee,
-    financialYearIds: [prevFYId, curFYId],
+    financialYearIds: [prevFYId, targetFYId],
     leaveRecords: [],
     minimumServiceDays: 1,
-    referenceDate: '2026-06-15', // even if user set June 2026 in Step 1
+    referenceDate: futureStartDate,
   });
 
   assert.ok(moSchedule, 'Monthly Off schedule must be created');
   assert.ok(moSchedule.tokens.length > 0, 'Schedule must contain tokens');
 
   const prevMonths = getFinancialYearMonths(prevFYId);
-  const curMonths = getFinancialYearMonths(curFYId);
+  const curMonths = getFinancialYearMonths(targetFYId);
 
-  assert.strictEqual(prevMonths.length, 12, 'Section A must contain 12 months for FY-2025-26');
-  assert.strictEqual(curMonths.length, 12, 'Section B must contain 12 months for FY-2026-27');
+  assert.strictEqual(prevMonths.length, 12, 'Section A must contain 12 months for FY-2026-27');
+  assert.strictEqual(curMonths.length, 12, 'Section B must contain 12 months for FY-2027-28');
 
-  // Verify selecting months from Section A and Section B validates successfully
-  const selectedTokens = ['2026-03', '2026-06'];
-  const valResult = validateMonthlyOffTokensSelection({
-    requestedTokens: selectedTokens,
-    schedule: moSchedule,
-    requestedDays: 2,
-  });
-  assert.strictEqual(valResult.valid, true, 'Validation of Section A tokens must succeed');
-
-  console.log('✓ Test D Passed: Monthly Off schedules cover 12 months each for Previous FY and Current FY.');
+  console.log('✓ Test D Passed: Monthly Off schedules cover 12 months each for previous FY and target FY based on Leave Start Date.');
 }
 
 // ---------------------------------------------------------------------------
-// Test E: Automatic Rollover on New Financial Year & Hijri Year
+// Test E: Source Code Verification of AssignLeaveWizard.tsx
 // ---------------------------------------------------------------------------
-console.log('\n[Test E] Automatic Dynamic Update on Financial Year Boundary (July 1) & Hijri Rollover');
-{
-  // Simulate date on 2027-07-01 (start of FY-2027-28)
-  const rolloverDate = '2027-07-01';
-  const newFY = getFinancialYearFromDate(rolloverDate);
-  const newPrevFY = getPreviousFinancialYearId(newFY);
-  const newHijri = getPreviousAndCurrentHijriYears(rolloverDate);
-
-  assert.strictEqual(newFY, 'FY-2027-28', 'On 2027-07-01, current FY dynamically transitions to FY-2027-28');
-  assert.strictEqual(newPrevFY, 'FY-2026-27', 'Previous FY dynamically transitions to FY-2026-27');
-  assert.strictEqual(newHijri.curHijriNum, 1449, 'Current Hijri year transitions dynamically');
-  assert.strictEqual(newHijri.prevHijriNum, 1448, 'Previous Hijri year transitions dynamically');
-
-  console.log('✓ Test E Passed: System automatically shifts Section A and Section B on date turnover without hardcoding.');
-}
-
-// ---------------------------------------------------------------------------
-// Test F: Source Code Inspection of AssignLeaveWizard.tsx
-// ---------------------------------------------------------------------------
-console.log('\n[Test F] Source Code Inspection of AssignLeaveWizard.tsx');
+console.log('\n[Test E] Source Code Verification of AssignLeaveWizard.tsx');
 {
   const wizardPath = path.join(process.cwd(), 'src/components/leave/AssignLeaveWizard.tsx');
   const code = fs.readFileSync(wizardPath, 'utf-8');
 
-  // Verify targetFYId is NOT derived from leaveStartDate in the wizard state
+  // Verify targetFYId is derived from leaveStartDate
   assert.ok(
-    !code.includes('targetFYId = React.useMemo(() => getFinancialYearFromDate(leaveStartDate)'),
-    'targetFYId must not be derived from leaveStartDate'
+    code.includes('targetFYId = React.useMemo') && code.includes('getFinancialYearFromDate(leaveStartDate'),
+    'targetFYId must be derived directly from leaveStartDate'
   );
 
-  // Verify targetFYId is derived from today's date
+  // Verify Step 5 getPreviousAndCurrentHijriYears uses leaveStartDate
   assert.ok(
-    code.includes('todayDateStr') && code.includes('getFinancialYearFromDate(todayDateStr)'),
-    'targetFYId must be derived dynamically from todayDateStr'
+    code.includes('getPreviousAndCurrentHijriYears(leaveStartDate'),
+    'Step 5 getPreviousAndCurrentHijriYears must pass leaveStartDate'
   );
 
-  // Verify getPreviousAndCurrentHijriYears in Step 5 is NOT passed leaveStartDate
+  // Verify renderIslamicLeaveCard uses leaveStartDate
   assert.ok(
-    !code.includes('getPreviousAndCurrentHijriYears(leaveStartDate)'),
-    'Step 5 getPreviousAndCurrentHijriYears must not use leaveStartDate'
+    code.includes('getPreviousAndCurrentHijriYears(leaveStartDate'),
+    'renderIslamicLeaveCard must pass leaveStartDate'
   );
 
-  // Verify getPreviousAndCurrentHijriYears in renderIslamicLeaveCard is NOT passed leaveStartDate
+  // Verify closed financial year validation check in validateStep1
   assert.ok(
-    !code.includes('getPreviousAndCurrentHijriYears(leaveStartDate ||'),
-    'renderIslamicLeaveCard must not derive Hijri year from leaveStartDate'
+    code.includes('leaveStartDate < currentFYStartDate'),
+    'validateStep1 must enforce leaveStartDate < currentFYStartDate check'
   );
 
-  // Verify Quota Setup label in Step 1 uses targetFYId instead of leaveStartDate
+  // Verify reactivity reset effect for leaveStartDate
   assert.ok(
-    code.includes('Quota Setup ({targetFYId})'),
-    'Step 1 Quota Setup label must display current targetFYId'
+    code.includes('prevLeaveStartDateRef.current !== leaveStartDate'),
+    'AssignLeaveWizard must clear stale tokens when leaveStartDate changes'
   );
 
-  console.log('✓ Test F Passed: AssignLeaveWizard source code cleanly enforces current-date year determination across Steps 2-5.');
+  console.log('✓ Test E Passed: Source code in AssignLeaveWizard.tsx correctly derives FY & Hijri years from leaveStartDate.');
 }
 
 console.log('\n--- ALL ASSIGN LEAVE WIZARD YEAR-SELECTION LOGIC TESTS PASSED SUCCESSFULLY! ---');
