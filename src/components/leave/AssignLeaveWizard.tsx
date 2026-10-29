@@ -217,6 +217,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [employeeEncashments, setEmployeeEncashments] = useState<Record<string, LeaveEncashmentRecord>>({});
   const [encashing, setEncashing] = useState(false);
   const [cancellingEncashment, setCancellingEncashment] = useState(false);
+  const [encashConfirmModal, setEncashConfirmModal] = useState<{
+    action: 'activate' | 'cancel';
+    leaveType: LeaveType;
+  } | null>(null);
 
   // Independent Islamic Holiday requested day-count state per opportunity
   const [islamicDayCounts, setIslamicDayCounts] = useState<Record<string, number>>({});
@@ -576,10 +580,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }
   };
 
-  // Policy warning alert (Early repeat / Same month multiple leave)
-  const [policyWarning, setPolicyWarning] = useState<string | null>(null);
-  const [warningConfirmed, setWarningConfirmed] = useState(false);
-
   // Validation / Submission state
   const [submitting, setSubmitting] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -628,7 +628,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setEditingAllocatedDays({});
       setIslamicDayCounts({});
       setStepError(null);
-      setPolicyWarning(null);
     }
   }, [leaveStartDate]);
 
@@ -2200,38 +2199,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       };
     }
 
-    // Policy warnings
-    const newStart = new Date(leaveStartDate).getTime();
-    const thirtyDaysAgo = new Date(newStart);
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const thirtyDaysAgoTime = thirtyDaysAgo.getTime();
-
-    const recentLeave = existingRecords.find((rec) => {
-      if (rec.status === 'Returned') return false;
-      const recEnd = new Date(rec.expectedReturnDate).getTime();
-      return recEnd >= thirtyDaysAgoTime && recEnd < newStart;
-    });
-
-    if (recentLeave && !warningConfirmed) {
-      return {
-        ok: true,
-        isWarning: true,
-        message: 'Early Repeat Leave Notice: This employee has taken leave within the previous 30 days.',
-      };
-    }
-
-    const currentMonth = leaveStartDate.substring(0, 7);
-    const sameMonthLeave = existingRecords.find(
-      (rec) => rec.status !== 'Returned' && (rec.status as string) !== 'Cancelled' && rec.leaveStartDate.startsWith(currentMonth)
-    );
-    if (sameMonthLeave && !warningConfirmed) {
-      return {
-        ok: true,
-        isWarning: true,
-        message: 'Same Month Multiple Leave Notice: This employee already has another registered leave in this month.',
-      };
-    }
-
+    // Policy warnings: repeat-leave, 30-day notice, and same-month acknowledgement requirements removed per specification
     return { ok: true };
   };
 
@@ -2276,12 +2244,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const val = await validateFullAssignment();
       if (!val.ok) {
         setStepError(val.message || 'Validation failed.');
-        setSubmitting(false);
-        return;
-      }
-
-      if (val.isWarning && !warningConfirmed) {
-        setPolicyWarning(val.message || 'Policy warning detected.');
         setSubmitting(false);
         return;
       }
@@ -2835,8 +2797,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setSelectedMonthlyOffTokens([]);
       setSelectedGazettedTokens([]);
       setRemarks('');
-      setPolicyWarning(null);
-      setWarningConfirmed(false);
       setEmpSearchFilter('');
       setIsSuggestionsOpen(false);
       setHighlightedIndex(-1);
@@ -3167,7 +3127,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveMenuToken(null);
-                          handleCancelEncashAnnualLeave(lt);
+                          setEncashConfirmModal({ action: 'cancel', leaveType: lt });
                         }}
                         className="w-full text-left px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
                       >
@@ -3181,7 +3141,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveMenuToken(null);
-                          handleEncashAnnualLeave(lt);
+                          setEncashConfirmModal({ action: 'activate', leaveType: lt });
                         }}
                         className="w-full text-left px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
                       >
@@ -3759,32 +3719,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         </div>
       )}
 
-      {/* Error / Warning Alert Banner */}
+      {/* Error Alert Banner */}
       {stepError && (
         <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-3 text-xs text-rose-700">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="flex-1 font-semibold">{stepError}</div>
-        </div>
-      )}
-
-      {policyWarning && (
-        <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl space-y-2 text-xs text-amber-900">
-          <div className="flex items-center gap-2 font-bold">
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <span>Policy Warning Notice</span>
-          </div>
-          <p>{policyWarning}</p>
-          <div className="flex items-center gap-2 pt-2">
-            <label className="flex items-center gap-2 cursor-pointer font-semibold">
-              <input
-                type="checkbox"
-                checked={warningConfirmed}
-                onChange={(e) => setWarningConfirmed(e.target.checked)}
-                className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
-              />
-              <span>I acknowledge and confirm this exception leave request.</span>
-            </label>
-          </div>
         </div>
       )}
 
@@ -5231,7 +5170,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                       <div className="flex justify-between items-center gap-2 text-slate-600">
                         <span className="text-slate-600 font-medium text-[11px]">Approved Days</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-purple-900 shrink-0">{ev.approvedDays} Day{ev.approvedDays > 1 ? 's' : ''}</span>
+                        <span className="font-mono font-semibold tabular-nums text-xs text-purple-900 shrink-0">{ev.approvedDays} {ev.approvedDays === 1 ? 'Day' : 'Days'}</span>
                       </div>
                       <div className="flex justify-between items-center gap-2 text-slate-600">
                         <span className="text-slate-600 font-medium text-[11px]">Min. Service Required</span>
@@ -5240,7 +5179,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="flex justify-between items-center gap-2 text-slate-600 border-t border-slate-200/60 pt-1.5">
                         <span className="text-slate-600 font-medium text-[11px]">Selected Days</span>
                         <span className={`font-mono font-bold shrink-0 ${isSelected ? 'text-emerald-700' : 'text-slate-400'}`}>
-                          {isSelected ? `${ev.approvedDays} Day{ev.approvedDays > 1 ? 's' : ''}` : 'Not Selected'}
+                          {isSelected ? `${allocatedDays[key] ?? ev.approvedDays ?? 1} ${(allocatedDays[key] ?? ev.approvedDays ?? 1) === 1 ? 'Day' : 'Days'}` : 'Not Selected'}
                         </span>
                       </div>
                     </div>
@@ -5259,7 +5198,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       ) : isSelected ? (
                         <span className="inline-flex items-center gap-1 font-bold text-purple-700">
                           <CheckCircle2 className="w-3 h-3 text-purple-600" />
-                          Selected ({ev.approvedDays} Day{ev.approvedDays > 1 ? 's' : ''})
+                          Selected ({(allocatedDays[key] ?? ev.approvedDays ?? 1)} {(allocatedDays[key] ?? ev.approvedDays ?? 1) === 1 ? 'Day' : 'Days'})
                         </span>
                       ) : !isEligible ? (
                         <span className="inline-flex items-center gap-1 font-bold text-rose-700">
@@ -5809,6 +5748,113 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               >
                 <Ban className="w-3.5 h-3.5" />
                 <span>{forfeiting ? 'Forfeiting...' : 'Permanently Forfeit'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* ANNUAL LEAVE ENCASHMENT CONFIRMATION MODAL */}
+      {/* ========================================================================= */}
+      {encashConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="encash-dialog-title"
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3.5">
+              <div
+                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+                  encashConfirmModal.action === 'activate'
+                    ? 'bg-rose-100 text-rose-600'
+                    : 'bg-emerald-100 text-emerald-600'
+                }`}
+              >
+                {encashConfirmModal.action === 'activate' ? (
+                  <Ban className="w-6 h-6" />
+                ) : (
+                  <RotateCcw className="w-6 h-6" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h4 id="encash-dialog-title" className="text-base font-bold text-slate-900 leading-tight">
+                  {encashConfirmModal.action === 'activate'
+                    ? 'Confirm Annual Leave Encashment'
+                    : 'Confirm Cancellation'}
+                </h4>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  {encashConfirmModal.action === 'activate'
+                    ? 'Are you sure you want to enable Annual Leave Encashment for this employee for the current financial year?'
+                    : 'Are you sure you want to cancel Annual Leave Encashment for this employee?'}
+                </p>
+              </div>
+            </div>
+
+            <div
+              className={`p-3.5 rounded-2xl border space-y-1.5 text-xs ${
+                encashConfirmModal.action === 'activate'
+                  ? 'bg-rose-50/70 border-rose-200 text-rose-950'
+                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+              }`}
+            >
+              <div>
+                <span
+                  className={`text-[10px] uppercase font-bold block tracking-wider ${
+                    encashConfirmModal.action === 'activate' ? 'text-rose-700' : 'text-emerald-700'
+                  }`}
+                >
+                  Employee
+                </span>
+                <span className="font-bold text-slate-900 text-sm">
+                  {selectedEmployee?.employeeName} ({selectedEmployee?.employeeId})
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-[11px] text-slate-600 pt-1 border-t border-slate-200/60">
+                <span>Leave Type: <strong className="text-slate-800">{encashConfirmModal.leaveType.leaveTypeName}</strong></span>
+                <span>Financial Year: <strong className="font-mono text-slate-800">{targetFYId}</strong></span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={encashing || cancellingEncashment}
+                onClick={() => setEncashConfirmModal(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={encashing || cancellingEncashment}
+                onClick={async () => {
+                  const target = encashConfirmModal;
+                  if (!target) return;
+                  if (target.action === 'activate') {
+                    await handleEncashAnnualLeave(target.leaveType);
+                  } else {
+                    await handleCancelEncashAnnualLeave(target.leaveType);
+                  }
+                  setEncashConfirmModal(null);
+                }}
+                className={`px-5 py-2 text-xs font-bold text-white rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                  encashConfirmModal.action === 'activate'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {(encashing || cancellingEncashment) ? (
+                  <span>Processing...</span>
+                ) : (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Confirm</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
