@@ -173,9 +173,9 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
     existingList.forEach((item) => {
       initialAlloc[item.leaveTypeId] = item.days || 0;
       if (item.consumedEntitlements && Array.isArray(item.consumedEntitlements)) {
-        if (item.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID) {
+        if (item.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID || item.leaveTypeId?.startsWith('LT-MO')) {
           moTokens.push(...item.consumedEntitlements);
-        } else {
+        } else if (item.category === 'Gazetted Leaves' || item.leaveTypeId?.startsWith('LT-GZ') || item.leaveTypeId?.startsWith('GZ-')) {
           gazTokens.push(...item.consumedEntitlements);
         }
       }

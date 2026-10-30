@@ -632,7 +632,25 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   }, [leaveStartDate]);
 
   // Fetch balances, quota setup, and history docs for current financial year when selected employee changes
+  const prevSelectedEmpIdRef = React.useRef(selectedEmpId);
+  const prevTargetFYIdRef = React.useRef(targetFYId);
+
   useEffect(() => {
+    let isCancelled = false;
+    const empChanged = prevSelectedEmpIdRef.current !== selectedEmpId;
+    const fyChanged = prevTargetFYIdRef.current !== targetFYId;
+
+    if (empChanged || fyChanged) {
+      prevSelectedEmpIdRef.current = selectedEmpId;
+      prevTargetFYIdRef.current = targetFYId;
+      setSelectedMonthlyOffTokens([]);
+      setSelectedGazettedTokens([]);
+      setAllocatedDays({});
+      setEditingAllocatedDays({});
+      setIslamicDayCounts({});
+      setStepError(null);
+    }
+
     if (!selectedEmpId) {
       setSelectedEmployee(null);
       setEmployeeBalances({});
@@ -648,7 +666,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setQuotaSetupChecked(false);
       setLastReturnFromLastLeaveDate('');
       setEmployeeTransactions([]);
-      return;
+      setAllocatedDays({});
+      setEditingAllocatedDays({});
+      setIslamicDayCounts({});
+      setStepError(null);
+      return () => {
+        isCancelled = true;
+      };
     }
 
     // Auto-populate last return date
@@ -673,6 +697,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       // 1. Fetch EmployeeQuotaSetup for the target FY
       getDoc(doc(db, 'EmployeeQuotaSetups', setupDocId))
         .then((snap) => {
+          if (isCancelled) return;
           if (snap.exists()) {
             setEmployeeQuotaSetup(snap.data() as EmployeeQuotaSetup);
           } else {
@@ -681,6 +706,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           setQuotaSetupChecked(true);
         })
         .catch(() => {
+          if (isCancelled) return;
           setEmployeeQuotaSetup(null);
           setQuotaSetupChecked(true);
         });
@@ -694,6 +720,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         )
       )
         .then((qSnap) => {
+          if (isCancelled) return;
           const qMap: { [ltId: string]: EmployeeQuota } = {};
           qSnap.docs.forEach((d) => {
             const q = d.data() as EmployeeQuota;
@@ -701,7 +728,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           });
           setEmployeeFYQuotas(qMap);
         })
-        .catch(() => setEmployeeFYQuotas({}));
+        .catch(() => {
+          if (!isCancelled) setEmployeeFYQuotas({});
+        });
 
       // 2b. Fetch CarryForwardRecords for this employee
       getDocs(
@@ -711,6 +740,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         )
       )
         .then((cfSnap) => {
+          if (isCancelled) return;
           const allCf = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
           const relevant = allCf.filter(
             (r) =>
@@ -721,10 +751,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           );
           setEmployeeCarryForwardRecords(relevant);
         })
-        .catch(() => setEmployeeCarryForwardRecords([]));
+        .catch(() => {
+          if (!isCancelled) setEmployeeCarryForwardRecords([]);
+        });
 
       // 3. Fallback / supplementary LeaveBalances
       getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', emp.employeeId))).then((snap) => {
+        if (isCancelled) return;
         const map: { [ltId: string]: LeaveBalance } = {};
         snap.docs.forEach((d) => {
           const bal = d.data() as LeaveBalance;
@@ -734,16 +767,25 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       });
 
       getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', emp.employeeId)))
-        .then((snap) => setEmployeeExtensions(snap.docs.map((d) => d.data() as LeaveExtension)))
-        .catch(() => setEmployeeExtensions([]));
+        .then((snap) => {
+          if (!isCancelled) setEmployeeExtensions(snap.docs.map((d) => d.data() as LeaveExtension));
+        })
+        .catch(() => {
+          if (!isCancelled) setEmployeeExtensions([]);
+        });
 
       getDocs(query(collection(db, 'LeaveClosures'), where('employeeId', '==', emp.employeeId)))
-        .then((snap) => setEmployeeClosures(snap.docs.map((d) => d.data() as LeaveClosure)))
-        .catch(() => setEmployeeClosures([]));
+        .then((snap) => {
+          if (!isCancelled) setEmployeeClosures(snap.docs.map((d) => d.data() as LeaveClosure));
+        })
+        .catch(() => {
+          if (!isCancelled) setEmployeeClosures([]);
+        });
 
       // 4. Authoritative LeaveForfeitures for this employee
       getDocs(query(collection(db, 'LeaveForfeitures'), where('employeeId', '==', emp.employeeId)))
         .then((fSnap) => {
+          if (isCancelled) return;
           const fMap: Record<string, LeaveForfeitureRecord> = {};
           fSnap.docs.forEach((d) => {
             const f = d.data() as LeaveForfeitureRecord;
@@ -752,11 +794,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           });
           setEmployeeForfeitures(fMap);
         })
-        .catch(() => setEmployeeForfeitures({}));
+        .catch(() => {
+          if (!isCancelled) setEmployeeForfeitures({});
+        });
 
       // 4b. Authoritative LeaveEncashments for this employee
       getDocs(query(collection(db, 'LeaveEncashments'), where('employeeId', '==', emp.employeeId)))
         .then((encSnap) => {
+          if (isCancelled) return;
           const encMap: Record<string, LeaveEncashmentRecord> = {};
           encSnap.docs.forEach((d) => {
             const enc = d.data() as LeaveEncashmentRecord;
@@ -766,22 +811,35 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           });
           setEmployeeEncashments(encMap);
         })
-        .catch(() => setEmployeeEncashments({}));
+        .catch(() => {
+          if (!isCancelled) setEmployeeEncashments({});
+        });
 
       // 5. Authoritative completed / historical leave transactions
       getDocs(query(collection(db, 'LeavesTransactions'), where('employeeId', '==', emp.employeeId)))
         .then((tSnap) => {
+          if (isCancelled) return;
           const txns = tSnap.docs.map((d) => d.data());
           if (txns.length > 0) {
             setEmployeeTransactions(txns);
           } else {
             getDocs(query(collection(db, 'LeaveTransactions'), where('employeeId', '==', emp.employeeId)))
-              .then((altSnap) => setEmployeeTransactions(altSnap.docs.map((d) => d.data())))
-              .catch(() => setEmployeeTransactions([]));
+              .then((altSnap) => {
+                if (!isCancelled) setEmployeeTransactions(altSnap.docs.map((d) => d.data()));
+              })
+              .catch(() => {
+                if (!isCancelled) setEmployeeTransactions([]);
+              });
           }
         })
-        .catch(() => setEmployeeTransactions([]));
+        .catch(() => {
+          if (!isCancelled) setEmployeeTransactions([]);
+        });
     }
+
+    return () => {
+      isCancelled = true;
+    };
   }, [selectedEmpId, employees, targetFYId, prevFYId]);
 
   // Authoritative dynamic Monthly Off schedule for selected employee across Previous FY and Current FY
@@ -959,11 +1017,45 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
   // Authoritative resolver for Islamic Holiday events, LeaveTypes, and keys across ALL Islamic holiday types
   const resolveIslamicEventInfo = (rawKey: string, targetFinancialYearId?: string) => {
-    // 1. Check if token is formatted as {hNum}_{holidayKey} (e.g. 1447_MUHARRAM or 1448_MUHARRAM)
-    const parsedToken = parseIslamicEventToken(rawKey);
+    if (!rawKey) {
+      return { isIslamic: false, event: undefined, canonicalKey: null, leaveType: undefined, isCarriedForward: false, sourceFinancialYearId: targetFinancialYearId || targetFYId, keyWithoutCF: '', hNum: undefined };
+    }
+
     const isExplicitCF = rawKey.startsWith('CF_');
     const keyWithoutCF = isExplicitCF ? rawKey.split('_').slice(3).join('_') : rawKey;
     const cleanKeyUpper = keyWithoutCF.toUpperCase().trim();
+
+    // STRICT GUARD: Immediately reject Card Leaves, Monthly Off, and Gazetted Leaves from Islamic event resolution
+    if (
+      cleanKeyUpper === 'LT-001' ||
+      cleanKeyUpper === 'LT-002' ||
+      cleanKeyUpper === 'LT-003' ||
+      cleanKeyUpper === 'LT-004' ||
+      cleanKeyUpper === 'LT-005' ||
+      cleanKeyUpper === 'AL' ||
+      cleanKeyUpper === 'CL' ||
+      cleanKeyUpper === 'SL' ||
+      cleanKeyUpper === 'LWP' ||
+      cleanKeyUpper.startsWith('LT-MO') ||
+      cleanKeyUpper.startsWith('LT-GZ') ||
+      cleanKeyUpper.startsWith('MO-') ||
+      cleanKeyUpper.startsWith('GZ-')
+    ) {
+      const nonIslLt = leaveTypes.find((l) => l.leaveTypeId === keyWithoutCF || l.leaveCode?.toUpperCase() === cleanKeyUpper || l.leaveTypeName?.toUpperCase() === cleanKeyUpper);
+      return {
+        isIslamic: false,
+        event: undefined,
+        canonicalKey: null,
+        leaveType: nonIslLt,
+        isCarriedForward: false,
+        sourceFinancialYearId: targetFinancialYearId || targetFYId,
+        keyWithoutCF,
+        hNum: undefined,
+      };
+    }
+
+    // 1. Check if token is formatted as {hNum}_{holidayKey} (e.g. 1447_MUHARRAM or 1448_MUHARRAM)
+    const parsedToken = parseIslamicEventToken(rawKey);
 
     // Determine target hNum from token, if available
     const tokenHNum = parsedToken ? parsedToken.hijriNum : undefined;
@@ -1135,6 +1227,26 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         const types = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
         types.forEach((slt: any) => {
           if (!slt) return;
+          const sltId = String(slt.leaveTypeId || '').toUpperCase().trim();
+          if (
+            sltId === 'LT-001' ||
+            sltId === 'LT-002' ||
+            sltId === 'LT-003' ||
+            sltId === 'LT-004' ||
+            sltId === 'LT-005' ||
+            sltId === 'AL' ||
+            sltId === 'CL' ||
+            sltId === 'SL' ||
+            sltId === 'LWP' ||
+            sltId.startsWith('LT-MO') ||
+            sltId.startsWith('LT-GZ') ||
+            sltId.startsWith('MO-') ||
+            sltId.startsWith('GZ-')
+          ) {
+            return;
+          }
+          const sltCat = String(slt.category || '').toLowerCase();
+          if (sltCat.includes('card') || sltCat.includes('monthly') || sltCat.includes('gazetted')) return;
           if (isRecordMatchForIslamicEvent(slt, event, hNum, holidayKey || undefined)) {
             usedDays += Number(slt.days || 0);
           }
@@ -1148,12 +1260,46 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   };
 
   const isIslamicAllocationKey = (key: string): boolean => {
+    if (!key) return false;
+    const cleanKeyUpper = key.toUpperCase().trim();
+    if (
+      cleanKeyUpper === 'LT-001' ||
+      cleanKeyUpper === 'LT-002' ||
+      cleanKeyUpper === 'LT-003' ||
+      cleanKeyUpper === 'LT-004' ||
+      cleanKeyUpper === 'LT-005' ||
+      cleanKeyUpper === 'AL' ||
+      cleanKeyUpper === 'CL' ||
+      cleanKeyUpper === 'SL' ||
+      cleanKeyUpper === 'LWP' ||
+      cleanKeyUpper.startsWith('LT-MO') ||
+      cleanKeyUpper.startsWith('LT-GZ') ||
+      cleanKeyUpper.startsWith('MO-') ||
+      cleanKeyUpper.startsWith('GZ-')
+    ) {
+      return false;
+    }
     if (parseIslamicEventToken(key) !== null) return true;
     const isCF = key.startsWith('CF_');
     const keyWithoutCF = isCF ? key.split('_').slice(3).join('_') : key;
-    const cleanKeyUpper = keyWithoutCF.toUpperCase().trim();
-    if (cleanKeyUpper.includes('ISL') || cleanKeyUpper.includes('EID')) return true;
-    if (ISLAMIC_HOLIDAY_KEYS.some((k) => cleanKeyUpper.includes(k))) return true;
+    const cleanUpperWithoutCF = keyWithoutCF.toUpperCase().trim();
+    if (
+      cleanUpperWithoutCF === 'LT-001' ||
+      cleanUpperWithoutCF === 'LT-002' ||
+      cleanUpperWithoutCF === 'LT-003' ||
+      cleanUpperWithoutCF === 'LT-004' ||
+      cleanUpperWithoutCF === 'LT-005' ||
+      cleanUpperWithoutCF === 'AL' ||
+      cleanUpperWithoutCF === 'CL' ||
+      cleanUpperWithoutCF === 'SL' ||
+      cleanUpperWithoutCF === 'LWP' ||
+      cleanUpperWithoutCF.startsWith('LT-MO') ||
+      cleanUpperWithoutCF.startsWith('LT-GZ')
+    ) {
+      return false;
+    }
+    if (cleanUpperWithoutCF.includes('ISL') || cleanUpperWithoutCF.includes('EID')) return true;
+    if (ISLAMIC_HOLIDAY_KEYS.some((k) => cleanUpperWithoutCF.includes(k))) return true;
     if ((islamicHolidayEvents || []).some((ev) => ev.eventId === key || ev.eventId === keyWithoutCF)) return true;
     if (eidLeaves.some((lt) => lt.leaveTypeId === key || lt.leaveTypeId === keyWithoutCF)) return true;
     return false;
@@ -4947,6 +5093,26 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
                   return allocs.some((a: any) => {
                     if (!a) return false;
+                    const aLtId = String(a.leaveTypeId || '').toUpperCase().trim();
+                    if (
+                      aLtId === 'LT-001' ||
+                      aLtId === 'LT-002' ||
+                      aLtId === 'LT-003' ||
+                      aLtId === 'LT-004' ||
+                      aLtId === 'LT-005' ||
+                      aLtId === 'AL' ||
+                      aLtId === 'CL' ||
+                      aLtId === 'SL' ||
+                      aLtId === 'LWP' ||
+                      aLtId.startsWith('LT-MO') ||
+                      aLtId.startsWith('LT-GZ') ||
+                      aLtId.startsWith('MO-') ||
+                      aLtId.startsWith('GZ-')
+                    ) {
+                      return false;
+                    }
+                    const aCat = String(a.category || '').toLowerCase();
+                    if (aCat.includes('card') || aCat.includes('monthly') || aCat.includes('gazetted')) return false;
                     return isRecordMatchForIslamicEvent(a, ev.matchingEvent, ev.hNum, ev.holidayKey);
                   });
                 });

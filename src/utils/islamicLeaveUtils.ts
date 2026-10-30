@@ -12,20 +12,44 @@ import {
 import { getFinancialYearDateRange } from './leaveCalculations';
 import { checkLeaveServiceEligibility } from './serviceCalculator';
 
-export const isIslamicCategory = (categoryOrName?: string | LeaveType | null): boolean => {
+export const isIslamicCategory = (categoryOrName?: string | LeaveType | any): boolean => {
   if (!categoryOrName) return false;
   if (typeof categoryOrName === 'object') {
-    const c = (categoryOrName.category || '').toLowerCase();
-    const n = (categoryOrName.leaveTypeName || '').toLowerCase();
-    const id = (categoryOrName.leaveTypeId || '').toLowerCase();
-    const code = (categoryOrName.leaveCode || '').toLowerCase();
-    return c.includes('islamic') || c.includes('eid') || n.includes('islamic') || n.includes('eid') || id.includes('isl') || id.includes('eid') || code.includes('isl') || code.includes('eid');
+    const id = (categoryOrName.leaveTypeId || '').toUpperCase().trim();
+    const c = (categoryOrName.category || '').toLowerCase().trim();
+    const n = (categoryOrName.leaveTypeName || '').toLowerCase().trim();
+    const code = (categoryOrName.leaveCode || '').toUpperCase().trim();
+
+    // STRICT NEGATIVE: Card Leaves, Monthly Off, and Gazetted are NEVER Islamic!
+    if (
+      id === 'LT-001' || id === 'LT-002' || id === 'LT-003' || id === 'LT-004' || id === 'LT-005' ||
+      id.startsWith('LT-MO') || id.startsWith('LT-GZ') ||
+      c === 'card leaves' || c === 'monthly off leaves' || c === 'gazetted leaves' ||
+      code === 'AL' || code === 'CL' || code === 'SL' || code === 'LWP' ||
+      n === 'al' || n === 'annual leave' || n === 'annual leaves' ||
+      n === 'cl' || n === 'casual leave' || n === 'sl' || n === 'sick leave' ||
+      n === 'lwp' || n === 'leave without pay' || n === 'card leave' || n === 'card leaves'
+    ) {
+      return false;
+    }
+
+    return c.includes('islamic') || c.includes('eid') || n.includes('islamic') || n.includes('eid') || id.startsWith('lt-isl') || code === 'muharram' || code === 'rabi_ul_awwal' || code === 'eid_ul_fitr' || code === 'eid_ul_adha' || code === 'muh' || code === 'rabi' || code === 'euf' || code === 'eua';
   }
-  const str = String(categoryOrName).toLowerCase();
-  return str.includes('islamic') || str.includes('eid') || str.includes('isl') || str.includes('muharram') || str.includes('rabi');
+  const str = String(categoryOrName).toLowerCase().trim();
+  if (
+    str === 'lt-001' || str === 'lt-002' || str === 'lt-003' || str === 'lt-004' || str === 'lt-005' ||
+    str.startsWith('lt-mo') || str.startsWith('lt-gz') ||
+    str === 'card leaves' || str === 'monthly off leaves' || str === 'gazetted leaves' ||
+    str === 'al' || str === 'annual leave' || str === 'annual leaves' ||
+    str === 'cl' || str === 'casual leave' || str === 'sl' || str === 'sick leave' ||
+    str === 'lwp' || str === 'leave without pay' || str === 'card leave'
+  ) {
+    return false;
+  }
+  return str.includes('islamic') || str.includes('eid') || str === 'muharram' || str === 'rabi_ul_awwal' || str === 'eid_ul_fitr' || str === 'eid_ul_adha' || str === 'islamic holidays';
 };
 
-export const isEidIslamicCategory = (categoryOrName?: string | LeaveType | null): boolean => {
+export const isEidIslamicCategory = (categoryOrName?: string | LeaveType | any): boolean => {
   return isIslamicCategory(categoryOrName);
 };
 
@@ -170,8 +194,138 @@ export const parseIslamicEventToken = (token: string): { hijriNum: number; holid
 };
 
 /**
+ * Authoritatively extracts the specific IslamicHolidayKey from a record allocation.
+ * Strictly returns null for Card Leaves (AL, CL, SL, LWP), Monthly Off, and Gazetted Leaves.
+ */
+export const getIslamicHolidayKeyFromRecord = (slt: any): IslamicHolidayKey | null => {
+  if (!slt) return null;
+  const sltLtId = String(slt.leaveTypeId || '').toUpperCase().trim();
+  const sltCode = String(slt.leaveCode || '').toUpperCase().trim();
+  const sltToken = String(slt.token || slt.opportunityId || '').toUpperCase().trim();
+  const sltName = String(slt.leaveTypeName || slt.eventName || '').toLowerCase().trim();
+  const cat = String(slt.category || '').toLowerCase().trim();
+  const holidayKey = String(slt.holidayKey || '').toUpperCase().trim();
+
+  // STRICT NEGATIVE: Card Leaves (AL, CL, SL, LWP), Monthly Off, and Gazetted are NEVER Islamic!
+  if (
+    sltLtId === 'LT-001' || sltLtId === 'LT-002' || sltLtId === 'LT-003' || sltLtId === 'LT-004' || sltLtId === 'LT-005' ||
+    sltLtId.startsWith('LT-MO') || sltLtId.startsWith('LT-GZ') ||
+    cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'gazetted leaves' ||
+    sltCode === 'AL' || sltCode === 'CL' || sltCode === 'SL' || sltCode === 'LWP' ||
+    sltName === 'al' || sltName === 'annual leave' || sltName === 'annual leaves' ||
+    sltName === 'cl' || sltName === 'casual leave' || sltName === 'sl' || sltName === 'sick leave' ||
+    sltName === 'lwp' || sltName === 'leave without pay' || sltName === 'card leave' || sltName === 'card leaves'
+  ) {
+    return null;
+  }
+
+  const consumed = Array.isArray(slt.consumedEntitlements) ? slt.consumedEntitlements : [];
+  const allUpper = [sltLtId, sltCode, sltToken, holidayKey, ...consumed.map((c: any) => String(c).toUpperCase())].join(' ');
+
+  // 1. Muharram
+  if (
+    holidayKey === 'MUHARRAM' ||
+    allUpper.includes('MUHARRAM') ||
+    sltCode === 'MUH' ||
+    sltLtId === 'LT-ISL-MUHARRAM' ||
+    sltName.includes('muharram') ||
+    sltName.includes('ashura')
+  ) {
+    return 'MUHARRAM';
+  }
+
+  // 2. Rabi-ul-Awwal
+  if (
+    holidayKey === 'RABI_UL_AWWAL' ||
+    allUpper.includes('RABI_UL_AWWAL') ||
+    allUpper.includes('RABI') ||
+    sltCode === 'RABI' ||
+    sltLtId === 'LT-ISL-RABI_UL_AWWAL' ||
+    sltName.includes('rabi')
+  ) {
+    return 'RABI_UL_AWWAL';
+  }
+
+  // 3. Eid-ul-Fitr
+  if (
+    holidayKey === 'EID_UL_FITR' ||
+    allUpper.includes('EID_UL_FITR') ||
+    allUpper.includes('FITR') ||
+    sltCode === 'EUF' ||
+    sltLtId === 'LT-ISL-EID_UL_FITR' ||
+    sltName.includes('fitr')
+  ) {
+    return 'EID_UL_FITR';
+  }
+
+  // 4. Eid-ul-Adha
+  if (
+    holidayKey === 'EID_UL_ADHA' ||
+    allUpper.includes('EID_UL_ADHA') ||
+    allUpper.includes('ADHA') ||
+    sltCode === 'EUA' ||
+    sltLtId === 'LT-ISL-EID_UL_ADHA' ||
+    sltName.includes('adha') ||
+    sltName.includes('qurbani')
+  ) {
+    return 'EID_UL_ADHA';
+  }
+
+  return null;
+};
+
+/**
+ * Extracts numeric Hijri Year (e.g. 1447, 1448) from an Islamic allocation.
+ */
+export const getHijriYearFromRecord = (slt: any): number | null => {
+  if (!slt) return null;
+  const consumed: string[] = Array.isArray(slt.consumedEntitlements) ? slt.consumedEntitlements : [];
+  const allTokens = [
+    String(slt.token || ''),
+    String(slt.opportunityId || ''),
+    String(slt.leaveTypeId || ''),
+    ...consumed.map((c) => String(c)),
+  ];
+
+  for (const t of allTokens) {
+    const match = t.match(/(\d{4})_/);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (num >= 1440 && num <= 1460) return num;
+    }
+  }
+
+  const textToScan = [
+    String(slt.hijriDate || ''),
+    String(slt.eventName || ''),
+    String(slt.leaveTypeName || ''),
+  ].join(' ');
+
+  const hMatch = textToScan.match(/\b(144[0-9])\b/);
+  if (hMatch) {
+    return parseInt(hMatch[1], 10);
+  }
+
+  if (slt.isCarriedForward === true || slt.isCarriedForward === 'true' || allTokens.some((t) => t.toUpperCase().startsWith('CF_'))) {
+    const srcFY = slt.sourceFinancialYearId || '';
+    if (srcFY === 'FY-2025-26') return 1447;
+    if (srcFY === 'FY-2024-25') return 1446;
+    return 1447;
+  }
+
+  if (slt.financialYearId === 'FY-2025-26') return 1447;
+  if (slt.financialYearId === 'FY-2026-27') return 1448;
+  if (slt.financialYearId === 'FY-2027-28') return 1449;
+
+  return null;
+};
+
+/**
  * Authoritatively determines whether a leave allocation or record matches a specific Islamic holiday event and Hijri year.
- * STRICT ISOLATION: A record explicitly belonging to another Hijri year will NEVER match.
+ * STRICT IDENTITY & ISOLATION:
+ * - Card Leaves (AL, CL, SL, LWP), Monthly Off, and Gazetted Leaves will NEVER match an Islamic Holiday.
+ * - Records belonging to another Hijri year will NEVER match.
+ * - Records belonging to a different Islamic Holiday key will NEVER match.
  */
 export const isRecordMatchForIslamicEvent = (
   slt: any,
@@ -181,42 +335,50 @@ export const isRecordMatchForIslamicEvent = (
 ): boolean => {
   if (!slt) return false;
 
-  const keyUpper = (holidayKey || event?.holidayKey || '').toUpperCase().trim();
-  const effectiveHNum = hNum || (event?.hijriYear ? getHijriYearNumber(event.hijriYear) : undefined) || (event?.startDate ? getHijriYearNumber(event.startDate) : undefined);
-  if (!effectiveHNum) return false;
-  const hNumStr = String(effectiveHNum);
-  const hYearLabel = `${effectiveHNum} AH`;
+  // 1. STRICT NEGATIVE GUARD: Card Leaves, Monthly Off, and Gazetted Leaves must NEVER match!
+  const sltLtId = String(slt.leaveTypeId || '').toUpperCase().trim();
+  const sltCode = String(slt.leaveCode || '').toUpperCase().trim();
+  const sltName = String(slt.leaveTypeName || slt.eventName || '').toLowerCase().trim();
+  const cat = String(slt.category || '').toLowerCase().trim();
 
-  // 1. Check if slt matches this holiday key or Islamic category
-  const sltLtId = String(slt.leaveTypeId || '').toUpperCase();
-  const sltCode = String(slt.leaveCode || '').toUpperCase();
-  const sltName = String(slt.leaveTypeName || slt.eventName || '').toLowerCase();
-  const evName = String(event?.eventName || '').toLowerCase();
+  if (
+    sltLtId === 'LT-001' || sltLtId === 'LT-002' || sltLtId === 'LT-003' || sltLtId === 'LT-004' || sltLtId === 'LT-005' ||
+    sltLtId.startsWith('LT-MO') || sltLtId.startsWith('LT-GZ') ||
+    cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'gazetted leaves' ||
+    sltCode === 'AL' || sltCode === 'CL' || sltCode === 'SL' || sltCode === 'LWP' ||
+    sltName === 'al' || sltName === 'annual leave' || sltName === 'annual leaves' ||
+    sltName === 'cl' || sltName === 'casual leave' || sltName === 'sl' || sltName === 'sick leave' ||
+    sltName === 'lwp' || sltName === 'leave without pay' || sltName === 'card leave' || sltName === 'card leaves' ||
+    sltName.includes('monthly off') || sltName.includes('gazetted')
+  ) {
+    return false;
+  }
 
-  const matchesHoliday =
-    (slt.holidayKey && String(slt.holidayKey).toUpperCase() === keyUpper) ||
-    sltCode === keyUpper ||
-    sltLtId.includes(keyUpper) ||
-    (event?.relatedLeaveTypeId && slt.leaveTypeId === event.relatedLeaveTypeId) ||
-    (event?.eventId && (slt.leaveTypeId === event.eventId || slt.token === event.eventId || slt.opportunityId === event.eventId)) ||
-    (evName && (sltName.includes(evName) || evName.includes(sltName))) ||
-    sltName.includes(keyUpper.toLowerCase());
+  // 2. Resolve target holiday key and target Hijri year
+  const targetKey = (holidayKey || event?.holidayKey || '').toUpperCase().trim() as IslamicHolidayKey;
+  if (!targetKey || !ISLAMIC_HOLIDAY_KEYS.includes(targetKey)) return false;
 
-  if (!matchesHoliday) return false;
+  const targetHNum = hNum || (event?.hijriYear ? getHijriYearNumber(event.hijriYear) : undefined) || (event?.startDate ? getHijriYearNumber(event.startDate) : undefined);
+  if (!targetHNum) return false;
 
-  // 2. Strict negative check against OTHER Hijri years:
-  // If the record's tokens, labels, or hijriDate explicitly declare a DIFFERENT Hijri year, do NOT match!
+  // 3. Strict Holiday Key identity check on slt
+  const recordKey = getIslamicHolidayKeyFromRecord(slt);
+  if (!recordKey || recordKey !== targetKey) {
+    return false;
+  }
+
+  // 4. Strict negative check against OTHER Hijri years:
   const consumedTokens: string[] = Array.isArray(slt.consumedEntitlements) ? slt.consumedEntitlements : [];
   const allTokens = [
     slt.token || '',
     slt.opportunityId || '',
     slt.leaveTypeId || '',
     ...consumedTokens,
-  ].map((t) => String(t).toUpperCase());
+  ].map((t) => String(t).toUpperCase().trim());
 
   // Check known neighboring Hijri years
   for (const otherYear of [1444, 1445, 1446, 1447, 1448, 1449, 1450]) {
-    if (otherYear !== hNum) {
+    if (otherYear !== targetHNum) {
       const otherPrefix = `${otherYear}_`;
       if (allTokens.some((t) => t.startsWith(otherPrefix) || t.includes(`_${otherYear}_`))) {
         return false;
@@ -233,43 +395,52 @@ export const isRecordMatchForIslamicEvent = (
     }
   }
 
-  // 3. Positive year match:
-  const targetYearToken = `${hNum}_${keyUpper}`;
-  if (allTokens.some((t) => t === targetYearToken || t.startsWith(`${hNum}_`))) {
+  // 5. Positive Hijri year match:
+  const recordHNum = getHijriYearFromRecord(slt);
+  if (recordHNum && recordHNum !== targetHNum) {
+    return false;
+  }
+
+  // A. Target token e.g. "1448_MUHARRAM"
+  const targetYearToken = `${targetHNum}_${targetKey}`;
+  if (allTokens.some((t) => t === targetYearToken || t.startsWith(`${targetHNum}_`))) {
     return true;
   }
 
+  // B. Event ID match
   if (event?.eventId && allTokens.includes(String(event.eventId).toUpperCase())) {
     return true;
   }
 
+  // C. Explicit Hijri string match
+  const hNumStr = String(targetHNum);
+  const hYearLabel = `${targetHNum} AH`;
   if (
     (typeof slt.hijriDate === 'string' && (slt.hijriDate.includes(hNumStr) || slt.hijriDate.includes(hYearLabel))) ||
     (typeof slt.leaveTypeName === 'string' && (slt.leaveTypeName.includes(hNumStr) || slt.leaveTypeName.includes(hYearLabel))) ||
-    (typeof slt.eventName === 'string' && (slt.eventName.includes(hNumStr) || slt.eventName.includes(hYearLabel))) ||
-    (typeof slt.monthYearLabel === 'string' && (slt.monthYearLabel.includes(hNumStr) || slt.monthYearLabel.includes(hYearLabel)))
+    (typeof slt.eventName === 'string' && (slt.eventName.includes(hNumStr) || slt.eventName.includes(hYearLabel)))
   ) {
     return true;
   }
 
-  // Financial Year match (e.g. FY-2025-26 for 1447, FY-2026-27 for 1448)
-  const evFY = event?.financialYearId || (hNum === 1447 ? 'FY-2025-26' : hNum === 1448 ? 'FY-2026-27' : '');
-  if (evFY && (slt.financialYearId === evFY || slt.sourceFinancialYearId === evFY)) {
-    return true;
+  // D. Financial Year and Carried Forward alignment
+  const evFY = event?.financialYearId || (targetHNum === 1447 ? 'FY-2025-26' : targetHNum === 1448 ? 'FY-2026-27' : '');
+  const isSltCF = slt.isCarriedForward === true || slt.isCarriedForward === 'true' || allTokens.some((t) => t.startsWith('CF_'));
+
+  if (targetHNum === 1447) {
+    if (isSltCF) return true;
+    if (evFY && (slt.financialYearId === evFY || slt.sourceFinancialYearId === evFY)) return true;
+  } else if (targetHNum === 1448) {
+    if (!isSltCF && evFY && (slt.financialYearId === evFY || slt.sourceFinancialYearId === evFY)) return true;
   }
 
-  // Dates match if configured
+  // E. Dates match if configured
   if (event?.startDate && (slt.eventDate === event.startDate || slt.leaveStartDate === event.startDate)) {
     return true;
   }
   if (Array.isArray(event?.eventDates) && event.eventDates.length > 0) {
     if (slt.eventDate && event.eventDates.includes(slt.eventDate)) return true;
     if (slt.gregorianDate && event.eventDates.some((ed) => slt.gregorianDate.includes(ed))) return true;
-  }
-
-  // Previous year carried-forward fallback
-  if (hNum === 1447 && (slt.isCarriedForward === true || slt.isCarriedForward === 'true')) {
-    return true;
   }
 
   return false;
@@ -587,7 +758,16 @@ export const calculateEmployeeIslamicEntitlements = ({
   validRecords.forEach((rec) => {
     if (!rec.selectedLeaveTypes || !Array.isArray(rec.selectedLeaveTypes)) return;
     rec.selectedLeaveTypes.forEach((slt) => {
-      const isIsl = isIslamicCategory(slt.leaveTypeName) || slt.leaveTypeId.includes('ISL') || slt.leaveTypeId.includes('EID');
+      const sltLtId = String(slt.leaveTypeId || '').toUpperCase().trim();
+      const cat = String(slt.category || '').toLowerCase().trim();
+      if (
+        sltLtId === 'LT-001' || sltLtId === 'LT-002' || sltLtId === 'LT-003' || sltLtId === 'LT-004' || sltLtId === 'LT-005' ||
+        sltLtId.startsWith('LT-MO') || sltLtId.startsWith('LT-GZ') ||
+        cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'gazetted leaves'
+      ) {
+        return;
+      }
+      const isIsl = isIslamicCategory(slt) || isIslamicCategory(slt.leaveTypeName) || slt.leaveTypeId.includes('ISL') || slt.leaveTypeId.includes('EID');
       if (isIsl && slt.days > 0) {
         const key = slt.leaveTypeId;
         usedDaysMap[key] = (usedDaysMap[key] || 0) + Number(slt.days || 0);
@@ -602,7 +782,16 @@ export const calculateEmployeeIslamicEntitlements = ({
       const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
       if (Array.isArray(list)) {
         list.forEach((elt: any) => {
-          const isIsl = isIslamicCategory(elt.leaveTypeName) || elt.leaveTypeId.includes('ISL') || elt.leaveTypeId.includes('EID');
+          const eltLtId = String(elt.leaveTypeId || '').toUpperCase().trim();
+          const cat = String(elt.category || '').toLowerCase().trim();
+          if (
+            eltLtId === 'LT-001' || eltLtId === 'LT-002' || eltLtId === 'LT-003' || eltLtId === 'LT-004' || eltLtId === 'LT-005' ||
+            eltLtId.startsWith('LT-MO') || eltLtId.startsWith('LT-GZ') ||
+            cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'gazetted leaves'
+          ) {
+            return;
+          }
+          const isIsl = isIslamicCategory(elt) || isIslamicCategory(elt.leaveTypeName) || elt.leaveTypeId.includes('ISL') || elt.leaveTypeId.includes('EID');
           if (isIsl && elt.days > 0) {
             const key = elt.leaveTypeId;
             usedDaysMap[key] = (usedDaysMap[key] || 0) + Number(elt.days || 0);
@@ -622,7 +811,16 @@ export const calculateEmployeeIslamicEntitlements = ({
           let remainingToRestore = cls.unusedDaysRestored;
           for (let i = parentRec.selectedLeaveTypes.length - 1; i >= 0 && remainingToRestore > 0; i--) {
             const slt = parentRec.selectedLeaveTypes[i];
-            const isIsl = isIslamicCategory(slt.leaveTypeName) || slt.leaveTypeId.includes('ISL') || slt.leaveTypeId.includes('EID');
+            const sltLtId = String(slt.leaveTypeId || '').toUpperCase().trim();
+            const cat = String(slt.category || '').toLowerCase().trim();
+            if (
+              sltLtId === 'LT-001' || sltLtId === 'LT-002' || sltLtId === 'LT-003' || sltLtId === 'LT-004' || sltLtId === 'LT-005' ||
+              sltLtId.startsWith('LT-MO') || sltLtId.startsWith('LT-GZ') ||
+              cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'gazetted leaves'
+            ) {
+              continue;
+            }
+            const isIsl = isIslamicCategory(slt) || isIslamicCategory(slt.leaveTypeName) || slt.leaveTypeId.includes('ISL') || slt.leaveTypeId.includes('EID');
             if (isIsl) {
               const amountForThisType = Math.min(slt.days, remainingToRestore);
               const key = slt.leaveTypeId;
@@ -824,6 +1022,8 @@ export const calculateEmployeeIslamicSchedule = ({
     });
   };
 
+  const validIslamicLeaveTypes = (islamicLeaveTypes || []).filter(isEidIslamicCategory);
+
   // 2. Track consumed days strictly separated by Hijri Year
   const prevYearUsedMap: Record<string, number> = {};
   const curYearUsedMap: Record<string, number> = {};
@@ -834,12 +1034,23 @@ export const calculateEmployeeIslamicSchedule = ({
 
     allocs.forEach((slt: any) => {
       if (!slt || Number(slt.days || 0) <= 0) return;
+      const sltLtId = String(slt.leaveTypeId || '').toUpperCase().trim();
+      const cat = String(slt.category || '').toLowerCase().trim();
+      if (
+        sltLtId === 'LT-001' || sltLtId === 'LT-002' || sltLtId === 'LT-003' || sltLtId === 'LT-004' || sltLtId === 'LT-005' ||
+        sltLtId.startsWith('LT-MO') || sltLtId.startsWith('LT-GZ') ||
+        cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'gazetted leaves'
+      ) {
+        return;
+      }
+
       const isIsl =
+        isIslamicCategory(slt) ||
         isIslamicCategory(slt.leaveTypeName) ||
         isIslamicCategory(slt.category) ||
         (slt.leaveTypeId && slt.leaveTypeId.includes('ISL')) ||
         (slt.leaveTypeId && slt.leaveTypeId.includes('EID')) ||
-        islamicLeaveTypes.some((il) => il.leaveTypeId === slt.leaveTypeId);
+        validIslamicLeaveTypes.some((il) => il.leaveTypeId === slt.leaveTypeId);
 
       if (!isIsl) return;
 
@@ -868,12 +1079,23 @@ export const calculateEmployeeIslamicSchedule = ({
       if (Array.isArray(list)) {
         list.forEach((elt: any) => {
           if (!elt || Number(elt.days || 0) <= 0) return;
+          const eltLtId = String(elt.leaveTypeId || '').toUpperCase().trim();
+          const cat = String(elt.category || '').toLowerCase().trim();
+          if (
+            eltLtId === 'LT-001' || eltLtId === 'LT-002' || eltLtId === 'LT-003' || eltLtId === 'LT-004' || eltLtId === 'LT-005' ||
+            eltLtId.startsWith('LT-MO') || eltLtId.startsWith('LT-GZ') ||
+            cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'gazetted leaves'
+          ) {
+            return;
+          }
+
           const isIsl =
+            isIslamicCategory(elt) ||
             isIslamicCategory(elt.leaveTypeName) ||
             isIslamicCategory(elt.category) ||
             elt.leaveTypeId?.includes('ISL') ||
             elt.leaveTypeId?.includes('EID') ||
-            islamicLeaveTypes.some((il) => il.leaveTypeId === elt.leaveTypeId);
+            validIslamicLeaveTypes.some((il) => il.leaveTypeId === elt.leaveTypeId);
 
           if (!isIsl) return;
           const days = Number(elt.days || 0);
@@ -904,12 +1126,23 @@ export const calculateEmployeeIslamicSchedule = ({
           let remToRestore = cls.unusedDaysRestored;
           for (let i = parentRec.selectedLeaveTypes.length - 1; i >= 0 && remToRestore > 0; i--) {
             const slt = parentRec.selectedLeaveTypes[i];
+            const sltLtId = String(slt.leaveTypeId || '').toUpperCase().trim();
+            const cat = String(slt.category || '').toLowerCase().trim();
+            if (
+              sltLtId === 'LT-001' || sltLtId === 'LT-002' || sltLtId === 'LT-003' || sltLtId === 'LT-004' || sltLtId === 'LT-005' ||
+              sltLtId.startsWith('LT-MO') || sltLtId.startsWith('LT-GZ') ||
+              cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'gazetted leaves'
+            ) {
+              continue;
+            }
+
             const isIsl =
+              isIslamicCategory(slt) ||
               isIslamicCategory(slt.leaveTypeName) ||
               isIslamicCategory(slt.category) ||
               slt.leaveTypeId?.includes('ISL') ||
               slt.leaveTypeId?.includes('EID') ||
-              islamicLeaveTypes.some((il) => il.leaveTypeId === slt.leaveTypeId);
+              validIslamicLeaveTypes.some((il) => il.leaveTypeId === slt.leaveTypeId);
 
             if (isIsl) {
               const toRestore = Math.min(Number(slt.days || 0), remToRestore);

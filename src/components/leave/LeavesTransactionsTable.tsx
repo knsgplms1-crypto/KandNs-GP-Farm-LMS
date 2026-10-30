@@ -190,8 +190,15 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
 
     const rawCat = (item.category || master?.category || '').toLowerCase();
 
+    const itemIdUpper = (item.leaveTypeId || '').toUpperCase().trim();
+
     // 1. CARD LEAVES
     if (
+      itemIdUpper === 'LT-001' ||
+      itemIdUpper === 'LT-002' ||
+      itemIdUpper === 'LT-003' ||
+      itemIdUpper === 'LT-004' ||
+      itemIdUpper === 'LT-005' ||
       rawCat === 'card leaves' ||
       lower === 'al' || lower === 'annual leave' ||
       lower === 'cl' || lower === 'casual leave' ||
@@ -200,10 +207,10 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     ) {
       let header = name;
       let subOrder = 99;
-      if (lower === 'al' || lower === 'annual leave') { header = 'AL'; subOrder = 1; }
-      else if (lower === 'cl' || lower === 'casual leave') { header = 'CL'; subOrder = 2; }
-      else if (lower === 'sl' || lower === 'sick leave') { header = 'SL'; subOrder = 3; }
-      else if (lower === 'lwp' || lower === 'leave without pay') { header = 'LWP'; subOrder = 4; }
+      if (itemIdUpper === 'LT-001' || lower === 'al' || lower === 'annual leave') { header = 'AL'; subOrder = 1; }
+      else if (itemIdUpper === 'LT-002' || lower === 'cl' || lower === 'casual leave') { header = 'CL'; subOrder = 2; }
+      else if (itemIdUpper === 'LT-003' || lower === 'sl' || lower === 'sick leave') { header = 'SL'; subOrder = 3; }
+      else if (itemIdUpper === 'LT-004' || lower === 'lwp' || lower === 'leave without pay') { header = 'LWP'; subOrder = 4; }
       else { subOrder = master?.displayOrder ?? 10; }
 
       return { id: header, header, category: 'card', subOrder };

@@ -42,6 +42,7 @@ import {
 import {
   calculateEmployeeIslamicSchedule,
   getPreviousAndCurrentHijriYears,
+  isEidIslamicCategory,
 } from '../../utils/islamicLeaveUtils';
 import { formatDate, parseDateToISO } from '../../utils/dateUtils';
 import { exportReportToExcel } from '../leaveReports/leaveReportUtils';
@@ -799,7 +800,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     const islSchedule = calculateEmployeeIslamicSchedule({
       employee: emp,
       financialYearId: selectedFY,
-      islamicLeaveTypes: leaveTypes,
+      islamicLeaveTypes: leaveTypes.filter(isEidIslamicCategory),
       leaveRecords,
       extensions: allExtensions,
       closures: allClosures,
@@ -1003,7 +1004,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         const islSched = calculateEmployeeIslamicSchedule({
           employee: emp,
           financialYearId: selectedFY,
-          islamicLeaveTypes: leaveTypes,
+          islamicLeaveTypes: leaveTypes.filter(isEidIslamicCategory),
           leaveRecords,
           extensions: allExtensions,
           closures: allClosures,
@@ -1119,7 +1120,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     const islSchedule = calculateEmployeeIslamicSchedule({
       employee: emp,
       financialYearId: activeDetailFY,
-      islamicLeaveTypes: leaveTypes,
+      islamicLeaveTypes: leaveTypes.filter(isEidIslamicCategory),
       leaveRecords,
       extensions: allExtensions,
       closures: allClosures,
