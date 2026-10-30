@@ -58,35 +58,29 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     return `${fyStartYear}-07`;
   }, []);
 
-  // Search and filter states - strictly Farms, Month From, Month To (Month To empty by default)
+  // Search and filter states
   const [searchTerm, setSearchTerm] = useState('');
   const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [leaveStatusFilter, setLeaveStatusFilter] = useState<string>('All');
   const [monthFrom, setMonthFrom] = useState<string>(defaultMonthFrom);
   const [monthTo, setMonthTo] = useState<string>('');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Month range validity
   const isInvalidMonthRange = Boolean(monthFrom && monthTo && monthFrom > monthTo);
 
-  // Sorting - Ascending Leave ID order by default
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  // Sorting - Descending Leave ID order by default (latest first)
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   // Detail Modal for a single transaction
   const [inspectRecord, setInspectRecord] = useState<LeaveRecord | null>(null);
 
-  const handleCopyId = (id: string, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    navigator.clipboard?.writeText(id);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
-
   const handleClearFilters = () => {
     setSearchTerm('');
     setFarmFilter(isPM ? 'ALL' : userFarmId || 'ALL');
+    setLeaveStatusFilter('All');
     setMonthFrom(defaultMonthFrom);
     setMonthTo('');
-    setSortOrder('asc');
+    setSortOrder('desc');
   };
 
   // Map of closures keyed by leaveId for quick O(1) lookup
@@ -111,14 +105,32 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     return map;
   }, [allExtensions]);
 
-  // Filtered dataset using only Farms, Month From, and Month To
+  // Filtered dataset using Farms, Leave Status, Month From, Month To, and Search
   const filteredRecords = useMemo(() => {
     return leaveRecords.filter((rec) => {
       // 1. Farm scope & Farm filter
       if (!isPM && userFarmId && rec.farmId !== userFarmId) return false;
       if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
 
-      // 2. Month Range Filter (Overlap Check)
+      // 2. Leave Status Filter
+      const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
+      if (leaveStatusFilter !== 'All') {
+        if (leaveStatusFilter === 'Scheduled' && liveStatus !== 'Scheduled') {
+          return false;
+        }
+        if (leaveStatusFilter === 'Active' && liveStatus !== 'Active') {
+          return false;
+        }
+        if (
+          leaveStatusFilter === 'Returned' &&
+          liveStatus !== 'Returned' &&
+          liveStatus !== 'Closed'
+        ) {
+          return false;
+        }
+      }
+
+      // 3. Month Range Filter (Overlap Check)
       if (isInvalidMonthRange) {
         return false;
       }
@@ -128,7 +140,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
         }
       }
 
-      // 3. Search query
+      // 4. Search query
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase();
         const closure = closureMap.get(rec.leaveId);
@@ -138,7 +150,14 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
         const matchDesig = rec.designation?.toLowerCase().includes(q);
         const matchFarm = rec.farmId?.toLowerCase().includes(q);
         const matchClosureId = closure?.returnId?.toLowerCase().includes(q);
-        if (!matchId && !matchEmpId && !matchEmpName && !matchDesig && !matchFarm && !matchClosureId) {
+        if (
+          !matchId &&
+          !matchEmpId &&
+          !matchEmpName &&
+          !matchDesig &&
+          !matchFarm &&
+          !matchClosureId
+        ) {
           return false;
         }
       }
@@ -147,17 +166,19 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     });
   }, [
     leaveRecords,
+    allClosures,
     closureMap,
     isPM,
     userFarmId,
     farmFilter,
+    leaveStatusFilter,
     monthFrom,
     monthTo,
     isInvalidMonthRange,
     searchTerm,
   ]);
 
-  // Sorted dataset - Ascending Leave ID order by default, with natural numeric sorting
+  // Sorted dataset - Descending Leave ID order by default, with natural numeric sorting
   const sortedRecords = useMemo(() => {
     return [...filteredRecords].sort((a, b) => {
       const idA = String(a.leaveId || '').trim();
@@ -169,30 +190,48 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
 
   // Categorized Excel column interface
   interface CategorizedCol {
-    id: string;
-    header: string;
+    leaveTypeId: string; // Unique, stable Leave Type ID
+    header: string;      // Header label in Excel sheet
     category: 'card' | 'monthly_off' | 'gazetted' | 'islamic';
     subOrder: number;
   }
 
-  // Helper to classify leave items into strict prompt category order
+  // Helper to classify leave items into strict prompt category order and resolve unique Leave Type ID:
+  // CATEGORY 1: CARD LEAVES (AL, CL, SL, LWP)
+  // CATEGORY 2: MONTHLY OFF (JUL Off, AUG Off, SEP Off... exact original configured names)
+  // CATEGORY 3: GAZETTED LEAVES (14 August... exact configured names)
+  // CATEGORY 4: ISLAMIC HOLIDAYS (Exact configured names from Leave Types module)
   const classifyLeaveItem = (
     item: { leaveTypeId?: string; leaveTypeName?: string; eventName?: string; category?: string; leaveCode?: string },
     masterLeaveTypes: LeaveType[]
   ): CategorizedCol => {
-    const name = (item.eventName || item.leaveTypeName || item.leaveTypeId || '').trim();
-    const lower = name.toLowerCase();
+    const rawName = (item.eventName || item.leaveTypeName || item.leaveTypeId || '').trim();
+    const lowerName = rawName.toLowerCase();
+    const itemIdUpper = (item.leaveTypeId || '').toUpperCase().trim();
 
-    // Find master LeaveType if available
-    const master = masterLeaveTypes.find(
-      (lt) => lt.leaveTypeId === item.leaveTypeId || lt.leaveTypeName.toLowerCase() === lower
+    // 1. Try to find matching master LeaveType from system config by ID or Name
+    let master = masterLeaveTypes.find(
+      (lt) => lt.leaveTypeId && itemIdUpper && lt.leaveTypeId.trim().toUpperCase() === itemIdUpper
     );
+
+    if (!master) {
+      master = masterLeaveTypes.find(
+        (lt) =>
+          lt.leaveTypeName.trim().toLowerCase() === lowerName ||
+          (lt.leaveCode && item.leaveCode && lt.leaveCode.toLowerCase() === item.leaveCode.toLowerCase())
+      );
+    }
 
     const rawCat = (item.category || master?.category || '').toLowerCase();
 
-    const itemIdUpper = (item.leaveTypeId || '').toUpperCase().trim();
+    // Helper to obtain the original configured Leave Type name
+    const getHeaderName = (defaultFallback: string) => {
+      if (item.leaveTypeName && item.leaveTypeName.trim()) return item.leaveTypeName.trim();
+      if (master?.leaveTypeName && master.leaveTypeName.trim()) return master.leaveTypeName.trim();
+      return defaultFallback;
+    };
 
-    // 1. CARD LEAVES
+    // 1. CARD LEAVES (AL, CL, SL, LWP)
     if (
       itemIdUpper === 'LT-001' ||
       itemIdUpper === 'LT-002' ||
@@ -200,141 +239,190 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
       itemIdUpper === 'LT-004' ||
       itemIdUpper === 'LT-005' ||
       rawCat === 'card leaves' ||
-      lower === 'al' || lower === 'annual leave' ||
-      lower === 'cl' || lower === 'casual leave' ||
-      lower === 'sl' || lower === 'sick leave' ||
-      lower === 'lwp' || lower === 'leave without pay'
+      rawCat === 'card' ||
+      lowerName === 'al' || lowerName === 'annual leave' ||
+      lowerName === 'cl' || lowerName === 'casual leave' ||
+      lowerName === 'sl' || lowerName === 'sick leave' ||
+      lowerName === 'lwp' || lowerName === 'leave without pay'
     ) {
-      let header = name;
+      let uniqueId = master?.leaveTypeId || itemIdUpper;
+      let header = getHeaderName(rawName);
       let subOrder = 99;
-      if (itemIdUpper === 'LT-001' || lower === 'al' || lower === 'annual leave') { header = 'AL'; subOrder = 1; }
-      else if (itemIdUpper === 'LT-002' || lower === 'cl' || lower === 'casual leave') { header = 'CL'; subOrder = 2; }
-      else if (itemIdUpper === 'LT-003' || lower === 'sl' || lower === 'sick leave') { header = 'SL'; subOrder = 3; }
-      else if (itemIdUpper === 'LT-004' || lower === 'lwp' || lower === 'leave without pay') { header = 'LWP'; subOrder = 4; }
-      else { subOrder = master?.displayOrder ?? 10; }
 
-      return { id: header, header, category: 'card', subOrder };
+      if (itemIdUpper === 'LT-001' || lowerName === 'al' || lowerName === 'annual leave') {
+        uniqueId = 'LT-001';
+        header = getHeaderName('AL');
+        subOrder = 1;
+      } else if (itemIdUpper === 'LT-002' || lowerName === 'cl' || lowerName === 'casual leave') {
+        uniqueId = 'LT-002';
+        header = getHeaderName('CL');
+        subOrder = 2;
+      } else if (itemIdUpper === 'LT-003' || lowerName === 'sl' || lowerName === 'sick leave') {
+        uniqueId = 'LT-003';
+        header = getHeaderName('SL');
+        subOrder = 3;
+      } else if (itemIdUpper === 'LT-004' || lowerName === 'lwp' || lowerName === 'leave without pay') {
+        uniqueId = 'LT-004';
+        header = getHeaderName('LWP');
+        subOrder = 4;
+      } else {
+        uniqueId = uniqueId || `LT-CARD-${lowerName}`;
+        subOrder = master?.displayOrder ?? 10;
+      }
+
+      return { leaveTypeId: uniqueId, header, category: 'card', subOrder };
     }
 
     // 2. MONTHLY OFF LEAVES
     const isMonthlyOff =
       rawCat === 'monthly off leaves' ||
-      lower.includes('off') ||
-      lower.includes('monthly');
+      rawCat === 'monthly off' ||
+      lowerName.includes('off') ||
+      lowerName.includes('monthly') ||
+      itemIdUpper.startsWith('LT-MO');
 
     if (isMonthlyOff) {
-      let header = name;
-      let subOrder = 99;
+      const monthMap: Record<string, { id: string; defaultHeader: string; order: number }> = {
+        jul: { id: 'LT-MO-JUL', defaultHeader: 'Jul Off', order: 1 },
+        july: { id: 'LT-MO-JUL', defaultHeader: 'Jul Off', order: 1 },
+        '07': { id: 'LT-MO-JUL', defaultHeader: 'Jul Off', order: 1 },
 
-      // Standard July-to-June sequence (FY sequence)
-      const monthlyOrderMap: Record<string, number> = {
-        'jul': 1, 'july': 1, 'jul off': 1, 'july off': 1,
-        'aug': 2, 'august': 2, 'aug off': 2, 'august off': 2,
-        'sep': 3, 'september': 3, 'sep off': 3, 'september off': 3,
-        'oct': 4, 'october': 4, 'oct off': 4, 'october off': 4,
-        'nov': 5, 'november': 5, 'nov off': 5, 'november off': 5,
-        'dec': 6, 'december': 6, 'dec off': 6, 'december off': 6,
-        'jan': 7, 'january': 7, 'jan off': 7, 'january off': 7,
-        'feb': 8, 'february': 8, 'feb off': 8, 'february off': 8,
-        'mar': 9, 'march': 9, 'mar off': 9, 'march off': 9,
-        'apr': 10, 'april': 10, 'apr off': 10, 'april off': 10,
-        'may': 11, 'may off': 11,
-        'jun': 12, 'june': 12, 'jun off': 12, 'june off': 12,
+        aug: { id: 'LT-MO-AUG', defaultHeader: 'Aug Off', order: 2 },
+        august: { id: 'LT-MO-AUG', defaultHeader: 'Aug Off', order: 2 },
+        '08': { id: 'LT-MO-AUG', defaultHeader: 'Aug Off', order: 2 },
+
+        sep: { id: 'LT-MO-SEP', defaultHeader: 'Sep Off', order: 3 },
+        september: { id: 'LT-MO-SEP', defaultHeader: 'Sep Off', order: 3 },
+        '09': { id: 'LT-MO-SEP', defaultHeader: 'Sep Off', order: 3 },
+
+        oct: { id: 'LT-MO-OCT', defaultHeader: 'Oct Off', order: 4 },
+        october: { id: 'LT-MO-OCT', defaultHeader: 'Oct Off', order: 4 },
+        '10': { id: 'LT-MO-OCT', defaultHeader: 'Oct Off', order: 4 },
+
+        nov: { id: 'LT-MO-NOV', defaultHeader: 'Nov Off', order: 5 },
+        november: { id: 'LT-MO-NOV', defaultHeader: 'Nov Off', order: 5 },
+        '11': { id: 'LT-MO-NOV', defaultHeader: 'Nov Off', order: 5 },
+
+        dec: { id: 'LT-MO-DEC', defaultHeader: 'Dec Off', order: 6 },
+        december: { id: 'LT-MO-DEC', defaultHeader: 'Dec Off', order: 6 },
+        '12': { id: 'LT-MO-DEC', defaultHeader: 'Dec Off', order: 6 },
+
+        jan: { id: 'LT-MO-JAN', defaultHeader: 'Jan Off', order: 7 },
+        january: { id: 'LT-MO-JAN', defaultHeader: 'Jan Off', order: 7 },
+        '01': { id: 'LT-MO-JAN', defaultHeader: 'Jan Off', order: 7 },
+
+        feb: { id: 'LT-MO-FEB', defaultHeader: 'Feb Off', order: 8 },
+        february: { id: 'LT-MO-FEB', defaultHeader: 'Feb Off', order: 8 },
+        '02': { id: 'LT-MO-FEB', defaultHeader: 'Feb Off', order: 8 },
+
+        mar: { id: 'LT-MO-MAR', defaultHeader: 'Mar Off', order: 9 },
+        march: { id: 'LT-MO-MAR', defaultHeader: 'Mar Off', order: 9 },
+        '03': { id: 'LT-MO-MAR', defaultHeader: 'Mar Off', order: 9 },
+
+        apr: { id: 'LT-MO-APR', defaultHeader: 'Apr Off', order: 10 },
+        april: { id: 'LT-MO-APR', defaultHeader: 'Apr Off', order: 10 },
+        '04': { id: 'LT-MO-APR', defaultHeader: 'Apr Off', order: 10 },
+
+        may: { id: 'LT-MO-MAY', defaultHeader: 'May Off', order: 11 },
+        '05': { id: 'LT-MO-MAY', defaultHeader: 'May Off', order: 11 },
+
+        jun: { id: 'LT-MO-JUN', defaultHeader: 'Jun Off', order: 12 },
+        june: { id: 'LT-MO-JUN', defaultHeader: 'Jun Off', order: 12 },
+        '06': { id: 'LT-MO-JUN', defaultHeader: 'Jun Off', order: 12 },
       };
 
-      for (const [key, order] of Object.entries(monthlyOrderMap)) {
-        if (lower === key || lower.startsWith(key)) {
-          subOrder = order;
-          break;
-        }
+      let matchedMonth = Object.entries(monthMap).find(([key]) => {
+        if (itemIdUpper === `LT-MO-${key.toUpperCase()}`) return true;
+        if (itemIdUpper === `LT-MO-${key}`) return true;
+        return lowerName === key || lowerName.startsWith(key) || lowerName.includes(key);
+      });
+
+      if (matchedMonth) {
+        const info = matchedMonth[1];
+        const uniqueId = info.id;
+        const header = getHeaderName(info.defaultHeader);
+        const subOrder = master?.fyMonthOrder || info.order;
+        return { leaveTypeId: uniqueId, header, category: 'monthly_off', subOrder };
       }
 
-      if (master?.fyMonthOrder) {
-        subOrder = master.fyMonthOrder;
-      }
-
-      return { id: header, header, category: 'monthly_off', subOrder };
+      const fallbackId = master?.leaveTypeId || (itemIdUpper.startsWith('LT-MO') ? itemIdUpper : `LT-MO-${rawName}`);
+      return { leaveTypeId: fallbackId, header: getHeaderName(rawName), category: 'monthly_off', subOrder: master?.fyMonthOrder || 99 };
     }
 
-    // 3. GAZETTED HOLIDAYS
+    // 3. GAZETTED LEAVES
     const isGazetted =
       rawCat === 'gazetted leaves' ||
-      lower.includes('14 august') || lower.includes('august') ||
-      lower.includes('9 november') || lower.includes('november') ||
-      lower.includes('25 december') || lower.includes('december') ||
-      lower.includes('5 february') || lower.includes('february') ||
-      lower.includes('23 march') || lower.includes('march') ||
-      lower.includes('1 may') || lower.includes('28 may') || lower.includes('may');
+      rawCat === 'gazetted' ||
+      lowerName.includes('14 august') ||
+      lowerName.includes('9 november') ||
+      lowerName.includes('25 december') ||
+      lowerName.includes('5 february') ||
+      lowerName.includes('23 march') ||
+      lowerName.includes('1 may') ||
+      lowerName.includes('28 may') ||
+      lowerName.includes('kashmir') ||
+      lowerName.includes('iqbal') ||
+      lowerName.includes('pakistan day');
 
     if (isGazetted) {
-      let header = name;
-      let subOrder = 99;
-
-      const gazettedOrderMap: Record<string, number> = {
-        '14 august': 1,
-        '9 november': 2,
-        '25 december': 3,
-        '5 february': 4,
-        '23 march': 5,
-        '1 may': 6,
-        '28 may': 7,
+      const gazettedMap: Record<string, { id: string; defaultHeader: string; order: number }> = {
+        '14 august': { id: 'LT-GL-14AUG', defaultHeader: '14 August', order: 1 },
+        '9 november': { id: 'LT-GL-09NOV', defaultHeader: '9 November', order: 2 },
+        '25 december': { id: 'LT-GL-25DEC', defaultHeader: '25 December', order: 3 },
+        '5 february': { id: 'LT-GL-05FEB', defaultHeader: '5 February', order: 4 },
+        '23 march': { id: 'LT-GL-23MAR', defaultHeader: '23 March', order: 5 },
+        '1 may': { id: 'LT-GL-01MAY', defaultHeader: '1 May', order: 6 },
+        '28 may': { id: 'LT-GL-28MAY', defaultHeader: '28 May', order: 7 },
       };
 
-      for (const [key, order] of Object.entries(gazettedOrderMap)) {
-        if (lower.includes(key)) {
-          subOrder = order;
-          break;
-        }
+      let matchedGazetted = Object.entries(gazettedMap).find(([key]) => lowerName.includes(key));
+      if (matchedGazetted) {
+        const info = matchedGazetted[1];
+        const uniqueId = master?.leaveTypeId || info.id;
+        const header = getHeaderName(info.defaultHeader);
+        return { leaveTypeId: uniqueId, header, category: 'gazetted', subOrder: info.order };
       }
 
-      if (subOrder === 99 && master?.displayOrder) {
-        subOrder = master.displayOrder;
-      }
-
-      return { id: header, header, category: 'gazetted', subOrder };
+      const fallbackId = master?.leaveTypeId || itemIdUpper || `LT-GL-${rawName}`;
+      return { leaveTypeId: fallbackId, header: getHeaderName(rawName), category: 'gazetted', subOrder: master?.displayOrder || 99 };
     }
 
     // 4. ISLAMIC HOLIDAYS
     const isIslamic =
       rawCat === 'islamic holidays' ||
       rawCat === 'eid leaves' ||
-      lower.includes('muharram') ||
-      lower.includes('rabi') ||
-      lower.includes('fitr') ||
-      lower.includes('adha') ||
-      lower.includes('eid') ||
-      lower.includes('ashura');
+      rawCat === 'islamic' ||
+      lowerName.includes('muharram') ||
+      lowerName.includes('rabi') ||
+      lowerName.includes('fitr') ||
+      lowerName.includes('adha') ||
+      lowerName.includes('eid') ||
+      lowerName.includes('ashura');
 
     if (isIslamic) {
-      let header = name;
-      let subOrder = 99;
-
-      const islamicOrderMap: Record<string, number> = {
-        'muharram': 1,
-        '12 rabi-ul-awwal': 2,
-        'rabi': 2,
-        'eid-ul-fitr': 3,
-        'fitr': 3,
-        'eid-ul-adha': 4,
-        'adha': 4,
+      const islamicMap: Record<string, { id: string; defaultHeader: string; order: number }> = {
+        'muharram': { id: 'LT-ISL-MUHARRAM', defaultHeader: 'Muharram', order: 1 },
+        'ashura': { id: 'LT-ISL-MUHARRAM', defaultHeader: 'Muharram', order: 1 },
+        'rabi': { id: 'LT-ISL-RABI_UL_AWWAL', defaultHeader: '12 Rabi-ul-Awwal', order: 2 },
+        'fitr': { id: 'LT-ISL-EID_UL_FITR', defaultHeader: 'Eid-ul-Fitr', order: 3 },
+        'adha': { id: 'LT-ISL-EID_UL_ADHA', defaultHeader: 'Eid-ul-Adha', order: 4 },
       };
 
-      for (const [key, order] of Object.entries(islamicOrderMap)) {
-        if (lower.includes(key)) {
-          subOrder = order;
-          break;
-        }
+      let matchedIslamic = Object.entries(islamicMap).find(([key]) => lowerName.includes(key));
+      if (matchedIslamic) {
+        const info = matchedIslamic[1];
+        const uniqueId = master?.leaveTypeId || info.id;
+        const header = getHeaderName(info.defaultHeader);
+        return { leaveTypeId: uniqueId, header, category: 'islamic', subOrder: info.order };
       }
 
-      if (subOrder === 99 && master?.displayOrder) {
-        subOrder = master.displayOrder;
-      }
-
-      return { id: header, header, category: 'islamic', subOrder };
+      const fallbackId = master?.leaveTypeId || itemIdUpper || `LT-ISL-${rawName}`;
+      return { leaveTypeId: fallbackId, header: getHeaderName(rawName), category: 'islamic', subOrder: master?.displayOrder || 99 };
     }
 
     // Fallback to Card Leaves
-    return { id: name || 'Leave', header: name || 'Leave', category: 'card', subOrder: 99 };
+    const fallbackId = master?.leaveTypeId || itemIdUpper || rawName || 'Leave';
+    return { leaveTypeId: fallbackId, header: getHeaderName(rawName || 'Leave'), category: 'card', subOrder: master?.displayOrder || 99 };
   };
 
   // Helper to get allocations for a record
@@ -344,11 +432,13 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     }
     const r = rec as any;
     if (r.leaveTypeName || r.leaveTypeId) {
-      return [{
-        leaveTypeId: r.leaveTypeId || '',
-        leaveTypeName: r.leaveTypeName || r.leaveTypeId || 'Leave',
-        days: rec.totalLeaveDays || 0,
-      }];
+      return [
+        {
+          leaveTypeId: r.leaveTypeId || '',
+          leaveTypeName: r.leaveTypeName || r.leaveTypeId || 'Leave',
+          days: rec.totalLeaveDays || 0,
+        },
+      ];
     }
     return [];
   };
@@ -357,14 +447,14 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   const handleDownloadExcel = () => {
     if (sortedRecords.length === 0) return;
 
-    // 1. Identify all dynamic leave type columns
+    // 1. Identify all dynamic leave type columns by unique Leave Type ID
     const dynamicColsMap = new Map<string, CategorizedCol>();
 
     // Add active leave types from system config
     leaveTypes.forEach((lt) => {
       const cls = classifyLeaveItem(lt, leaveTypes);
-      if (!dynamicColsMap.has(cls.header)) {
-        dynamicColsMap.set(cls.header, cls);
+      if (!dynamicColsMap.has(cls.leaveTypeId)) {
+        dynamicColsMap.set(cls.leaveTypeId, cls);
       }
     });
 
@@ -373,8 +463,8 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
       const allocs = getAllocationsForRecord(rec);
       allocs.forEach((a) => {
         const cls = classifyLeaveItem(a, leaveTypes);
-        if (!dynamicColsMap.has(cls.header)) {
-          dynamicColsMap.set(cls.header, cls);
+        if (!dynamicColsMap.has(cls.leaveTypeId)) {
+          dynamicColsMap.set(cls.leaveTypeId, cls);
         }
       });
     });
@@ -395,7 +485,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
       return a.header.localeCompare(b.header);
     });
 
-    // 3. Build rows with fixed 8 first columns + dynamic category columns + Leave Status
+    // 3. Build rows with fixed essential info columns + dynamic category columns + Leave Status
     const data = sortedRecords.map((rec) => {
       const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
       const closure = closureMap.get(rec.leaveId);
@@ -413,16 +503,16 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
         rec.leaveEndDate || calculateLeaveEndDate(rec.leaveStartDate, rec.totalLeaveDays)
       );
 
-      // Sum assigned days per dynamic leave type header for this record
+      // Sum assigned days per dynamic leave type ID for this record
       const daysMap: Record<string, number> = {};
       const allocs = getAllocationsForRecord(rec);
       allocs.forEach((a) => {
         const cls = classifyLeaveItem(a, leaveTypes);
         const dayVal = typeof a.days === 'number' ? a.days : 0;
-        daysMap[cls.header] = (daysMap[cls.header] || 0) + dayVal;
+        daysMap[cls.leaveTypeId] = (daysMap[cls.leaveTypeId] || 0) + dayVal;
       });
 
-      // Fixed First 8 Columns in exact order:
+      // Fixed First Columns:
       // 1. Leave ID, 2. Employee ID, 3. Employee Name, 4. Farm,
       // 5. Leave Start Date, 6. Leave End Date, 7. Actual Return Date, 8. Total Days
       const rowObj: Record<string, any> = {
@@ -438,7 +528,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
 
       // Map dynamic category columns: assigned days or blank cell
       sortedDynamicCols.forEach((col) => {
-        const days = daysMap[col.header] || 0;
+        const days = daysMap[col.leaveTypeId] || 0;
         rowObj[col.header] = days > 0 ? days : '';
       });
 
@@ -516,12 +606,14 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
           </div>
         </div>
 
-        {/* Filter Controls - Only Farms, Month From, Month To */}
+        {/* Filter Controls - Farms, Leave Status, Month From, Month To */}
         <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
             {/* Search */}
             <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Search Employee / Leave ID</label>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Search Employee / Leave ID
+              </label>
               <div className="relative">
                 <input
                   type="text"
@@ -552,7 +644,24 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               </select>
             </div>
 
-            {/* 2. Month From */}
+            {/* 2. Leave Status Filter */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Leave Status
+              </label>
+              <select
+                value={leaveStatusFilter}
+                onChange={(e) => setLeaveStatusFilter(e.target.value)}
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              >
+                <option value="All">All</option>
+                <option value="Scheduled">Scheduled</option>
+                <option value="Active">Active</option>
+                <option value="Returned">Returned</option>
+              </select>
+            </div>
+
+            {/* 3. Month From */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month From</label>
               <MonthYearPicker
@@ -563,7 +672,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               />
             </div>
 
-            {/* 3. Month To & Clear */}
+            {/* 4. Month To & Clear */}
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month To</label>
@@ -608,7 +717,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
           )}
         </div>
 
-        {/* Transactions Table */}
+        {/* Transactions Table with Automatic Column Widths and Compact Layout */}
         <div className="border border-slate-200 rounded-2xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -616,28 +725,27 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-semibold select-none">
                   <th
                     onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                    className="px-3.5 py-3 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
+                    className="px-2.5 py-2.5 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
                   >
                     <div className="flex items-center gap-1">
                       <span>Leave ID</span>
                       <span>{sortOrder === 'asc' ? '↑' : '↓'}</span>
                     </div>
                   </th>
-                  <th className="px-3 py-3 whitespace-nowrap">Employee ID</th>
-                  <th className="px-3 py-3">Employee</th>
-                  <th className="px-3 py-3">Farm</th>
-                  <th className="px-3 py-3 whitespace-nowrap">Start Date</th>
-                  <th className="px-3 py-3 whitespace-nowrap">Leave End Date</th>
-                  <th className="px-3 py-3 whitespace-nowrap">Actual Return</th>
-                  <th className="px-3 py-3 text-right">Days</th>
-                  <th className="px-3 py-3">Status</th>
-                  <th className="px-3.5 py-3 text-right">Actions</th>
+                  <th className="px-2.5 py-2.5 whitespace-nowrap">Employee ID</th>
+                  <th className="px-2.5 py-2.5 whitespace-nowrap">Employee</th>
+                  <th className="px-2.5 py-2.5 whitespace-nowrap">Farm</th>
+                  <th className="px-2.5 py-2.5 whitespace-nowrap">Start Date</th>
+                  <th className="px-2.5 py-2.5 whitespace-nowrap">Leave End Date</th>
+                  <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Days</th>
+                  <th className="px-2.5 py-2.5 whitespace-nowrap">Status</th>
+                  <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800">
                 {isInvalidMonthRange ? (
                   <tr>
-                    <td colSpan={10} className="py-12 text-center text-slate-500">
+                    <td colSpan={9} className="py-12 text-center text-slate-500">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <AlertCircle className="w-8 h-8 text-rose-500" />
                         <p className="text-sm font-semibold text-rose-700">Invalid Month Range</p>
@@ -657,7 +765,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                   </tr>
                 ) : sortedRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-12 text-center text-slate-400 italic">
+                    <td colSpan={9} className="py-12 text-center text-slate-400 italic">
                       No leave transactions found matching current criteria.
                     </td>
                   </tr>
@@ -680,38 +788,20 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
 
                     return (
                       <tr key={rec.leaveId} className="hover:bg-slate-50/80 transition">
-                        {/* 1. Leave ID */}
-                        <td className="px-3.5 py-2.5 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
-                              {rec.leaveId}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={(e) => handleCopyId(rec.leaveId, e)}
-                              title={`Copy ${rec.leaveId}`}
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold transition cursor-pointer ${
-                                copiedId === rec.leaveId
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-600 border border-slate-200'
-                              }`}
-                            >
-                              {copiedId === rec.leaveId ? (
-                                <Check className="w-2.5 h-2.5" />
-                              ) : (
-                                <Copy className="w-2.5 h-2.5" />
-                              )}
-                            </button>
-                          </div>
+                        {/* 1. Leave ID - Simple plain text without Copy icon or extra elements */}
+                        <td className="px-2.5 py-2 whitespace-nowrap">
+                          <span className="font-mono font-bold text-slate-900">
+                            {rec.leaveId}
+                          </span>
                         </td>
 
                         {/* 2. Employee ID */}
-                        <td className="px-3 py-2.5 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                        <td className="px-2.5 py-2 font-mono font-semibold text-slate-700 whitespace-nowrap">
                           {authoritativeEmployeeId}
                         </td>
 
                         {/* 3. Employee */}
-                        <td className="px-3 py-2.5 whitespace-nowrap">
+                        <td className="px-2.5 py-2 whitespace-nowrap">
                           <div className="font-bold text-slate-900">{rec.employeeName}</div>
                           <div className="text-[10px] text-slate-400 font-mono">
                             {rec.designation}
@@ -719,33 +809,25 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                         </td>
 
                         {/* 4. Farm */}
-                        <td className="px-3 py-2.5 whitespace-nowrap text-slate-700 font-medium">
+                        <td className="px-2.5 py-2 whitespace-nowrap text-slate-700 font-medium">
                           {rec.farmId}
                         </td>
 
                         {/* 5. Start Date */}
-                        <td className="px-3 py-2.5 font-mono whitespace-nowrap">
+                        <td className="px-2.5 py-2 font-mono whitespace-nowrap">
                           {formatDate(rec.leaveStartDate)}
                         </td>
 
                         {/* 6. Leave End Date */}
-                        <td className="px-3 py-2.5 font-mono text-slate-600 whitespace-nowrap">
-                          {formatDate(rec.leaveEndDate || calculateLeaveEndDate(rec.leaveStartDate, rec.totalLeaveDays))}
-                        </td>
-
-                        {/* 7. Actual Return Date */}
-                        <td className="px-3 py-2.5 font-mono whitespace-nowrap">
-                          {rec.actualReturnDate || closure?.actualReturnDate ? (
-                            <span className="font-bold text-slate-900">
-                              {formatDate(rec.actualReturnDate || closure?.actualReturnDate)}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 italic">Pending</span>
+                        <td className="px-2.5 py-2 font-mono text-slate-600 whitespace-nowrap">
+                          {formatDate(
+                            rec.leaveEndDate ||
+                              calculateLeaveEndDate(rec.leaveStartDate, rec.totalLeaveDays)
                           )}
                         </td>
 
-                        {/* 8. Days */}
-                        <td className="px-3 py-2.5 font-mono font-bold text-right whitespace-nowrap">
+                        {/* 7. Days */}
+                        <td className="px-2.5 py-2 font-mono font-bold text-right whitespace-nowrap">
                           <div>{rec.totalLeaveDays}d</div>
                           {linkedExts.length > 0 && (
                             <div className="text-[10px] text-amber-700 font-normal">
@@ -754,8 +836,8 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                           )}
                         </td>
 
-                        {/* 9. Status */}
-                        <td className="px-3 py-2.5 whitespace-nowrap">
+                        {/* 8. Status */}
+                        <td className="px-2.5 py-2 whitespace-nowrap">
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                               liveStatus === 'Returned' || liveStatus === 'Closed'
@@ -773,15 +855,15 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                           </span>
                         </td>
 
-                        {/* 10. Actions */}
-                        <td className="px-3.5 py-2.5 text-right whitespace-nowrap space-x-1.5">
+                        {/* 9. Actions */}
+                        <td className="px-2.5 py-2 text-right whitespace-nowrap space-x-1.5">
                           <button
                             type="button"
                             onClick={() => {
                               setInspectRecord(rec);
                               onView(rec);
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold transition cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold transition cursor-pointer"
                             title="Inspect Transaction Details"
                           >
                             <Eye className="w-3.5 h-3.5" />
@@ -792,7 +874,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                             <button
                               type="button"
                               onClick={() => onReturn && onReturn(rec)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
                               title="Initiate Leave Return Closure"
                             >
                               <CheckSquare className="w-3.5 h-3.5" />
@@ -833,5 +915,6 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     </div>
   );
 };
+
 
 
