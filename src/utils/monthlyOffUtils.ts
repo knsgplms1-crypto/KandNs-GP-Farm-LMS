@@ -1,7 +1,7 @@
 import { Employee, LeaveRecord, LeaveExtension, LeaveClosure, LeaveType, CarryForwardRecord, EmployeeQuota } from '../types';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../constants';
 import { calculateEmployeeServiceDays } from './serviceCalculator';
-import { getFinancialYearDateRange } from './leaveCalculations';
+import { getFinancialYearDateRange, getFinancialYearFromDate } from './leaveCalculations';
 
 export type MonthlyOffTokenState = 'LOCKED' | 'EARNED_AVAILABLE' | 'CONSUMED' | 'CARRIED_FORWARD';
 
@@ -75,9 +75,34 @@ export const CANONICAL_MONTH_MAPPINGS: readonly MonthMappingInfo[] = [
 /**
  * Determines whether a category string corresponds to Monthly Off Leaves.
  */
-export const isMonthlyOffCategory = (category?: string | null): boolean => {
-  if (!category) return false;
-  const lower = category.toLowerCase().trim();
+export const isMonthlyOffCategory = (categoryOrItem?: string | LeaveType | { category?: string; leaveTypeName?: string } | null): boolean => {
+  if (!categoryOrItem) return false;
+  if (typeof categoryOrItem === 'object') {
+    const id = ((categoryOrItem as any).leaveTypeId || '').toUpperCase().trim();
+    const cat = ((categoryOrItem as any).category || '').toLowerCase().trim();
+    const name = ((categoryOrItem as any).leaveTypeName || '').toLowerCase().trim();
+
+    if (
+      id === 'LT-001' || id === 'LT-002' || id === 'LT-003' || id === 'LT-004' || id === 'LT-005' ||
+      id.startsWith('LT-GZ') || id.startsWith('LT-ISL') ||
+      cat === 'card leaves' || cat === 'gazetted leaves' || cat === 'islamic holidays' || cat === 'eid leaves'
+    ) {
+      return false;
+    }
+    return cat.includes('monthly') || name.includes('monthly off') || id === MONTHLY_OFF_LEAVE_TYPE_ID || id.startsWith('LT-MO');
+  }
+
+  const lower = String(categoryOrItem).toLowerCase().trim();
+  if (
+    lower === 'card leaves' ||
+    lower === 'card leave' ||
+    lower === 'gazetted leaves' ||
+    lower === 'gazetted leave' ||
+    lower === 'islamic holidays' ||
+    lower === 'eid leaves'
+  ) {
+    return false;
+  }
   return lower === 'monthly off leaves' || lower === 'monthly off' || lower === 'monthly' || lower.includes('monthly');
 };
 
@@ -171,19 +196,32 @@ export const resolveMonthlyOffMetadata = (
  */
 export const isMonthlyOffLeaveType = (lt: Partial<LeaveType> | any | null | undefined): boolean => {
   if (!lt) return false;
-  const id = typeof lt === 'string' ? lt.trim() : (lt.leaveTypeId || lt.id || '').trim();
-  const name = typeof lt === 'string' ? lt.trim() : (lt.leaveTypeName || lt.name || '').trim();
-  const cat = typeof lt === 'object' ? (lt.category || '') : '';
-  const code = typeof lt === 'object' ? (lt.leaveCode || '') : '';
+  const id = (typeof lt === 'string' ? lt.trim() : (lt.leaveTypeId || lt.id || '')).toUpperCase().trim();
+  const name = (typeof lt === 'string' ? lt.trim() : (lt.leaveTypeName || lt.name || '')).toLowerCase().trim();
+  const cat = (typeof lt === 'object' ? (lt.category || '') : '').toLowerCase().trim();
+  const code = (typeof lt === 'object' ? (lt.leaveCode || '') : '').toUpperCase().trim();
 
-  // Crucial: LT-003 is Sick Leave (SL) in Card Leaves, never Monthly Off!
+  // STRICT NEGATIVE: Card Leaves (AL, CL, SL, LWP), Gazetted, and Islamic Holidays are NEVER Monthly Off!
+  if (
+    id === 'LT-001' || id === 'LT-002' || id === 'LT-003' || id === 'LT-004' || id === 'LT-005' ||
+    id.startsWith('LT-GZ') || id.startsWith('LT-ISL') ||
+    code === 'AL' || code === 'CL' || code === 'SL' || code === 'LWP' ||
+    cat === 'card leaves' || cat === 'gazetted leaves' || cat === 'islamic holidays' || cat === 'eid leaves' ||
+    name === 'al' || name === 'annual leave' || name === 'annual leaves' ||
+    name === 'cl' || name === 'casual leave' || name === 'sl' || name === 'sick leave' ||
+    name === 'lwp' || name === 'leave without pay' || name === 'card leave' || name === 'card leaves' ||
+    name.includes('gazetted') || name.includes('islamic') || name.includes('eid') ||
+    name === 'muharram' || name === 'rabi_ul_awwal' || name === 'eid_ul_fitr' || name === 'eid_ul_adha'
+  ) {
+    return false;
+  }
+
   if (id === MONTHLY_OFF_LEAVE_TYPE_ID || (id.startsWith('LT-MO') && id !== 'LT-003')) return true;
   if (isMonthlyOffCategory(cat)) return true;
-  const lowerName = name.toLowerCase().trim();
-  if (lowerName === 'monthly off' || lowerName.includes('monthly off') || lowerName === 'monthly leave' || lowerName.includes('monthly leave')) return true;
-  if (code.toUpperCase().endsWith('-OFF') || code.toUpperCase() === 'MO-OFF' || code.toUpperCase() === 'MO' || code.toUpperCase() === 'LT-MO' || code.toUpperCase().startsWith('LT-MO-')) return true;
+  if (name === 'monthly off' || name.includes('monthly off') || name === 'monthly leave' || name.includes('monthly leave')) return true;
+  if (code.endsWith('-OFF') || code === 'MO-OFF' || code === 'MO' || code === 'LT-MO' || code.startsWith('LT-MO-')) return true;
   for (const m of ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']) {
-    if (lowerName.includes(m) && lowerName.includes('off')) return true;
+    if (name.includes(m) && name.includes('off')) return true;
   }
   return resolveMonthlyOffMetadata(lt) !== null;
 };
@@ -370,6 +408,7 @@ export interface MonthlyOffTokenInfo {
   isCarriedForward?: boolean;
   sourceFinancialYearId?: string;
   targetFinancialYearId?: string;
+  financialYearId?: string;
   sourceLabel?: string;
 }
 
@@ -482,7 +521,9 @@ export const extractConsumedMonthlyOffTokens = ({
     }
   });
 
+  const { startDate, endDate } = getFinancialYearDateRange(financialYearId);
   const fyMonths = getFinancialYearMonths(financialYearId);
+  const fyMonthsSet = new Set(fyMonths);
 
   validRecords.forEach((rec) => {
     const rawAllocations = rec.selectedLeaveTypes || (rec as any).leaveTypes || (rec as any).childLeaveDetails || (rec as any).allocations;
@@ -524,8 +565,20 @@ export const extractConsumedMonthlyOffTokens = ({
       if (netDays <= 0) return;
 
       let consumedList: string[] = [];
+      const sltFY = slt.financialYearId || (rec as any).financialYearId;
+
       if (Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements.length > 0) {
-        consumedList = [...slt.consumedEntitlements];
+        consumedList = slt.consumedEntitlements.filter((tok: string) => {
+          if (typeof tok !== 'string') return false;
+          if (tok.startsWith('CF_')) {
+            const parts = tok.split('_');
+            return parts[2] === financialYearId || sltFY === financialYearId;
+          }
+          const tokFY = getFinancialYearFromToken(tok);
+          if (sltFY && sltFY !== financialYearId) return false;
+          return tokFY === financialYearId || (fyMonthsSet.has(tok) && (!sltFY || sltFY === financialYearId));
+        });
+
         if (closure && closure.unusedDaysRestored > 0) {
           if (Array.isArray(closure.restoredEntitlements) && closure.restoredEntitlements.length > 0) {
             const restoredSet = new Set(closure.restoredEntitlements);
@@ -535,42 +588,40 @@ export const extractConsumedMonthlyOffTokens = ({
           }
         }
       } else {
-        const meta = resolveMonthlyOffMetadata(slt);
-        if (meta) {
-          const inferToken = getFinancialYearMonthToken(meta, financialYearId);
-          consumedList = [inferToken];
-        } else {
-          let normStartDate = '';
-          if (rec.leaveStartDate) {
-            const parts = String(rec.leaveStartDate).trim().split('T')[0].split(/[-/]/);
-            if (parts.length === 3) {
-              if (parts[0].length === 4) {
-                normStartDate = `${parts[0]}-${parts[1].padStart(2, '0')}`;
-              } else if (parts[2].length === 4) {
-                normStartDate = `${parts[2]}-${parts[1].padStart(2, '0')}`;
+        // Fallback for records without explicit consumedEntitlements:
+        // STRICT: Only attribute to financialYearId if the allocation/record explicitly belongs to this financial year!
+        const recFY = sltFY || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+        if (recFY === financialYearId) {
+          const meta = resolveMonthlyOffMetadata(slt);
+          if (meta) {
+            const inferToken = getFinancialYearMonthToken(meta, financialYearId);
+            consumedList = [inferToken];
+          } else {
+            let normStartDate = '';
+            if (rec.leaveStartDate) {
+              const parts = String(rec.leaveStartDate).trim().split('T')[0].split(/[-/]/);
+              if (parts.length === 3) {
+                if (parts[0].length === 4) {
+                  normStartDate = `${parts[0]}-${parts[1].padStart(2, '0')}`;
+                } else if (parts[2].length === 4) {
+                  normStartDate = `${parts[2]}-${parts[1].padStart(2, '0')}`;
+                }
               }
             }
-          }
-          if (normStartDate) {
-            const startIdx = fyMonths.indexOf(normStartDate);
-            if (startIdx >= 0) {
-              for (let i = 0; i < netDays && startIdx + i < fyMonths.length; i++) {
-                consumedList.push(fyMonths[startIdx + i]);
-              }
-            } else {
+            if (normStartDate && fyMonthsSet.has(normStartDate)) {
               consumedList.push(normStartDate);
             }
           }
-        }
-      }
 
-      // If still fewer tokens than netDays, allocate from unconsumed fyMonths
-      while (consumedList.length < netDays) {
-        const nextAvail = fyMonths.find((m) => !tokenToLeaveIdMap.has(m) && !consumedList.includes(m));
-        if (nextAvail) {
-          consumedList.push(nextAvail);
-        } else {
-          consumedList.push(`MO_USED_${rec.leaveId}_${consumedList.length + 1}`);
+          // If still fewer tokens than netDays, allocate from unconsumed fyMonths of THIS financial year
+          while (consumedList.length < netDays) {
+            const nextAvail = fyMonths.find((m) => !tokenToLeaveIdMap.has(m) && !consumedList.includes(m));
+            if (nextAvail) {
+              consumedList.push(nextAvail);
+            } else {
+              consumedList.push(`MO_USED_${rec.leaveId}_${consumedList.length + 1}`);
+            }
+          }
         }
       }
 
@@ -591,12 +642,18 @@ export const extractConsumedMonthlyOffTokens = ({
       if (isMonthlyOffLeaveType(elt) && elt.days > 0) {
         if (Array.isArray(elt.consumedEntitlements) && elt.consumedEntitlements.length > 0) {
           elt.consumedEntitlements.forEach((token: string) => {
-            tokenToLeaveIdMap.set(token, `${ext.leaveId} (ext)`);
+            if (typeof token === 'string' && (getFinancialYearFromToken(token) === financialYearId || fyMonthsSet.has(token) || token.includes(financialYearId))) {
+              tokenToLeaveIdMap.set(token, `${ext.leaveId} (ext)`);
+            }
           });
         } else {
-          const meta = resolveMonthlyOffMetadata(elt);
-          if (meta) {
-            tokenToLeaveIdMap.set(getFinancialYearMonthToken(meta, financialYearId), `${ext.leaveId} (ext)`);
+          const extDate = ext.extensionStartDate || '';
+          const extFY = extDate ? getFinancialYearFromDate(extDate) : '';
+          if (extFY === financialYearId || (extDate >= startDate && extDate <= endDate)) {
+            const meta = resolveMonthlyOffMetadata(elt);
+            if (meta) {
+              tokenToLeaveIdMap.set(getFinancialYearMonthToken(meta, financialYearId), `${ext.leaveId} (ext)`);
+            }
           }
         }
       }
@@ -903,6 +960,7 @@ export const calculateEmployeeMonthlyOffTokens = ({
 
   // Compute direct net consumed days across all valid records for this employee in this FY
   const normEmpId = (employee?.employeeId || '').trim().toLowerCase();
+  const fyDateRange = getFinancialYearDateRange(financialYearId);
   const validRecords = leaveRecords.filter((rec) => {
     if (!rec) return false;
     const recEmpId = (rec.employeeId || (rec as any).empId || (rec as any).employee_id || '').trim().toLowerCase();
@@ -910,7 +968,11 @@ export const calculateEmployeeMonthlyOffTokens = ({
     if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
     const st = String(rec.status || '').trim().toLowerCase();
     if (st === 'cancelled' || st === 'rejected' || st === 'voided' || st === 'reversed') return false;
-    return true;
+
+    // Strict FY filter: ensure record belongs to this financial year
+    const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+    const inDateRange = rec.leaveStartDate && rec.leaveStartDate >= fyDateRange.startDate && rec.leaveStartDate <= fyDateRange.endDate;
+    return recFY === financialYearId || inDateRange;
   });
 
   const validRecordIds = new Set(validRecords.map((r) => r.leaveId));
@@ -946,6 +1008,19 @@ export const calculateEmployeeMonthlyOffTokens = ({
 
     allocations.forEach((slt) => {
       if (!isMonthlyOffLeaveType(slt)) return;
+
+      // Determine allocation financial year
+      const tok = Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements[0];
+      let allocFY = slt.financialYearId;
+      if (!allocFY && tok && typeof tok === 'string') {
+        allocFY = tok.startsWith('CF_') ? tok.split('_')[2] : getFinancialYearFromToken(tok);
+      }
+      if (!allocFY) {
+        allocFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+      }
+
+      if (allocFY !== financialYearId) return;
+
       const assigned = Number(slt.days || slt.deductedDays || rec.totalLeaveDays || 1);
       if (assigned <= 0) return;
       const closure = closureByLeaveId.get(rec.leaveId);
@@ -968,6 +1043,9 @@ export const calculateEmployeeMonthlyOffTokens = ({
     if (ext.employeeId !== employee?.employeeId) return;
     if (excludeLeaveId && ext.leaveId === excludeLeaveId) return;
     if (!validRecordIds.has(ext.leaveId)) return;
+    const extDate = ext.extensionStartDate || '';
+    const inExtFY = extDate && extDate >= fyDateRange.startDate && extDate <= fyDateRange.endDate;
+    if (!inExtFY) return;
     const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
     list.forEach((elt: any) => {
       if (isMonthlyOffLeaveType(elt) && elt.days > 0) {

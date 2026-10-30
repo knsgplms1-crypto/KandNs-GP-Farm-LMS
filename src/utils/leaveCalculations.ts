@@ -18,6 +18,7 @@ import {
   calculateEmployeeMonthlyOffTokens,
   extractConsumedMonthlyOffTokens,
   getFinancialYearMonths,
+  getFinancialYearFromToken,
   getCurrentEntitlementMonth,
   getMonthTokenDisplayName,
   getMonthlyOffDisplayName,
@@ -34,6 +35,7 @@ import {
   deriveGazettedEventDate,
   getGazettedEntitlementToken,
   validateGazettedEntitlementsSelection,
+  isGazettedCategory,
   type GazettedEntitlementInfo,
   type GazettedScheduleResult,
   type GazettedEntitlementState,
@@ -225,11 +227,28 @@ export const calculateAuthoritativeLeaveUsage = ({
     (leaveTypeId.startsWith('LT-MO') && leaveTypeId !== 'LT-003') ||
     isMonthlyOffCategory(leaveTypeId);
 
+  const isTargetGazetted = isGazettedCategory(leaveTypeId);
+
   const isMatchingAllocation = (item: any): boolean => {
     if (!item) return false;
     if (isTargetMO) {
       return isMonthlyOffLeaveType(item);
     }
+    if (isTargetGazetted) {
+      if (!isGazettedCategory(item)) return false;
+      const id = (item.leaveTypeId || item.id || '').trim();
+      const name = (item.leaveTypeName || item.name || item.eventName || '').trim();
+      if (id === leaveTypeId) return true;
+      if (name && name.toLowerCase() === leaveTypeId.toLowerCase()) return true;
+      return false;
+    }
+    // If target is Card Leaves (AL, CL, SL, etc.) - must NEVER match Monthly Off, Gazetted, or Islamic!
+    if (isMonthlyOffLeaveType(item) || isGazettedCategory(item)) return false;
+    const cat = (item.category || '').toLowerCase().trim();
+    if (cat.includes('islamic') || cat.includes('eid') || (item.leaveTypeId || '').includes('ISL') || (item.leaveTypeId || '').includes('EID')) {
+      return false;
+    }
+
     const id = (item.leaveTypeId || item.id || '').trim();
     const name = (item.leaveTypeName || item.name || '').trim();
     if (id === leaveTypeId) return true;
@@ -237,12 +256,12 @@ export const calculateAuthoritativeLeaveUsage = ({
     return false;
   };
 
-  // 1. Gather all valid LeaveRecords for this employee starting in this FY
+  // 1. Gather all valid LeaveRecords for this employee
   const validRecords = leaveRecords.filter((rec) => {
     if (rec.employeeId !== employeeId) return false;
     const st = String(rec.status || '').trim();
     if (st === 'Cancelled' || st === 'Rejected' || st === 'Voided' || st === 'Reversed') return false;
-    return rec.leaveStartDate >= startDate && rec.leaveStartDate <= endDate;
+    return true;
   });
 
   const validRecordIds = new Set(validRecords.map((r) => r.leaveId));
@@ -263,6 +282,24 @@ export const calculateAuthoritativeLeaveUsage = ({
 
     allocations.forEach((slt) => {
       if (isMatchingAllocation(slt)) {
+        // Verify allocation belongs to target financialYearId
+        const tok = Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements[0];
+        let allocFY = slt.financialYearId;
+        if (!allocFY && tok && typeof tok === 'string') {
+          if (tok.startsWith('CF_')) {
+            allocFY = tok.split('_')[2];
+          } else if (tok.includes('_')) {
+            allocFY = tok.split('_')[0];
+          } else if (tok.match(/^\d{4}-\d{2}$/)) {
+            allocFY = getFinancialYearFromToken(tok);
+          }
+        }
+        if (!allocFY) {
+          allocFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+        }
+
+        if (financialYearId && allocFY !== financialYearId) return;
+
         const d = Number(slt.days || slt.deductedDays || 0);
         if (d > 0) {
           assignedDays += d;

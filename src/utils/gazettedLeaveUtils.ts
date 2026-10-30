@@ -16,6 +16,7 @@ export type GazettedEntitlementState = 'LOCKED' | 'EARNED_AVAILABLE' | 'CONSUMED
 
 export interface GazettedEntitlementInfo {
   token: string; // e.g. "FY-2026-27_LT-019" or "CF_FY-2025-26_FY-2026-27_LT-019"
+  eventId?: string;
   leaveTypeId: string;
   leaveTypeName: string;
   category: string;
@@ -70,10 +71,39 @@ export const KNOWN_GAZETTED_FIXED_DATES: Record<string, { month: number; day: nu
 /**
  * Checks whether a LeaveType or category string is in the Gazetted Leaves category.
  */
-export const isGazettedCategory = (lt?: LeaveType | { category?: string } | string | null): boolean => {
+export const isGazettedCategory = (lt?: LeaveType | { category?: string; leaveTypeId?: string; leaveCode?: string; leaveTypeName?: string } | string | null): boolean => {
   if (!lt) return false;
-  const cat = typeof lt === 'string' ? lt.toLowerCase().trim() : (lt.category || '').toLowerCase().trim();
-  return cat.includes('gazetted') || cat === 'gazetted leaves' || cat === 'gazetted leave';
+  if (typeof lt === 'object') {
+    const id = (lt.leaveTypeId || '').toUpperCase().trim();
+    const cat = (lt.category || '').toLowerCase().trim();
+    const code = (lt.leaveCode || '').toUpperCase().trim();
+    const name = (lt.leaveTypeName || '').toLowerCase().trim();
+
+    // STRICT NEGATIVE: Card Leaves, Monthly Off, and Islamic Holidays are NEVER Gazetted!
+    if (
+      id === 'LT-001' || id === 'LT-002' || id === 'LT-003' || id === 'LT-004' || id === 'LT-005' ||
+      id.startsWith('LT-MO') || id.startsWith('LT-ISL') ||
+      code === 'AL' || code === 'CL' || code === 'SL' || code === 'LWP' || code === 'MO' ||
+      cat === 'card leaves' || cat === 'monthly off leaves' || cat === 'islamic holidays' || cat === 'eid leaves' ||
+      name === 'al' || name === 'annual leave' || name === 'annual leaves' ||
+      name === 'cl' || name === 'casual leave' || name === 'sl' || name === 'sick leave' ||
+      name === 'lwp' || name === 'leave without pay' || name === 'card leave' || name === 'card leaves' ||
+      name.includes('monthly off') || name.includes('islamic') || name.includes('eid') ||
+      name === 'muharram' || name === 'rabi_ul_awwal' || name === 'eid_ul_fitr' || name === 'eid_ul_adha'
+    ) {
+      return false;
+    }
+    return cat.includes('gazetted') || cat === 'gazetted leaves' || cat === 'gazetted leave' || id.startsWith('LT-GZ') || name.includes('gazetted');
+  }
+  const str = String(lt).toLowerCase().trim();
+  if (
+    str === 'card leaves' || str === 'monthly off leaves' || str === 'islamic holidays' || str === 'eid leaves' ||
+    str === 'lt-001' || str === 'lt-002' || str === 'lt-003' || str === 'lt-004' || str === 'lt-005' ||
+    str.startsWith('lt-mo') || str.startsWith('lt-isl')
+  ) {
+    return false;
+  }
+  return str.includes('gazetted') || str === 'gazetted leaves' || str === 'gazetted leave';
 };
 
 /**
@@ -316,7 +346,7 @@ export const extractConsumedGazettedTokens = ({
     if (!rec.selectedLeaveTypes || !Array.isArray(rec.selectedLeaveTypes)) return;
 
     rec.selectedLeaveTypes.forEach((slt) => {
-      const isGazetted = gazettedLeaveTypeIds.has(slt.leaveTypeId);
+      const isGazetted = isGazettedCategory(slt) || gazettedLeaveTypeIds.has(slt.leaveTypeId);
       if (!isGazetted || slt.days <= 0) return;
 
       const closure = closureByLeaveId.get(rec.leaveId);
@@ -328,38 +358,62 @@ export const extractConsumedGazettedTokens = ({
       if (Array.isArray(slt.consumedEntitlements) && slt.consumedEntitlements.length > 0) {
         slt.consumedEntitlements.forEach((tok) => {
           if (!restoredTokensSet.has(tok)) {
-            tokenToLeaveIdMap.set(tok, rec.leaveId);
-          }
-        });
-      } else if (rec.leaveStartDate >= startDate && rec.leaveStartDate <= endDate) {
-        // Fallback for historical records: default token is current FY token
-        const defaultToken = getGazettedEntitlementToken(financialYearId, slt.leaveTypeId);
-        let isConsumed = true;
+            let tokFY = '';
+            if (tok.startsWith('CF_')) {
+              const parts = tok.split('_');
+              tokFY = parts[2] || '';
+            } else if (tok.includes('_')) {
+              tokFY = tok.split('_')[0];
+            }
+            const sltFY = slt.financialYearId || (rec as any).financialYearId;
 
-        // Check if closure restored this Gazetted token
-        if (closure && closure.unusedDaysRestored > 0) {
-          if (restoredTokensSet.has(defaultToken)) {
-            isConsumed = false;
-          } else {
-            // If restored count covers this item, mark as restored
-            let remainingToRestore = closure.unusedDaysRestored;
-            for (let i = rec.selectedLeaveTypes.length - 1; i >= 0 && remainingToRestore > 0; i--) {
-              const item = rec.selectedLeaveTypes[i];
-              const restoreAmt = Math.min(item.days, remainingToRestore);
-              if (item.leaveTypeId === slt.leaveTypeId && restoreAmt >= slt.days) {
-                isConsumed = false;
+            // Strict check: if token has an explicit FY prefix, it MUST match financialYearId
+            const belongsToFY = tokFY
+              ? tokFY === financialYearId
+              : (sltFY ? sltFY === financialYearId : (rec.leaveStartDate >= startDate && rec.leaveStartDate <= endDate));
+
+            if (belongsToFY) {
+              tokenToLeaveIdMap.set(tok, rec.leaveId);
+              if (sltFY === financialYearId || tokFY === financialYearId) {
+                const defaultToken = getGazettedEntitlementToken(financialYearId, slt.leaveTypeId);
+                tokenToLeaveIdMap.set(defaultToken, rec.leaveId);
               }
-              remainingToRestore -= restoreAmt;
             }
           }
-        }
+        });
+      } else {
+        const sltFY = slt.financialYearId || (rec as any).financialYearId;
+        const recFY = sltFY || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+        if (recFY === financialYearId) {
+          // Fallback for historical records: default token is current FY token
+          const defaultToken = getGazettedEntitlementToken(financialYearId, slt.leaveTypeId);
+          let isConsumed = true;
 
-        if (isConsumed) {
-          tokenToLeaveIdMap.set(defaultToken, rec.leaveId);
-          // If slt.days >= 2 in historical records without explicit tokens, also mark CF token as consumed
-          if (slt.days >= 2) {
-            const cfToken = getCarriedForwardGazettedToken(getPreviousFinancialYearId(financialYearId), financialYearId, slt.leaveTypeId);
-            tokenToLeaveIdMap.set(cfToken, rec.leaveId);
+          // Check if closure restored this Gazetted token
+          if (closure && closure.unusedDaysRestored > 0) {
+            if (restoredTokensSet.has(defaultToken)) {
+              isConsumed = false;
+            } else {
+              // If restored count covers this item, mark as restored
+              let remainingToRestore = closure.unusedDaysRestored;
+              for (let i = rec.selectedLeaveTypes.length - 1; i >= 0 && remainingToRestore > 0; i--) {
+                const item = rec.selectedLeaveTypes[i];
+                const restoreAmt = Math.min(item.days, remainingToRestore);
+                if (item.leaveTypeId === slt.leaveTypeId && restoreAmt >= slt.days) {
+                  isConsumed = false;
+                }
+                remainingToRestore -= restoreAmt;
+              }
+            }
+          }
+
+          if (isConsumed) {
+            tokenToLeaveIdMap.set(defaultToken, rec.leaveId);
+            // If slt.days >= 2 in historical records without explicit tokens, also mark CF token as consumed
+            if (slt.days >= 2) {
+              const cfToken = getCarriedForwardGazettedToken(getPreviousFinancialYearId(financialYearId), financialYearId, slt.leaveTypeId);
+              tokenToLeaveIdMap.set(cfToken, rec.leaveId);
+            }
           }
         }
       }

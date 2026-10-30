@@ -35,6 +35,7 @@ import {
   resolveMonthlyOffMetadata,
   CANONICAL_MONTH_MAPPINGS,
   getPreviousFinancialYearId,
+  getFinancialYearMonthToken,
 } from '../../utils/monthlyOffUtils';
 import {
   calculateEmployeeGazettedEntitlements,
@@ -694,8 +695,8 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     });
 
     CANONICAL_MONTH_MAPPINGS.forEach((meta) => {
-      const prevToken = `${prevFY.slice(3, 7)}-${meta.monthToken}`;
-      const curToken = `${selectedFY.slice(3, 7)}-${meta.monthToken}`;
+      const prevToken = getFinancialYearMonthToken(meta, prevFY);
+      const curToken = getFinancialYearMonthToken(meta, selectedFY);
 
       const getStatusText = (schedule: typeof curMoSchedule, tokStr: string) => {
         const forfeitRec = forfeitureRecords.find(
@@ -706,7 +707,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         );
         if (forfeitRec) return 'Forfeited — 1 Day';
 
-        const tok = schedule.tokens.find((t) => t.token.includes(meta.monthToken));
+        const tok = schedule.tokens.find((t) => t.token === tokStr || t.orderInFY === meta.fyMonthOrder);
         if (tok?.state === 'CONSUMED') return 'Assigned — 1 Day';
         if (tok?.state === 'EARNED_AVAILABLE') return 'Available — 1 Day';
         return '';
@@ -773,7 +774,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         if (forfeit) return 'Forfeited — 1 Day';
 
         const ent = schedule.entitlements.find(
-          (e) => e.leaveTypeId === lt.leaveTypeId || e.leaveTypeName === lt.leaveTypeName
+          (e) => (e.leaveTypeId === lt.leaveTypeId || e.leaveTypeName === lt.leaveTypeName) && !e.isCarriedForward && (e.financialYearId === fyId || !e.financialYearId)
         );
         if (ent?.state === 'CONSUMED') return 'Assigned — 1 Day';
         if (ent?.state === 'EARNED_AVAILABLE') return 'Available — 1 Day';
@@ -1408,8 +1409,8 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
                   {CANONICAL_MONTH_MAPPINGS.map((meta) => {
-                    const prevTokenStr = `${prevFY.slice(3, 7)}-${meta.monthToken}`;
-                    const curTokenStr = `${activeDetailFY.slice(3, 7)}-${meta.monthToken}`;
+                    const prevTokenStr = getFinancialYearMonthToken(meta, prevFY);
+                    const curTokenStr = getFinancialYearMonthToken(meta, activeDetailFY);
 
                     const renderStatusBadge = (
                       schedule: typeof curMoSchedule,
@@ -1430,7 +1431,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                       }
 
                       const tok = schedule.tokens.find((t) =>
-                        t.token.includes(meta.monthToken)
+                        t.token === tokStr || t.orderInFY === meta.fyMonthOrder
                       );
                       if (tok?.state === 'CONSUMED') {
                         return (
@@ -1508,8 +1509,9 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
                       const ent = schedule.entitlements.find(
                         (e) =>
-                          e.leaveTypeId === lt.leaveTypeId ||
-                          e.leaveTypeName === lt.leaveTypeName
+                          (e.leaveTypeId === lt.leaveTypeId || e.leaveTypeName === lt.leaveTypeName) &&
+                          !e.isCarriedForward &&
+                          (e.financialYearId === fyId || !e.financialYearId)
                       );
                       if (ent?.state === 'CONSUMED') {
                         return (

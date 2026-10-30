@@ -55,6 +55,7 @@ import {
   getMonthTokenDisplayName,
   getMonthlyOffDisplayName,
   isMonthlyOffLeaveType,
+  isMonthlyOffCategory,
   getMonthlyOffMinimumServiceDays,
   getMonthTokenEndDate,
 } from '../../utils/monthlyOffUtils';
@@ -84,6 +85,7 @@ import {
   GazettedScheduleResult,
   GazettedEntitlementInfo,
   deriveGazettedEventDate,
+  isGazettedCategory,
 } from '../../utils/gazettedLeaveUtils';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../../constants';
 import {
@@ -950,26 +952,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
 
   // Dynamic Categorization of Leave Types
-  const isCardCategory = (lt: LeaveType) => {
+  const isCardCategory = (lt?: LeaveType | null) => {
+    if (!lt) return false;
     const c = (lt.category || '').toLowerCase();
     return c.includes('card');
   };
-  const isMonthlyCategory = (lt: LeaveType) => {
-    const c = (lt.category || '').toLowerCase();
-    return c.includes('monthly');
+  const isMonthlyCategory = (lt?: LeaveType | null) => {
+    if (!lt) return false;
+    return isMonthlyOffLeaveType(lt) || isMonthlyOffCategory(lt.category);
   };
-  const isGazettedCategory = (lt: LeaveType) => {
-    const c = (lt.category || '').toLowerCase();
-    return c.includes('gazetted') || c === 'gazetted leaves';
-  };
-  const isEidIslamicCategory = (lt: LeaveType) => {
-    const c = (lt.category || '').toLowerCase();
-    return c.includes('islamic') || c.includes('eid');
+  const isEidIslamicCategoryLocal = (lt?: LeaveType | null) => {
+    if (!lt) return false;
+    return isEidIslamicCategory(lt.category) || isEidIslamicCategory(lt);
   };
 
   const cardLeaves = leaveTypes.filter(isCardCategory);
   const monthlyLeaves = leaveTypes.filter(isMonthlyCategory);
-  const gazettedLeaves = leaveTypes.filter(isGazettedCategory);
+  const gazettedLeaves = leaveTypes.filter((lt) => isGazettedCategory(lt));
 
   // Authoritative dynamic list of eligible Islamic Leave Types from Leave Type Management
   const eligibleIslamicLeaveTypes = React.useMemo(() => {
@@ -2675,15 +2674,22 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         // Non-Quota Category 2: Gazetted Public Holidays
         if (isGaz && selectedGazettedTokens.length > 0) {
           const gazTokensForThisLT = selectedGazettedTokens.filter((tok) => {
-            const e = gazettedSchedule?.entitlements.find((x) => x.token === tok);
-            return e ? e.leaveTypeId === ltId : tok.includes(ltId);
+            const e = gazettedSchedule?.entitlements.find((x) => x.token === tok || (x as any).eventId === tok);
+            return e ? e.leaveTypeId === ltId : (tok.includes(ltId) || tok.endsWith(ltId));
           });
 
           for (const tok of gazTokensForThisLT) {
-            const tokEnt = gazettedSchedule?.entitlements.find((e) => e.token === tok);
+            const tokEnt = gazettedSchedule?.entitlements.find((e) => e.token === tok || (e as any).eventId === tok);
             const holidayName = tokEnt?.leaveTypeName || lt?.leaveTypeName || ltId;
             const tokFY = tokEnt?.financialYearId || (tok.startsWith('FY-') ? tok.split('_')[0] : targetFYId);
             const eventDate = tokEnt?.eventDate;
+
+            const consumedTokens = Array.from(new Set([
+              tok,
+              tokEnt?.token,
+              (tokEnt as any)?.eventId,
+              tok.startsWith(`${tokFY}_`) ? tok.replace(`${tokFY}_`, '') : null,
+            ].filter(Boolean) as string[]));
 
             const detail: ChildLeaveDetail = {
               leaveTypeId: ltId,
@@ -2692,7 +2698,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               previousBalance: '—',
               deductedDays: 1,
               remainingBalance: '—',
-              consumedEntitlements: [tok],
+              consumedEntitlements: consumedTokens,
               category: 'Gazetted Leaves',
               financialYearId: tokEnt?.isCarriedForward ? (tokEnt.sourceFinancialYearId || prevFYId) : tokFY,
               eventName: holidayName,
@@ -2709,7 +2715,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               previousBalance: '—',
               deductedDays: 1,
               remainingBalance: '—',
-              consumedEntitlements: [tok],
+              consumedEntitlements: consumedTokens,
               category: 'Gazetted Leaves',
               financialYearId: tokEnt?.isCarriedForward ? (tokEnt.sourceFinancialYearId || prevFYId) : tokFY,
               eventName: holidayName,
@@ -4268,24 +4274,67 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               const prevMonths = getFinancialYearMonths(prevFYId);
               const curMonths = getFinancialYearMonths(targetFYId);
 
-              const getStatus = (token: string): 'Pending' | 'Assigned' | 'Forfeited' => {
+              const getStatus = (token: string, fyId: string): 'Pending' | 'Assigned' | 'Forfeited' => {
                 const fKey1 = token;
                 const fKey2 = `${selectedEmployee.employeeId}_${token}`;
-                if (employeeForfeitures[fKey1] || employeeForfeitures[fKey2]) return 'Forfeited';
+                const fKey3 = `${selectedEmployee.employeeId}_${fyId}_${token}`;
+                if (
+                  employeeForfeitures[fKey1] ||
+                  employeeForfeitures[fKey2] ||
+                  employeeForfeitures[fKey3] ||
+                  (monthlyOffSchedule as any)?.forfeitedTokens?.includes(token)
+                ) {
+                  return 'Forfeited';
+                }
+
+                // Check authoritative monthlyOffSchedule
+                const schedToken = monthlyOffSchedule?.tokens?.find(
+                  (t) => t.token === token && (t.financialYearId === fyId || !t.financialYearId)
+                );
+                if (schedToken && (schedToken.state === 'CONSUMED' || (schedToken.state as string) === 'ASSIGNED')) {
+                  return 'Assigned';
+                }
+                if (monthlyOffSchedule?.consumedTokens?.includes(token)) {
+                  const tMatch = monthlyOffSchedule.tokens.find((t) => t.token === token);
+                  if (!tMatch || tMatch.financialYearId === fyId) {
+                    return 'Assigned';
+                  }
+                }
+
+                const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(fyId);
 
                 const assigned = allLeaveRecords.some((rec) => {
                   if (!rec || rec.employeeId !== selectedEmployee.employeeId) return false;
                   const st = String(rec.status || '').toLowerCase();
                   if (st === 'cancelled' || st === 'rejected') return false;
+
+                  const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+                  const recMatchesFY = !recFY || recFY === fyId || (rec.leaveStartDate && rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd);
+
                   const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
-                  return allocs.some((a: any) => a && (a.token === token || (Array.isArray(a.consumedEntitlements) && a.consumedEntitlements.includes(token)))) ||
-                    (rec as any).consumedEntitlements?.includes(token);
+                  return allocs.some((a: any) => {
+                    if (!a) return false;
+                    const isMo = isMonthlyOffCategory(a.category || a.leaveTypeName) || isMonthlyOffLeaveType(a);
+                    if (!isMo) return false;
+
+                    const allocFY = a.financialYearId || recFY;
+                    if (allocFY && allocFY !== fyId) return false;
+
+                    return (
+                      a.token === token ||
+                      (Array.isArray(a.consumedEntitlements) && a.consumedEntitlements.includes(token))
+                    );
+                  }) || (
+                    (isMonthlyOffCategory((rec as any).category) || isMonthlyOffLeaveType(rec)) &&
+                    recMatchesFY &&
+                    (rec as any).consumedEntitlements?.includes(token)
+                  );
                 });
                 return assigned ? 'Assigned' : 'Pending';
               };
 
               const renderMonthCard = (token: string, fyId: string) => {
-                const status = getStatus(token);
+                const status = getStatus(token, fyId);
                 const isSelected = selectedMonthlyOffTokens.includes(token);
                 const monthName = getMonthTokenDisplayName(token);
                 const moMinService = getMonthlyOffMinimumServiceDays(leaveTypes, token);
@@ -4325,7 +4374,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 }
 
                 // Also consult monthlyOffSchedule tokens if present
-                const scheduledToken = monthlyOffSchedule?.tokens.find((t) => t.token === token);
+                const scheduledToken = monthlyOffSchedule?.tokens.find(
+                  (t) => t.token === token && (t.financialYearId === fyId || !t.financialYearId)
+                ) || monthlyOffSchedule?.tokens.find((t) => t.token === token);
                 if (scheduledToken && scheduledToken.state === 'LOCKED') {
                   isEligible = false;
                   if (!ineligibleReason && scheduledToken.lockReason) {
@@ -4615,6 +4666,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                   list.push({
                     eventId: evId,
+                    rawEventId: rawEvId,
                     leaveTypeId: lt.leaveTypeId,
                     eventName,
                     eventDate,
@@ -4628,33 +4680,87 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               const prevEvents = buildFyGazEvents(prevFYId);
               const curEvents = buildFyGazEvents(targetFYId);
 
-              const getGazStatus = (evId: string, ltId: string): 'Pending' | 'Assigned' | 'Forfeited' => {
+              const getGazStatus = (ev: any, fyId: string): 'Pending' | 'Assigned' | 'Forfeited' => {
+                const evId = ev.eventId;
+                const ltId = ev.leaveTypeId;
+                const rawEvId = ev.rawEventId || evId;
+
                 const fKey1 = evId;
                 const fKey2 = `${selectedEmployee.employeeId}_${evId}`;
-                const fKey3 = ltId;
-                const fKey4 = `${selectedEmployee.employeeId}_${ltId}`;
-                if (employeeForfeitures[fKey1] || employeeForfeitures[fKey2] || employeeForfeitures[fKey3] || employeeForfeitures[fKey4]) return 'Forfeited';
+                const fKeyFyLt = `${selectedEmployee.employeeId}_${fyId}_${ltId}`;
+                const fKeyFyRaw = `${selectedEmployee.employeeId}_${fyId}_${rawEvId}`;
+
+                if (
+                  employeeForfeitures[fKey1] ||
+                  employeeForfeitures[fKey2] ||
+                  employeeForfeitures[fKeyFyLt] ||
+                  employeeForfeitures[fKeyFyRaw] ||
+                  (gazettedSchedule as any)?.forfeitedEvents?.includes(evId)
+                ) {
+                  return 'Forfeited';
+                }
+
+                // Check authoritative gazettedSchedule
+                const schedEnt = gazettedSchedule?.entitlements?.find(
+                  (e) => (e.eventId === evId || (e.leaveTypeId === ltId && e.financialYearId === fyId)) && !e.isCarriedForward
+                );
+                if (schedEnt && (schedEnt.state === 'CONSUMED' || (schedEnt.state as string) === 'ASSIGNED')) {
+                  return 'Assigned';
+                }
+                if ((gazettedSchedule as any)?.assignedEvents?.includes(evId)) {
+                  return 'Assigned';
+                }
+
+                // Check allLeaveRecords strictly within fyId and Gazetted category
+                const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(fyId);
 
                 const assigned = allLeaveRecords.some((rec) => {
                   if (!rec || rec.employeeId !== selectedEmployee.employeeId) return false;
                   const st = String(rec.status || '').toLowerCase();
                   if (st === 'cancelled' || st === 'rejected') return false;
+
+                  const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+                  const recMatchesFY = !recFY || recFY === fyId || (rec.leaveStartDate && rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd);
+
                   const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
-                  return allocs.some((a: any) => a && (
-                    a.token === evId ||
-                    a.opportunityId === evId ||
-                    a.leaveTypeId === evId ||
-                    a.leaveTypeId === ltId ||
-                    a.eventName === evId ||
-                    (Array.isArray(a.consumedEntitlements) && (a.consumedEntitlements.includes(evId) || a.consumedEntitlements.includes(ltId)))
-                  ));
+                  return allocs.some((a: any) => {
+                    if (!a) return false;
+                    const isGaz = isGazettedCategory(a.category || a.leaveTypeName) || isGazettedCategory((rec as any).category);
+                    if (!isGaz) return false;
+
+                    const allocFY = a.financialYearId || recFY;
+                    if (allocFY && allocFY !== fyId) return false;
+
+                    if (!allocFY && a.startDate && (a.startDate < fyStart || a.startDate > fyEnd)) {
+                      return false;
+                    }
+
+                    if (a.token === evId || a.opportunityId === evId || a.eventId === evId) return true;
+                    if (Array.isArray(a.consumedEntitlements) && (a.consumedEntitlements.includes(evId) || a.consumedEntitlements.includes(rawEvId))) return true;
+
+                    // Match by leaveTypeId ONLY when allocation is explicitly in this FY
+                    if (allocFY === fyId && a.leaveTypeId === ltId) {
+                      if (a.eventDate && ev.eventDate && a.eventDate === ev.eventDate) return true;
+                      if (!a.eventDate && (a.token === ltId || !a.token)) return true;
+                    }
+
+                    return false;
+                  }) || (
+                    isGazettedCategory((rec as any).category) &&
+                    recMatchesFY &&
+                    (
+                      (rec as any).token === evId ||
+                      (Array.isArray((rec as any).consumedEntitlements) && ((rec as any).consumedEntitlements.includes(evId) || (rec as any).consumedEntitlements.includes(rawEvId))) ||
+                      ((rec as any).leaveTypeId === ltId && recFY === fyId)
+                    )
+                  );
                 });
                 return assigned ? 'Assigned' : 'Pending';
               };
 
               const renderGazCard = (ev: any, fyId: string) => {
                 const evId = ev.eventId;
-                const status = getGazStatus(evId, ev.leaveTypeId);
+                const status = getGazStatus(ev, fyId);
                 const isSelected = selectedGazettedTokens.includes(evId);
                 const lt = ev.leaveType;
                 const gregDate = ev.eventDate || '';
