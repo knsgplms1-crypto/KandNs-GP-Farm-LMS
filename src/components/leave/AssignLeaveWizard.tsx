@@ -97,6 +97,8 @@ import {
   getActiveOrLatestScheduledLeaveEndDate,
   checkComprehensiveLeaveOverlap,
   formatPeriodDate,
+  getNextCalendarDay,
+  calculateSmartDefaultLeaveStartDate,
 } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
@@ -677,16 +679,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       };
     }
 
-    // Auto-populate last return date
-    const returnedRecords = allLeaveRecords.filter(
-      (r) => r.employeeId === selectedEmpId && r.status === 'Returned' && r.actualReturnDate
-    );
-    if (returnedRecords.length > 0) {
-      returnedRecords.sort((a, b) => new Date(b.actualReturnDate!).getTime() - new Date(a.actualReturnDate!).getTime());
-      setLastReturnFromLastLeaveDate(returnedRecords[0].actualReturnDate!);
-    } else {
-      setLastReturnFromLastLeaveDate('');
-    }
 
     const emp = employees.find((e) => e.employeeId === selectedEmpId);
     setSelectedEmployee(emp || null);
@@ -1342,6 +1334,89 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       extensions: employeeExtensions,
     });
   }, [selectedEmpId, allLeaveRecords, employeeClosures, employeeExtensions]);
+
+  // Authoritative Last Return Date & Days on Duty calculation for selected employee (Part 1, Change 1)
+  const lastReturnInfo = React.useMemo(() => {
+    if (!selectedEmpId) return { formatted: '', daysOnDuty: 0, rawDate: '' };
+
+    const normEmpId = selectedEmpId.trim().toLowerCase();
+    const closedReturnDates: string[] = [];
+
+    const processRecordForClosure = (rec: any) => {
+      if (!rec) return;
+      const emp = String(rec.employeeId || '').trim().toLowerCase();
+      if (emp !== normEmpId) return;
+
+      if (rec.actualReturnDate) {
+        const st = String(rec.status || '').toLowerCase();
+        if (st === 'returned' || st === 'closed' || employeeClosures.some((c) => c.leaveId === rec.leaveId)) {
+          closedReturnDates.push(rec.actualReturnDate);
+        }
+      }
+    };
+
+    (allLeaveRecords || []).forEach(processRecordForClosure);
+    (employeeTransactions || []).forEach(processRecordForClosure);
+    (employeeClosures || []).forEach((c) => {
+      if (c.employeeId && String(c.employeeId).trim().toLowerCase() === normEmpId && c.actualReturnDate) {
+        closedReturnDates.push(c.actualReturnDate);
+      }
+    });
+
+    if (closedReturnDates.length === 0) {
+      return { formatted: '', daysOnDuty: 0, rawDate: '' };
+    }
+
+    // Sort descending by ISO date
+    closedReturnDates.sort((a, b) => {
+      const isoA = parseDateToISO(a) || a;
+      const isoB = parseDateToISO(b) || b;
+      return isoB.localeCompare(isoA);
+    });
+
+    const latestReturnIso = parseDateToISO(closedReturnDates[0]) || closedReturnDates[0];
+    const todayIso = new Date().toISOString().split('T')[0];
+
+    const retDate = new Date(latestReturnIso);
+    const todayDate = new Date(todayIso);
+    const diffTime = todayDate.getTime() - retDate.getTime();
+    const diffDays = Math.floor(diffTime / (1000 * 3600 * 24));
+    const daysOnDuty = Math.max(0, diffDays);
+
+    const displayDateStr = formatPeriodDate(latestReturnIso);
+    const fullDisplay = `${displayDateStr} (${daysOnDuty} Days on Duty)`;
+
+    return {
+      formatted: fullDisplay,
+      daysOnDuty,
+      rawDate: latestReturnIso,
+    };
+  }, [selectedEmpId, allLeaveRecords, employeeTransactions, employeeClosures]);
+
+  // Smart Default Leave Start Date calculation (Part 1, Change 2)
+  const calculatedSmartDefaultDate = React.useMemo(() => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    return calculateSmartDefaultLeaveStartDate(selectedEmpId, allLeaveRecords, employeeTransactions, todayIso);
+  }, [selectedEmpId, allLeaveRecords, employeeTransactions]);
+
+  const lastAutoSetEmpIdRef = React.useRef<string | null>(null);
+  const lastAutoSetDateRef = React.useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedEmpId) {
+      lastAutoSetEmpIdRef.current = null;
+      lastAutoSetDateRef.current = null;
+      const todayIso = new Date().toISOString().split('T')[0];
+      setLeaveStartDate(getNextCalendarDay(todayIso));
+    } else {
+      if (lastAutoSetEmpIdRef.current !== selectedEmpId || lastAutoSetDateRef.current !== calculatedSmartDefaultDate) {
+        lastAutoSetEmpIdRef.current = selectedEmpId;
+        lastAutoSetDateRef.current = calculatedSmartDefaultDate;
+        setLeaveStartDate(calculatedSmartDefaultDate);
+      }
+    }
+  }, [selectedEmpId, calculatedSmartDefaultDate]);
+
 
   // Comprehensive Overlap Check for selected employee and proposed leaveStartDate (Requirement 2)
   const comprehensiveOverlap = React.useMemo(() => {
@@ -4146,9 +4221,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 </label>
                 <input
                   type="text"
-                  value={lastReturnFromLastLeaveDate ? formatDateToDDMonYYYY(lastReturnFromLastLeaveDate) : ''}
+                  value={lastReturnInfo.formatted}
                   readOnly
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-500 cursor-not-allowed"
+                  placeholder=""
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-500 cursor-not-allowed font-medium"
                 />
               </div>
               <div>

@@ -147,22 +147,14 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
         {/* Content */}
         <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
           {/* Status Bar */}
-          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl grid grid-cols-2 gap-3 text-xs">
             <div>
               <span className="text-slate-500 block text-[10px]">Leave Status</span>
               <span className="font-bold text-slate-800 mt-0.5 inline-block">{record.status}</span>
             </div>
             <div>
-              <span className="text-slate-500 block text-[10px]">Total Leave Duration</span>
+              <span className="text-slate-500 block text-[10px]">Total Leaves Duration</span>
               <span className="font-mono font-bold text-blue-700 text-sm">{record.totalLeaveDays} Days</span>
-            </div>
-            <div>
-              <span className="text-slate-500 block text-[10px]">Relief Status</span>
-              <span className="font-medium text-slate-700">{record.relief || 'Relief Arranged'}</span>
-            </div>
-            <div>
-              <span className="text-slate-500 block text-[10px]">Sanction Status</span>
-              <span className="font-bold text-emerald-700">{record.sanctioned || 'Sanctioned'}</span>
             </div>
           </div>
 

@@ -507,6 +507,73 @@ export function getPreviousCalendarDay(dateStr: string): string {
 }
 
 /**
+ * Returns the calendar day immediately following the given date (ISO 'YYYY-MM-DD').
+ */
+export function getNextCalendarDay(dateStr: string): string {
+  const iso = parseDateToISO(dateStr);
+  if (!iso) return dateStr;
+  const [y, m, d] = iso.split('-').map(Number);
+  const nextDate = new Date(y, m - 1, d + 1);
+  const ny = nextDate.getFullYear();
+  const nm = String(nextDate.getMonth() + 1).padStart(2, '0');
+  const nd = String(nextDate.getDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+
+/**
+ * Calculates smart default Leave Start Date based on an employee's existing Leave Transactions.
+ * Logic:
+ * - Scenario A: No valid previous Leave Transactions -> Current Local Date + 1 Day.
+ * - Scenario B: Latest Leave End Date is today or in the future -> Latest Leave End Date + 1 Day.
+ * - Scenario C: All previous leaves ended in the past (< today) -> Current Local Date + 1 Day.
+ * Excludes Cancelled, Rejected, or Deleted records.
+ */
+export function calculateSmartDefaultLeaveStartDate(
+  employeeId: string,
+  records: any[],
+  transactions: any[],
+  todayIso: string = new Date().toISOString().split('T')[0]
+): string {
+  const tomorrowIso = getNextCalendarDay(todayIso);
+  if (!employeeId) return tomorrowIso;
+
+  const normEmpId = employeeId.trim().toLowerCase();
+  const validEndDates: string[] = [];
+
+  const processRecord = (rec: any) => {
+    if (!rec) return;
+    const emp = String(rec.employeeId || '').trim().toLowerCase();
+    if (emp !== normEmpId) return;
+
+    const st = String(rec.status || '').toLowerCase();
+    if (st === 'cancelled' || st === 'rejected' || st === 'deleted') return;
+
+    const endDateIso = getRecordActualLeaveEndDate(rec);
+    if (endDateIso) {
+      validEndDates.push(endDateIso);
+    }
+  };
+
+  (records || []).forEach(processRecord);
+  (transactions || []).forEach(processRecord);
+
+  if (validEndDates.length === 0) {
+    return tomorrowIso;
+  }
+
+  // Find latest Leave End Date
+  validEndDates.sort((a, b) => b.localeCompare(a));
+  const latestLeaveEndDate = validEndDates[0];
+
+  if (latestLeaveEndDate >= todayIso) {
+    return getNextCalendarDay(latestLeaveEndDate);
+  } else {
+    return tomorrowIso;
+  }
+}
+
+
+/**
  * Resolves the Active Leave End Date for an employee.
  * Rules:
  * 1. If the employee has an active leave and no later scheduled leave, returns the active leave's end date.
