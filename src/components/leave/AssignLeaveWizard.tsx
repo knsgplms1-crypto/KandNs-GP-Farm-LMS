@@ -98,6 +98,8 @@ import {
   checkComprehensiveLeaveOverlap,
   formatPeriodDate,
   getNextCalendarDay,
+  getPreviousCalendarDay,
+  getRecordActualLeaveEndDate,
   calculateSmartDefaultLeaveStartDate,
 } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
@@ -1335,63 +1337,192 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     });
   }, [selectedEmpId, allLeaveRecords, employeeClosures, employeeExtensions]);
 
-  // Authoritative Last Return Date & Days on Duty calculation for selected employee (Part 1, Change 1)
-  const lastReturnInfo = React.useMemo(() => {
-    if (!selectedEmpId) return { formatted: '', daysOnDuty: 0, rawDate: '' };
+  // Authoritative Duty Status & Return Info calculation for selected employee
+  const dutyStatusInfo = React.useMemo(() => {
+    if (!selectedEmpId) {
+      return {
+        isOnLeave: false,
+        lastReturnDateDisplay: 'N/A',
+        daysOnDutyDisplay: '0 Days',
+        expectedReturnDateDisplay: 'N/A',
+        remainingLeaveDays: 0,
+      };
+    }
 
     const normEmpId = selectedEmpId.trim().toLowerCase();
+    const todayIso = new Date().toISOString().split('T')[0];
+
+    const closedLeaveIds = new Set<string>();
+    (employeeClosures || []).forEach((c) => {
+      if (c?.leaveId) closedLeaveIds.add(String(c.leaveId));
+    });
+
+    // 1. Check for an ACTUAL ACTIVE leave today for this employee
+    // Only a leave that has actually started (startDate <= todayIso) and is currently active (endDate >= todayIso)
+    // changes the employee's status to On Leave. Future scheduled leaves do NOT change current status.
+    const candidateLeaves: {
+      leaveId: string;
+      startDate: string;
+      endDate: string;
+      status: string;
+    }[] = [];
+
+    const processRec = (rec: any) => {
+      if (!rec) return;
+      const emp = String(rec.employeeId || '').trim().toLowerCase();
+      if (emp !== normEmpId) return;
+
+      const st = String(rec.status || '').toLowerCase();
+      if (st === 'cancelled' || st === 'rejected' || st === 'deleted') return;
+      if (st === 'returned' || st === 'closed') return;
+      if (rec.leaveId && closedLeaveIds.has(String(rec.leaveId))) return;
+      if (rec.actualReturnDate) return;
+
+      const startDate = parseDateToISO(rec.leaveStartDate);
+      if (!startDate) return;
+
+      let endDate = '';
+      const matchingExts = (employeeExtensions || []).filter(
+        (e) => (e?.leaveId && e.leaveId === rec.leaveId) || (rec.leaveId && e?.extensionId?.startsWith(rec.leaveId))
+      );
+      if (matchingExts.length > 0) {
+        const sortedExts = [...matchingExts].sort((a, b) =>
+          String(b.newExpectedReturnDate || '').localeCompare(String(a.newExpectedReturnDate || ''))
+        );
+        if (sortedExts[0]?.newExpectedReturnDate) {
+          endDate = getPreviousCalendarDay(sortedExts[0].newExpectedReturnDate);
+        }
+      }
+
+      if (!endDate) {
+        endDate = getRecordActualLeaveEndDate(rec);
+      }
+      if (!endDate) {
+        endDate = startDate;
+      }
+
+      candidateLeaves.push({
+        leaveId: rec.leaveId || '',
+        startDate,
+        endDate,
+        status: st,
+      });
+    };
+
+    (allLeaveRecords || []).forEach(processRec);
+    (employeeTransactions || []).forEach(processRec);
+
+    // Filter active leaves where leave actually started and is currently active
+    const activeLeaves = candidateLeaves.filter(
+      (l) => l.startDate <= todayIso && l.endDate >= todayIso
+    );
+
+    if (activeLeaves.length > 0) {
+      activeLeaves.sort((a, b) => b.endDate.localeCompare(a.endDate));
+      const activeLeave = activeLeaves[0];
+
+      // Use active leave's end date to calculate expected return date as following calendar day
+      const expectedReturnIso = getNextCalendarDay(activeLeave.endDate);
+      const expectedReturnDateDisplay = formatDateToDDMonYYYY(expectedReturnIso) || expectedReturnIso;
+
+      // Remaining Leave Days = Leave End Date - Current Date + 1
+      const endObj = new Date(activeLeave.endDate);
+      const todayObj = new Date(todayIso);
+      const diffTime = endObj.getTime() - todayObj.getTime();
+      const diffDays = Math.floor(diffTime / (1000 * 3600 * 24));
+      const remainingLeaveDays = Math.max(0, diffDays + 1);
+
+      return {
+        isOnLeave: true,
+        lastReturnDateDisplay: 'N/A',
+        daysOnDutyDisplay: '0 Days',
+        expectedReturnDateDisplay,
+        remainingLeaveDays,
+      };
+    }
+
+    // 2. Not On Leave -> Present on Duty
     const closedReturnDates: string[] = [];
 
-    const processRecordForClosure = (rec: any) => {
+    const processClosedRec = (rec: any) => {
       if (!rec) return;
       const emp = String(rec.employeeId || '').trim().toLowerCase();
       if (emp !== normEmpId) return;
 
       if (rec.actualReturnDate) {
         const st = String(rec.status || '').toLowerCase();
-        if (st === 'returned' || st === 'closed' || employeeClosures.some((c) => c.leaveId === rec.leaveId)) {
+        if (st === 'returned' || st === 'closed' || closedLeaveIds.has(String(rec.leaveId))) {
           closedReturnDates.push(rec.actualReturnDate);
         }
       }
     };
 
-    (allLeaveRecords || []).forEach(processRecordForClosure);
-    (employeeTransactions || []).forEach(processRecordForClosure);
+    (allLeaveRecords || []).forEach(processClosedRec);
+    (employeeTransactions || []).forEach(processClosedRec);
     (employeeClosures || []).forEach((c) => {
       if (c.employeeId && String(c.employeeId).trim().toLowerCase() === normEmpId && c.actualReturnDate) {
         closedReturnDates.push(c.actualReturnDate);
       }
     });
 
-    if (closedReturnDates.length === 0) {
-      return { formatted: '', daysOnDuty: 0, rawDate: '' };
+    if (closedReturnDates.length > 0) {
+      closedReturnDates.sort((a, b) => {
+        const isoA = parseDateToISO(a) || a;
+        const isoB = parseDateToISO(b) || b;
+        return isoB.localeCompare(isoA);
+      });
+
+      const lastReturnIso = parseDateToISO(closedReturnDates[0]) || closedReturnDates[0];
+      const lastReturnDateDisplay = formatDateToDDMonYYYY(lastReturnIso) || lastReturnIso;
+
+      // Inclusive calculation: Days on Duty = Current Date - Last Return Date + 1
+      const retObj = new Date(lastReturnIso);
+      const todayObj = new Date(todayIso);
+      const diffTime = todayObj.getTime() - retObj.getTime();
+      const diffDays = Math.floor(diffTime / (1000 * 3600 * 24));
+      const daysOnDuty = Math.max(0, diffDays + 1);
+
+      return {
+        isOnLeave: false,
+        lastReturnDateDisplay,
+        daysOnDutyDisplay: `${daysOnDuty} Days`,
+        expectedReturnDateDisplay: 'N/A',
+        remainingLeaveDays: 0,
+      };
     }
 
-    // Sort descending by ISO date
-    closedReturnDates.sort((a, b) => {
-      const isoA = parseDateToISO(a) || a;
-      const isoB = parseDateToISO(b) || b;
-      return isoB.localeCompare(isoA);
-    });
-
-    const latestReturnIso = parseDateToISO(closedReturnDates[0]) || closedReturnDates[0];
-    const todayIso = new Date().toISOString().split('T')[0];
-
-    const retDate = new Date(latestReturnIso);
-    const todayDate = new Date(todayIso);
-    const diffTime = todayDate.getTime() - retDate.getTime();
-    const diffDays = Math.floor(diffTime / (1000 * 3600 * 24));
-    const daysOnDuty = Math.max(0, diffDays);
-
-    const displayDateStr = formatPeriodDate(latestReturnIso);
-    const fullDisplay = `${displayDateStr} (${daysOnDuty} Days on Duty)`;
+    // Fallback if no previous closed leave
+    let fallbackDaysOnDuty = 'N/A';
+    if (selectedEmployee?.joiningDate) {
+      const joinIso = parseDateToISO(selectedEmployee.joiningDate);
+      if (joinIso && joinIso <= todayIso) {
+        const joinObj = new Date(joinIso);
+        const todayObj = new Date(todayIso);
+        const diffTime = todayObj.getTime() - joinObj.getTime();
+        const diffDays = Math.floor(diffTime / (1000 * 3600 * 24)) + 1;
+        fallbackDaysOnDuty = `${Math.max(0, diffDays)} Days`;
+      }
+    }
 
     return {
-      formatted: fullDisplay,
-      daysOnDuty,
-      rawDate: latestReturnIso,
+      isOnLeave: false,
+      lastReturnDateDisplay: 'N/A',
+      daysOnDutyDisplay: fallbackDaysOnDuty,
+      expectedReturnDateDisplay: 'N/A',
+      remainingLeaveDays: 0,
     };
-  }, [selectedEmpId, allLeaveRecords, employeeTransactions, employeeClosures]);
+  }, [selectedEmpId, selectedEmployee, allLeaveRecords, employeeTransactions, employeeClosures, employeeExtensions]);
+
+  // Keep lastReturnInfo alias for compatibility
+  const lastReturnInfo = React.useMemo(() => ({
+    formatted: dutyStatusInfo.isOnLeave
+      ? `On Leave (Expected Return: ${dutyStatusInfo.expectedReturnDateDisplay})`
+      : dutyStatusInfo.lastReturnDateDisplay !== 'N/A'
+      ? `${dutyStatusInfo.lastReturnDateDisplay} (${dutyStatusInfo.daysOnDutyDisplay} on Duty)`
+      : 'N/A',
+    daysOnDuty: parseInt(dutyStatusInfo.daysOnDutyDisplay, 10) || 0,
+    rawDate: dutyStatusInfo.lastReturnDateDisplay,
+  }), [dutyStatusInfo]);
 
   // Smart Default Leave Start Date calculation (Part 1, Change 2)
   const calculatedSmartDefaultDate = React.useMemo(() => {
@@ -4154,14 +4285,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <span className="text-slate-500 block text-[10px]">Duty Status:</span>
                       <span
                         className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'On Leave'
-                            ? 'bg-amber-100 text-amber-800'
-                            : (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'Overdue'
+                          dutyStatusInfo.isOnLeave
                             ? 'bg-rose-100 text-rose-800'
                             : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        {selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string) || 'Present / On Duty'}
+                        {dutyStatusInfo.isOnLeave ? 'On Leave' : 'Present on Duty'}
                       </span>
                     </div>
                     <div>
@@ -4217,25 +4346,65 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             <div className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Date of Return From Last Leave
+                  Duty Status
                 </label>
-                <input
-                  type="text"
-                  value={lastReturnInfo.formatted}
-                  readOnly
-                  placeholder=""
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-500 cursor-not-allowed font-medium"
-                />
+                <div className="w-full px-3.5 py-3 bg-slate-50 border border-slate-300 rounded-xl space-y-2 text-xs text-slate-700 shadow-2xs">
+                  {dutyStatusInfo.isOnLeave ? (
+                    <>
+                      {/* First Line - Main Status */}
+                      <div className="font-bold text-sm text-rose-600 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-rose-500 inline-block shrink-0"></span>
+                        <span>On Leave</span>
+                      </div>
+                      {/* Second Line - Date Information */}
+                      <div className="text-slate-700 leading-snug">
+                        <strong className="font-bold text-slate-900">Expected Return Date: </strong>
+                        <span className="font-mono font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
+                          {dutyStatusInfo.expectedReturnDateDisplay}
+                        </span>
+                      </div>
+                      {/* Third Line - Day Information */}
+                      <div className="text-slate-700 leading-snug">
+                        <strong className="font-bold text-slate-900">Remaining Leave Days: </strong>
+                        <span className="font-mono font-extrabold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                          {dutyStatusInfo.remainingLeaveDays} Days
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {/* First Line - Main Status */}
+                      <div className="font-bold text-sm text-emerald-600 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block shrink-0"></span>
+                        <span>Present on Duty</span>
+                      </div>
+                      {/* Second Line - Date Information */}
+                      <div className="text-slate-700 leading-snug">
+                        <strong className="font-bold text-slate-900">Last Return Date: </strong>
+                        <span className="font-mono font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
+                          {dutyStatusInfo.lastReturnDateDisplay}
+                        </span>
+                      </div>
+                      {/* Third Line - Day Information */}
+                      <div className="text-slate-700 leading-snug">
+                        <strong className="font-bold text-slate-900">Days on Duty: </strong>
+                        <span className="font-mono font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          {dutyStatusInfo.daysOnDutyDisplay}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Active Leave End Date
+                  Last Leave End Date
                 </label>
                 <input
                   type="text"
                   value={activeLeaveEndDate ? formatDateToDDMonYYYY(activeLeaveEndDate) : ''}
                   readOnly
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-500 cursor-not-allowed"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-500 cursor-not-allowed font-medium"
                 />
               </div>
               <div>
@@ -4259,17 +4428,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Remarks (Optional)</label>
-                <input
-                  type="text"
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Reason, destination address or emergency contact..."
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                />
               </div>
             </div>
           </div>
