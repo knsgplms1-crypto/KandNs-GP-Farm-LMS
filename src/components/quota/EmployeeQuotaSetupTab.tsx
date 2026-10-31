@@ -81,9 +81,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   // Wizard active state: false = main Employee Quota Setup table view; true = dedicated wizard page
   const [isWizardActive, setIsWizardActive] = useState<boolean>(Boolean(preselectedEmpId));
 
-  // Wizard current step: 1 (Card Leave Quota Assignment) or 2 (Summary & Save)
-  const [currentStep, setCurrentStep] = useState<number>(initialStep || 1);
-
   // Selected Financial Year & Selected Employee
   const [wizardFYId, setWizardFYId] = useState<string>(selectedFYId || financialYears[0]?.id || 'FY-2026-27');
   const [selectedEmpId, setSelectedEmpId] = useState<string>(preselectedEmpId || '');
@@ -92,7 +89,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const [setupStatusFilter, setSetupStatusFilter] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // Step 1 Quotas: Basic Card Leave Quotas ONLY for AL, CL, SL
+  // Card Leave Quotas ONLY for AL, CL, SL
   const [basicQuotas, setBasicQuotas] = useState<Record<string, number>>({});
   const [editingBasicQuotas, setEditingBasicQuotas] = useState<Record<string, string>>({});
 
@@ -114,11 +111,8 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     if (preselectedEmpId) {
       setSelectedEmpId(preselectedEmpId);
       setIsWizardActive(true);
-      if (initialStep) {
-        setCurrentStep(initialStep);
-      }
     }
-  }, [preselectedEmpId, initialStep]);
+  }, [preselectedEmpId]);
 
   // Selected Employee object
   const selectedEmployee = useMemo(() => {
@@ -279,12 +273,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
   }, [selectedEmpId, wizardFYId, quotaSetups, quotas]);
 
-  // Action: Row-level Quota Setup Entry Point — opens wizard on dedicated page
+  // Action: Row-level Quota Setup Entry Point — opens single-step wizard page
   const handleStartQuotaSetup = (empId: string) => {
     setSelectedEmpId(empId);
     loadEmployeeSetupData(empId, wizardFYId);
     setStepError(null);
-    setCurrentStep(1);
     setIsWizardActive(true);
   };
 
@@ -296,14 +289,13 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     setStepError(null);
     setSelectedEmpId('');
     setIsWizardActive(false);
-    setCurrentStep(1);
     if (onClose) {
       onClose();
     }
   };
 
-  // Step 1 Validation
-  const validateStep1 = () => {
+  // Quota Input Validation
+  const validateQuotaInputs = () => {
     if (!wizardFYId) {
       setStepError('Please select a Financial Year.');
       return false;
@@ -329,29 +321,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     return true;
   };
 
-  const handleNext = () => {
-    setStepError(null);
-    if (currentStep === 1) {
-      if (!validateStep1()) return;
-      setCurrentStep(2);
-    }
-  };
-
-  const handleBack = () => {
-    setStepError(null);
-    if (currentStep === 2) {
-      setCurrentStep(1);
-      return;
-    }
-    if (currentStep === 1) {
-      if (onClose) {
-        onClose();
-      } else {
-        handleCancelWizard();
-      }
-    }
-  };
-
   // Total entitlement days calculation (AL, CL, SL only)
   const totalConfiguredDays = useMemo(() => {
     let sum = 0;
@@ -362,10 +331,13 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     return sum;
   }, [basicQuotas, cardLeaveTypes]);
 
-  // Step 2: Final Confirmation & Save with real async processing feedback
+  // Single-Step Confirmation & Save with real async processing feedback
   const handleConfirmAndAssignQuota = async () => {
     if (!selectedEmployee) return;
     if (saving) return; // Prevent duplicate submissions
+
+    if (!validateQuotaInputs()) return;
+
     setSaving(true);
     setStepError(null);
 
@@ -464,7 +436,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       // Close wizard and return cleanly to the Employee Quota Setup table
       setIsWizardActive(false);
       setSelectedEmpId('');
-      setCurrentStep(1);
       if (onClose) {
         onClose();
       }
@@ -536,7 +507,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                   <span>Employee Quota Setup</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Manage and configure Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL) quotas for employees. Select an employee and click &quot;Quota Setup&quot; to open the dedicated setup wizard.
+                  Manage and configure Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL) quotas for employees. Select an employee and click &quot;Quota Setup&quot; to open the setup wizard.
                 </p>
               </div>
             </div>
@@ -797,9 +768,9 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       )}
 
       {/* =========================================================================
-          VIEW B: DEDICATED EMPLOYEE QUOTA SETUP WIZARD PAGE (When Wizard is Active)
+          VIEW B: DEDICATED EMPLOYEE QUOTA SETUP WIZARD PAGE (Single-Step Workflow)
           ========================================================================= */}
-      {isWizardActive && (
+      {isWizardActive && selectedEmployee && (
         <div className="space-y-6">
           {/* Dedicated Page Top Header Navigation Bar */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -815,7 +786,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               </button>
               <div className="h-4 w-px bg-slate-300 hidden sm:block" />
               <div className="text-xs text-slate-500">
-                LMS Quota &gt; <strong className="text-slate-800">{selectedEmployee?.employeeName || selectedEmpId}</strong>
+                LMS Quota &gt; <strong className="text-slate-800">{selectedEmployee.employeeName}</strong>
               </div>
             </div>
 
@@ -826,55 +797,18 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             </div>
           </div>
 
-          {/* 2-Step Progress Indicator */}
+          {/* Wizard Header Info Card */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-blue-600" />
                   Employee Quota Setup Wizard
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Configure Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL) quotas for Financial Year.
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL) quotas for Financial Year {wizardFYId}.
                 </p>
               </div>
-              <span className="px-3 py-1 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold border border-blue-200">
-                Step {currentStep} of 2
-              </span>
-            </div>
-
-            {/* 2 Step Indicators */}
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                { step: 1, title: '1. Card Leave Quota Assignment', icon: Layers },
-                { step: 2, title: '2. Summary and Save', icon: CheckCircle2 },
-              ].map((s) => {
-                const IconComponent = s.icon;
-                const isCurrent = currentStep === s.step;
-                const isCompleted = currentStep > s.step;
-                return (
-                  <button
-                    key={s.step}
-                    type="button"
-                    onClick={() => {
-                      if (currentStep > s.step || (s.step === 1 && selectedEmpId)) {
-                        setCurrentStep(s.step);
-                      }
-                    }}
-                    disabled={currentStep < s.step && !selectedEmpId}
-                    className={`py-2.5 px-4 rounded-xl text-center transition flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed ${
-                      isCurrent
-                        ? 'bg-blue-600 text-white font-bold shadow-xs'
-                        : isCompleted
-                        ? 'bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold'
-                        : 'bg-slate-50 text-slate-400'
-                    }`}
-                  >
-                    <IconComponent className="w-4 h-4 shrink-0" />
-                    <span className="text-xs">{s.title}</span>
-                  </button>
-                );
-              })}
             </div>
           </div>
 
@@ -916,261 +850,176 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             </div>
           )}
 
-          {/* =====================================================================
-              STEP 1: CARD LEAVE QUOTA ASSIGNMENT (Redesigned UI)
-              ===================================================================== */}
-          {currentStep === 1 && selectedEmployee && (
-            <div className="space-y-6">
-              {/* Selected Employee Details Card (Clean, modern profile card) */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-                      <User className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-xs font-bold text-slate-900">Target Employee Profile</h3>
-                      <p className="text-[11px] text-slate-500">Configuring card leave quota entitlements</p>
-                    </div>
-                  </div>
-                  <span
-                    className={`px-3 py-1 rounded-full text-[10px] font-bold border self-start sm:self-auto ${
-                      existingSetupFound
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-amber-50 text-amber-700 border-amber-200'
-                    }`}
-                  >
-                    {existingSetupFound ? 'Existing Configuration Loaded' : 'New Setup Configuration'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-                  <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
-                      Employee Name
-                    </span>
-                    <strong className="text-slate-900 text-xs mt-0.5 block">{selectedEmployee.employeeName}</strong>
-                    <span className="text-slate-500 font-mono text-[11px]">{selectedEmployee.employeeId}</span>
+          {/* Single-Step Quota Assignment Content */}
+          <div className="space-y-6">
+            {/* Selected Employee Details Card */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                    <User className="w-4 h-4" />
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
-                      Farm Location
-                    </span>
-                    <span className="text-slate-800 font-semibold text-xs mt-0.5 block">{selectedEmployee.farm}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
-                      Designation
-                    </span>
-                    <span className="text-slate-800 font-semibold text-xs mt-0.5 block">
-                      {selectedEmployee.designation || 'Not Assigned'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
-                      Financial Year
-                    </span>
-                    <strong className="text-blue-700 font-mono text-xs mt-0.5 block">{wizardFYId}</strong>
+                    <h3 className="text-xs font-bold text-slate-900">Target Employee Profile</h3>
+                    <p className="text-[11px] text-slate-500">Configuring card leave quota entitlements</p>
                   </div>
                 </div>
+                <span
+                  className={`px-3 py-1 rounded-full text-[10px] font-bold border self-start sm:self-auto ${
+                    existingSetupFound
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                  }`}
+                >
+                  {existingSetupFound ? 'Existing Configuration Loaded' : 'New Setup Configuration'}
+                </span>
               </div>
 
-              {/* Redesigned Quota Configuration Cards for AL, CL, SL */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
-                <div className="border-b border-slate-100 pb-3">
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-blue-600" />
-                    <span>Card Leave Quota Assignment for {selectedEmployee.employeeName}</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Enter assigned quota values for Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL).
-                  </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
+                    Employee Name
+                  </span>
+                  <strong className="text-slate-900 text-xs mt-0.5 block">{selectedEmployee.employeeName}</strong>
+                  <span className="text-slate-500 font-mono text-[11px]">{selectedEmployee.employeeId}</span>
                 </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
+                    Farm Location
+                  </span>
+                  <span className="text-slate-800 font-semibold text-xs mt-0.5 block">{selectedEmployee.farm}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
+                    Designation
+                  </span>
+                  <span className="text-slate-800 font-semibold text-xs mt-0.5 block">
+                    {selectedEmployee.designation || 'Not Assigned'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
+                    Financial Year
+                  </span>
+                  <strong className="text-blue-700 font-mono text-xs mt-0.5 block">{wizardFYId}</strong>
+                </div>
+              </div>
+            </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                  {cardLeaveTypes.map((lt) => {
-                    const currentVal =
-                      editingBasicQuotas[lt.leaveTypeId] !== undefined
-                        ? editingBasicQuotas[lt.leaveTypeId]
-                        : basicQuotas[lt.leaveTypeId] !== undefined
-                        ? String(basicQuotas[lt.leaveTypeId])
-                        : '0';
+            {/* Quota Configuration Cards for AL, CL, SL */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
+              <div className="border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-blue-600" />
+                  <span>Card Leave Quota Assignment for {selectedEmployee.employeeName}</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Enter assigned quota values for Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL).
+                </p>
+              </div>
 
-                    const isAL =
-                      (lt.leaveCode || '').toUpperCase() === 'AL' ||
-                      (lt.leaveTypeName || '').toUpperCase().includes('ANNUAL');
-                    const isCL =
-                      (lt.leaveCode || '').toUpperCase() === 'CL' ||
-                      (lt.leaveTypeName || '').toUpperCase().includes('CASUAL');
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                {cardLeaveTypes.map((lt) => {
+                  const currentVal =
+                    editingBasicQuotas[lt.leaveTypeId] !== undefined
+                      ? editingBasicQuotas[lt.leaveTypeId]
+                      : basicQuotas[lt.leaveTypeId] !== undefined
+                      ? String(basicQuotas[lt.leaveTypeId])
+                      : '0';
 
-                    const badgeColor = isAL
-                      ? 'bg-blue-100 text-blue-800 border-blue-200'
-                      : isCL
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                      : 'bg-amber-100 text-amber-800 border-amber-200';
+                  const isAL =
+                    (lt.leaveCode || '').toUpperCase() === 'AL' ||
+                    (lt.leaveTypeName || '').toUpperCase().includes('ANNUAL');
+                  const isCL =
+                    (lt.leaveCode || '').toUpperCase() === 'CL' ||
+                    (lt.leaveTypeName || '').toUpperCase().includes('CASUAL');
 
-                    return (
-                      <div
-                        key={lt.leaveTypeId}
-                        className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 transition"
-                      >
-                        <div className="space-y-3">
-                          {/* Card Header */}
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <h4 className="text-sm font-bold text-slate-900">{lt.leaveTypeName}</h4>
-                                {lt.leaveCode && (
-                                  <span
-                                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${badgeColor}`}
-                                  >
-                                    {lt.leaveCode}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="text-[10px] font-mono text-slate-400 mt-0.5 block">
-                                {lt.leaveTypeId}
-                              </span>
+                  const badgeColor = isAL
+                    ? 'bg-blue-100 text-blue-800 border-blue-200'
+                    : isCL
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-100 text-amber-800 border-amber-200';
+
+                  return (
+                    <div
+                      key={lt.leaveTypeId}
+                      className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 transition"
+                    >
+                      <div className="space-y-3">
+                        {/* Card Header */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="text-sm font-bold text-slate-900">{lt.leaveTypeName}</h4>
+                              {lt.leaveCode && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${badgeColor}`}
+                                >
+                                  {lt.leaveCode}
+                                </span>
+                              )}
                             </div>
-                          </div>
-
-                          {/* Policy Limit Details */}
-                          <div className="px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl text-xs text-slate-600 flex items-center justify-between">
-                            <span className="text-slate-500">Max Quota Policy:</span>
-                            <span className="font-semibold text-slate-800 font-mono">
-                              {lt.maximumQuota !== undefined && lt.maximumQuota !== null
-                                ? `${lt.maximumQuota} days`
-                                : '0 days'}
+                            <span className="text-[10px] font-mono text-slate-400 mt-0.5 block">
+                              {lt.leaveTypeId}
                             </span>
                           </div>
                         </div>
 
-                        {/* Input Field Section with strictly constrained width & box-sizing */}
-                        <div className="mt-4 pt-3 border-t border-slate-100">
-                          <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                            Assigned Days Quota <span className="text-rose-500">*</span>
-                          </label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={currentVal}
-                              onChange={(e) => {
-                                const raw = e.target.value.replace(/[^0-9]/g, '');
-                                let cleaned = raw;
-                                if (raw.length > 1 && raw.startsWith('0')) {
-                                  cleaned = raw.replace(/^0+/, '');
-                                }
-                                setEditingBasicQuotas((prev) => ({ ...prev, [lt.leaveTypeId]: cleaned }));
-
-                                const parsed = parseInt(cleaned, 10) || 0;
-                                setBasicQuotas((prev) => ({ ...prev, [lt.leaveTypeId]: parsed }));
-                              }}
-                              onBlur={() => {
-                                setEditingBasicQuotas((prev) => {
-                                  const copy = { ...prev };
-                                  delete copy[lt.leaveTypeId];
-                                  return copy;
-                                });
-                              }}
-                              className="w-full sm:w-32 px-3.5 py-2 bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 box-border transition"
-                              placeholder="0"
-                            />
-                            <span className="text-xs font-medium text-slate-500">days</span>
-                          </div>
+                        {/* Policy Limit Details */}
+                        <div className="px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl text-xs text-slate-600 flex items-center justify-between">
+                          <span className="text-slate-500">Max Quota Policy:</span>
+                          <span className="font-semibold text-slate-800 font-mono">
+                            {lt.maximumQuota !== undefined && lt.maximumQuota !== null
+                              ? `${lt.maximumQuota} days`
+                              : '0 days'}
+                          </span>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
 
-          {/* =====================================================================
-              STEP 2: SUMMARY AND SAVE (Redesigned UI)
-              ===================================================================== */}
-          {currentStep === 2 && selectedEmployee && (
-            <div className="space-y-6">
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-6">
-                <div className="border-b border-slate-100 pb-4">
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                    <span>Step 2: Summary and Save</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Review the selected employee and configured Annual Leave, Casual Leave, and Sick Leave quotas before saving.
-                  </p>
-                </div>
+                      {/* Input Field Section */}
+                      <div className="mt-4 pt-3 border-t border-slate-100">
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Assigned Days Quota <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={currentVal}
+                            onChange={(e) => {
+                              const raw = e.target.value.replace(/[^0-9]/g, '');
+                              let cleaned = raw;
+                              if (raw.length > 1 && raw.startsWith('0')) {
+                                cleaned = raw.replace(/^0+/, '');
+                              }
+                              setEditingBasicQuotas((prev) => ({ ...prev, [lt.leaveTypeId]: cleaned }));
 
-                {/* Employee & Financial Year Info Card */}
-                <div className="p-5 bg-slate-50 border border-slate-200 rounded-2xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-                  <div className="space-y-1">
-                    <span className="text-slate-500 block text-[11px] font-medium">Employee Name</span>
-                    <strong className="text-slate-900 text-sm block">{selectedEmployee?.employeeName}</strong>
-                    <span className="text-slate-500 font-mono text-[11px]">{selectedEmployee?.employeeId}</span>
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-slate-500 block text-[11px] font-medium">Farm &amp; Designation</span>
-                    <span className="text-slate-800 font-semibold text-xs block">{selectedEmployee?.farm}</span>
-                    <span className="text-slate-600 text-[11px] block">{selectedEmployee?.designation}</span>
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-slate-500 block text-[11px] font-medium">Joining Date</span>
-                    <span className="text-slate-800 font-mono font-semibold text-xs block">
-                      {selectedEmployee?.joiningDate || 'N/A'}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-slate-500 block text-[11px] font-medium">Financial Year</span>
-                    <strong className="text-blue-700 font-mono text-sm block">{wizardFYId}</strong>
-                  </div>
-                </div>
-
-                {/* Entitlement Summary Breakdown */}
-                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white text-xs">
-                  <div className="bg-slate-50/80 px-4 py-3 border-b border-slate-200 font-bold text-slate-800 flex items-center justify-between">
-                    <span>Configured Card Leave Quota Summary (AL, CL, SL)</span>
-                    <span className="text-[11px] font-normal text-slate-500">FY: {wizardFYId}</span>
-                  </div>
-
-                  <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {cardLeaveTypes.map((lt) => {
-                      const days = basicQuotas[lt.leaveTypeId] ?? 0;
-                      return (
-                        <div
-                          key={lt.leaveTypeId}
-                          className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-3"
-                        >
-                          <div>
-                            <div className="font-bold text-slate-900 text-xs">{lt.leaveTypeName}</div>
-                            <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                              {lt.leaveCode || lt.leaveTypeId} • Max: {lt.maximumQuota ?? 0}d
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-sm font-bold font-mono text-blue-700">{days}</span>
-                            <span className="text-[11px] text-slate-500 ml-1">days</span>
-                          </div>
+                              const parsed = parseInt(cleaned, 10) || 0;
+                              setBasicQuotas((prev) => ({ ...prev, [lt.leaveTypeId]: parsed }));
+                            }}
+                            onBlur={() => {
+                              setEditingBasicQuotas((prev) => {
+                                const copy = { ...prev };
+                                delete copy[lt.leaveTypeId];
+                                return copy;
+                              });
+                            }}
+                            className="w-full sm:w-32 px-3.5 py-2 bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 box-border transition"
+                            placeholder="0"
+                          />
+                          <span className="text-xs font-medium text-slate-500">days</span>
                         </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="p-4 bg-blue-50/70 border-t border-slate-200 flex items-center justify-between text-xs">
-                    <span className="font-extrabold text-blue-900 text-sm">Total Configured Quota Days:</span>
-                    <strong className="text-blue-900 text-base font-mono">{totalConfiguredDays} Days</strong>
-                  </div>
-                </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-          )}
+          </div>
 
-          {/* =====================================================================
-              BOTTOM NAVIGATION CONTROLS (With Cancel Button alongside controls)
-              ===================================================================== */}
+          {/* Action Controls */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            {/* Cancel Button: Always at the bottom left */}
+            {/* Cancel Button */}
             <button
               type="button"
               onClick={handleCancelWizard}
@@ -1181,52 +1030,27 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               <span>Cancel</span>
             </button>
 
-            {/* Navigation Actions on the right */}
-            <div className="flex items-center gap-2 justify-end flex-wrap sm:flex-nowrap">
-              {/* Back Button */}
+            {/* Confirm & Assign Quota Button */}
+            <div className="flex items-center gap-2 justify-end">
               <button
                 type="button"
-                onClick={handleBack}
+                onClick={handleConfirmAndAssignQuota}
                 disabled={saving}
-                className="flex items-center justify-center gap-1.5 px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                className="flex items-center justify-center gap-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                title="Confirm & Assign Quota"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{currentStep === 1 ? 'Back to Dashboard' : 'Back'}</span>
+                {saving ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>Assigning Quota...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>Confirm and Assign Quota</span>
+                  </>
+                )}
               </button>
-
-              {/* Next (Step 1) OR Confirm & Assign Quota (Step 2) */}
-              {currentStep === 1 ? (
-                <button
-                  type="button"
-                  onClick={handleNext}
-                  disabled={!selectedEmpId || saving}
-                  className="flex items-center justify-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <span>Review Summary</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleConfirmAndAssignQuota}
-                  disabled={saving}
-                  className="flex items-center justify-center gap-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                  title="Confirm & Assign Quota"
-                >
-                  {saving ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                      <span>Assigning Quota...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>Confirm and Assign Quota</span>
-                    </>
-                  )}
-                  {/* Confirm & Assign Quota */}
-                </button>
-              )}
             </div>
           </div>
         </div>
