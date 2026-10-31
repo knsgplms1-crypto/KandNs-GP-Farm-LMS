@@ -221,7 +221,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
   const handleOpenEdit = (ev: IslamicHolidayEvent, hYear: string) => {
     const days = ev.approvedDays || ev.declaredDays || ev.eventDates?.length || 3;
     const dates = ev.gregorianDates && ev.gregorianDates.length === days
-      ? ev.gregorianDates8
+      ? ev.gregorianDates
       : ev.eventDates && ev.eventDates.length === days
       ? ev.eventDates
       : Array.from({ length: days }, (_, i) => ev.eventDates?.[i] || '');
