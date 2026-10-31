@@ -8,13 +8,13 @@ import { LeaveManagement } from './components/LeaveManagement';
 import { LeaveTypesModule } from './components/LeaveTypesModule';
 import { FarmManagement } from './components/FarmManagement';
 import { UserManagement } from './components/UserManagement';
-import { LeaveReportsModule } from './components/leaveReports/LeaveReportsModule';
 import { Calculators } from './components/Calculators';
 import { SettingsModule } from './components/SettingsModule';
 import { BackupRestore } from './components/BackupRestore';
 import { DesignationsMaster } from './components/DesignationsMaster';
 import { WebsiteSettings } from './components/WebsiteSettings';
 import { QuotaManagement } from './components/QuotaManagement';
+import { AnnualLeaveEncashmentModule } from './components/encashment/AnnualLeaveEncashmentModule';
 import { EmployeeTransferModule } from './components/EmployeeTransferModule';
 import { AttendanceManagement } from './components/attendance/AttendanceManagement';
 import { MainNavModule } from './types';
@@ -58,10 +58,10 @@ const MainApp: React.FC = () => {
       {currentModule === 'Employee Transfer' && <EmployeeTransferModule />}
       {currentModule === 'Leave Management' && <LeaveManagement initialTab={leaveInitialTab} />}
       {currentModule === 'Quota Management' && <QuotaManagement />}
+      {currentModule === 'Annual Leave Encashment' && <AnnualLeaveEncashmentModule />}
       {currentModule === 'Leave Types' && <LeaveTypesModule />}
       {currentModule === 'Calculators' && <Calculators />}
       {currentModule === 'Farm Management' && <FarmManagement />}
-      {currentModule === 'Leave Reports' && <LeaveReportsModule />}
       {currentModule === 'User Management' && <UserManagement />}
       {currentModule === 'Backup & Restore' && <BackupRestore />}
       {currentModule === 'Designations' && <DesignationsMaster />}

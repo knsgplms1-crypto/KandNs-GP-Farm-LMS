@@ -65,9 +65,11 @@ export interface AuthoritativeLeaveBalance {
   extensionDays: number;
   restoredDays: number;
   usedDays: number; // Net consumed leave days
+  encashedDays?: number; // Days encashed for Annual Leave
   remainingDays: number | 'Unlimited';
   isUnlimited: boolean;
 }
+
 
 /**
  * Determine the Financial Year ID (e.g., 'FY-2026-27') from an ISO date string.
@@ -381,6 +383,8 @@ export const calculateAuthoritativeLeaveBalance = ({
   holidayEvents = [],
   referenceDate,
   carryForwardRecords = [],
+  encashmentRecords = [],
+  encashedDays = 0,
 }: {
   employeeId: string;
   leaveTypeId: string;
@@ -394,6 +398,8 @@ export const calculateAuthoritativeLeaveBalance = ({
   holidayEvents?: GazettedHolidayEvent[];
   referenceDate?: Date | string | null;
   carryForwardRecords?: CarryForwardRecord[];
+  encashmentRecords?: any[];
+  encashedDays?: number;
 }): AuthoritativeLeaveBalance => {
   const isMonthlyOff = leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID;
   const categoryStr = (leaveType?.category || quota?.category || '').toLowerCase();
@@ -416,6 +422,30 @@ export const calculateAuthoritativeLeaveBalance = ({
   let totalEffectiveQuota: number;
   let remainingDays: number | 'Unlimited';
   let usedDays = usage.netUsedDays;
+
+  // Encashment applies exclusively to Annual Leave (AL)
+  const isAL =
+    (leaveType?.leaveCode || '').toUpperCase() === 'AL' ||
+    (leaveType?.leaveTypeName || '').toLowerCase().includes('annual') ||
+    leaveTypeId === 'LT-001' ||
+    (quota?.leaveTypeName || '').toLowerCase().includes('annual');
+
+  let alEncashed = 0;
+  if (isAL) {
+    if (encashedDays !== undefined && encashedDays > 0) {
+      alEncashed = encashedDays;
+    } else if (Array.isArray(encashmentRecords) && encashmentRecords.length > 0) {
+      const encRec = encashmentRecords.find(
+        (r) =>
+          (r.employeeId || '').trim().toLowerCase() === (employeeId || '').trim().toLowerCase() &&
+          (!r.financialYearId || r.financialYearId === financialYearId) &&
+          (!r.status || r.status === 'Encashed')
+      );
+      alEncashed = encRec ? Number(encRec.encashedDays || encRec.annualLeaveEncash || 0) : Number(quota?.encashed || 0);
+    } else {
+      alEncashed = Number(quota?.encashed || 0);
+    }
+  }
 
   if (isMonthlyOff) {
     // Dynamic Monthly Recurring Entitlement: 1 Day/Month Auto-Earned
@@ -484,7 +514,8 @@ export const calculateAuthoritativeLeaveBalance = ({
     revisedQuota = isUnlimited ? 0 : (quota?.revisedQuota ?? originalQuota + adjustments);
     carryForward = isUnlimited ? 0 : (quota?.carryForward ?? 0);
     totalEffectiveQuota = isUnlimited ? 999999 : revisedQuota + carryForward;
-    remainingDays = isUnlimited ? 'Unlimited' : Math.max(0, totalEffectiveQuota - usage.netUsedDays);
+    // Encashment is deducted directly from remaining Annual Leave balance
+    remainingDays = isUnlimited ? 'Unlimited' : Math.max(0, totalEffectiveQuota - usage.netUsedDays - (isAL ? alEncashed : 0));
   }
 
   return {
@@ -505,10 +536,12 @@ export const calculateAuthoritativeLeaveBalance = ({
     extensionDays: usage.extensionDays,
     restoredDays: usage.restoredDays,
     usedDays,
+    encashedDays: isAL ? alEncashed : 0,
     remainingDays,
     isUnlimited,
   };
 };
+
 
 /**
  * Reconciles the full EmployeeQuota array dynamically so that every quota record in the list has
@@ -523,6 +556,7 @@ export const reconcileEmployeeQuotasList = ({
   extensions = [],
   closures = [],
   holidayEvents = [],
+  encashmentRecords = [],
   selectedFYId,
 }: {
   quotas: EmployeeQuota[];
@@ -533,6 +567,7 @@ export const reconcileEmployeeQuotasList = ({
   extensions?: LeaveExtension[];
   closures?: LeaveClosure[];
   holidayEvents?: GazettedHolidayEvent[];
+  encashmentRecords?: any[];
   selectedFYId?: string;
 }): EmployeeQuota[] => {
   return quotas.map((q) => {
@@ -619,12 +654,33 @@ export const reconcileEmployeeQuotasList = ({
       };
     }
 
+    const isAL =
+      (lt?.leaveCode || '').toUpperCase() === 'AL' ||
+      (lt?.leaveTypeName || '').toLowerCase().includes('annual') ||
+      q.leaveTypeId === 'LT-001' ||
+      (q.leaveTypeName || '').toLowerCase().includes('annual');
+
+    let encashCount = 0;
+    if (isAL) {
+      if (Array.isArray(encashmentRecords) && encashmentRecords.length > 0) {
+        const encRec = encashmentRecords.find(
+          (r) =>
+            (r.employeeId || '').trim().toLowerCase() === (q.employeeId || '').trim().toLowerCase() &&
+            (!r.financialYearId || r.financialYearId === fyId) &&
+            (!r.status || r.status === 'Encashed')
+        );
+        encashCount = encRec ? Number(encRec.encashedDays || encRec.annualLeaveEncash || 0) : Number(q.encashed || 0);
+      } else {
+        encashCount = Number(q.encashed || 0);
+      }
+    }
+
     const originalQ = isUnlimited ? 0 : Number(q.originalQuota || 0);
     const adj = isUnlimited ? 0 : Number(q.adjustments || 0);
     const revisedQ = isUnlimited ? 0 : (q.revisedQuota !== undefined ? Number(q.revisedQuota) : originalQ + adj);
     const cf = isUnlimited ? 0 : Number(q.carryForward || 0);
     const totalEffective = isUnlimited ? 999999 : revisedQ + cf;
-    const remaining = isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays);
+    const remaining = isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays - (isAL ? encashCount : 0));
 
     return {
       ...q,
@@ -634,10 +690,12 @@ export const reconcileEmployeeQuotasList = ({
       revisedQuota: revisedQ,
       carryForward: cf,
       used: usage.netUsedDays,
+      encashed: isAL ? encashCount : 0,
       remaining,
     };
   });
 };
+
 
 /**
  * Determines whether a leave type is strictly quota-based (Annual Leave, Casual Leave, Sick Leave).
@@ -691,6 +749,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   quotaSetup = null,
   balances = [],
   carryForwardRecords = [],
+  encashmentRecords = [],
 }: {
   batch: WriteBatch;
   db: Firestore;
@@ -707,6 +766,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   quotaSetup?: any | null;
   balances?: LeaveBalance[];
   carryForwardRecords?: CarryForwardRecord[];
+  encashmentRecords?: any[];
 }) => {
   const now = new Date().toISOString();
 
@@ -753,6 +813,22 @@ export const syncAuthoritativeFirestoreLeaveData = ({
     let carryForward: number;
     let remaining: number;
     let usedDays = usage.netUsedDays;
+
+    const isAL = (lt.leaveCode || '').toUpperCase() === 'AL' || (lt.leaveTypeName || '').toLowerCase().includes('annual') || lt.leaveTypeId === 'LT-001';
+    let alEncashed = 0;
+    if (isAL) {
+      if (Array.isArray(encashmentRecords) && encashmentRecords.length > 0) {
+        const encRec = encashmentRecords.find(
+          (r) =>
+            (r.employeeId || '').trim().toLowerCase() === (employeeId || '').trim().toLowerCase() &&
+            (!r.financialYearId || r.financialYearId === financialYearId) &&
+            (!r.status || r.status === 'Encashed')
+        );
+        alEncashed = encRec ? Number(encRec.encashedDays || encRec.annualLeaveEncash || 0) : Number(existingQ?.encashed || 0);
+      } else {
+        alEncashed = Number(existingQ?.encashed || 0);
+      }
+    }
 
     if (isMonthlyOff) {
       const schedule = calculateEmployeeMonthlyOffTokens({
@@ -818,7 +894,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
           ? existingQ.carryForward
           : (matchedCF?.actualCarryForward ?? matchedCF?.eligibleCarryForward ?? 0));
       const totalEffective = isUnlimited ? 999999 : revisedQuota + carryForward;
-      remaining = isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays);
+      remaining = isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays - (isAL ? alEncashed : 0));
     }
 
     // 1. Update EmployeeQuotas document
@@ -842,12 +918,14 @@ export const syncAuthoritativeFirestoreLeaveData = ({
         revisedQuota,
         carryForward,
         used: usedDays,
+        encashed: isAL ? alEncashed : 0,
         remaining,
         lastUpdated: now,
         lastUpdatedBy: userName,
       }),
       { merge: true }
     );
+
 
     // 2. Update LeaveBalances document
     const balRef = doc(db, 'LeaveBalances', `${employeeId}_${lt.leaveTypeId}`);

@@ -227,15 +227,21 @@ export interface LeaveForfeitureRecord {
 }
 
 export interface LeaveEncashmentRecord {
-  id: string; // `${employeeId}_${financialYearId}_${leaveTypeId}`
+  id: string; // `${employeeId}_${financialYearId}` or legacy `${employeeId}_${financialYearId}_${leaveTypeId}`
+  recordId?: string;
   employeeId: string;
   employeeName: string;
   employeeRecordCreatedDate?: string;
+  farm?: string;
   farmId: string;
+  designation?: string;
   leaveTypeId: string;
-  leaveTypeCode: string;
+  leaveTypeCode?: string;
   leaveTypeName: string;
   financialYearId: string;
+  financialYearName?: string;
+  encashedDays?: number;
+  annualLeaveEncash?: number;
   status: 'Encashed' | 'Cancelled';
   encashedDate: string;
   encashedBy: string;
@@ -243,7 +249,13 @@ export interface LeaveEncashmentRecord {
   cancelledBy?: string;
   remarks?: string;
   lastUpdated?: string;
+  createdDate?: string;
+  createdBy?: string;
+  createdById?: string;
 }
+
+export type AnnualLeaveEncashmentRecord = LeaveEncashmentRecord;
+
 
 export interface LeaveRecord {
   leaveId: string;
@@ -459,7 +471,8 @@ export interface EmployeeQuota {
   revisedQuota: number; // originalQuota + adjustments
   carryForward: number;
   used: number; // actual used days from leave records
-  remaining: number; // revisedQuota + carryForward - used
+  encashed?: number; // actual encashed AL days
+  remaining: number; // revisedQuota + carryForward - used (- encashed)
   closingBalance?: number;
   expiredAmount?: number;
   isClosed?: boolean;
@@ -513,7 +526,7 @@ export type MainNavModule =
   | 'Dashboard'
   | 'Leave Management'
   | 'Quota Management'
-  | 'Leave Reports'
+  | 'Annual Leave Encashment'
   | 'Leave Types'
   | 'Employee Management'
   | 'Employee Transfer'
@@ -525,6 +538,7 @@ export type MainNavModule =
   | 'Calculators'
   | 'Website Settings'
   | 'Backup & Restore';
+
 
 export type DailyAttendanceStatus =
   | 'P' // Present (Green)

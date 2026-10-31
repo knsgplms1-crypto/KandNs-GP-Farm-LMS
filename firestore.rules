@@ -285,10 +285,10 @@ service cloud.firestore {
     // 21. LeaveEncashments Collection
     match /LeaveEncashments/{encashmentId} {
       allow read: if isAuthenticated();
-      allow create, update, delete: if isActiveUser() && (
+      allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
+      allow delete: if isActiveUser() && (
         isProductionManager() ||
-        getUserData().role == 'Farm Manager' ||
-        getUserData().role == 'Office Clerk'
+        (getUserData().role == 'Farm Manager' && isAssignedFarm(resource.data.farmId))
       );
     }
   }

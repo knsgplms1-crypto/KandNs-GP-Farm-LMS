@@ -77,12 +77,24 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
     ],
   },
   {
+    moduleId: 'annual_leave_encashment',
+    displayName: 'Annual Leave Encashment',
+    category: 'Operations',
+    description: 'Encash remaining Annual Leave for eligible employees and manage encashment records',
+    availableActions: [
+      { key: 'view', label: 'View Encashed Employees', description: 'Access encashed employee list' },
+      { key: 'add', label: 'Add Encashment', description: 'Encash Annual Leave for employees' },
+      { key: 'delete', label: 'Delete Encashment', description: 'Delete encashment record and restore balance' },
+    ],
+  },
+  {
     moduleId: 'farms',
     displayName: 'Farm Management',
     category: 'Operations',
     description: 'GP poultry farm profiles and facilities',
     availableActions: [
       { key: 'view', label: 'View Farms', description: 'View farm directories and contact details' },
+
       { key: 'add', label: 'Add Farm', description: 'Register new poultry farm facility' },
       { key: 'edit', label: 'Edit Farm', description: 'Modify farm information and location' },
       { key: 'toggle_status', label: 'Toggle Status', description: 'Activate or inactivate farm' },
@@ -107,17 +119,6 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
     availableActions: [
       { key: 'view', label: 'View Designations', description: 'View list of active designations' },
       { key: 'manage', label: 'Manage Designations', description: 'Create, edit, or toggle designations' },
-    ],
-  },
-  {
-    moduleId: 'reports',
-    displayName: 'Leave Reports',
-    category: 'Reports',
-    description: 'Comprehensive leave analytics, usage reports, and audit logs',
-    availableActions: [
-      { key: 'view', label: 'View Reports', description: 'Access report generation tabs' },
-      { key: 'export', label: 'Export Reports', description: 'Download Excel reports' },
-      { key: 'print', label: 'Print Reports', description: 'Print formatted report pages' },
     ],
   },
   {
@@ -213,10 +214,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     employees: { view: true, add: true, edit: true, delete: true, transfer: true, export: true, import: true },
     leaves: { view: true, assign: true, edit: true, extend: true, close: true, delete: true },
     quotas: { view: true, setup: true, adjust: true, carry_forward: true, manage_fy: true },
+    annual_leave_encashment: { view: true, add: true, delete: true },
     farms: { view: true, add: true, edit: true, toggle_status: true, delete: true },
     leave_types: { view: true, manage: true },
     designations: { view: true, manage: true },
-    reports: { view: true, export: true, print: true },
     calculators: { view: true },
     user_management: {
       view: true,
@@ -239,10 +240,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     employees: { view: true, add: true, edit: true, delete: true, transfer: true, export: true, import: false },
     leaves: { view: true, assign: true, edit: true, extend: true, close: true, delete: true },
     quotas: { view: true, setup: true, adjust: true, carry_forward: true, manage_fy: false },
+    annual_leave_encashment: { view: true, add: true, delete: true },
     farms: { view: true, add: false, edit: false, toggle_status: false, delete: false },
     leave_types: { view: true, manage: false },
     designations: { view: true, manage: false },
-    reports: { view: true, export: true, print: true },
     calculators: { view: true },
     user_management: {
       view: false,
@@ -265,10 +266,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     employees: { view: true, add: true, edit: true, delete: false, transfer: false, export: true, import: false },
     leaves: { view: true, assign: true, edit: false, extend: true, close: true, delete: false },
     quotas: { view: true, setup: false, adjust: false, carry_forward: false, manage_fy: false },
+    annual_leave_encashment: { view: true, add: true, delete: false },
     farms: { view: true, add: false, edit: false, toggle_status: false, delete: false },
+
     leave_types: { view: true, manage: false },
     designations: { view: true, manage: false },
-    reports: { view: true, export: true, print: true },
     calculators: { view: true },
     user_management: {
       view: false,

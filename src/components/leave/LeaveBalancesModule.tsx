@@ -19,6 +19,7 @@ import {
   GazettedHolidayEvent,
   IslamicHolidayEvent,
   LeaveForfeitureRecord,
+  LeaveEncashmentRecord,
 } from '../../types';
 import {
   calculateAuthoritativeLeaveUsage,
@@ -46,7 +47,6 @@ import {
   isEidIslamicCategory,
 } from '../../utils/islamicLeaveUtils';
 import { formatDate, parseDateToISO } from '../../utils/dateUtils';
-import { exportReportToExcel } from '../leaveReports/leaveReportUtils';
 import { DateInput } from '../common/DateInput';
 import * as XLSX from 'xlsx';
 import {
@@ -150,6 +150,8 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   const [gazettedEvents, setGazettedEvents] = useState<GazettedHolidayEvent[]>([]);
   const [islamicEvents, setIslamicEvents] = useState<IslamicHolidayEvent[]>([]);
   const [forfeitureRecords, setForfeitureRecords] = useState<LeaveForfeitureRecord[]>([]);
+  const [encashmentRecords, setEncashmentRecords] = useState<LeaveEncashmentRecord[]>([]);
+
 
   // Selected employee for Balance Details page view (null = Main Table View)
   const [selectedEmployeeDetail, setSelectedEmployeeDetail] = useState<Employee | null>(null);
@@ -252,10 +254,21 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       } catch (e) {
         console.warn('Error fetching LeaveForfeitures:', e);
       }
+
+      // 7. LeaveEncashments for selected FY
+      try {
+        const encSnap = await getDocs(
+          query(collection(db, 'LeaveEncashments'), where('financialYearId', '==', selectedFY))
+        );
+        setEncashmentRecords(encSnap.docs.map((d) => d.data() as LeaveEncashmentRecord));
+      } catch (e) {
+        console.warn('Error fetching LeaveEncashments:', e);
+      }
     } finally {
       setLoading(false);
     }
   }, [selectedFY]);
+
 
   useEffect(() => {
     fetchSupplementaryData();
@@ -399,6 +412,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       let alCarryForward = 0;
       let alUsed = 0;
       let alRemaining = 0;
+      let alEncashed = 0;
 
       if (isALConfigured && alLt) {
         alQuota = alQDoc
@@ -421,7 +435,17 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           closures: allClosures,
         });
         alUsed = usage.netUsedDays;
-        alRemaining = alQuota + alCarryForward - alUsed;
+
+        // Authoritative encashment deduction for AL in target FY
+        const encRec = encashmentRecords.find(
+          (e) =>
+            (e.employeeId || '').trim().toLowerCase() === normEmpId &&
+            (!e.financialYearId || e.financialYearId === targetFY) &&
+            (!e.status || e.status === 'Encashed')
+        );
+        alEncashed = encRec ? Number(encRec.encashedDays || encRec.annualLeaveEncash || 0) : Number(alQDoc?.encashed || 0);
+
+        alRemaining = Math.max(0, alQuota + alCarryForward - alUsed - alEncashed);
       }
 
       // Check CL
@@ -513,6 +537,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         alQuota,
         alCarryForward,
         alUsed,
+        alEncashed,
         alRemaining,
         isCLConfigured,
         clQuota,
@@ -525,18 +550,21 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         slUsed,
         slRemaining,
       };
+
     },
     [
       leaveTypes,
       quotaSetups,
       employeeQuotas,
       carryForwardRecords,
+      encashmentRecords,
       leaveRecords,
       allExtensions,
       allClosures,
       selectedFY,
     ]
   );
+
 
   // Filtered active employees for Main Table
   const filteredEmployees = useMemo(() => {
@@ -647,12 +675,13 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
     // 2. Card Leave Balance
     worksheetData.push(['2. CARD LEAVE BALANCE']);
-    worksheetData.push(['Leave Type', 'Current Year Quota', 'Carry Forward', 'Used', 'Remaining Balance']);
+    worksheetData.push(['Leave Type', 'Current Year Quota', 'Carry Forward', 'Used', 'Encashment', 'Remaining Balance']);
     worksheetData.push([
       'Annual Leave (AL)',
       cardBalances.isALConfigured ? cardBalances.alQuota : 'Quota Not Configured',
       cardBalances.alCarryForward,
       cardBalances.alUsed,
+      cardBalances.alEncashed || 0,
       cardBalances.isALConfigured ? cardBalances.alRemaining : 'Quota Not Configured',
     ]);
     worksheetData.push([
@@ -660,6 +689,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       cardBalances.isCLConfigured ? cardBalances.clQuota : 'Quota Not Configured',
       cardBalances.clCarryForward,
       cardBalances.clUsed,
+      0,
       cardBalances.isCLConfigured ? cardBalances.clRemaining : 'Quota Not Configured',
     ]);
     worksheetData.push([
@@ -667,9 +697,11 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       cardBalances.isSLConfigured ? cardBalances.slQuota : 'Quota Not Configured',
       cardBalances.slCarryForward,
       cardBalances.slUsed,
+      0,
       cardBalances.isSLConfigured ? cardBalances.slRemaining : 'Quota Not Configured',
     ]);
     worksheetData.push([]);
+
 
     // 3. Monthly Off
     worksheetData.push(['3. MONTHLY OFF']);
@@ -1031,19 +1063,21 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       return r;
     });
 
-    exportReportToExcel({
-      reportTitle: 'Leave Balances Report',
-      subTitle: `Authoritative employee leave balances for Financial Year ${selectedFY}`,
-      appliedFilters: [
-        { label: 'Farm', value: farmFilter },
-        { label: 'Designation', value: designationFilter },
-        { label: 'Employee Status', value: statusFilter },
-        { label: 'Search Query', value: searchQuery },
-      ],
-      columns,
-      rows,
-      fileName: `Leave_Balances_Export_${selectedFY}`,
-    });
+    const headers = columns.map((c) => c.header);
+    const dataRows = rows.map((r) => columns.map((c) => r[c.key] ?? ''));
+    const sheetData = [
+      ["K&N's GP POULTRY FARM LEAVE MANAGEMENT SYSTEM"],
+      [`LEAVE BALANCES REPORT - Financial Year: ${selectedFY}`],
+      [`Generated On: ${new Date().toLocaleString()}`],
+      [],
+      headers,
+      ...dataRows,
+    ];
+    const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
+    worksheet['!cols'] = columns.map((c) => ({ wch: c.width || 18 }));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Leave Balances');
+    XLSX.writeFile(workbook, `Leave_Balances_Export_${selectedFY}.xlsx`);
 
     setIsExportModalOpen(false);
   };
@@ -1290,6 +1324,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                     <th className="px-4 py-3 text-right">Current Year Quota</th>
                     <th className="px-4 py-3 text-right">Carry Forward</th>
                     <th className="px-4 py-3 text-right">Used</th>
+                    <th className="px-4 py-3 text-right text-amber-800">Encashment</th>
                     <th className="px-4 py-3 text-right font-bold text-blue-900">
                       Remaining Balance
                     </th>
@@ -1313,6 +1348,9 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
                       {cardBalances.alUsed}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-amber-700 font-bold">
+                      {cardBalances.alEncashed || 0}
                     </td>
                     <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
                       {cardBalances.isALConfigured ? (
@@ -1343,6 +1381,9 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                     <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
                       {cardBalances.clUsed}
                     </td>
+                    <td className="px-4 py-3 text-right font-mono text-slate-400">
+                      0
+                    </td>
                     <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
                       {cardBalances.isCLConfigured ? (
                         cardBalances.clRemaining
@@ -1372,6 +1413,9 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                     <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
                       {cardBalances.slUsed}
                     </td>
+                    <td className="px-4 py-3 text-right font-mono text-slate-400">
+                      0
+                    </td>
                     <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
                       {cardBalances.isSLConfigured ? (
                         cardBalances.slRemaining
@@ -1384,6 +1428,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                   </tr>
                 </tbody>
               </table>
+
             </div>
           </div>
         </div>

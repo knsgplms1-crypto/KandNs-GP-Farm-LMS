@@ -221,12 +221,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
   // Authoritative Annual Leave Encashment state
   const [employeeEncashments, setEmployeeEncashments] = useState<Record<string, LeaveEncashmentRecord>>({});
-  const [encashing, setEncashing] = useState(false);
-  const [cancellingEncashment, setCancellingEncashment] = useState(false);
-  const [encashConfirmModal, setEncashConfirmModal] = useState<{
-    action: 'activate' | 'cancel';
-    leaveType: LeaveType;
-  } | null>(null);
+
 
   // Independent Islamic Holiday requested day-count state per opportunity
   const [islamicDayCounts, setIslamicDayCounts] = useState<Record<string, number>>({});
@@ -386,124 +381,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }
   };
 
-  // Handle Annual Leave Encashment (Step 2 Card Leaves)
-  const handleEncashAnnualLeave = async (lt: LeaveType) => {
-    if (!selectedEmployee) {
-      setStepError('Cannot encash Annual Leave: No employee selected.');
-      return;
-    }
-    if (encashing || cancellingEncashment) return;
 
-    setEncashing(true);
-    setStepError(null);
-    setStepSuccess(null);
-
-    const currentFY = targetFYId;
-    const docId = `${selectedEmployee.employeeId}_${currentFY}_${lt.leaveTypeId}`;
-    const key = `${currentFY}_${lt.leaveTypeId}`;
-
-    try {
-      const rec: LeaveEncashmentRecord = {
-        id: docId,
-        employeeId: selectedEmployee.employeeId,
-        employeeName: selectedEmployee.employeeName,
-        employeeRecordCreatedDate: selectedEmployee.createdDate || '',
-        farmId: selectedEmployee.farm || userFarmId || '',
-        leaveTypeId: lt.leaveTypeId,
-        leaveTypeCode: lt.leaveCode || 'AL',
-        leaveTypeName: lt.leaveTypeName,
-        financialYearId: currentFY,
-        status: 'Encashed',
-        encashedDate: new Date().toISOString(),
-        encashedBy: userProfile?.fullName || userProfile?.email || 'Authorized Staff',
-        remarks: `Annual Leave Encashment applied for ${currentFY}`,
-        lastUpdated: new Date().toISOString(),
-      };
-
-      await withExponentialBackoff(() => setDoc(doc(db, 'LeaveEncashments', docId), removeUndefinedFields(rec)));
-
-      // Immediately update local state so the card turns red and becomes disabled without needing a refresh
-      setEmployeeEncashments((prev) => ({
-        ...prev,
-        [docId]: rec,
-        [key]: rec,
-      }));
-
-      // Deselect and clear any currently assigned days for Annual Leave
-      setAllocatedDays((prev) => {
-        const next = { ...prev };
-        delete next[lt.leaveTypeId];
-        return next;
-      });
-      setEditingAllocatedDays((prev) => {
-        const next = { ...prev };
-        delete next[lt.leaveTypeId];
-        return next;
-      });
-
-      const successMsg = `Annual Leave Encashment successfully applied for ${selectedEmployee.employeeName} (${currentFY}). Annual Leave is marked as encashed.`;
-      setStepSuccess(successMsg);
-      if (onSuccess) {
-        onSuccess(successMsg);
-      }
-    } catch (err: any) {
-      console.error('Error applying Annual Leave Encashment:', err);
-      setStepError(`Failed to apply Annual Leave Encashment: ${err.message || 'Permission denied or database error.'}`);
-    } finally {
-      setEncashing(false);
-    }
-  };
-
-  // Handle Cancel Annual Leave Encashment (Reversal)
-  const handleCancelEncashAnnualLeave = async (lt: LeaveType) => {
-    if (!selectedEmployee) {
-      setStepError('Cannot cancel Annual Leave Encashment: No employee selected.');
-      return;
-    }
-    if (encashing || cancellingEncashment) return;
-
-    setCancellingEncashment(true);
-    setStepError(null);
-    setStepSuccess(null);
-
-    const currentFY = targetFYId;
-    const docId = `${selectedEmployee.employeeId}_${currentFY}_${lt.leaveTypeId}`;
-    const key = `${currentFY}_${lt.leaveTypeId}`;
-
-    try {
-      const encashRef = doc(db, 'LeaveEncashments', docId);
-      const snap = await getDoc(encashRef);
-
-      if (snap.exists()) {
-        const updatedData = {
-          status: 'Cancelled',
-          cancelledDate: new Date().toISOString(),
-          cancelledBy: userProfile?.fullName || userProfile?.email || 'Authorized Staff',
-          lastUpdated: new Date().toISOString(),
-        };
-        await withExponentialBackoff(() => setDoc(encashRef, updatedData, { merge: true }));
-      }
-
-      // Immediately remove from local active encashments state so card restores to normal active status
-      setEmployeeEncashments((prev) => {
-        const next = { ...prev };
-        delete next[docId];
-        delete next[key];
-        return next;
-      });
-
-      const successMsg = `Annual Leave Encashment cancelled for ${selectedEmployee.employeeName} (${currentFY}). Annual Leave card restored to normal active status.`;
-      setStepSuccess(successMsg);
-      if (onSuccess) {
-        onSuccess(successMsg);
-      }
-    } catch (err: any) {
-      console.error('Error cancelling Annual Leave Encashment:', err);
-      setStepError(`Failed to cancel Annual Leave Encashment: ${err.message || 'Permission denied or database error.'}`);
-    } finally {
-      setCancellingEncashment(false);
-    }
-  };
 
 
   // Employee search filter & autocomplete inside Step 1
@@ -802,8 +680,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           encSnap.docs.forEach((d) => {
             const enc = d.data() as LeaveEncashmentRecord;
             if (enc.id) encMap[enc.id] = enc;
+            if (enc.financialYearId) encMap[enc.financialYearId] = enc;
             const key = `${enc.financialYearId}_${enc.leaveTypeId}`;
             encMap[key] = enc;
+            if (enc.employeeId && enc.financialYearId) {
+              encMap[`${enc.employeeId}_${enc.financialYearId}`] = enc;
+            }
           });
           setEmployeeEncashments(encMap);
         })
@@ -936,11 +818,26 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       ? setupQuota
       : bal?.totalQuota ?? 0;
 
+    const isAL =
+      (lt.leaveCode || '').toUpperCase() === 'AL' ||
+      (lt.leaveTypeName || '').toLowerCase().includes('annual') ||
+      lt.leaveTypeId === 'LT-001';
+
+    let encashedDays = 0;
+    if (isAL && selectedEmployee) {
+      const encRec =
+        employeeEncashments[targetFYId] ||
+        employeeEncashments[`${selectedEmployee.employeeId}_${targetFYId}`] ||
+        employeeEncashments[`${targetFYId}_${lt.leaveTypeId}`] ||
+        employeeEncashments[`${selectedEmployee.employeeId}_${targetFYId}_${lt.leaveTypeId}`];
+      encashedDays = quotaDoc?.encashed ?? encRec?.encashedDays ?? encRec?.annualLeaveEncash ?? 0;
+    }
+
     const usedDays = hasConfig ? usage.netUsedDays : (bal ? bal.used : 0);
     return hasConfig
-      ? Math.max(0, totalEffectiveQuota - usedDays)
+      ? Math.max(0, totalEffectiveQuota - usedDays - (isAL ? encashedDays : 0))
       : bal
-      ? bal.remaining
+      ? Math.max(0, (bal.remaining ?? 0) - (isAL ? encashedDays : 0))
       : 0;
   };
 
@@ -1685,6 +1582,22 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           ? usage.netUsedDays
           : (bal?.used ?? 0);
 
+        const isAL =
+          (lt?.leaveCode || '').toUpperCase() === 'AL' ||
+          (lt?.leaveTypeName || '').toLowerCase().includes('annual') ||
+          rawLtId === 'LT-001' ||
+          ltId === 'LT-001';
+
+        let alEncashed = 0;
+        if (isAL && selectedEmployee) {
+          const encRec =
+            employeeEncashments[targetFYId] ||
+            employeeEncashments[`${selectedEmployee.employeeId}_${targetFYId}`] ||
+            employeeEncashments[`${targetFYId}_${ltId}`] ||
+            employeeEncashments[`${selectedEmployee.employeeId}_${targetFYId}_${ltId}`];
+          alEncashed = quotaDoc?.encashed ?? encRec?.encashedDays ?? encRec?.annualLeaveEncash ?? 0;
+        }
+
         // 3. Available Balance Before Assignment
         const availableBefore = isCF && cfIslamicEnt
           ? cfIslamicEnt.remainingDays
@@ -1699,8 +1612,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           : isIsl
           ? getIslamicLeaveRemainingBalance(rawLtId)
           : typeof assignedEntitlement === 'number'
-          ? Math.max(0, assignedEntitlement - (typeof previouslyUsed === 'number' ? previouslyUsed : 0))
-          : (bal?.remaining ?? 0);
+          ? Math.max(0, assignedEntitlement - (typeof previouslyUsed === 'number' ? previouslyUsed : 0) - (isAL ? alEncashed : 0))
+          : Math.max(0, (bal?.remaining ?? 0) - (isAL ? alEncashed : 0));
 
         // 4. Remaining Balance After Assignment
         const remainingAfter = isUnlimited
@@ -1956,26 +1869,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Toggle Card Leave selection and sync allocatedDays
   const toggleCardLeave = (lt: LeaveType) => {
     if (!selectedEmployee) return;
-    const isAL = (lt.leaveCode || '').toUpperCase() === 'AL' || (lt.leaveTypeName || '').toLowerCase().includes('annual') || lt.leaveTypeId === 'LT-001';
-    const encashDocId = `${selectedEmployee.employeeId}_${targetFYId}_${lt.leaveTypeId}`;
-    const encashKey = `${targetFYId}_${lt.leaveTypeId}`;
-    const encashRec = employeeEncashments[encashDocId] || employeeEncashments[encashKey];
-    const isEncashed = Boolean(
-      isAL &&
-      encashRec &&
-      encashRec.status === 'Encashed' &&
-      encashRec.financialYearId === targetFYId &&
-      (!encashRec.employeeRecordCreatedDate ||
-        !selectedEmployee.createdDate ||
-        encashRec.employeeRecordCreatedDate === selectedEmployee.createdDate)
-    );
-    if (isEncashed) return;
-
     const serviceEligibility = checkLeaveServiceEligibility(selectedEmployee, lt);
     if (!serviceEligibility.eligible) return;
     const isUnlimited = lt.quotaType === 'Unlimited';
     const remaining = getCardLeaveRemainingBalance(lt);
     if (!isUnlimited && remaining <= 0) return;
+
 
     const currentAssigned = allocatedDays[lt.leaveTypeId] || 0;
     if (currentAssigned > 0) {
@@ -2097,30 +1996,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         return false;
       }
     }
-    // 0.1 Enforce Annual Leave Encashment blocking
-    for (const lt of typesList) {
-      const isAL = (lt.leaveCode || '').toUpperCase() === 'AL' || (lt.leaveTypeName || '').toLowerCase().includes('annual') || lt.leaveTypeId === 'LT-001';
-      if (isAL && selectedEmployee) {
-        const encashDocId = `${selectedEmployee.employeeId}_${targetFYId}_${lt.leaveTypeId}`;
-        const encashKey = `${targetFYId}_${lt.leaveTypeId}`;
-        const encashRec = employeeEncashments[encashDocId] || employeeEncashments[encashKey];
-        const isEncashed = Boolean(
-          encashRec &&
-          encashRec.status === 'Encashed' &&
-          encashRec.financialYearId === targetFYId &&
-          (!encashRec.employeeRecordCreatedDate ||
-            !selectedEmployee.createdDate ||
-            encashRec.employeeRecordCreatedDate === selectedEmployee.createdDate)
-        );
-        const days = allocatedDays[lt.leaveTypeId] || 0;
-        if (isEncashed && days > 0) {
-          setStepError(
-            `Annual Leave is encashed for this employee in Financial Year ${targetFYId}. Annual Leave cannot be assigned while encashment is active.`
-          );
-          return false;
-        }
-      }
-    }
+
 
     // 1. Enforce Minimum Service Days requirement for any entered leave type
     for (const lt of typesList) {
@@ -2451,26 +2327,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const isMonthlyOff = ltId === MONTHLY_OFF_LEAVE_TYPE_ID;
       const isGaz = lt ? isGazettedCategory(lt) : false;
 
-      const isAL = (lt?.leaveCode || '').toUpperCase() === 'AL' || (lt?.leaveTypeName || '').toLowerCase().includes('annual') || lt?.leaveTypeId === 'LT-001';
-      if (isAL && selectedEmployee) {
-        const encashDocId = `${selectedEmployee.employeeId}_${targetFYId}_${ltId}`;
-        const encashKey = `${targetFYId}_${ltId}`;
-        const encashRec = employeeEncashments[encashDocId] || employeeEncashments[encashKey];
-        const isEncashed = Boolean(
-          encashRec &&
-          encashRec.status === 'Encashed' &&
-          encashRec.financialYearId === targetFYId &&
-          (!encashRec.employeeRecordCreatedDate ||
-            !selectedEmployee.createdDate ||
-            encashRec.employeeRecordCreatedDate === selectedEmployee.createdDate)
-        );
-        if (isEncashed) {
-          return {
-            ok: false,
-            message: `Annual Leave cannot be assigned because it is currently encashed for Financial Year ${targetFYId}.`,
-          };
-        }
-      }
+
 
       if (isCombined && lt && lt.allowCombinedLeave === false) {
         return {
@@ -3306,26 +3163,24 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       (lt.leaveTypeName || '').toLowerCase().includes('annual') ||
       lt.leaveTypeId === 'LT-001';
 
-    const encashDocId = selectedEmployee ? `${selectedEmployee.employeeId}_${targetFYId}_${lt.leaveTypeId}` : '';
-    const encashKey = `${targetFYId}_${lt.leaveTypeId}`;
-    const encashRecord = encashDocId ? (employeeEncashments[encashDocId] || employeeEncashments[encashKey]) : undefined;
+    const encashRec = selectedEmployee
+      ? employeeEncashments[targetFYId] ||
+        employeeEncashments[`${selectedEmployee.employeeId}_${targetFYId}`] ||
+        employeeEncashments[`${targetFYId}_${lt.leaveTypeId}`] ||
+        employeeEncashments[`${selectedEmployee.employeeId}_${targetFYId}_${lt.leaveTypeId}`]
+      : undefined;
 
-    const isEncashed = Boolean(
-      isAL &&
-      selectedEmployee &&
-      encashRecord &&
-      encashRecord.status === 'Encashed' &&
-      encashRecord.financialYearId === targetFYId &&
-      (!encashRecord.employeeRecordCreatedDate ||
-        !selectedEmployee.createdDate ||
-        encashRecord.employeeRecordCreatedDate === selectedEmployee.createdDate)
-    );
+    const leavesEncashed = isAL
+      ? (quotaDoc?.encashed ?? encashRec?.encashedDays ?? encashRec?.annualLeaveEncash ?? 0)
+      : 0;
+
+    const encashedDisplay = !selectedEmployee ? '—' : `${leavesEncashed}d`;
 
     // Card Eligibility determination
     const isEligible = Boolean(selectedEmployee) && !isInactive && !isServiceIneligible && (isUnlimited || remaining > 0);
     const hasEnteredValue = assignedNumber > 0;
     const isSelected = assignedNumber > 0;
-    const isAvailable = isEligible && !isEncashed;
+    const isAvailable = isEligible;
 
     // Specific Ineligibility Reason
     let ineligibleReason: string | null = null;
@@ -3393,12 +3248,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       <div
         key={lt.leaveTypeId}
         onClick={() => {
-          if (isAvailable && !isEncashed) toggleCardLeave(lt);
+          if (isAvailable) toggleCardLeave(lt);
         }}
         className={`p-4 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
-          isEncashed
-            ? 'bg-rose-50/80 border-rose-500 text-rose-900 ring-2 ring-rose-500/20 cursor-not-allowed shadow-xs'
-            : !isEligible
+          !isEligible
             ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
             : isSelected
             ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-md cursor-pointer'
@@ -3408,7 +3261,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         {/* Card Header */}
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            {isAvailable && !isEncashed ? (
+            {isAvailable ? (
               <input
                 type="checkbox"
                 checked={isSelected}
@@ -3439,12 +3292,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-            {isEncashed ? (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
-                <Ban className="w-3 h-3 text-rose-600" />
-                Encashed
-              </span>
-            ) : isSelected ? (
+            {isSelected ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-300 font-mono">
                 <CheckCircle2 className="w-3 h-3 text-blue-600" />
                 {assignedNumber}d
@@ -3460,72 +3308,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 Available
               </span>
             )}
-
-            {/* 3-Dot Menu: ONLY on Annual Leave card for Encashment / Cancel Encashment; CL, SL, and LWP have no 3-dot menu */}
-            {isAL && selectedEmployee && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveMenuToken(activeMenuToken === lt.leaveTypeId ? null : lt.leaveTypeId);
-                  }}
-                  className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-                  title="Annual Leave Actions"
-                  aria-label="Annual Leave actions menu"
-                >
-                  <MoreVertical className="w-3.5 h-3.5" />
-                </button>
-                {activeMenuToken === lt.leaveTypeId && (
-                  <div className="absolute right-0 top-full mt-1 w-56 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
-                    {isEncashed ? (
-                      <button
-                        type="button"
-                        disabled={cancellingEncashment || encashing}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveMenuToken(null);
-                          setEncashConfirmModal({ action: 'cancel', leaveType: lt });
-                        }}
-                        className="w-full text-left px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>{cancellingEncashment ? 'Restoring...' : 'Cancel Annual Leave Encashment'}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={encashing || cancellingEncashment}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveMenuToken(null);
-                          setEncashConfirmModal({ action: 'activate', leaveType: lt });
-                        }}
-                        className="w-full text-left px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                      >
-                        <Ban className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                        <span>{encashing ? 'Processing...' : 'Annual Leave Encashment'}</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </div>
-
-        {/* In-Card Encashed Status Banner */}
-        {isEncashed && (
-          <div className="p-2.5 bg-rose-100/90 border border-rose-300 rounded-xl text-xs text-rose-900 space-y-1">
-            <div className="flex items-center gap-1.5 font-bold text-rose-800">
-              <Ban className="w-3.5 h-3.5 shrink-0 text-rose-600" />
-              <span>Annual Leave Encashed ({targetFYId})</span>
-            </div>
-            <p className="text-[11px] text-rose-700 leading-tight">
-              Annual Leave is marked as encashed for Financial Year {targetFYId}. Assignment through this card is disabled while encashment is active.
-            </p>
-          </div>
-        )}
 
         {/* In-Card Ineligibility Reason Banner */}
         {!isEligible && ineligibleReason && (
@@ -3540,7 +3324,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           </div>
         )}
 
-        {/* The Essential Balance Fields (Consistent order across all Card Leaves) */}
+        {/* The Essential Balance Fields */}
         <div
           className={`p-3 rounded-xl border space-y-2 text-xs transition-colors ${
             isSelected ? 'bg-white border-blue-200 shadow-2xs' : 'bg-slate-50 border-slate-200'
@@ -3592,35 +3376,75 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </span>
           </div>
 
-          {/* 4. Available Balance */}
-          <div className="flex justify-between items-center gap-2 text-slate-600">
-            <span className="text-slate-600 font-medium text-[11px]">Available Balance</span>
-            <span
-              className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
-                isUnlimited
-                  ? 'text-emerald-700'
-                  : !selectedEmployee
-                  ? 'text-slate-400'
-                  : remaining > 0
-                  ? 'text-slate-900'
-                  : 'text-slate-400'
-              }`}
-            >
-              {availableDisplay}
-            </span>
-          </div>
+          {isAL ? (
+            <>
+              {/* 4. Number of Leaves Encashed */}
+              <div className="flex justify-between items-center gap-2 text-slate-600">
+                <span className="text-slate-600 font-medium text-[11px]">Number of Leaves Encashed</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums text-xs shrink-0 ${
+                    !selectedEmployee
+                      ? 'text-slate-400'
+                      : leavesEncashed > 0
+                      ? 'text-amber-700 font-bold'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  {encashedDisplay}
+                </span>
+              </div>
 
-          {/* 5. Currently Assigned */}
-          <div className="flex justify-between items-center gap-2 text-slate-600">
-            <span className="text-slate-600 font-medium text-[11px]">Currently Assigned</span>
-            <span
-              className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
-                assignedNumber > 0 ? 'text-blue-700' : 'text-slate-500'
-              }`}
-            >
-              {assignedDisplay}
-            </span>
-          </div>
+              {/* 5. Available Balance */}
+              <div className="flex justify-between items-center gap-2 text-slate-600">
+                <span className="text-slate-600 font-medium text-[11px]">Available Balance</span>
+                <span
+                  className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
+                    isUnlimited
+                      ? 'text-emerald-700'
+                      : !selectedEmployee
+                      ? 'text-slate-400'
+                      : remaining > 0
+                      ? 'text-slate-900'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {availableDisplay}
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* 4. Available Balance */}
+              <div className="flex justify-between items-center gap-2 text-slate-600">
+                <span className="text-slate-600 font-medium text-[11px]">Available Balance</span>
+                <span
+                  className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
+                    isUnlimited
+                      ? 'text-emerald-700'
+                      : !selectedEmployee
+                      ? 'text-slate-400'
+                      : remaining > 0
+                      ? 'text-slate-900'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {availableDisplay}
+                </span>
+              </div>
+
+              {/* 5. Currently Assigned */}
+              <div className="flex justify-between items-center gap-2 text-slate-600">
+                <span className="text-slate-600 font-medium text-[11px]">Currently Assigned</span>
+                <span
+                  className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
+                    assignedNumber > 0 ? 'text-blue-700' : 'text-slate-500'
+                  }`}
+                >
+                  {assignedDisplay}
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Input Allocation Section with Remaining Balance Prominently Positioned Directly Above Quantity Input */}
@@ -6288,112 +6112,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* ANNUAL LEAVE ENCASHMENT CONFIRMATION MODAL */}
-      {/* ========================================================================= */}
-      {encashConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="encash-dialog-title"
-            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3.5">
-              <div
-                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                  encashConfirmModal.action === 'activate'
-                    ? 'bg-rose-100 text-rose-600'
-                    : 'bg-emerald-100 text-emerald-600'
-                }`}
-              >
-                {encashConfirmModal.action === 'activate' ? (
-                  <Ban className="w-6 h-6" />
-                ) : (
-                  <RotateCcw className="w-6 h-6" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <h4 id="encash-dialog-title" className="text-base font-bold text-slate-900 leading-tight">
-                  {encashConfirmModal.action === 'activate'
-                    ? 'Confirm Annual Leave Encashment'
-                    : 'Confirm Cancellation'}
-                </h4>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  {encashConfirmModal.action === 'activate'
-                    ? 'Are you sure you want to enable Annual Leave Encashment for this employee for the current financial year?'
-                    : 'Are you sure you want to cancel Annual Leave Encashment for this employee?'}
-                </p>
-              </div>
-            </div>
 
-            <div
-              className={`p-3.5 rounded-2xl border space-y-1.5 text-xs ${
-                encashConfirmModal.action === 'activate'
-                  ? 'bg-rose-50/70 border-rose-200 text-rose-950'
-                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-              }`}
-            >
-              <div>
-                <span
-                  className={`text-[10px] uppercase font-bold block tracking-wider ${
-                    encashConfirmModal.action === 'activate' ? 'text-rose-700' : 'text-emerald-700'
-                  }`}
-                >
-                  Employee
-                </span>
-                <span className="font-bold text-slate-900 text-sm">
-                  {selectedEmployee?.employeeName} ({selectedEmployee?.employeeId})
-                </span>
-              </div>
-              <div className="flex justify-between items-center text-[11px] text-slate-600 pt-1 border-t border-slate-200/60">
-                <span>Leave Type: <strong className="text-slate-800">{encashConfirmModal.leaveType.leaveTypeName}</strong></span>
-                <span>Financial Year: <strong className="font-mono text-slate-800">{targetFYId}</strong></span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                disabled={encashing || cancellingEncashment}
-                onClick={() => setEncashConfirmModal(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={encashing || cancellingEncashment}
-                onClick={async () => {
-                  const target = encashConfirmModal;
-                  if (!target) return;
-                  if (target.action === 'activate') {
-                    await handleEncashAnnualLeave(target.leaveType);
-                  } else {
-                    await handleCancelEncashAnnualLeave(target.leaveType);
-                  }
-                  setEncashConfirmModal(null);
-                }}
-                className={`px-5 py-2 text-xs font-bold text-white rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
-                  encashConfirmModal.action === 'activate'
-                    ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-emerald-600 hover:bg-emerald-700'
-                }`}
-              >
-                {(encashing || cancellingEncashment) ? (
-                  <span>Processing...</span>
-                ) : (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Confirm</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

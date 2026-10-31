@@ -1,0 +1,941 @@
+MASTER COMMAND PROMPT
+
+IMPLEMENTATION OF ANNUAL LEAVE ENCASHMENT MODULE AND COMPLETE LEAVE MANAGEMENT INTEGRATION
+
+Project: K&N's GP Poultry Farm Leave Management System
+
+Platform: Google AI Studio + React + TypeScript + Firebase Firestore
+
+---
+
+1. MAIN OBJECTIVE
+
+Implement a completely new and fully functional module named:
+
+Annual Leave Encashment
+
+This module must be integrated with the existing Leave Management System.
+
+The main purpose is to allow authorized users to encash an employee's remaining Annual Leave for a selected Financial Year.
+
+The encashed leaves must be deducted from the employee's actual Annual Leave Remaining Balance throughout the entire application.
+
+This must be a real database-integrated feature, not just a UI record.
+
+All existing modules, data, calculations, permissions, and business logic must remain protected.
+
+2. MAIN NAVIGATION
+
+Add a new navigation link:
+
+Annual Leave Encashment
+
+Its exact position must be:
+
+1. Leave Management
+2. Quota Management
+3. Annual Leave Encashment (NEW)
+4. Leave Types
+
+Place it directly below Quota Management and directly above Leave Types.
+
+Follow the existing navigation design and styling.
+
+3. ENCASED EMPLOYEE LIST PAGE
+
+When the user clicks Annual Leave Encashment, open a page titled:
+
+Encashed Employee List
+
+Add an Add Employee button beside the page title, aligned to the right.
+
+The page must display all existing Annual Leave Encashment records accessible to the logged-in user according to their permissions and farm scope.
+
+Create a table containing EXACTLY these eight columns in this order:
+
+1. Employee ID
+2. Employee Name
+3. Farm
+4. Designation
+5. Financial Year
+6. Annual Leave Encash
+7. Annual Leave Remaining Balance
+8. Actions
+
+Column requirements
+
+Employee ID
+
+- Display the employee's existing Employee ID.
+
+Employee Name
+
+- Display the employee's full name.
+
+Farm
+
+- Display the employee's assigned farm.
+
+Designation
+
+- Display the employee's designation.
+
+Financial Year
+
+- Display the short Financial Year format.
+
+Examples:
+
+- FY 2025-26
+- FY 2026-27
+
+Annual Leave Encash
+
+- Display the number of Annual Leave days encashed.
+
+Annual Leave Remaining Balance
+
+- Display the latest actual remaining Annual Leave balance for that same employee and Financial Year.
+- This must use the central Annual Leave calculation mechanism.
+
+Actions
+
+Provide ONLY ONE action:
+
+Delete
+
+IMPORTANT:
+
+- Do not add View.
+- Do not add Edit.
+- Do not add three-dot menus.
+- Do not add unnecessary actions.
+- Keep exactly eight columns.
+
+Refresh the list automatically after successful additions and deletions.
+
+4. ADD ENCASED EMPLOYEE WIZARD
+
+Clicking Add Employee must open a single-step wizard titled:
+
+Add Encashed Employee Wizard
+
+IMPORTANT:
+The wizard must contain ONLY ONE STEP.
+
+All fields must be displayed within this single step.
+
+Arrange them in the following order.
+
+A. Financial Year
+
+Add a required Financial Year dropdown at the top.
+
+Requirements:
+
+- Current Financial Year must be selected by default.
+- Allow selection of other available Financial Years.
+- Use the existing Financial Year records and configuration.
+- Display Financial Years in the existing FY format.
+- The selected Financial Year determines which Annual Leave balance will be affected.
+
+When the Financial Year changes:
+
+- Clear the previously selected employee.
+- Clear previous validation messages.
+- Reset the encashment input.
+- Revalidate all information after a new employee is selected.
+
+B. Employee Search
+
+Add one searchable textbox.
+
+Allow searching using:
+
+- Employee Name
+- Employee ID
+
+Display matching employees in a dropdown directly below the textbox.
+
+Use the existing Employees collection.
+
+Only allow selection of an existing employee.
+
+C. Employee Basic Information
+
+After selecting an employee, automatically display:
+
+- Employee ID
+- Employee Name
+- Farm
+- Designation
+
+Retrieve these details from existing employee records.
+
+Do not create duplicate employee records.
+
+D. Annual Leave Remaining Balance
+
+Display the employee's actual Annual Leave Remaining Balance for the selected Financial Year.
+
+This must come from the authoritative existing Annual Leave calculation.
+
+Do not use hardcoded values or an independent calculation.
+
+E. Number of Leaves to Encash
+
+Add a required input field titled:
+
+Number of Leaves to Encash
+
+Validation:
+
+- Minimum: 1
+- Maximum: Actual Annual Leave Remaining Balance.
+- Positive whole numbers only.
+- No zero.
+- No negative values.
+- No decimal values.
+- Never allow encashment beyond the available balance.
+
+Examples:
+
+If balance = 26, allow 1–26.
+
+If balance = 10, allow 1–10.
+
+If balance = 1, allow only 1.
+
+Display clear validation messages.
+
+F. Wizard Buttons
+
+At the bottom provide:
+
+1. Cancel
+2. Add Employee
+
+Cancel must close the wizard without saving anything or changing any balance.
+
+Add Employee must execute the complete validated database operation.
+
+5. ANNUAL LEAVE QUOTA VALIDATION
+
+Immediately after employee selection, check whether the employee has a properly configured Annual Leave quota for the selected Financial Year.
+
+Use the existing Quota Management and Employee Quota Setup mechanisms.
+
+Case 1: Quota Not Configured
+
+If the employee has no configured Annual Leave quota:
+
+Display:
+
+Annual Leave Quota Not Configured
+
+"This employee does not have an Annual Leave quota configured for the selected financial year. Please select another employee."
+
+Then:
+
+- Disable the encashment input.
+- Disable Add Employee.
+- Do not permit encashment.
+- Allow selection of another employee.
+
+Case 2: Quota Configured but Remaining Balance Is Zero
+
+Display:
+
+No Annual Leave Balance Available
+
+"This employee has no remaining Annual Leave available for encashment in the selected financial year."
+
+Then:
+
+- Disable the encashment input.
+- Disable Add Employee.
+- Do not permit encashment.
+
+Case 3: Quota Configured and Balance Available
+
+If the quota is configured and remaining balance is at least 1:
+
+- Display the actual balance.
+- Enable the encashment input.
+- Allow valid encashment.
+
+Never treat an unconfigured quota as a valid quota merely because a balance value exists.
+
+6. DUPLICATE ENCASEMENT PREVENTION
+
+IMPORTANT BUSINESS RULE:
+
+Each employee may have ONLY ONE Annual Leave Encashment record per Financial Year.
+
+Multiple encashment records for the same employee and Financial Year are prohibited.
+
+Perform this validation immediately after selecting the employee and Financial Year.
+
+Check using:
+
+- Employee ID
+- Financial Year ID
+
+If a record already exists, display:
+
+Annual Leave Already Encash
+
+"This employee's Annual Leave has already been encashed for the selected financial year. Only one encashment record is allowed per employee per financial year."
+
+Then:
+
+- Disable Number of Leaves to Encash.
+- Disable Add Employee.
+- Allow selecting another employee.
+
+Database-level duplicate protection
+
+Frontend validation alone is insufficient.
+
+Implement database-level or server-side concurrency-safe duplicate prevention.
+
+Prevent duplicate records caused by:
+
+- Multiple clicks.
+- Simultaneous users.
+- Concurrent requests.
+- Repeated submissions.
+
+Use an appropriate unique document identifier or equivalent atomic protection based on Employee ID and Financial Year ID.
+
+After a record is successfully deleted, the employee must become eligible for another encashment in that same Financial Year, provided their quota and balance remain valid.
+
+7. MOST IMPORTANT: ACTUAL ANNUAL LEAVE BALANCE DEDUCTION
+
+This is the central business requirement.
+
+Annual Leave Encashment must reduce the employee's actual Annual Leave Remaining Balance.
+
+It must not merely create a separate history record.
+
+Example
+
+Before encashment:
+
+Annual Leave Remaining Balance = 26
+
+Leaves to Encash = 20
+
+After encashment:
+
+Annual Leave Remaining Balance = 6
+
+The deduction must be reflected throughout the existing application, including:
+
+1. Leave Balances main list.
+2. Leave Balances Employee Balance Details.
+3. Assign Leave Wizard — Step 2 Annual Leave card.
+4. Any other existing component or calculation displaying Annual Leave Remaining Balance.
+
+Central calculation requirement
+
+Before implementation, inspect the existing Annual Leave calculation mechanism.
+
+Identify:
+
+- Current Year Quota.
+- Previous Financial Year Carry Forward.
+- Already Used Annual Leave.
+- Existing adjustments.
+- Remaining Annual Leave calculations.
+
+Integrate encashment into the existing authoritative calculation.
+
+Do not create a separate or conflicting Annual Leave balance system.
+
+Do not deduct encashed leaves twice.
+
+Do not modify original quota or carry-forward values.
+
+Encashment must be represented as a separate, identifiable deduction associated with its exact record.
+
+8. ASSIGN LEAVE WIZARD — STEP 2 MODIFICATIONS
+
+This is an existing module that must be updated as part of this implementation.
+
+Navigate to:
+
+Leave Management → Assign Leave Wizard → Step 2 → Annual Leave Card.
+
+There are three-dot actions on the Annual Leave card.
+
+A. REMOVE EXISTING ENCASHMENT OPTION
+
+Completely remove the existing Annual Leave Encashment option from the three-dot menu.
+
+Remove its associated functionality from this card.
+
+The three-dot menu itself must also be removed if it has no remaining purpose after removing this option.
+
+The Annual Leave Encashment functionality must now be available ONLY through the new dedicated Annual Leave Encashment module.
+
+Do not leave duplicate encashment functionality in Assign Leave Wizard.
+
+B. REPLACE CURRENTLY ASSIGNED WITH NUMBER OF LEAVES ENCASED
+
+The existing Annual Leave card displays five information values.
+
+Remove:
+
+Currently Assigned
+
+Replace it with:
+
+Number of Leaves Encashed
+
+The final display order must be EXACTLY:
+
+1. Previous Financial Year Carry Forward
+2. Current Year Quota
+3. Already Used
+4. Number of Leaves Encashed
+5. Available Balance
+
+C. CALCULATION MECHANISM
+
+The Available Balance must be calculated as:
+
+Available Balance = Previous Financial Year Carry Forward + Current Year Quota - Already Used - Number of Leaves Encashed
+
+Use the existing business rules for quota eligibility, carry-forward, and used leave calculations.
+
+The Number of Leaves Encashed value must be retrieved from the new Annual Leave Encashment records for the selected employee and Financial Year.
+
+If no encashment record exists, display 0.
+
+IMPORTANT — NO DOUBLE DEDUCTION:
+
+The Number of Leaves Encashed displayed on this card is INFORMATIONAL.
+
+It must not independently deduct the leaves again if the central Annual Leave calculation already includes the encashment deduction.
+
+There must be ONE authoritative deduction only.
+
+The card must display the same final Available Balance as the central calculation.
+
+Do not subtract encashment twice.
+
+Do not count encashment as Already Used Annual Leave.
+
+Keep the existing card design and styling.
+
+9. LEAVE BALANCES — MAIN LIST INTEGRATION
+
+The existing Leave Balances module must automatically reflect Annual Leave Encashment.
+
+Its Annual Leave balance column must display the actual remaining balance after encashment.
+
+Use exactly the same authoritative Annual Leave calculation used by Assign Leave Wizard Step 2.
+
+Do not introduce a separate calculation.
+
+The CL and SL calculations must remain unchanged.
+
+The existing active employee filters, farm filters, designation filters, and other functionality must remain intact.
+
+10. LEAVE BALANCES — EMPLOYEE BALANCE DETAILS PAGE
+
+When the user opens an employee's Balance Details page, there is an existing second section:
+
+Card Leave Balance
+
+This section currently contains five columns:
+
+1. Leave Type
+2. Current Year Quota
+3. Carry Forward
+4. Used
+5. Remaining Balance
+
+Add one new column:
+
+Encashment
+
+The final column order must be:
+
+1. Leave Type
+2. Current Year Quota
+3. Carry Forward
+4. Used
+5. Encashment
+6. Remaining Balance
+
+Encashment column behavior
+
+For Annual Leave:
+
+- Display the actual number of encashed Annual Leave days for the selected Financial Year.
+
+For CL and SL:
+
+- Display 0 or the existing appropriate empty-value convention.
+
+Encashment must only apply to Annual Leave.
+
+Remaining Balance
+
+Calculate using the same central Annual Leave calculation.
+
+The Encashment column is informational and must not trigger an additional deduction.
+
+The displayed Remaining Balance must agree with the main Leave Balances list and Assign Leave Wizard Step 2.
+
+Keep the existing page layout and all other sections unchanged.
+
+11. DELETE ENCASEMENT RECORD AND RESTORE BALANCE
+
+The Encashed Employee List must contain ONLY a Delete action.
+
+When Delete is clicked, display a confirmation dialog.
+
+Title:
+
+Delete Annual Leave Encashment?
+
+Display:
+
+- Employee Name
+- Financial Year
+- Annual Leave Encash
+- Number of Leaves to be Restored
+
+Example:
+
+Employee: Ahmed
+
+Financial Year: FY 2026-27
+
+Leaves to be Restored: 20
+
+Confirmation message:
+
+"Are you sure you want to delete this encashment record? The encashed Annual Leave days will be restored to the employee's remaining Annual Leave balance for the selected financial year."
+
+Buttons:
+
+1. Cancel
+2. Confirm Delete
+
+Cancel
+
+Close the dialog.
+
+Do not delete the record.
+
+Do not change any balance.
+
+Confirm Delete
+
+When confirmed:
+
+1. Retrieve the exact encashment record.
+2. Identify Employee ID.
+3. Identify Financial Year.
+4. Retrieve the exact number of encashed days.
+5. Remove the encashment deduction.
+6. Restore the correct Annual Leave balance through the authoritative calculation mechanism.
+7. Delete the encashment record.
+8. Refresh the employee list.
+9. Display a success notification.
+
+Atomicity and data integrity
+
+Deletion and restoration must be one atomic database operation or equivalent concurrency-safe process.
+
+Never allow:
+
+- Record deleted without restoring the deduction.
+- Balance restored while the record remains active.
+- Duplicate restoration.
+- Restoration to the wrong employee.
+- Restoration to the wrong Financial Year.
+
+If the operation fails, no partial changes must remain.
+
+Example
+
+Original balance = 26
+
+Leaves encashed = 20
+
+Balance after encashment = 6
+
+After deletion:
+
+Leaves restored = 20
+
+New balance = 26
+
+This example assumes no other balance-changing operation occurred.
+
+IMPORTANT:
+
+Do not overwrite the entire employee balance.
+
+Do not restore leaves already used through other transactions.
+
+Remove only the deduction associated with the deleted encashment record.
+
+12. EMPLOYEE DELETION INTEGRATION
+
+The new Annual Leave Encashment module must also integrate with Employee Management.
+
+When an employee is permanently deleted through the existing Employee Management module:
+
+- Remove that employee's associated Annual Leave Encashment records from the Encashed Employee List.
+- Remove associated encashment references and orphaned data safely.
+- Ensure no invalid employee references remain.
+- Ensure no unrelated employee records are affected.
+
+Perform the necessary cleanup safely using the existing database deletion architecture.
+
+IMPORTANT:
+
+Do not attempt to restore Annual Leave to a permanently deleted employee.
+
+Do not leave orphaned encashment records.
+
+Do not modify the deletion behavior of unrelated employee records or modules unnecessarily.
+
+13. ROLE-BASED ACCESS AND FARM-SCOPE SECURITY
+
+This requirement is extremely important.
+
+The complete Annual Leave Encashment module must respect the existing application roles, permissions, and farm-scope access rules.
+
+Existing SystemRole values:
+
+- Production Manager
+- Farm Manager
+- Office Clerk
+
+Do not introduce new roles.
+
+Do not bypass existing permission checks.
+
+Production Manager
+
+Production Manager must access employees and encashment records according to the existing Production Manager permissions and authorized farm scope.
+
+Farm Manager
+
+A Farm Manager must ONLY see employees belonging to their assigned farm.
+
+They must only be able to:
+
+- View authorized encashment records.
+- Add encashment records for employees within their authorized farm.
+- Delete records only when permitted by their existing role permissions.
+
+A Farm Manager must NEVER access another Farm Manager's farm data.
+
+Office Clerk
+
+Office Clerk must follow the existing Office Clerk permissions and farm-scope restrictions.
+
+Do not grant additional privileges beyond the existing permission model.
+
+Security enforcement
+
+Enforce access restrictions at:
+
+1. Frontend/UI level.
+2. Database query level.
+3. Backend or trusted write-operation level.
+4. Firestore Security Rules, where applicable.
+
+Do not rely only on hiding records in the frontend.
+
+Validate the employee's farm scope before creating an encashment record.
+
+Validate the encashment record's farm scope before deleting it.
+
+Prevent unauthorized direct document access or manipulation.
+
+No user must be able to access another farm's employee or encashment data by changing document IDs or submitting direct requests.
+
+14. FINANCIAL YEAR ISOLATION
+
+Every encashment record must belong to exactly one Financial Year.
+
+Examples:
+
+FY 2025-26
+
+FY 2026-27
+
+An encashment in FY 2025-26 must only affect FY 2025-26.
+
+It must not affect FY 2026-27.
+
+Deleting an FY 2025-26 record must restore only the FY 2025-26 deduction.
+
+Use the existing Financial Year IDs and relationships.
+
+Do not rely only on display names for identifying Financial Years.
+
+15. DATABASE STRUCTURE AND RECORD INTEGRITY
+
+Before creating any new collection, inspect the existing Firestore architecture.
+
+Use the safest approach compatible with existing data structures.
+
+Each Annual Leave Encashment record must contain or reliably reference:
+
+- Unique Record ID
+- Employee ID
+- Employee reference, where appropriate
+- Employee Name or existing employee reference
+- Farm
+- Designation
+- Financial Year ID
+- Financial Year display name
+- Number of Annual Leave days encashed
+- Created timestamp
+- Created by user reference, where supported by the existing architecture
+
+Use existing conventions for document IDs, timestamps, references, and security.
+
+Avoid unnecessary duplication.
+
+Ensure that all encashment records remain correctly associated with their employee and Financial Year.
+
+16. PROCESSING, LOADING AND SUCCESS FEEDBACK
+
+During Add Employee:
+
+- Show a visible progress indicator.
+- Prevent repeated submissions.
+- Display actual processing status.
+- Show 100% only after the complete database operation succeeds.
+- Do not show success prematurely.
+
+After successful creation display:
+
+Annual Leave Encashment Successfully Added
+
+Refresh the list automatically.
+
+After successful deletion display an appropriate success notification.
+
+If any operation fails:
+
+- Display a clear error.
+- Do not show false success.
+- Prevent partial database changes.
+- Allow safe retry where appropriate.
+
+17. USER INTERFACE REQUIREMENTS
+
+Follow the existing K&N Leave Management System design.
+
+Maintain:
+
+- Existing theme.
+- Existing typography.
+- Existing colors.
+- Existing button styles.
+- Existing table conventions.
+- Existing wizard behavior.
+- Existing responsive layout.
+- Existing notification patterns.
+
+Do not redesign unrelated pages.
+
+Do not add unnecessary UI components.
+
+The new module must look like a natural extension of the existing application.
+
+18. PROTECT ALL EXISTING MODULES
+
+This is an additive implementation.
+
+Do not rebuild, remove, rename, or unnecessarily modify existing modules.
+
+Preserve:
+
+- Employee Management
+- Leave Management
+- Quota Management
+- Leave Types
+- Financial Year Management
+- Employee Quota Setup Wizard
+- Leave Balances
+- Assign Leave Wizard
+- Active Leaves
+- Leaves Transactions
+- Leave Return Closure
+- Islamic Holiday Events
+- Attendance Management
+- Existing Authentication
+- Existing SystemRole configuration
+- Existing Permissions
+- Existing Employee records
+- Existing Quota records
+- Existing Leave transactions
+- Existing Carry Forward records
+
+Only make the minimum necessary changes to integrate Annual Leave Encashment correctly.
+
+Do not change CL, SL, LWP, Monthly Off, Gazetted Leave, or Islamic Holiday calculations.
+
+Only Annual Leave must be affected by encashment.
+
+Do not delete existing production data.
+
+Do not reset Firestore collections.
+
+Do not replace real records with mock data.
+
+19. COMPREHENSIVE TESTING
+
+After implementation, perform the following tests.
+
+Test 1: Verify the new navigation link and exact position.
+
+Test 2: Verify the Encashed Employee List has exactly eight columns in the correct order.
+
+Test 3: Verify the wizard contains only one step.
+
+Test 4: Verify current Financial Year is selected by default.
+
+Test 5: Verify employee search by Employee Name and Employee ID.
+
+Test 6: Verify an employee without a configured Annual Leave quota cannot proceed.
+
+Test 7: Verify an employee with zero remaining Annual Leave cannot proceed.
+
+Test 8: Verify an employee with a valid balance can proceed.
+
+Test 9: Verify duplicate encashment is blocked for the same employee and Financial Year.
+
+Test 10: Encash 20 days from an employee with 26 remaining days.
+
+Expected balance: 6.
+
+Test 11: Verify the updated balance in Leave Balances main list.
+
+Test 12: Verify the updated balance in Employee Balance Details.
+
+Test 13: Verify the updated balance in Assign Leave Wizard Step 2.
+
+Test 14: Verify Number of Leaves Encashed appears in the correct fourth position in the Annual Leave card.
+
+Test 15: Verify Currently Assigned and the old three-dot encashment functionality have been removed from the Annual Leave card.
+
+Test 16: Verify the encashment deduction is applied only once.
+
+Test 17: Verify CL and SL remain unaffected.
+
+Test 18: Verify another Financial Year's balance remains unchanged.
+
+Test 19: Delete the encashment record and verify the exact deduction is restored.
+
+Test 20: Verify duplicate restoration is impossible.
+
+Test 21: Verify a new encashment can be created after the previous record is successfully deleted.
+
+Test 22: Verify employee deletion also removes associated encashment records.
+
+Test 23: Verify Farm Manager cannot access another farm's data.
+
+Test 24: Verify Production Manager follows existing authorized scope.
+
+Test 25: Verify Office Clerk follows existing permissions.
+
+Test 26: Verify unauthorized direct database access is prevented.
+
+Test 27: Verify simultaneous requests cannot create duplicate encashment records.
+
+Test 28: Verify failed database operations do not leave partial records or incorrect balances.
+
+Test 29: Verify Cancel does not save or deduct anything.
+
+Test 30: Verify all unrelated existing modules continue working normally.
+
+20. FINAL IMPLEMENTATION INSTRUCTIONS
+
+Before making changes:
+
+1. Inspect the complete existing project structure.
+2. Identify the existing Annual Leave calculation function.
+3. Identify all components that display Annual Leave Remaining Balance.
+4. Inspect the existing Quota Management architecture.
+5. Inspect Financial Year relationships.
+6. Inspect Leave Balances calculations.
+7. Inspect Assign Leave Wizard Step 2.
+8. Inspect Employee Management deletion logic.
+9. Inspect existing role and farm-scope security.
+10. Identify the safest database transaction pattern.
+
+Then implement the complete functionality.
+
+Do not make assumptions about collection names or existing data structures.
+
+Do not duplicate existing business logic.
+
+Do not create a second Annual Leave deduction mechanism.
+
+Do not change unrelated files unnecessarily.
+
+Do not delete or rewrite existing test files unnecessarily.
+
+After implementation:
+
+- Run the production build.
+- Run relevant tests.
+- Fix errors introduced by this implementation.
+- Verify database operations.
+- Verify all balance calculations.
+- Verify role-based access.
+- Verify existing modules remain functional.
+
+Provide a final implementation report containing:
+
+1. Files created.
+2. Files modified.
+3. Database changes.
+4. New module functionality.
+5. Annual Leave calculation integration points.
+6. Duplicate prevention mechanism.
+7. Delete and restoration mechanism.
+8. Role-based security changes.
+9. Tests performed and their results.
+10. Any remaining limitations.
+
+CRITICAL FINAL BUSINESS RULES
+
+These rules must never be violated:
+
+1. One employee can have only one encashment record per Financial Year.
+2. Encashment requires a properly configured Annual Leave quota.
+3. Remaining Annual Leave balance must be at least 1.
+4. Encashment cannot exceed the actual remaining balance.
+5. Encashment must reduce the actual Annual Leave balance throughout the application.
+6. The deduction must happen exactly once.
+7. Assign Leave Wizard Step 2 must display encashed days without deducting them again.
+8. Leave Balances must use the same authoritative calculation.
+9. Deleting an encashment record must restore exactly the days deducted by that record.
+10. All operations must be Financial Year-specific.
+11. Employee deletion must remove associated encashment records safely.
+12. All operations must respect existing role-based and farm-scope permissions.
+13. CL, SL, LWP, Monthly Off, Gazetted Leaves, and Islamic Holidays must remain unaffected.
+14. Existing production data and unrelated modules must remain protected.
+
+PRIMARY OBJECTIVE:
+
+Deliver a fully functional, secure, accurate, and production-ready Annual Leave Encashment module that integrates with the existing K&N GP Poultry Farm Leave Management System without breaking existing functionality.
+
+Data integrity, correct Annual Leave calculations, duplicate prevention, atomic database operations, farm-scope security, and protection of existing modules are the highest priorities.
+
+IMPLEMENT ALL REQUIREMENTS EXACTLY AS SPECIFIED.

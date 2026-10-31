@@ -8,7 +8,6 @@ import {
   CalendarCheck,
   Calculator,
   Building2,
-  FileSpreadsheet,
   UserCog,
   Settings,
   LogOut,
@@ -21,6 +20,7 @@ import {
   Globe,
   Coins,
   ArrowRightLeft,
+  Banknote,
 } from 'lucide-react';
 
 export interface NavCardGroupItem {
@@ -75,11 +75,11 @@ export const NAV_CARD_GROUPS: NavCardGroup[] = [
         description: 'Financial year quotas, adjustments, and carry forward',
       },
       {
-        label: 'Leave Reports',
-        icon: FileSpreadsheet,
-        moduleId: 'reports',
+        label: 'Annual Leave Encashment',
+        icon: Banknote,
+        moduleId: 'annual_leave_encashment',
         action: 'view',
-        description: 'Comprehensive leave analytics, history, and exports',
+        description: 'Encash remaining Annual Leave and manage encashments',
       },
       {
         label: 'Leave Types',

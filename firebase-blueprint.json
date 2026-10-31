@@ -376,19 +376,28 @@
         "employeeId": { "type": "string" },
         "employeeName": { "type": "string" },
         "employeeRecordCreatedDate": { "type": "string" },
+        "farm": { "type": "string" },
         "farmId": { "type": "string" },
+        "designation": { "type": "string" },
         "leaveTypeId": { "type": "string" },
         "leaveTypeCode": { "type": "string" },
         "leaveTypeName": { "type": "string" },
         "financialYearId": { "type": "string" },
+        "financialYearName": { "type": "string" },
+        "encashedDays": { "type": "number" },
+        "annualLeaveEncash": { "type": "number" },
         "status": { "type": "string", "enum": ["Encashed", "Cancelled"] },
         "encashedDate": { "type": "string" },
         "encashedBy": { "type": "string" },
         "cancelledDate": { "type": "string" },
         "cancelledBy": { "type": "string" },
-        "remarks": { "type": "string" }
+        "remarks": { "type": "string" },
+        "createdDate": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdById": { "type": "string" },
+        "lastUpdated": { "type": "string" }
       },
-      "required": ["id", "employeeId", "leaveTypeId", "financialYearId", "status", "encashedDate", "encashedBy"]
+      "required": ["id", "employeeId", "financialYearId", "status", "encashedDate", "encashedBy"]
     }
   }
 }
