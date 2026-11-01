@@ -3443,12 +3443,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }}
         className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
           isForfeited
-            ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-xs cursor-not-allowed'
+            ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-sm cursor-not-allowed'
             : isSelected
-            ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 text-slate-900 shadow-xs cursor-pointer'
+            ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 text-slate-900 shadow-sm cursor-pointer'
             : !isEligible
-            ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
-            : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-xs text-slate-900 cursor-pointer'
+            ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
+            : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
         } space-y-2.5`}
       >
         {/* Card Header */}
@@ -3840,18 +3840,18 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }}
         className={`p-4 rounded-2xl border transition relative select-none flex flex-col justify-between ${
           isForfeited
-            ? 'bg-rose-50/60 border-rose-300 text-rose-800 opacity-80 cursor-not-allowed'
+            ? 'bg-rose-50/60 border-rose-300 text-rose-800 opacity-80 cursor-not-allowed shadow-sm'
             : hasEnteredValue && isServiceIneligible
-            ? 'bg-rose-50/80 border-rose-400 ring-2 ring-rose-400/40'
+            ? 'bg-rose-50/80 border-rose-400 ring-2 ring-rose-400/40 shadow-sm'
             : isAvailable
             ? isSelected
               ? isCF
-                ? 'bg-amber-500/10 border-amber-500 ring-2 ring-amber-400/40 shadow-xs cursor-pointer'
-                : 'bg-purple-500/10 border-purple-500 ring-2 ring-purple-400/40 shadow-xs cursor-pointer'
+                ? 'bg-amber-500/10 border-amber-500 ring-2 ring-amber-400/40 shadow-sm cursor-pointer'
+                : 'bg-purple-500/10 border-purple-500 ring-2 ring-purple-400/40 shadow-sm cursor-pointer'
               : isCF
-              ? 'bg-white border-amber-200 hover:border-amber-300 hover:bg-amber-50/30 shadow-2xs cursor-pointer'
-              : 'bg-white border-slate-200 hover:border-purple-300 hover:bg-purple-50/30 shadow-2xs cursor-pointer'
-            : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
+              ? 'bg-white border-amber-200 hover:border-amber-300 hover:bg-amber-50/30 shadow-sm cursor-pointer'
+              : 'bg-white border-slate-200 hover:border-purple-300 hover:bg-purple-50/30 shadow-sm cursor-pointer'
+            : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75 shadow-sm'
         } space-y-3`}
       >
         <div className="flex justify-between items-start gap-2">
@@ -4548,7 +4548,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           {cardLeaves.length === 0 ? (
             <p className="text-xs text-slate-400 py-6 text-center italic">No Leave Types configured under Card category.</p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4 gap-3 p-4 bg-slate-100/80 border-2 border-slate-300 rounded-2xl shadow-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4 gap-3 p-4 bg-white border-2 border-black rounded-2xl shadow-sm">
               {cardLeaves.map(renderLeaveTypeCard)}
             </div>
           )}
@@ -4873,7 +4873,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               return (
                 <div className="space-y-6">
                   {/* Section A: Previous Financial Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-amber-50/70 border-2 border-amber-400 shadow-xs">
+                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
                     <div className="flex items-center justify-between pb-1 border-b border-amber-200/80">
                       <div className="flex items-center gap-2">
                         <RotateCcw className="w-4 h-4 text-amber-800" />
@@ -4903,7 +4903,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   </div>
 
                   {/* Section B: Current Financial Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-blue-50/70 border-2 border-blue-400 shadow-xs">
+                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
                     <div className="flex items-center justify-between pb-1 border-b border-blue-200/80">
                       <div className="flex items-center gap-2">
                         <Calendar className="w-4 h-4 text-blue-800" />
@@ -5167,14 +5167,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     }}
                     className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
-                        ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-xs cursor-not-allowed'
+                        ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-sm cursor-not-allowed'
                         : status === 'Assigned'
-                        ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-xs cursor-not-allowed'
+                        ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-sm cursor-not-allowed'
                         : !isEligible
-                        ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
+                        ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
                         : isSelected
                         ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 shadow-sm cursor-pointer text-slate-900'
-                        : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-xs text-slate-900 cursor-pointer'
+                        : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
@@ -5340,7 +5340,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               return (
                 <div className="space-y-6">
                   {/* Section A: Previous Financial Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-amber-50/70 border-2 border-amber-400 shadow-xs">
+                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
                     <div className="flex items-center justify-between pb-1 border-b border-amber-200/80">
                       <div className="flex items-center gap-2">
                         <RotateCcw className="w-4 h-4 text-amber-800" />
@@ -5376,7 +5376,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   </div>
 
                   {/* Section B: Current Financial Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-indigo-50/70 border-2 border-indigo-400 shadow-xs">
+                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
                     <div className="flex items-center justify-between pb-1 border-b border-indigo-200/80">
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-indigo-800" />
@@ -5650,14 +5650,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     }}
                     className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
-                        ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-xs cursor-not-allowed'
+                        ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-sm cursor-not-allowed'
                         : status === 'Assigned'
-                        ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-xs cursor-not-allowed'
+                        ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-sm cursor-not-allowed'
                         : !isEligible
-                        ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
+                        ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
                         : isSelected
                         ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 shadow-sm cursor-pointer text-slate-900'
-                        : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-xs text-slate-900 cursor-pointer'
+                        : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
@@ -5859,7 +5859,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               return (
                 <div className="space-y-6">
                   {/* Section A: Previous Hijri Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-amber-50/70 border-2 border-amber-400 shadow-xs">
+                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
                     <div className="flex items-center justify-between pb-1 border-b border-amber-200/80">
                       <div className="flex items-center gap-2">
                         <RotateCcw className="w-4 h-4 text-amber-800" />
@@ -5895,8 +5895,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   </div>
 
                   {/* Section B: Current Hijri Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-purple-50/70 border-2 border-purple-400 shadow-xs">
-                    <div className="flex items-center justify-between pb-1 border-b border-purple-200/80">
+                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
+                    <div className="flex items-center justify-between pb-1 border-b" style={{ borderColor: '#11683d' }}>
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-purple-800" />
                         <h4 className="text-xs font-extrabold text-purple-950 uppercase tracking-wider">
@@ -5912,7 +5912,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         No active Islamic holiday events configured for {curHijriYear}.
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3" style={{ borderColor: '#0d6944' }}>
                         {curIslEvents.map((ev: any) => renderIslCard(ev, curHijriYear))}
                       </div>
                     )}
