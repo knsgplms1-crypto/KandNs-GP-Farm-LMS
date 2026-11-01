@@ -114,19 +114,24 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
 
       // 2. Leave Status Filter
       const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
-      if (leaveStatusFilter !== 'All') {
-        if (leaveStatusFilter === 'Scheduled' && liveStatus !== 'Scheduled') {
-          return false;
-        }
-        if (leaveStatusFilter === 'Active' && liveStatus !== 'Active') {
-          return false;
-        }
-        if (
-          leaveStatusFilter === 'Returned' &&
-          liveStatus !== 'Returned' &&
-          liveStatus !== 'Closed'
-        ) {
-          return false;
+      const hasClosure = Boolean(
+        closureMap.get(rec.leaveId) ||
+        (allClosures && allClosures.some((c) => c.leaveId === rec.leaveId)) ||
+        rec.status === 'Returned' ||
+        (rec.status as string) === 'Closed'
+      );
+
+      if (leaveStatusFilter !== 'All' && leaveStatusFilter !== 'ALL') {
+        if (leaveStatusFilter === 'Without Closure') {
+          if (hasClosure) return false;
+        } else if (leaveStatusFilter === 'Scheduled') {
+          if (liveStatus !== 'Scheduled') return false;
+        } else if (leaveStatusFilter === 'Active') {
+          if (liveStatus !== 'Active') return false;
+        } else if (leaveStatusFilter === 'Overdue') {
+          if (liveStatus !== 'Overdue') return false;
+        } else if (leaveStatusFilter === 'Return' || leaveStatusFilter === 'Returned') {
+          if (!hasClosure) return false;
         }
       }
 
@@ -655,9 +660,11 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               >
                 <option value="All">All</option>
+                <option value="Without Closure">Without Closure</option>
                 <option value="Scheduled">Scheduled</option>
                 <option value="Active">Active</option>
-                <option value="Returned">Returned</option>
+                <option value="Overdue">Overdue</option>
+                <option value="Return">Return</option>
               </select>
             </div>
 

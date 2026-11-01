@@ -119,11 +119,39 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
         if (!hasType) return false;
       }
 
-      // 4. Leave Status Filter (All, Scheduled, Active, Returned)
+      // 4. Leave Status Filter
+      const hasClosure = Boolean(
+        txn.returnDetails ||
+        txn.status === 'Returned' ||
+        (txn.status as string) === 'Closed' ||
+        txn.actualReturnDate
+      );
+      const todayStr = new Date().toISOString().split('T')[0];
+      let liveStatus: string = txn.status;
+      if (hasClosure) {
+        liveStatus = 'Returned';
+      } else if (txn.status !== 'Cancelled') {
+        if (txn.leaveStartDate && todayStr < txn.leaveStartDate) {
+          liveStatus = 'Scheduled';
+        } else if (txn.expectedReturnDate && todayStr > txn.expectedReturnDate) {
+          liveStatus = 'Overdue';
+        } else {
+          liveStatus = 'Active';
+        }
+      }
+
       if (filterStatus !== 'All' && filterStatus !== 'ALL') {
-        if (filterStatus === 'Scheduled' && txn.status !== 'Scheduled') return false;
-        if (filterStatus === 'Active' && txn.status !== 'Active') return false;
-        if (filterStatus === 'Returned' && txn.status !== 'Returned') return false;
+        if (filterStatus === 'Without Closure') {
+          if (hasClosure) return false;
+        } else if (filterStatus === 'Scheduled') {
+          if (liveStatus !== 'Scheduled') return false;
+        } else if (filterStatus === 'Active') {
+          if (liveStatus !== 'Active') return false;
+        } else if (filterStatus === 'Overdue') {
+          if (liveStatus !== 'Overdue') return false;
+        } else if (filterStatus === 'Return' || filterStatus === 'Returned') {
+          if (!hasClosure) return false;
+        }
       }
 
       // 5. Sanctioned Filter
@@ -536,9 +564,11 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
               className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
             >
               <option value="All">All</option>
+              <option value="Without Closure">Without Closure</option>
               <option value="Scheduled">Scheduled</option>
               <option value="Active">Active</option>
-              <option value="Returned">Returned</option>
+              <option value="Overdue">Overdue</option>
+              <option value="Return">Return</option>
             </select>
           </div>
 
