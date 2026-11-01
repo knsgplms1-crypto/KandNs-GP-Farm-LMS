@@ -183,6 +183,9 @@ export interface ChildLeaveDetail {
   financialYearId?: string;
   monthYearLabel?: string;
   eventName?: string;
+  eventId?: string;
+  hijriYear?: string;
+  holidayKey?: string;
   eventDate?: string;
   hijriDate?: string;
   gregorianDate?: string;
@@ -202,6 +205,9 @@ export interface SelectedLeaveTypeAllocation {
   financialYearId?: string;
   monthYearLabel?: string;
   eventName?: string;
+  eventId?: string;
+  hijriYear?: string;
+  holidayKey?: string;
   eventDate?: string;
   hijriDate?: string;
   gregorianDate?: string;

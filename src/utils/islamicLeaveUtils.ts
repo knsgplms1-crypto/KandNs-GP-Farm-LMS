@@ -279,11 +279,28 @@ export const getIslamicHolidayKeyFromRecord = (slt: any): IslamicHolidayKey | nu
  */
 export const getHijriYearFromRecord = (slt: any): number | null => {
   if (!slt) return null;
+
+  // Direct Hijri Year check
+  if (slt.hijriYear) {
+    const num = parseInt(String(slt.hijriYear).replace(/[^0-9]/g, ''), 10);
+    if (!isNaN(num) && num >= 1400 && num <= 1500) return num;
+  }
+
+  // Direct Event ID check
+  if (slt.eventId) {
+    const match = String(slt.eventId).match(/^(\d{4})_/);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (num >= 1400 && num <= 1500) return num;
+    }
+  }
+
   const consumed: string[] = Array.isArray(slt.consumedEntitlements) ? slt.consumedEntitlements : [];
   const allTokens = [
     String(slt.token || ''),
     String(slt.opportunityId || ''),
     String(slt.leaveTypeId || ''),
+    String(slt.eventId || ''),
     ...consumed.map((c) => String(c)),
   ];
 
@@ -373,6 +390,7 @@ export const isRecordMatchForIslamicEvent = (
     slt.token || '',
     slt.opportunityId || '',
     slt.leaveTypeId || '',
+    slt.eventId || '',
     ...consumedTokens,
   ].map((t) => String(t).toUpperCase().trim());
 
@@ -381,6 +399,9 @@ export const isRecordMatchForIslamicEvent = (
     if (otherYear !== targetHNum) {
       const otherPrefix = `${otherYear}_`;
       if (allTokens.some((t) => t.startsWith(otherPrefix) || t.includes(`_${otherYear}_`))) {
+        return false;
+      }
+      if (typeof slt.hijriYear === 'string' && slt.hijriYear.includes(String(otherYear))) {
         return false;
       }
       if (typeof slt.hijriDate === 'string' && slt.hijriDate.includes(String(otherYear))) {
@@ -401,14 +422,14 @@ export const isRecordMatchForIslamicEvent = (
     return false;
   }
 
-  // A. Target token e.g. "1448_MUHARRAM"
-  const targetYearToken = `${targetHNum}_${targetKey}`;
-  if (allTokens.some((t) => t === targetYearToken || t.startsWith(`${targetHNum}_`))) {
+  // A. Event ID match (Primary Identifier)
+  if (event?.eventId && (allTokens.includes(String(event.eventId).toUpperCase()) || (slt.eventId && String(slt.eventId).toUpperCase() === String(event.eventId).toUpperCase()))) {
     return true;
   }
 
-  // B. Event ID match
-  if (event?.eventId && allTokens.includes(String(event.eventId).toUpperCase())) {
+  // B. Target token e.g. "1448_MUHARRAM"
+  const targetYearToken = `${targetHNum}_${targetKey}`;
+  if (allTokens.some((t) => t === targetYearToken || t.startsWith(`${targetHNum}_`))) {
     return true;
   }
 
@@ -416,6 +437,7 @@ export const isRecordMatchForIslamicEvent = (
   const hNumStr = String(targetHNum);
   const hYearLabel = `${targetHNum} AH`;
   if (
+    (typeof slt.hijriYear === 'string' && (slt.hijriYear.includes(hNumStr) || slt.hijriYear.includes(hYearLabel))) ||
     (typeof slt.hijriDate === 'string' && (slt.hijriDate.includes(hNumStr) || slt.hijriDate.includes(hYearLabel))) ||
     (typeof slt.leaveTypeName === 'string' && (slt.leaveTypeName.includes(hNumStr) || slt.leaveTypeName.includes(hYearLabel))) ||
     (typeof slt.eventName === 'string' && (slt.eventName.includes(hNumStr) || slt.eventName.includes(hYearLabel)))
