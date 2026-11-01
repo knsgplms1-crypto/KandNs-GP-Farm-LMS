@@ -194,13 +194,31 @@ interface AppLayoutProps {
 }
 
 export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate, children }) => {
-  const { userProfile, assignedFarm, logout, systemSettings } = useAuth();
+  const { currentUser, userProfile, assignedFarm, logout, systemSettings } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
   const userRole = userProfile?.role || 'Office Clerk';
 
   const isNavVisible = (moduleId: string, action: string) => {
     return hasPermission(userProfile, moduleId, action);
+  };
+
+  const getUserScopeText = () => {
+    if (userRole === 'Production Manager') {
+      return 'All G.P. Farms';
+    }
+
+    const farmName = assignedFarm?.farmName || userProfile?.farmName;
+    const farmId = assignedFarm?.farmId || userProfile?.assignedFarmId || userProfile?.farmId;
+
+    if (farmName && farmId) {
+      return `${farmName} (Farm ID: ${farmId})`;
+    } else if (farmId) {
+      return `Farm ID: ${farmId}`;
+    } else if (farmName) {
+      return farmName;
+    }
+    return 'Unassigned Farm';
   };
 
   return (
@@ -213,7 +231,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
           </div>
           <div>
             <h1 className="text-xs font-bold text-white tracking-tight uppercase">K&N's GP Farm</h1>
-            <p className="text-[10px] text-blue-300 font-medium">Leave Management</p>
+            <p className="text-[10px] text-blue-300 font-medium">Leave Management System</p>
           </div>
         </div>
         <button
@@ -228,48 +246,57 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
       <aside
         className={`${
           mobileMenuOpen ? 'block' : 'hidden'
-        } md:block w-full md:w-64 bg-slate-900 border-r border-slate-800 md:min-h-screen flex flex-col justify-between shrink-0 z-40`}
+        } md:block w-full md:w-64 bg-slate-900 border-r border-slate-800 md:min-h-screen flex flex-col shrink-0 z-40`}
       >
         <div>
-          {/* Logo & Brand Header */}
+          {/* SECTION 1: Logo & Brand Header */}
           <div className="hidden md:flex items-center gap-3 px-5 py-5 border-b border-slate-800 bg-slate-950/40">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-extrabold text-sm shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-extrabold text-sm shadow-sm shrink-0">
               K&N
             </div>
             <div className="overflow-hidden">
               <h1 className="text-sm font-bold text-white tracking-tight uppercase truncate">
                 {systemSettings?.companyName || "K&N's GP Poultry"}
               </h1>
-              <p className="text-[11px] text-slate-400 font-medium truncate">
-                {systemSettings?.websiteTitle || "Leave Management"}
+              <p className="text-[11px] text-slate-400 font-medium leading-tight mt-0.5">
+                G.P. Poultry Farm Leave Management System
               </p>
             </div>
           </div>
 
-          {/* User Badge / Active Scope */}
-          <div className="px-4 py-3 mx-3 my-3 bg-slate-800/70 border border-slate-700/60 rounded-xl">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-200 font-medium truncate">{userProfile?.fullName || 'User'}</span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-950/80 text-blue-300 border border-blue-800/60">
-                <Shield className="w-2.5 h-2.5" />
+          {/* SECTION 2: User Profile Section */}
+          <div className="px-4 py-3.5 mx-3 my-3 bg-slate-800/80 border border-slate-700/70 rounded-2xl shadow-sm space-y-3">
+            <div className="space-y-1">
+              {/* FIRST LINE: USER NAME */}
+              <div className="text-sm font-extrabold text-white tracking-tight truncate">
+                {userProfile?.fullName || userProfile?.name || currentUser?.displayName || 'User'}
+              </div>
+
+              {/* SECOND LINE: USER ROLE */}
+              <div className="text-xs font-semibold text-blue-400 tracking-wide truncate">
                 {userRole}
-              </span>
+              </div>
+
+              {/* THIRD LINE: USER SCOPE */}
+              <div className="text-[11px] font-medium text-slate-300 flex items-start gap-1.5 pt-0.5 leading-snug">
+                <MapPin className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
+                <span className="break-words font-medium">
+                  {getUserScopeText()}
+                </span>
+              </div>
             </div>
-            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400 truncate">
-              <MapPin className="w-3 h-3 text-blue-400 shrink-0" />
-              <span>
-                {userRole === 'Production Manager'
-                  ? 'All GP Farms (Company-wide)'
-                  : assignedFarm
-                  ? `${assignedFarm.farmName} (${assignedFarm.farmId})`
-                  : userProfile?.assignedFarmId
-                  ? `Farm: ${userProfile.assignedFarmId}`
-                  : 'Unassigned Farm'}
-              </span>
-            </div>
+
+            {/* SIGN OUT BUTTON INSIDE USER PROFILE SECTION */}
+            <button
+              onClick={() => logout()}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:text-white bg-slate-700/70 hover:bg-slate-700 border border-slate-600/60 transition cursor-pointer shadow-xs"
+            >
+              <LogOut className="w-3.5 h-3.5 text-slate-300" />
+              <span>Sign Out</span>
+            </button>
           </div>
 
-          {/* 5 Visual Navigation Cards in Sidebar */}
+          {/* SECTION 3: Visual Navigation Cards / Navigation Links */}
           <nav className="px-3 py-2 space-y-3">
             {NAV_CARD_GROUPS.map((group) => {
               const visibleGroupItems = group.items.filter((item) =>
@@ -310,17 +337,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
               );
             })}
           </nav>
-        </div>
-
-        {/* Bottom User Action & Logout */}
-        <div className="p-3 border-t border-slate-800 bg-slate-950/30">
-          <button
-            onClick={() => logout()}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700/60 transition cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5 text-slate-400" />
-            <span>Sign Out</span>
-          </button>
         </div>
       </aside>
 

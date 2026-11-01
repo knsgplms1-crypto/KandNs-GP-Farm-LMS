@@ -160,10 +160,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const onLeaveCount = activeEmployeeCounts.onLeave;
   const overdueCount = activeEmployeeCounts.overdue;
 
-  const totalFarms = farms.length;
-  const activeFarmsCount = farms.filter((f) => f.farmStatus === 'Active').length;
-  const inactiveFarmsCount = farms.filter((f) => f.farmStatus === 'Inactive').length;
-
   // Derive Open Active & Overdue Leave Records
   const openLeaveRecords = leaveRecords
     .filter((r) => {
@@ -312,36 +308,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </div>
         </div>
       </div>
-
-      {/* Production Manager Exclusive Farm Overview */}
-      {isPM && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div
-            onClick={() => onNavigate('Farm Management')}
-            className="bg-white border border-slate-200 p-5 rounded-2xl cursor-pointer hover:border-slate-300 hover:shadow-xs transition"
-          >
-            <span className="text-xs text-slate-500 block font-semibold">Total GP Farms</span>
-            <span className="text-2xl font-bold text-slate-900 font-mono mt-1 block">{totalFarms}</span>
-            <span className="text-[11px] text-slate-500">Configured branch farms</span>
-          </div>
-          <div
-            onClick={() => onNavigate('Farm Management')}
-            className="bg-white border border-slate-200 p-5 rounded-2xl cursor-pointer hover:border-slate-300 hover:shadow-xs transition"
-          >
-            <span className="text-xs text-emerald-700 block font-semibold">Active Farms</span>
-            <span className="text-2xl font-bold text-emerald-600 font-mono mt-1 block">{activeFarmsCount}</span>
-            <span className="text-[11px] text-slate-500">In operational roster</span>
-          </div>
-          <div
-            onClick={() => onNavigate('Farm Management')}
-            className="bg-white border border-slate-200 p-5 rounded-2xl cursor-pointer hover:border-slate-300 hover:shadow-xs transition"
-          >
-            <span className="text-xs text-slate-500 block font-semibold">Inactive Farms</span>
-            <span className="text-2xl font-bold text-slate-600 font-mono mt-1 block">{inactiveFarmsCount}</span>
-            <span className="text-[11px] text-slate-500">Historical records preserved</span>
-          </div>
-        </div>
-      )}
 
       {/* Farm-wise Totals Grid */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
