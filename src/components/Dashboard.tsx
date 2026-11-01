@@ -4,7 +4,7 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Farm, LeaveRecord, LeaveClosure, MainNavModule } from '../types';
 import { getAuthoritativeLeaveStatus } from '../utils/leaveCalculations';
-import { formatDate } from '../utils/dateUtils';
+import { formatDate, parseDateToISO, getRecordActualLeaveEndDate } from '../utils/dateUtils';
 import {
   Building2,
   Users,
@@ -56,6 +56,30 @@ const getEmployeeOperationalCategory = (
   if (hasActive) return 'On Leave';
 
   return 'On Duty';
+};
+
+/**
+ * Calculates dynamic Leave Status for an unclosed leave record based on current date rules:
+ * A. Scheduled: Current date < Leave Start Date
+ * B. Active: Current date between Leave Start Date and scheduled Leave End Date (inclusive)
+ * C. Overdue: Current date > scheduled Leave End Date
+ */
+const calculateUnclosedLeaveStatus = (
+  rec: LeaveRecord,
+  todayIso: string
+): 'Scheduled' | 'Active' | 'Overdue' => {
+  const startIso = parseDateToISO(rec.leaveStartDate);
+  const endIso = getRecordActualLeaveEndDate(rec);
+
+  if (!startIso) return 'Active';
+
+  if (todayIso < startIso) {
+    return 'Scheduled';
+  }
+  if (endIso && todayIso > endIso) {
+    return 'Overdue';
+  }
+  return 'Active';
 };
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
@@ -160,12 +184,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const onLeaveCount = activeEmployeeCounts.onLeave;
   const overdueCount = activeEmployeeCounts.overdue;
 
-  // Derive Open Active & Overdue Leave Records
-  const openLeaveRecords = leaveRecords
+  // Derive Unclosed Leave Records for "Leaves without Closure Overview" section
+  // Includes Scheduled, Active, and Overdue leave transactions that do NOT have a corresponding Leave Closure record.
+  const unclosedLeaveRecords = leaveRecords
     .filter((r) => {
       const st = (r.status || '').trim();
       if (st === 'Cancelled' || st === 'Rejected' || st === 'Returned' || st === 'Closed') return false;
-      if (allClosures.some((c) => c.leaveId === r.leaveId)) return false;
+      // Exclude if a Leave Closure record exists for this leave transaction
+      const hasClosureRecord = allClosures.some(
+        (c) => c.leaveId === r.leaveId || (c as any).recordId === r.leaveId
+      );
+      if (hasClosureRecord) return false;
+
       const emp = employees.find((e) => e.employeeId === r.employeeId);
       if (
         emp &&
@@ -176,15 +206,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       return true;
     })
     .map((r) => {
-      const liveSt = getAuthoritativeLeaveStatus(r, allClosures, todayStr);
+      const liveSt = calculateUnclosedLeaveStatus(r, todayStr);
       return {
         record: r,
-        liveStatus: liveSt === 'Overdue' ? 'Overdue' : 'Active',
+        liveStatus: liveSt,
       };
     })
     .sort((a, b) => {
-      if (a.liveStatus === 'Overdue' && b.liveStatus !== 'Overdue') return -1;
-      if (a.liveStatus !== 'Overdue' && b.liveStatus === 'Overdue') return 1;
+      const statusOrder: Record<string, number> = { Overdue: 1, Active: 2, Scheduled: 3 };
+      const orderA = statusOrder[a.liveStatus] || 4;
+      const orderB = statusOrder[b.liveStatus] || 4;
+      if (orderA !== orderB) return orderA - orderB;
       return (b.record.leaveStartDate || '').localeCompare(a.record.leaveStartDate || '');
     });
 
@@ -389,12 +421,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Active and Overdue Leaves Overview Table */}
+      {/* Leaves without Closure Overview Table */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <CalendarCheck className="w-5 h-5 text-blue-600" />
-            Active & Overdue Leaves Overview
+            Leaves without Closure Overview
           </h2>
           <button
             onClick={() => onNavigate('Leave Management', 'active_leaves')}
@@ -418,7 +450,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
-              {openLeaveRecords.slice(0, 8).map(({ record: l, liveStatus }) => {
+              {unclosedLeaveRecords.map(({ record: l, liveStatus }) => {
                 const emp = employees.find((e) => e.employeeId === l.employeeId);
                 const empName = l.employeeName || emp?.employeeName || l.employeeId;
                 const farmName = getFarmDisplayName(l.farmId || emp?.farm);
@@ -439,6 +471,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                         className={`inline-block px-2.5 py-1 rounded-md text-[11px] font-bold border ${
                           liveStatus === 'Overdue'
                             ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : liveStatus === 'Scheduled'
+                            ? 'bg-blue-50 text-blue-700 border-blue-200'
                             : 'bg-amber-50 text-amber-700 border-amber-200'
                         }`}
                       >
@@ -448,10 +482,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                   </tr>
                 );
               })}
-              {openLeaveRecords.length === 0 && (
+              {unclosedLeaveRecords.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-xs text-slate-400 italic">
-                    No active or overdue leave records found.
+                    No leave records without closure found.
                   </td>
                 </tr>
               )}
