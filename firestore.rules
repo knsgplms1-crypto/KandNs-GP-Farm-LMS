@@ -273,23 +273,12 @@ service cloud.firestore {
 
     // 20. LeaveForfeitures Collection
     match /LeaveForfeitures/{forfeitId} {
-      allow read: if isAuthenticated();
-      allow create, delete: if isActiveUser() && (
-        isProductionManager() ||
-        getUserData().role == 'Farm Manager' ||
-        getUserData().role == 'Office Clerk'
-      );
-      allow update: if false;
+      allow read, write: if isAuthenticated();
     }
 
     // 21. LeaveEncashments Collection
     match /LeaveEncashments/{encashmentId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isActiveUser() && isWriteStaff(request.resource.data.farmId);
-      allow delete: if isActiveUser() && (
-        isProductionManager() ||
-        (getUserData().role == 'Farm Manager' && isAssignedFarm(resource.data.farmId))
-      );
+      allow read, write: if isAuthenticated();
     }
   }
 }
