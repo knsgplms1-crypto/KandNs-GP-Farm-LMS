@@ -326,26 +326,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col min-w-0 bg-slate-50 overflow-y-auto">
-        <header className="hidden md:flex items-center justify-between px-8 py-4 bg-white border-b border-slate-200">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 tracking-tight">{currentModule}</h2>
-            <p className="text-xs text-slate-500">
-              K&N's GP Poultry Farm Management Portal · Logged in as{' '}
-              <span className="text-blue-600 font-semibold">{userRole}</span>
-            </p>
-          </div>
-          <div className="flex items-center gap-3 text-xs">
-            <span className="text-slate-500 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 font-medium">
-              {new Date().toLocaleDateString('en-US', {
-                weekday: 'short',
-                year: 'numeric',
-                month: 'short',
-                day: 'numeric',
-              })}
-            </span>
-          </div>
-        </header>
-
         <div className="p-4 sm:p-6 md:p-8 flex-1">{children}</div>
       </main>
     </div>
