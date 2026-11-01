@@ -432,7 +432,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             onClick={() => onNavigate('Leave Management', 'active_leaves')}
             className="text-xs text-blue-600 hover:text-blue-700 font-bold cursor-pointer hover:underline"
           >
-            View All Active Leaves →
+            View All Leaves Without Closure →
           </button>
         </div>
 

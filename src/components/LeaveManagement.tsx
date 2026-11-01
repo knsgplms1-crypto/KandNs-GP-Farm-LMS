@@ -178,7 +178,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   const SUBMODULES = [
     { id: 'balance' as const, label: '1. Leave Balances', icon: Scale },
     { id: 'assign' as const, label: '2. Assign Leave', icon: PlusCircle },
-    { id: 'active_leaves' as const, label: '3. Active Leaves', icon: Clock },
+    { id: 'active_leaves' as const, label: '3. Leaves Without Closure', icon: Clock },
     { id: 'transactions' as const, label: '4. Leaves Transactions', icon: History },
     { id: 'closure' as const, label: '5. Leave Return Closure', icon: CheckSquare },
     { id: 'islamic_events' as const, label: '6. Islamic Holiday Events', icon: Moon },
