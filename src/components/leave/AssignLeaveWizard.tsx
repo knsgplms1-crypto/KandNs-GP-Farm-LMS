@@ -216,6 +216,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     financialYearId: string;
     eventDateOrMonth?: string;
   } | null>(null);
+  const [unforfeitTarget, setUnforfeitTarget] = useState<{
+    opportunityId: string;
+    category: string;
+    leaveTypeName: string;
+    financialYearId: string;
+    leaveTypeId?: string;
+    extraEventId?: string;
+    holidayKey?: string;
+    hNum?: number;
+  } | null>(null);
   const [forfeiting, setForfeiting] = useState(false);
   const [unforfeiting, setUnforfeiting] = useState(false);
   const [stepSuccess, setStepSuccess] = useState<string | null>(null);
@@ -240,6 +250,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const handleConfirmForfeit = async (reason?: string) => {
     if (!selectedEmployee || !forfeitTarget) return;
     setForfeiting(true);
+    setStepError(null);
+    setStepSuccess(null);
     try {
       const docId = `${selectedEmployee.employeeId}_${forfeitTarget.opportunityId}`;
       const rec: LeaveForfeitureRecord = {
@@ -299,6 +311,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         });
       }
 
+      const successMsg = `Leave opportunity "${forfeitTarget.leaveTypeName}" successfully forfeited.`;
+      setStepSuccess(successMsg);
+      if (onSuccess) {
+        onSuccess(successMsg);
+      }
       setForfeitTarget(null);
     } catch (err: any) {
       console.error('Error recording forfeiture:', err);
@@ -5519,10 +5536,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 const isForfeited = keysToCheck.some((k) => {
                   const rec = employeeForfeitures[k];
                   if (!rec) return false;
+                  if (rec.category && String(rec.category) !== 'Islamic Holidays' && String(rec.category) !== 'Eid Leaves') {
+                    return false;
+                  }
                   const recFY = String(rec.financialYearId || '');
-                  const recHNum = getHijriYearNumber(recFY) || parseInt(recFY.replace(/[^0-9]/g, ''), 10);
-                  if (recHNum && ev.hNum) return recHNum === ev.hNum;
-                  if (recFY && ev.hijriYear) return recFY === ev.hijriYear || recFY === ev.financialYearId;
+                  const recHNum = getHijriYearNumber(recFY) || getHijriYearNumber(rec.opportunityId) || parseInt(recFY.replace(/[^0-9]/g, ''), 10);
+                  if (recHNum && ev.hNum && recHNum !== ev.hNum) return false;
+                  if (recFY && ev.hijriYear && recFY !== ev.hijriYear && recFY !== ev.financialYearId) return false;
                   return true;
                 });
                 if (isForfeited) return 'Forfeited';
@@ -5734,7 +5754,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                     e.stopPropagation();
                                     setActiveMenuToken(null);
                                     if (status === 'Forfeited') {
-                                       handleUnforfeit(targetOpportunityId, 'Islamic Holidays', ev.eventName, hYearLabel, lt?.leaveTypeId, ev.eventId, ev.holidayKey, ev.hNum);
+                                       setUnforfeitTarget({
+                                         opportunityId: targetOpportunityId,
+                                         category: 'Islamic Holidays',
+                                         leaveTypeName: `${ev.eventName} (${hYearLabel})`,
+                                         financialYearId: hYearLabel,
+                                         leaveTypeId: lt?.leaveTypeId || ev.eventId,
+                                         extraEventId: ev.eventId,
+                                         holidayKey: ev.holidayKey,
+                                         hNum: ev.hNum,
+                                       });
                                     } else {
                                        setForfeitTarget({
                                          category: 'Islamic Holidays',
@@ -6377,6 +6406,79 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         </div>
       )}
 
+      {/* ========================================================================= */}
+      {/* AUTHORITATIVE UNFORFEIT CONFIRMATION MODAL */}
+      {/* ========================================================================= */}
+      {unforfeitTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unforfeit-dialog-title"
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-emerald-200 space-y-4 animate-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                <RotateCcw className="w-6 h-6" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h4 id="unforfeit-dialog-title" className="text-base font-bold text-slate-900 leading-tight">
+                  Unforfeit & Restore Leave Opportunity?
+                </h4>
+                <p className="text-xs text-slate-500 mt-1">
+                  This will remove the forfeiture record and restore the leave opportunity, making it available for assignment again.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1.5 text-xs text-emerald-950">
+              <div>
+                <span className="text-[10px] uppercase font-bold text-emerald-700 block tracking-wider">Opportunity</span>
+                <span className="font-bold text-slate-900 text-sm">{unforfeitTarget.leaveTypeName}</span>
+              </div>
+              <div className="flex justify-between items-center text-[11px] text-slate-600 pt-1 border-t border-emerald-200/60">
+                <span>Category: <strong className="text-slate-800">{unforfeitTarget.category}</strong></span>
+                <span>FY / Hijri: <strong className="font-mono text-slate-800">{unforfeitTarget.financialYearId}</strong></span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={unforfeiting}
+                onClick={() => setUnforfeitTarget(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={unforfeiting}
+                onClick={async () => {
+                  const target = unforfeitTarget;
+                  setUnforfeitTarget(null);
+                  if (target) {
+                    await handleUnforfeit(
+                      target.opportunityId,
+                      target.category,
+                      target.leaveTypeName,
+                      target.financialYearId,
+                      target.leaveTypeId,
+                      target.extraEventId,
+                      target.holidayKey,
+                      target.hNum
+                    );
+                  }
+                }}
+                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{unforfeiting ? 'Restoring...' : 'Unforfeit & Restore'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

@@ -130,6 +130,16 @@ export const ISLAMIC_HOLIDAY_KEYS: IslamicHolidayKey[] = [
  */
 export const getHijriYearNumber = (dateInput?: Date | string): number => {
   try {
+    if (typeof dateInput === 'string') {
+      const cleanStr = dateInput.trim();
+      if (cleanStr.includes('FY-2025-26')) return 1447;
+      if (cleanStr.includes('FY-2026-27')) return 1448;
+      const directMatch = cleanStr.match(/\b(14\d\d|15\d\d)\b/);
+      if (directMatch) {
+        const parsedNum = parseInt(directMatch[1], 10);
+        if (!isNaN(parsedNum)) return parsedNum;
+      }
+    }
     const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput || new Date();
     if (isNaN(d.getTime())) return 1448;
     const formatter = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { year: 'numeric' });
@@ -140,7 +150,7 @@ export const getHijriYearNumber = (dateInput?: Date | string): number => {
     // Fallback
   }
   const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput || new Date();
-  const gYear = d.getFullYear();
+  const gYear = isNaN(d.getTime()) ? 2026 : d.getFullYear();
   const approx = Math.round((gYear - 622) * 1.03068);
   return approx || 1448;
 };
