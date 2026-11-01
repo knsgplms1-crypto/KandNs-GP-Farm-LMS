@@ -642,233 +642,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     setMaxDaysOnDuty('');
   };
 
-  // =========================================================================
-  // INDIVIDUAL BALANCE DETAILS EXCEL DOWNLOAD WORKFLOW
-  // =========================================================================
-  const handleDownloadIndividualDetailsExcel = (emp: Employee, targetFY: string = selectedFY) => {
-    const cardBalances = getEmployeeCardLeaveBalances(emp, targetFY);
-    const lastReturn = employeeLastReturnMap.get(emp.employeeId);
-    const daysOnDuty = getDaysOnDuty(emp);
-    const totalServiceStr = calculateTotalService(emp.joiningDate);
 
-    const prevFY = getPreviousFinancialYearId(targetFY);
-
-    const worksheetData: any[][] = [];
-
-    // Title
-    worksheetData.push(["K&N's GP POULTRY FARM LEAVE MANAGEMENT SYSTEM"]);
-    worksheetData.push([`INDIVIDUAL LEAVE BALANCE DETAILS: ${emp.employeeName.toUpperCase()} (${emp.employeeId})`]);
-    worksheetData.push([`Financial Year: ${targetFY}  |  Generated On: ${new Date().toLocaleString()} (PKT)`]);
-    worksheetData.push([]);
-
-    // 1. Employee Informations
-    worksheetData.push(['1. EMPLOYEE INFORMATIONS']);
-    worksheetData.push(['Field Name', 'Value']);
-    worksheetData.push(['Employee ID', emp.employeeId]);
-    worksheetData.push(['Employee Name', emp.employeeName]);
-    worksheetData.push(['Farm', emp.farm]);
-    worksheetData.push(['Designation', emp.designation]);
-    worksheetData.push(['Total Service', totalServiceStr]);
-    worksheetData.push(['Date of Return', lastReturn ? formatDate(lastReturn) : '—']);
-    worksheetData.push(['Days on Duty', `${daysOnDuty} Days`]);
-    worksheetData.push([]);
-
-    // 2. Card Leave Balance
-    worksheetData.push(['2. CARD LEAVE BALANCE']);
-    worksheetData.push(['Leave Type', 'Current Year Quota', 'Carry Forward', 'Used', 'Encashment', 'Remaining Balance']);
-    worksheetData.push([
-      'Annual Leave (AL)',
-      cardBalances.isALConfigured ? cardBalances.alQuota : 'Quota Not Configured',
-      cardBalances.alCarryForward,
-      cardBalances.alUsed,
-      cardBalances.alEncashed || 0,
-      cardBalances.isALConfigured ? cardBalances.alRemaining : 'Quota Not Configured',
-    ]);
-    worksheetData.push([
-      'Casual Leave (CL)',
-      cardBalances.isCLConfigured ? cardBalances.clQuota : 'Quota Not Configured',
-      cardBalances.clCarryForward,
-      cardBalances.clUsed,
-      0,
-      cardBalances.isCLConfigured ? cardBalances.clRemaining : 'Quota Not Configured',
-    ]);
-    worksheetData.push([
-      'Sick Leave (SL)',
-      cardBalances.isSLConfigured ? cardBalances.slQuota : 'Quota Not Configured',
-      cardBalances.slCarryForward,
-      cardBalances.slUsed,
-      0,
-      cardBalances.isSLConfigured ? cardBalances.slRemaining : 'Quota Not Configured',
-    ]);
-    worksheetData.push([]);
-
-
-    // 3. Monthly Off
-    worksheetData.push(['3. MONTHLY OFF']);
-    worksheetData.push(['Leave Name', `Previous Financial Year (${prevFY})`, `Selected Financial Year (${selectedFY})`]);
-
-    const prevMoSchedule = calculateEmployeeMonthlyOffTokens({
-      employee: emp,
-      financialYearId: prevFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      carryForwardRecords,
-      employeeQuotas,
-    });
-    const curMoSchedule = calculateEmployeeMonthlyOffTokens({
-      employee: emp,
-      financialYearId: selectedFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      carryForwardRecords,
-      employeeQuotas,
-    });
-
-    CANONICAL_MONTH_MAPPINGS.forEach((meta) => {
-      const prevToken = getFinancialYearMonthToken(meta, prevFY);
-      const curToken = getFinancialYearMonthToken(meta, selectedFY);
-
-      const getStatusText = (schedule: typeof curMoSchedule, tokStr: string) => {
-        const forfeitRec = forfeitureRecords.find(
-          (f) =>
-            f.employeeId === emp.employeeId &&
-            f.category === 'Monthly Off Leaves' &&
-            f.opportunityId.includes(tokStr)
-        );
-        if (forfeitRec) return 'Forfeited — 1 Day';
-
-        const tok = schedule.tokens.find((t) => t.token === tokStr || t.orderInFY === meta.fyMonthOrder);
-        if (tok?.state === 'CONSUMED') return 'Assigned — 1 Day';
-        if (tok?.state === 'EARNED_AVAILABLE') return 'Available — 1 Day';
-        return '';
-      };
-
-      worksheetData.push([
-        `${meta.monthName} Off`,
-        getStatusText(prevMoSchedule, prevToken),
-        getStatusText(curMoSchedule, curToken),
-      ]);
-    });
-    worksheetData.push([]);
-
-    // 4. Gazetted Leaves
-    worksheetData.push(['4. GAZETTED LEAVES']);
-    worksheetData.push(['Leave Name', `Previous Financial Year (${prevFY})`, `Selected Financial Year (${selectedFY})`]);
-
-    const gazTypes = leaveTypes.filter((lt) => lt.category === 'Gazetted Leaves');
-    const displayGazTypes =
-      gazTypes.length > 0
-        ? gazTypes
-        : [
-            { leaveTypeId: 'LT-GAZ-14AUG', leaveTypeName: '14 August' },
-            { leaveTypeId: 'LT-GAZ-09NOV', leaveTypeName: '9 November' },
-            { leaveTypeId: 'LT-GAZ-25DEC', leaveTypeName: '25 December' },
-            { leaveTypeId: 'LT-GAZ-05FEB', leaveTypeName: '5 February' },
-            { leaveTypeId: 'LT-GAZ-23MAR', leaveTypeName: '23 March' },
-            { leaveTypeId: 'LT-GAZ-11MAY', leaveTypeName: '11 May' },
-            { leaveTypeId: 'LT-GAZ-28MAY', leaveTypeName: '28 May' },
-          ];
-
-    const prevGazSchedule = calculateEmployeeGazettedEntitlements({
-      employee: emp,
-      financialYearId: prevFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      leaveTypes,
-      gazettedHolidayEvents: gazettedEvents,
-      employeeQuotas,
-      carryForwardRecords,
-    });
-    const curGazSchedule = calculateEmployeeGazettedEntitlements({
-      employee: emp,
-      financialYearId: selectedFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      leaveTypes,
-      gazettedHolidayEvents: gazettedEvents,
-      employeeQuotas,
-      carryForwardRecords,
-    });
-
-    displayGazTypes.forEach((lt) => {
-      const getGazStatus = (schedule: typeof curGazSchedule, fyId: string) => {
-        const forfeit = forfeitureRecords.find(
-          (f) =>
-            f.employeeId === emp.employeeId &&
-            f.category === 'Gazetted Leaves' &&
-            (f.leaveTypeId === lt.leaveTypeId || f.leaveTypeName === lt.leaveTypeName) &&
-            f.financialYearId === fyId
-        );
-        if (forfeit) return 'Forfeited — 1 Day';
-
-        const ent = schedule.entitlements.find(
-          (e) => (e.leaveTypeId === lt.leaveTypeId || e.leaveTypeName === lt.leaveTypeName) && !e.isCarriedForward && (e.financialYearId === fyId || !e.financialYearId)
-        );
-        if (ent?.state === 'CONSUMED') return 'Assigned — 1 Day';
-        if (ent?.state === 'EARNED_AVAILABLE') return 'Available — 1 Day';
-        return '';
-      };
-
-      worksheetData.push([
-        lt.leaveTypeName,
-        getGazStatus(prevGazSchedule, prevFY),
-        getGazStatus(curGazSchedule, selectedFY),
-      ]);
-    });
-    worksheetData.push([]);
-
-    // 5. Islamic Holidays
-    const hijriYears = getPreviousAndCurrentHijriYears(selectedFY);
-    worksheetData.push(['5. ISLAMIC HOLIDAYS']);
-    worksheetData.push([
-      'Leave Name',
-      `Previous Hijri Year (${hijriYears.prevHijriYear})`,
-      `Selected Hijri Year (${hijriYears.curHijriYear})`,
-    ]);
-
-    const islSchedule = calculateEmployeeIslamicSchedule({
-      employee: emp,
-      financialYearId: selectedFY,
-      islamicLeaveTypes: leaveTypes.filter(isEidIslamicCategory),
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      holidayEvents: islamicEvents,
-      employeeQuotas,
-    });
-
-    const islNames = ['Muharram', 'Rabi-ul-Awwal', 'Eid-ul-Fitr', 'Eid-ul-Adha'];
-    islNames.forEach((islName) => {
-      const getIslStatusFromList = (list: typeof islSchedule.cfEntitlements) => {
-        const ent = list.find(
-          (e) =>
-            e.leaveTypeName?.toLowerCase().includes(islName.toLowerCase()) ||
-            e.leaveCode?.toLowerCase().includes(islName.toLowerCase())
-        );
-        if (!ent) return '';
-        const dCount = ent.entitledDays || ent.matchingEvent?.approvedDays || 1;
-        if (ent.state === 'CONSUMED' || ent.remainingDays <= 0) return `Assigned — ${dCount} Day${dCount > 1 ? 's' : ''}`;
-        return `Available — ${dCount} Day${dCount > 1 ? 's' : ''}`;
-      };
-
-      worksheetData.push([
-        islName,
-        getIslStatusFromList(islSchedule.cfEntitlements),
-        getIslStatusFromList(islSchedule.currentFyEntitlements),
-      ]);
-    });
-
-    // Build workbook & trigger download
-    const ws = XLSX.utils.aoa_to_sheet(worksheetData);
-    ws['!cols'] = [{ wch: 28 }, { wch: 32 }, { wch: 32 }, { wch: 15 }, { wch: 25 }];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Balance Details');
-    XLSX.writeFile(wb, `Balance_Details_${emp.employeeId}_${selectedFY}.xlsx`);
-  };
 
   // =========================================================================
   // MAIN EXCEL EXPORT WORKFLOW WITH SELECTABLE COLUMNS
@@ -1082,572 +856,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     setIsExportModalOpen(false);
   };
 
-  // =========================================================================
-  // VIEW 2: BALANCE DETAILS PAGE VIEW (Single Page - No Tabs)
-  // =========================================================================
-  if (selectedEmployeeDetail) {
-    const emp = selectedEmployeeDetail;
-    const activeDetailFY = detailFY || selectedFY || defaultFY;
-    const cardBalances = getEmployeeCardLeaveBalances(emp, activeDetailFY);
-    const lastReturnIso = employeeLastReturnMap.get(emp.employeeId);
-    const dod = getDaysOnDuty(emp);
-    const totalServiceStr = calculateTotalService(emp.joiningDate);
 
-    const prevFY = getPreviousFinancialYearId(activeDetailFY);
-
-    const prevMoSchedule = calculateEmployeeMonthlyOffTokens({
-      employee: emp,
-      financialYearId: prevFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      carryForwardRecords,
-      employeeQuotas,
-    });
-    const curMoSchedule = calculateEmployeeMonthlyOffTokens({
-      employee: emp,
-      financialYearId: activeDetailFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      carryForwardRecords,
-      employeeQuotas,
-    });
-
-    const gazTypes = leaveTypes.filter((lt) => lt.category === 'Gazetted Leaves');
-    const displayGazTypes =
-      gazTypes.length > 0
-        ? gazTypes
-        : [
-            { leaveTypeId: 'LT-GAZ-14AUG', leaveTypeName: '14 August' },
-            { leaveTypeId: 'LT-GAZ-09NOV', leaveTypeName: '9 November' },
-            { leaveTypeId: 'LT-GAZ-25DEC', leaveTypeName: '25 December' },
-            { leaveTypeId: 'LT-GAZ-05FEB', leaveTypeName: '5 February' },
-            { leaveTypeId: 'LT-GAZ-23MAR', leaveTypeName: '23 March' },
-            { leaveTypeId: 'LT-GAZ-11MAY', leaveTypeName: '11 May' },
-            { leaveTypeId: 'LT-GAZ-28MAY', leaveTypeName: '28 May' },
-          ];
-
-    const prevGazSchedule = calculateEmployeeGazettedEntitlements({
-      employee: emp,
-      financialYearId: prevFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      leaveTypes,
-      gazettedHolidayEvents: gazettedEvents,
-      employeeQuotas,
-      carryForwardRecords,
-    });
-    const curGazSchedule = calculateEmployeeGazettedEntitlements({
-      employee: emp,
-      financialYearId: activeDetailFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      leaveTypes,
-      gazettedHolidayEvents: gazettedEvents,
-      employeeQuotas,
-      carryForwardRecords,
-    });
-
-    const hijriYears = getPreviousAndCurrentHijriYears(activeDetailFY);
-    const islSchedule = calculateEmployeeIslamicSchedule({
-      employee: emp,
-      financialYearId: activeDetailFY,
-      islamicLeaveTypes: leaveTypes.filter(isEidIslamicCategory),
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      holidayEvents: islamicEvents,
-      employeeQuotas,
-    });
-
-    // Detail FY Options guaranteed to contain activeDetailFY, selectedFY, defaultFY, and availableFYs
-    const detailFYOptions = Array.from(
-      new Set([activeDetailFY, selectedFY, defaultFY, ...availableFYs])
-    )
-      .filter(Boolean)
-      .sort((a, b) => b.localeCompare(a));
-
-    return (
-      <div className="space-y-6 max-w-7xl mx-auto pb-12">
-        {/* Simplified Page Header */}
-        <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl text-white shadow-sm space-y-1">
-          <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
-            <User className="w-6 h-6 text-blue-400" />
-            Employee Balance Detail
-          </h1>
-          <p className="text-base font-semibold text-slate-200">
-            {emp.employeeName}
-          </p>
-        </div>
-
-        {/* Separate Control Section Below Header */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <button
-              type="button"
-              onClick={handleBackToBalances}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 text-xs font-bold rounded-xl border border-slate-300 transition cursor-pointer shadow-2xs"
-            >
-              <ArrowLeft className="w-4 h-4 text-slate-500" />
-              <span>Back to Leave Balances</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-2 rounded-xl border border-slate-300">
-              <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Financial Year:</span>
-              <select
-                value={activeDetailFY}
-                onChange={(e) => handleDetailFYChange(e.target.value)}
-                className="bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer shadow-2xs"
-                aria-label="Select Financial Year"
-              >
-                {detailFYOptions.map((fy, idx) => (
-                  <option key={`detail-fy-${fy}-${idx}`} value={fy}>
-                    {fy} {fy === defaultFY ? '(Current)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleDownloadIndividualDetailsExcel(emp, activeDetailFY)}
-              className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Download Excel</span>
-            </button>
-          </div>
-        </div>
-
-        {/* SECTION ONE: EMPLOYEE INFORMATIONS */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <User className="w-4 h-4 text-blue-600" />
-              1. Employee Informations
-            </h2>
-            <span className="text-[11px] font-semibold text-slate-500">
-              Joining Date: <span className="font-mono">{formatDate(emp.joiningDate)}</span>
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-              <span className="text-[11px] font-semibold text-slate-500 block uppercase tracking-wider">
-                1. Employee ID
-              </span>
-              <span className="font-mono font-extrabold text-blue-700 text-sm mt-0.5 block">
-                {emp.employeeId}
-              </span>
-            </div>
-
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-              <span className="text-[11px] font-semibold text-slate-500 block uppercase tracking-wider">
-                2. Employee Name
-              </span>
-              <span className="font-extrabold text-slate-900 text-sm mt-0.5 block">
-                {emp.employeeName}
-              </span>
-            </div>
-
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-              <span className="text-[11px] font-semibold text-slate-500 block uppercase tracking-wider">
-                3. Farm
-              </span>
-              <span className="font-bold text-slate-800 text-sm mt-0.5 block">
-                {emp.farm}
-              </span>
-            </div>
-
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-              <span className="text-[11px] font-semibold text-slate-500 block uppercase tracking-wider">
-                4. Designation
-              </span>
-              <span className="font-bold text-slate-800 text-sm mt-0.5 block">
-                {emp.designation}
-              </span>
-            </div>
-
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 lg:col-span-2">
-              <span className="text-[11px] font-semibold text-slate-500 block uppercase tracking-wider">
-                5. Total Service
-              </span>
-              <span className="font-semibold text-blue-900 text-xs mt-0.5 block">
-                {totalServiceStr}
-              </span>
-            </div>
-
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-              <span className="text-[11px] font-semibold text-slate-500 block uppercase tracking-wider">
-                6. Date of Return
-              </span>
-              <span className="font-mono font-bold text-slate-900 text-xs mt-0.5 block">
-                {lastReturnIso ? formatDate(lastReturnIso) : '—'}
-              </span>
-            </div>
-
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-              <span className="text-[11px] font-semibold text-slate-500 block uppercase tracking-wider">
-                7. Days on Duty
-              </span>
-              <span className="font-mono font-extrabold text-emerald-700 text-xs mt-0.5 block">
-                {dod} Days
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION TWO: CARD LEAVE BALANCE */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Scale className="w-4 h-4 text-blue-600" />
-              2. Card Leave Balance
-              <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
-                {activeDetailFY}
-              </span>
-            </h2>
-          </div>
-
-          <div className="border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
-                    <th className="px-4 py-3">Leave Type</th>
-                    <th className="px-4 py-3 text-right">Current Year Quota</th>
-                    <th className="px-4 py-3 text-right">Carry Forward</th>
-                    <th className="px-4 py-3 text-right">Used</th>
-                    <th className="px-4 py-3 text-right text-amber-800">Encashment</th>
-                    <th className="px-4 py-3 text-right font-bold text-blue-900">
-                      Remaining Balance
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-800">
-                  {/* Row 1: AL */}
-                  <tr className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3 font-bold text-slate-900">Annual Leave (AL)</td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold">
-                      {cardBalances.isALConfigured ? (
-                        cardBalances.alQuota
-                      ) : (
-                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                          Quota Not Configured
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-700">
-                      {cardBalances.alCarryForward}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
-                      {cardBalances.alUsed}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-amber-700 font-bold">
-                      {cardBalances.alEncashed || 0}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
-                      {cardBalances.isALConfigured ? (
-                        cardBalances.alRemaining
-                      ) : (
-                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                          Quota Not Configured
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-
-                  {/* Row 2: CL */}
-                  <tr className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3 font-bold text-slate-900">Casual Leave (CL)</td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold">
-                      {cardBalances.isCLConfigured ? (
-                        cardBalances.clQuota
-                      ) : (
-                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                          Quota Not Configured
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-700">
-                      {cardBalances.clCarryForward}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
-                      {cardBalances.clUsed}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-400">
-                      0
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
-                      {cardBalances.isCLConfigured ? (
-                        cardBalances.clRemaining
-                      ) : (
-                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                          Quota Not Configured
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-
-                  {/* Row 3: SL */}
-                  <tr className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3 font-bold text-slate-900">Sick Leave (SL)</td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold">
-                      {cardBalances.isSLConfigured ? (
-                        cardBalances.slQuota
-                      ) : (
-                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                          Quota Not Configured
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-700">
-                      {cardBalances.slCarryForward}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
-                      {cardBalances.slUsed}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-400">
-                      0
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
-                      {cardBalances.isSLConfigured ? (
-                        cardBalances.slRemaining
-                      ) : (
-                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                          Quota Not Configured
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION THREE: MONTHLY OFF */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-blue-600" />
-              3. Monthly Off
-            </h2>
-          </div>
-
-          <div className="border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
-                    <th className="px-4 py-3">Leave Name</th>
-                    <th className="px-4 py-3">Previous Financial Year ({prevFY})</th>
-                    <th className="px-4 py-3">Selected Financial Year ({activeDetailFY})</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-800">
-                  {CANONICAL_MONTH_MAPPINGS.map((meta) => {
-                    const prevTokenStr = getFinancialYearMonthToken(meta, prevFY);
-                    const curTokenStr = getFinancialYearMonthToken(meta, activeDetailFY);
-
-                    const renderStatusBadge = (
-                      schedule: typeof curMoSchedule,
-                      tokStr: string
-                    ) => {
-                      const forfeit = forfeitureRecords.find(
-                        (f) =>
-                          f.employeeId === emp.employeeId &&
-                          f.category === 'Monthly Off Leaves' &&
-                          f.opportunityId.includes(tokStr)
-                      );
-                      if (forfeit) {
-                        return (
-                          <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            Forfeited — 1 Day
-                          </span>
-                        );
-                      }
-
-                      const tok = schedule.tokens.find((t) =>
-                        t.token === tokStr || t.orderInFY === meta.fyMonthOrder
-                      );
-                      if (tok?.state === 'CONSUMED') {
-                        return (
-                          <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                            Assigned — 1 Day
-                          </span>
-                        );
-                      }
-                      if (tok?.state === 'EARNED_AVAILABLE') {
-                        return (
-                          <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Available — 1 Day
-                          </span>
-                        );
-                      }
-                      return <span className="text-slate-400 font-mono">—</span>;
-                    };
-
-                    return (
-                      <tr key={meta.canonicalId} className="hover:bg-slate-50/80 transition">
-                        <td className="px-4 py-3 font-bold text-slate-900">
-                          {meta.monthName} Off
-                        </td>
-                        <td className="px-4 py-3">{renderStatusBadge(prevMoSchedule, prevTokenStr)}</td>
-                        <td className="px-4 py-3">{renderStatusBadge(curMoSchedule, curTokenStr)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION FOUR: GAZETTED LEAVES */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Layers className="w-4 h-4 text-blue-600" />
-              4. Gazetted Leaves
-            </h2>
-          </div>
-
-          <div className="border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
-                    <th className="px-4 py-3">Leave Name</th>
-                    <th className="px-4 py-3">Previous Financial Year ({prevFY})</th>
-                    <th className="px-4 py-3">Selected Financial Year ({activeDetailFY})</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-800">
-                  {displayGazTypes.map((lt) => {
-                    const renderGazBadge = (
-                      schedule: typeof curGazSchedule,
-                      fyId: string
-                    ) => {
-                      const forfeit = forfeitureRecords.find(
-                        (f) =>
-                          f.employeeId === emp.employeeId &&
-                          f.category === 'Gazetted Leaves' &&
-                          (f.leaveTypeId === lt.leaveTypeId ||
-                            f.leaveTypeName === lt.leaveTypeName) &&
-                          f.financialYearId === fyId
-                      );
-                      if (forfeit) {
-                        return (
-                          <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            Forfeited — 1 Day
-                          </span>
-                        );
-                      }
-
-                      const ent = schedule.entitlements.find(
-                        (e) =>
-                          (e.leaveTypeId === lt.leaveTypeId || e.leaveTypeName === lt.leaveTypeName) &&
-                          !e.isCarriedForward &&
-                          (e.financialYearId === fyId || !e.financialYearId)
-                      );
-                      if (ent?.state === 'CONSUMED') {
-                        return (
-                          <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                            Assigned — 1 Day
-                          </span>
-                        );
-                      }
-                      if (ent?.state === 'EARNED_AVAILABLE') {
-                        return (
-                          <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Available — 1 Day
-                          </span>
-                        );
-                      }
-                      return <span className="text-slate-400 font-mono">—</span>;
-                    };
-
-                    return (
-                      <tr key={lt.leaveTypeId} className="hover:bg-slate-50/80 transition">
-                        <td className="px-4 py-3 font-bold text-slate-900">{lt.leaveTypeName}</td>
-                        <td className="px-4 py-3">{renderGazBadge(prevGazSchedule, prevFY)}</td>
-                        <td className="px-4 py-3">{renderGazBadge(curGazSchedule, activeDetailFY)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION FIVE: ISLAMIC HOLIDAYS */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-blue-600" />
-              5. Islamic Holidays
-            </h2>
-          </div>
-
-          <div className="border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
-                    <th className="px-4 py-3">Leave Name</th>
-                    <th className="px-4 py-3">Previous Hijri Year ({hijriYears.prevHijriYear})</th>
-                    <th className="px-4 py-3">Selected Hijri Year ({hijriYears.curHijriYear})</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-800">
-                  {['Muharram', 'Rabi-ul-Awwal', 'Eid-ul-Fitr', 'Eid-ul-Adha'].map((islName) => {
-                    const renderIslBadge = (entList: typeof islSchedule.cfEntitlements) => {
-                      const ent = entList.find(
-                        (e) =>
-                          e.leaveTypeName?.toLowerCase().includes(islName.toLowerCase()) ||
-                          e.leaveCode?.toLowerCase().includes(islName.toLowerCase())
-                      );
-                      if (!ent) return <span className="text-slate-400 font-mono">—</span>;
-                      const dCount = ent.entitledDays || ent.matchingEvent?.approvedDays || 1;
-                      if (ent.state === 'CONSUMED' || ent.remainingDays <= 0) {
-                        return (
-                          <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                            Assigned — {dCount} Day{dCount > 1 ? 's' : ''}
-                          </span>
-                        );
-                      }
-                      return (
-                        <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Available — {dCount} Day{dCount > 1 ? 's' : ''}
-                        </span>
-                      );
-                    };
-
-                    return (
-                      <tr key={islName} className="hover:bg-slate-50/80 transition">
-                        <td className="px-4 py-3 font-bold text-slate-900">{islName}</td>
-                        <td className="px-4 py-3">{renderIslBadge(islSchedule.cfEntitlements)}</td>
-                        <td className="px-4 py-3">{renderIslBadge(islSchedule.currentFyEntitlements)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   // =========================================================================
   // VIEW 1: LEAVE BALANCES MAIN PAGE VIEW
@@ -2294,6 +1503,253 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           </div>
         </div>
       )}
+      {/* ========================================================================= */}
+      {/* EMPLOYEE BALANCE DETAILS MODAL OVERLAY */}
+      {/* ========================================================================= */}
+      {selectedEmployeeDetail && (() => {
+        const emp = selectedEmployeeDetail;
+        const activeDetailFY = detailFY || selectedFY || defaultFY;
+        const cardBalances = getEmployeeCardLeaveBalances(emp, activeDetailFY);
+        const lastReturnIso = employeeLastReturnMap.get(emp.employeeId);
+        const dod = getDaysOnDuty(emp);
+
+        const detailFYOptions = Array.from(
+          new Set([activeDetailFY, selectedFY, defaultFY, ...availableFYs])
+        )
+          .filter(Boolean)
+          .sort((a, b) => b.localeCompare(a));
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 sm:p-6 overflow-y-auto">
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-4xl w-full my-8 overflow-hidden flex flex-col max-h-[90vh]">
+              {/* Modal Header */}
+              <div className="bg-slate-900 text-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 shrink-0">
+                <div>
+                  <h2 className="text-xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
+                    <User className="w-5 h-5 text-blue-400" />
+                    Employee Balance Details
+                  </h2>
+                  <p className="text-sm font-semibold text-slate-300 mt-0.5">
+                    {emp.employeeName} ({emp.employeeId})
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5 bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-700">
+                    <Calendar className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                    <span className="text-xs font-bold text-slate-200 whitespace-nowrap">Financial Year:</span>
+                    <select
+                      value={activeDetailFY}
+                      onChange={(e) => handleDetailFYChange(e.target.value)}
+                      className="bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-white px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/40 cursor-pointer"
+                      aria-label="Select Financial Year"
+                    >
+                      {detailFYOptions.map((fy, idx) => (
+                        <option key={`detail-fy-${fy}-${idx}`} value={fy}>
+                          {fy} {fy === defaultFY ? '(Current)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleBackToBalances}
+                    className="p-1.5 text-slate-400 hover:text-white rounded-lg transition cursor-pointer"
+                    title="Close modal"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Modal Body */}
+              <div className="p-6 space-y-6 overflow-y-auto flex-1">
+                {/* SECTION ONE: EMPLOYEE INFORMATION */}
+                <div className="bg-slate-50/70 border border-slate-200 rounded-2xl p-5 space-y-3">
+                  <div className="border-b border-slate-200/80 pb-2.5">
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <User className="w-4 h-4 text-blue-600" />
+                      1. Employee Information
+                    </h3>
+                  </div>
+
+                  <div className="space-y-2 text-xs py-1">
+                    <div className="flex items-center gap-2">
+                      <span className="w-36 font-semibold text-slate-500 shrink-0">1. Employee ID:</span>
+                      <span className="font-mono font-extrabold text-blue-700 text-sm">{emp.employeeId}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-36 font-semibold text-slate-500 shrink-0">2. Employee Name:</span>
+                      <span className="font-extrabold text-slate-900 text-sm">{emp.employeeName}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-36 font-semibold text-slate-500 shrink-0">3. Farm:</span>
+                      <span className="font-bold text-slate-800">{emp.farm}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-36 font-semibold text-slate-500 shrink-0">4. Designation:</span>
+                      <span className="font-bold text-slate-800">{emp.designation}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-36 font-semibold text-slate-500 shrink-0">5. Joining Date:</span>
+                      <span className="font-mono font-bold text-slate-900">{emp.joiningDate ? formatDate(emp.joiningDate) : '—'}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-36 font-semibold text-slate-500 shrink-0">6. Date of Return:</span>
+                      <span className="font-mono font-bold text-slate-900">{lastReturnIso ? formatDate(lastReturnIso) : '—'}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-36 font-semibold text-slate-500 shrink-0">7. Days on Duty:</span>
+                      <span className="font-mono font-extrabold text-emerald-700 text-sm">{dod} Days</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SECTION TWO: CARD LEAVE BALANCE */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-4">
+                  <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Scale className="w-4 h-4 text-blue-600" />
+                      2. Card Leave Balance
+                      <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
+                        {activeDetailFY}
+                      </span>
+                    </h3>
+                  </div>
+
+                  <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
+                            <th className="px-4 py-3">Leave Type</th>
+                            <th className="px-4 py-3 text-right">Current Year Quota</th>
+                            <th className="px-4 py-3 text-right">Carry Forward</th>
+                            <th className="px-4 py-3 text-right">Used</th>
+                            <th className="px-4 py-3 text-right text-amber-800">Encashment</th>
+                            <th className="px-4 py-3 text-right font-bold text-blue-900">
+                              Remaining Balance
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-800">
+                          {/* Row 1: AL */}
+                          <tr className="hover:bg-slate-50/80 transition">
+                            <td className="px-4 py-3 font-bold text-slate-900">Annual Leave (AL)</td>
+                            <td className="px-4 py-3 text-right font-mono font-semibold">
+                              {cardBalances.isALConfigured ? (
+                                cardBalances.alQuota
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Quota Not Configured
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-slate-700">
+                              {cardBalances.alCarryForward}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
+                              {cardBalances.alUsed}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-amber-700 font-bold">
+                              {cardBalances.alEncashed || 0}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
+                              {cardBalances.isALConfigured ? (
+                                cardBalances.alRemaining
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Quota Not Configured
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+
+                          {/* Row 2: CL */}
+                          <tr className="hover:bg-slate-50/80 transition">
+                            <td className="px-4 py-3 font-bold text-slate-900">Casual Leave (CL)</td>
+                            <td className="px-4 py-3 text-right font-mono font-semibold">
+                              {cardBalances.isCLConfigured ? (
+                                cardBalances.clQuota
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Quota Not Configured
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-slate-700">
+                              {cardBalances.clCarryForward}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
+                              {cardBalances.clUsed}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-slate-400">
+                              0
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
+                              {cardBalances.isCLConfigured ? (
+                                cardBalances.clRemaining
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Quota Not Configured
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+
+                          {/* Row 3: SL */}
+                          <tr className="hover:bg-slate-50/80 transition">
+                            <td className="px-4 py-3 font-bold text-slate-900">Sick Leave (SL)</td>
+                            <td className="px-4 py-3 text-right font-mono font-semibold">
+                              {cardBalances.isSLConfigured ? (
+                                cardBalances.slQuota
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Quota Not Configured
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-slate-700">
+                              {cardBalances.slCarryForward}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-rose-700 font-semibold">
+                              {cardBalances.slUsed}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-slate-400">
+                              0
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono font-extrabold text-blue-900 text-sm">
+                              {cardBalances.isSLConfigured ? (
+                                cardBalances.slRemaining
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Quota Not Configured
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="bg-slate-50 p-4 border-t border-slate-200 flex items-center justify-start shrink-0">
+                <button
+                  type="button"
+                  onClick={handleBackToBalances}
+                  className="px-5 py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
