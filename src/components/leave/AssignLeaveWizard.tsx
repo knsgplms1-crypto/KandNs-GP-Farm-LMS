@@ -3165,7 +3165,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     { num: 6, label: 'Leave Pass' },
   ];
 
-  // Reusable Employee Info Banner on top of Steps 3, 4, 5
+  // Reusable Employee Info Banner on top of Steps 2, 3, 4, 5
   const renderEmployeeBanner = () => {
     if (!selectedEmployee) return null;
     const serviceDays = calculateEmployeeServiceDays(selectedEmployee.joiningDate);
@@ -4450,6 +4450,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Employee Info Banner on Top */}
+          {renderEmployeeBanner()}
 
           {cardLeaves.length === 0 ? (
             <p className="text-xs text-slate-400 py-6 text-center italic">No Leave Types configured under Card category.</p>
