@@ -1261,10 +1261,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (!selectedEmpId) {
       return {
         isOnLeave: false,
+        isOverdue: false,
         lastReturnDateDisplay: 'N/A',
         daysOnDutyDisplay: '0 Days',
         expectedReturnDateDisplay: 'N/A',
         remainingLeaveDays: 0,
+        overdueDays: 0,
       };
     }
 
@@ -1273,17 +1275,17 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     const closedLeaveIds = new Set<string>();
     (employeeClosures || []).forEach((c) => {
-      if (c?.leaveId) closedLeaveIds.add(String(c.leaveId));
+      if (c?.leaveId && c.employeeId && String(c.employeeId).trim().toLowerCase() === normEmpId) {
+        closedLeaveIds.add(String(c.leaveId));
+      }
     });
 
-    // 1. Check for an ACTUAL ACTIVE leave today for this employee
-    // Only a leave that has actually started (startDate <= todayIso) and is currently active (endDate >= todayIso)
-    // changes the employee's status to On Leave. Future scheduled leaves do NOT change current status.
+    // 1. Gather all UNCLOSED leave assignments for this employee
     const candidateLeaves: {
       leaveId: string;
       startDate: string;
       endDate: string;
-      status: string;
+      rawRec: any;
     }[] = [];
 
     const processRec = (rec: any) => {
@@ -1292,7 +1294,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (emp !== normEmpId) return;
 
       const st = String(rec.status || '').toLowerCase();
-      if (st === 'cancelled' || st === 'rejected' || st === 'deleted') return;
+      if (st === 'cancelled' || st === 'rejected' || st === 'deleted' || st === 'voided') return;
       if (st === 'returned' || st === 'closed') return;
       if (rec.leaveId && closedLeaveIds.has(String(rec.leaveId))) return;
       if (rec.actualReturnDate) return;
@@ -1301,6 +1303,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (!startDate) return;
 
       let endDate = '';
+
+      // Check extensions for new expected return date / end date
       const matchingExts = (employeeExtensions || []).filter(
         (e) => (e?.leaveId && e.leaveId === rec.leaveId) || (rec.leaveId && e?.extensionId?.startsWith(rec.leaveId))
       );
@@ -1309,12 +1313,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           String(b.newExpectedReturnDate || '').localeCompare(String(a.newExpectedReturnDate || ''))
         );
         if (sortedExts[0]?.newExpectedReturnDate) {
-          endDate = getPreviousCalendarDay(sortedExts[0].newExpectedReturnDate);
+          const extRetIso = parseDateToISO(sortedExts[0].newExpectedReturnDate);
+          if (extRetIso) {
+            endDate = getPreviousCalendarDay(extRetIso);
+          }
         }
       }
 
       if (!endDate) {
         endDate = getRecordActualLeaveEndDate(rec);
+      }
+      if (!endDate && rec.expectedReturnDate) {
+        const expRetIso = parseDateToISO(rec.expectedReturnDate);
+        if (expRetIso) {
+          endDate = getPreviousCalendarDay(expRetIso);
+        }
       }
       if (!endDate) {
         endDate = startDate;
@@ -1324,27 +1337,37 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         leaveId: rec.leaveId || '',
         startDate,
         endDate,
-        status: st,
+        rawRec: rec,
       });
     };
 
-    (allLeaveRecords || []).forEach(processRec);
-    (employeeTransactions || []).forEach(processRec);
+    const processedIds = new Set<string>();
+    const processUnique = (rec: any) => {
+      const id = rec?.leaveId;
+      if (id) {
+        if (processedIds.has(id)) return;
+        processedIds.add(id);
+      }
+      processRec(rec);
+    };
 
-    // Filter active leaves where leave actually started and is currently active
+    (allLeaveRecords || []).forEach(processUnique);
+    (employeeTransactions || []).forEach(processUnique);
+
+    // 1. Check for ACTIVE leaves: leave has started (startDate <= todayIso) AND current date <= endDate
     const activeLeaves = candidateLeaves.filter(
-      (l) => l.startDate <= todayIso && l.endDate >= todayIso
+      (l) => l.startDate <= todayIso && todayIso <= l.endDate
     );
 
     if (activeLeaves.length > 0) {
       activeLeaves.sort((a, b) => b.endDate.localeCompare(a.endDate));
       const activeLeave = activeLeaves[0];
+      const rec = activeLeave.rawRec;
 
-      // Use active leave's end date to calculate expected return date as following calendar day
-      const expectedReturnIso = getNextCalendarDay(activeLeave.endDate);
-      const expectedReturnDateDisplay = formatDateToDDMonYYYY(expectedReturnIso) || expectedReturnIso;
+      const dateForDisplay = rec?.leaveEndDate || rec?.expectedReturnDate || activeLeave.endDate;
+      const expectedReturnDateDisplay = formatDateToDDMonYYYY(dateForDisplay) || formatDate(dateForDisplay) || activeLeave.endDate;
 
-      // Remaining Leave Days = Leave End Date - Current Date + 1
+      // Remaining Leave Days calculation (inclusive of current date)
       const endObj = new Date(activeLeave.endDate);
       const todayObj = new Date(todayIso);
       const diffTime = endObj.getTime() - todayObj.getTime();
@@ -1353,14 +1376,46 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
       return {
         isOnLeave: true,
+        isOverdue: false,
         lastReturnDateDisplay: 'N/A',
         daysOnDutyDisplay: '0 Days',
         expectedReturnDateDisplay,
         remainingLeaveDays,
+        overdueDays: 0,
       };
     }
 
-    // 2. Not On Leave -> Present on Duty
+    // 2. Check for OVERDUE leaves: leave started (startDate <= todayIso), endDate < todayIso, and NO valid closure record exists
+    const overdueLeaves = candidateLeaves.filter(
+      (l) => l.startDate <= todayIso && todayIso > l.endDate
+    );
+
+    if (overdueLeaves.length > 0) {
+      overdueLeaves.sort((a, b) => b.endDate.localeCompare(a.endDate));
+      const overdueLeave = overdueLeaves[0];
+      const rec = overdueLeave.rawRec;
+
+      const dateForDisplay = rec?.leaveEndDate || rec?.expectedReturnDate || overdueLeave.endDate;
+      const expectedReturnDateDisplay = formatDateToDDMonYYYY(dateForDisplay) || formatDate(dateForDisplay) || overdueLeave.endDate;
+
+      // Overdue Days calculation: current date - leave end date
+      const endObj = new Date(overdueLeave.endDate);
+      const todayObj = new Date(todayIso);
+      const diffTime = todayObj.getTime() - endObj.getTime();
+      const overdueDays = Math.max(1, Math.floor(diffTime / (1000 * 3600 * 24)));
+
+      return {
+        isOnLeave: false,
+        isOverdue: true,
+        lastReturnDateDisplay: 'N/A',
+        daysOnDutyDisplay: '0 Days',
+        expectedReturnDateDisplay,
+        remainingLeaveDays: 0,
+        overdueDays,
+      };
+    }
+
+    // 3. Present on Duty (No active or overdue unclosed leaves exist)
     const closedReturnDates: string[] = [];
 
     const processClosedRec = (rec: any) => {
@@ -1403,10 +1458,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
       return {
         isOnLeave: false,
+        isOverdue: false,
         lastReturnDateDisplay,
         daysOnDutyDisplay: `${daysOnDuty} Days`,
         expectedReturnDateDisplay: 'N/A',
         remainingLeaveDays: 0,
+        overdueDays: 0,
       };
     }
 
@@ -1425,10 +1482,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     return {
       isOnLeave: false,
+      isOverdue: false,
       lastReturnDateDisplay: 'N/A',
       daysOnDutyDisplay: fallbackDaysOnDuty,
       expectedReturnDateDisplay: 'N/A',
       remainingLeaveDays: 0,
+      overdueDays: 0,
     };
   }, [selectedEmpId, selectedEmployee, allLeaveRecords, employeeTransactions, employeeClosures, employeeExtensions]);
 
@@ -1436,6 +1495,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const lastReturnInfo = React.useMemo(() => ({
     formatted: dutyStatusInfo.isOnLeave
       ? `On Leave (Expected Return: ${dutyStatusInfo.expectedReturnDateDisplay})`
+      : dutyStatusInfo.isOverdue
+      ? `Overdue (Expected Return: ${dutyStatusInfo.expectedReturnDateDisplay})`
       : dutyStatusInfo.lastReturnDateDisplay !== 'N/A'
       ? `${dutyStatusInfo.lastReturnDateDisplay} (${dutyStatusInfo.daysOnDutyDisplay} on Duty)`
       : 'N/A',
@@ -3076,6 +3137,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const q = empSearchFilter.trim().toLowerCase();
     const scoped = employees.filter((e) => {
       if (!isPM && userFarmId && e.farm !== userFarmId) return false;
+      const status = (e.employeeStatus || e.employmentStatus || '').trim().toLowerCase();
+      if (status === 'inactive') return false;
       return true;
     });
 
@@ -4157,12 +4220,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <span className="text-slate-500 block text-[10px]">Duty Status:</span>
                       <span
                         className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          dutyStatusInfo.isOnLeave
+                          dutyStatusInfo.isOnLeave || dutyStatusInfo.isOverdue
                             ? 'bg-rose-100 text-rose-800'
                             : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        {dutyStatusInfo.isOnLeave ? 'On Leave' : 'Present on Duty'}
+                        {dutyStatusInfo.isOnLeave
+                          ? 'On Leave'
+                          : dutyStatusInfo.isOverdue
+                          ? 'Overdue'
+                          : 'Present on Duty'}
                       </span>
                     </div>
                     <div>
@@ -4259,8 +4326,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Duty Status
                 </label>
-                <div className="w-full px-3.5 py-3 bg-slate-50 border border-slate-300 rounded-xl space-y-2 text-xs text-slate-700 shadow-2xs">
-                  {dutyStatusInfo.isOnLeave ? (
+                <div className="w-full px-3.5 py-3 bg-slate-50 border border-slate-300 rounded-xl space-y-2 text-xs text-slate-700 shadow-2xs min-h-[42px]">
+                  {!selectedEmployee ? null : dutyStatusInfo.isOnLeave ? (
                     <>
                       {/* First Line - Main Status */}
                       <div className="font-bold text-sm text-rose-600 flex items-center gap-1.5">
@@ -4278,7 +4345,29 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="text-slate-700 leading-snug">
                         <strong className="font-bold text-slate-900">Remaining Leave Days: </strong>
                         <span className="font-mono font-extrabold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                          {dutyStatusInfo.remainingLeaveDays} Days
+                          {dutyStatusInfo.remainingLeaveDays} {dutyStatusInfo.remainingLeaveDays === 1 ? 'Day' : 'Days'}
+                        </span>
+                      </div>
+                    </>
+                  ) : dutyStatusInfo.isOverdue ? (
+                    <>
+                      {/* First Line - Main Status */}
+                      <div className="font-bold text-sm text-rose-600 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-rose-500 inline-block shrink-0"></span>
+                        <span>Overdue</span>
+                      </div>
+                      {/* Second Line - Date Information */}
+                      <div className="text-slate-700 leading-snug">
+                        <strong className="font-bold text-slate-900">Expected Return Date: </strong>
+                        <span className="font-mono font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
+                          {dutyStatusInfo.expectedReturnDateDisplay}
+                        </span>
+                      </div>
+                      {/* Third Line - Day Information */}
+                      <div className="text-slate-700 leading-snug">
+                        <strong className="font-bold text-slate-900">Overdue Days: </strong>
+                        <span className="font-mono font-extrabold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                          {dutyStatusInfo.overdueDays} {dutyStatusInfo.overdueDays === 1 ? 'Day' : 'Days'}
                         </span>
                       </div>
                     </>
@@ -4315,9 +4404,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   required
                   value={leaveStartDate}
                   onChange={(e) => setLeaveStartDate(e.target.value)}
+                  disabled={!selectedEmployee}
                   className={`w-full px-3 py-2 bg-white border ${
                     comprehensiveOverlap ? 'border-rose-400 ring-2 ring-rose-400/20' : 'border-slate-300'
-                  } rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500`}
+                  } rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`}
                 />
                 {comprehensiveOverlap && (
                   <div className="mt-2 p-3 bg-rose-50 border border-rose-300 rounded-xl flex items-start gap-2.5 text-xs text-rose-800">
