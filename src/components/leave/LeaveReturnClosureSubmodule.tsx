@@ -226,43 +226,51 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
     if (!targetRecord || !actualReturnDate || !effectiveExpectedReturn) {
       return {
         status: 'On Time' as 'On Time' | 'Early' | 'Late',
+        displayStatus: 'On Time Return',
         diffDays: 0,
         unusedDaysRestored: 0,
         overdueDays: 0,
         actualUsedDays: targetTotalDays,
+        isEarly: false,
       };
     }
 
-    const expDate = new Date(effectiveExpectedReturn);
-    const actDate = new Date(actualReturnDate);
-    const diffTime = actDate.getTime() - expDate.getTime();
+    const dAct = new Date(actualReturnDate + 'T00:00:00Z');
+    const dExp = new Date(effectiveExpectedReturn + 'T00:00:00Z');
+    const diffTime = dAct.getTime() - dExp.getTime();
     const diffDays = Math.round(diffTime / (1000 * 3600 * 24));
 
-    if (diffDays > 0) {
-      return {
-        status: 'Late' as const,
-        diffDays,
-        unusedDaysRestored: 0,
-        overdueDays: diffDays,
-        actualUsedDays: targetTotalDays + diffDays,
-      };
-    } else if (diffDays < 0) {
+    if (diffDays < 0) {
       const unused = Math.abs(diffDays);
       const actualUsed = Math.max(0, targetTotalDays - unused);
       return {
         status: 'Early' as const,
+        displayStatus: 'Early Return',
         diffDays,
         unusedDaysRestored: unused,
         overdueDays: 0,
         actualUsedDays: actualUsed,
+        isEarly: true,
+      };
+    } else if (diffDays > 0) {
+      return {
+        status: 'Late' as const,
+        displayStatus: 'Late / Overdue Return',
+        diffDays,
+        unusedDaysRestored: 0,
+        overdueDays: diffDays,
+        actualUsedDays: targetTotalDays + diffDays,
+        isEarly: false,
       };
     } else {
       return {
         status: 'On Time' as const,
+        displayStatus: 'On Time Return',
         diffDays: 0,
         unusedDaysRestored: 0,
         overdueDays: 0,
         actualUsedDays: targetTotalDays,
+        isEarly: false,
       };
     }
   }, [targetRecord, actualReturnDate, effectiveExpectedReturn, targetTotalDays]);
@@ -276,25 +284,45 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
     try {
       const now = new Date().toISOString();
       const returnId = `RET-${Date.now()}`;
-      const batch = writeBatch(db);
 
-      // Check if already closed
+      // MANDATORY BACKEND AUTHORITATIVE VALIDATION BEFORE ANY WRITE
+      // 1. Fetch authoritative leave record from Firestore
       const checkDoc = await getDoc(doc(db, 'LeaveRecords', targetRecord.leaveId));
-      if (checkDoc.exists() && (checkDoc.data() as LeaveRecord).status === 'Returned') {
+      if (!checkDoc.exists()) {
+        throw new Error(`Authoritative leave record "${targetRecord.leaveId}" was not found in database.`);
+      }
+
+      const authRecord = checkDoc.data() as LeaveRecord;
+      const currentStatus = String(authRecord.status || '');
+      if (currentStatus === 'Returned' || currentStatus === 'Closed') {
         throw new Error('This leave record has already been closed.');
       }
 
       const targetFYId = getFinancialYearFromDate(targetRecord.leaveStartDate);
 
-      // Fetch extensions for this record sorted latest first
+      // 2. Fetch authoritative extensions for this record sorted latest first
       const extSnap = await getDocs(
         query(collection(db, 'LeaveExtensions'), where('leaveId', '==', targetRecord.leaveId))
       );
       const extList = extSnap.docs
         .map((d) => d.data() as LeaveExtension)
-        .sort((a, b) => (b.createdDate || '').localeCompare(a.createdDate || ''));
+        .sort((a, b) => (b.newExpectedReturnDate || b.createdDate || '').localeCompare(a.newExpectedReturnDate || a.createdDate || ''));
 
-      // 1. Calculate restored tokens via LIFO if Early Return
+      let authExpectedReturn = authRecord.expectedReturnDate;
+      if (extList.length > 0 && extList[0].newExpectedReturnDate) {
+        authExpectedReturn = extList[0].newExpectedReturnDate;
+      }
+
+      // 3. MANDATORY BACKEND EARLY RETURN REJECTION
+      if (actualReturnDate < authExpectedReturn) {
+        throw new Error(
+          "EARLY RETURN NOT ALLOWED\n\nThe selected Actual Return to Duty Date is earlier than the Expected Return Date.\n\nEarly Return Closure is not permitted because it may cause incorrect Leave Balance calculations.\n\nPlease delete this existing leave transaction and recreate it with the correct dates to ensure accurate leave balance calculations."
+        );
+      }
+
+      const batch = writeBatch(db);
+
+      // 1. Calculate restored tokens via LIFO if Early Return (Fallback for historical compatibility)
       const restoredEntitlementsList: string[] = [];
       if (returnAnalysis.unusedDaysRestored > 0) {
         let countToRestore = returnAnalysis.unusedDaysRestored;
@@ -661,17 +689,15 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                     <div className="flex justify-between items-center py-1.5 border-b border-slate-100">
                       <span className="text-slate-600">Calculated Return Status:</span>
                       <span
-                        className={`font-mono font-bold px-2 py-0.5 rounded-full text-xs border ${
+                        className={`font-mono font-bold px-2.5 py-0.5 rounded-full text-xs border ${
                           returnAnalysis.status === 'On Time'
                             ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                             : returnAnalysis.status === 'Early'
-                            ? 'bg-blue-50 text-blue-800 border-blue-300'
-                            : 'bg-rose-50 text-rose-800 border-rose-300'
+                            ? 'bg-rose-50 text-rose-800 border-rose-300'
+                            : 'bg-amber-50 text-amber-800 border-amber-300'
                         }`}
                       >
-                        {returnAnalysis.status === 'On Time' && 'On-Time Return'}
-                        {returnAnalysis.status === 'Early' && `Early Return (-${returnAnalysis.unusedDaysRestored}d)`}
-                        {returnAnalysis.status === 'Late' && `Late / Overdue (+${returnAnalysis.overdueDays}d)`}
+                        {returnAnalysis.displayStatus}
                       </span>
                     </div>
 
@@ -681,22 +707,34 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                     </div>
 
                     {returnAnalysis.status === 'Early' && (
-                      <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 space-y-1">
-                        <div className="flex items-center gap-1 font-bold">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Balance Restoration Notice</span>
+                      <div className="p-4 bg-rose-50 border-2 border-rose-300 rounded-2xl space-y-2 text-rose-900">
+                        <div className="flex items-center gap-2 font-black text-xs text-rose-700 tracking-wide uppercase">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>EARLY RETURN NOT ALLOWED</span>
                         </div>
-                        <p>
-                          Employee returned early by <strong>{returnAnalysis.unusedDaysRestored} day(s)</strong>.
-                          These unused days and matching entitlement tokens will be automatically restored to the available balance.
-                        </p>
+
+                        <div className="text-xs space-y-1.5 text-rose-900 leading-relaxed font-medium">
+                          <p className="font-bold">
+                            The selected Actual Return to Duty Date is earlier than the Expected Return Date.
+                          </p>
+                          <p>
+                            Early Return Closure is not permitted because it may cause incorrect Leave Balance calculations.
+                          </p>
+                          <p>
+                            Please delete this existing leave transaction and recreate it with the correct dates to ensure accurate leave balance calculations.
+                          </p>
+                        </div>
+
+                        <div className="pt-2 border-t border-rose-200 text-xs font-mono font-bold text-rose-800">
+                          Days Returned Early: <span className="text-rose-900 font-extrabold">{returnAnalysis.unusedDaysRestored} Day(s)</span>
+                        </div>
                       </div>
                     )}
 
                     {returnAnalysis.status === 'Late' && (
-                      <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-900 space-y-1">
+                      <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 space-y-1">
                         <div className="flex items-center gap-1 font-bold">
-                          <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
                           <span>Overdue Reporting Notice</span>
                         </div>
                         <p>
@@ -724,8 +762,8 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                   <button
                     type="button"
                     onClick={handleConfirmClosure}
-                    disabled={submitting || !actualReturnDate}
-                    className="flex items-center gap-2 px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-40"
+                    disabled={submitting || !actualReturnDate || returnAnalysis.status === 'Early'}
+                    className="flex items-center gap-2 px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>{submitting ? 'Closing Leave...' : 'Confirm & Complete Return Closure'}</span>

@@ -1707,7 +1707,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
   const handleToggleMonthlyOffCategory = (checked: boolean) => {
     setSelectedExportColumns((prev) => {
-      const next = { ...prev, monthlyOff: checked };
+      const next: Record<string, boolean> = { ...prev, monthlyOff: checked };
       CANONICAL_MONTH_MAPPINGS.forEach((m) => {
         next[`mo_${m.monthToken}`] = checked;
       });
@@ -1717,7 +1717,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
   const handleToggleGazettedCategory = (checked: boolean) => {
     setSelectedExportColumns((prev) => {
-      const next = { ...prev, gazettedLeaves: checked };
+      const next: Record<string, boolean> = { ...prev, gazettedLeaves: checked };
       OFFICIAL_GAZETTED_CATEGORIES.forEach((g) => {
         next[`gaz_${g.key}`] = checked;
       });
@@ -1727,7 +1727,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
   const handleToggleIslamicCategory = (checked: boolean) => {
     setSelectedExportColumns((prev) => {
-      const next = { ...prev, islamicHolidays: checked };
+      const next: Record<string, boolean> = { ...prev, islamicHolidays: checked };
       dynamicIslamicEvents.forEach((ev) => {
         next[`isl_${ev.key}`] = checked;
       });
