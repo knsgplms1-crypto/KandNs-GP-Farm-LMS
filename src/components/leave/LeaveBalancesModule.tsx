@@ -31,6 +31,7 @@ import {
   calculateCalendarDuration,
   calculateTotalService,
   calculateEmployeeServiceDays,
+  checkLeaveServiceEligibility,
 } from '../../utils/serviceCalculator';
 import {
   calculateEmployeeMonthlyOffTokens,
@@ -38,6 +39,10 @@ import {
   CANONICAL_MONTH_MAPPINGS,
   getPreviousFinancialYearId,
   getFinancialYearMonthToken,
+  getMonthTokenEndDate,
+  getMonthlyOffMinimumServiceDays,
+  isMonthlyOffLeaveType,
+  isMonthlyOffCategory,
 } from '../../utils/monthlyOffUtils';
 import {
   calculateEmployeeGazettedEntitlements,
@@ -52,9 +57,17 @@ import {
   getIslamicEventToken,
   isRecordMatchForIslamicEvent,
   getHijriYearFromRecord,
+  getIslamicHolidayKeyFromRecord,
   ISLAMIC_HOLIDAY_KEYS,
+  HOLIDAY_KEY_DEFAULTS,
 } from '../../utils/islamicLeaveUtils';
-import { formatDate, parseDateToISO } from '../../utils/dateUtils';
+import {
+  formatDate,
+  parseDateToISO,
+  formatDateToDDMonYYYY,
+  getPreviousCalendarDay,
+  getRecordActualLeaveEndDate,
+} from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import * as XLSX from 'xlsx';
 import {
@@ -162,7 +175,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   const [islamicEvents, setIslamicEvents] = useState<IslamicHolidayEvent[]>([]);
   const [forfeitureRecords, setForfeitureRecords] = useState<LeaveForfeitureRecord[]>([]);
   const [encashmentRecords, setEncashmentRecords] = useState<LeaveEncashmentRecord[]>([]);
-
+  const [leavesTransactions, setLeavesTransactions] = useState<any[]>([]);
 
   // Selected employee for Balance Details page view (null = Main Table View)
   const [selectedEmployeeDetail, setSelectedEmployeeDetail] = useState<Employee | null>(null);
@@ -275,10 +288,45 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       } catch (e) {
         console.warn('Error fetching LeaveEncashments:', e);
       }
+
+      // 8. LeavesTransactions (with fallback to LeaveTransactions) matching AssignLeaveWizard
+      try {
+        const txSnap = await getDocs(collection(db, 'LeavesTransactions'));
+        if (!txSnap.empty) {
+          setLeavesTransactions(txSnap.docs.map((d) => d.data()));
+        } else {
+          const txSnap2 = await getDocs(collection(db, 'LeaveTransactions'));
+          setLeavesTransactions(txSnap2.docs.map((d) => d.data()));
+        }
+      } catch (e) {
+        console.warn('Error fetching LeavesTransactions:', e);
+      }
     } finally {
       setLoading(false);
     }
   }, [selectedFY]);
+
+  // Combined authoritative leave records list across leaveRecords and historical leavesTransactions
+  const allCombinedLeaveRecords = useMemo(() => {
+    const map = new Map<string, any>();
+    (leaveRecords || []).forEach((r) => {
+      const id = r.leaveId || (r as any).id;
+      if (id) {
+        map.set(id, r);
+      } else {
+        map.set(JSON.stringify(r), r);
+      }
+    });
+    (leavesTransactions || []).forEach((r) => {
+      const id = r.leaveId || (r as any).id;
+      if (id && !map.has(id)) {
+        map.set(id, r);
+      } else if (!id) {
+        map.set(JSON.stringify(r), r);
+      }
+    });
+    return Array.from(map.values());
+  }, [leaveRecords, leavesTransactions]);
 
 
   useEffect(() => {
@@ -347,37 +395,201 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     return map;
   }, [activeEmployees, leaveRecords, allClosures]);
 
+  // Authoritative Duty Status Info matching AssignLeaveWizard dutyStatusInfo exactly
+  const getAuthoritativeDutyStatusInfo = useCallback(
+    (emp: Employee) => {
+      const normEmpId = emp.employeeId.trim().toLowerCase();
+      const todayIso = new Date().toISOString().split('T')[0];
+
+      const closedLeaveIds = new Set<string>();
+      (allClosures || []).forEach((c) => {
+        if (c?.leaveId && c.employeeId && String(c.employeeId).trim().toLowerCase() === normEmpId) {
+          closedLeaveIds.add(String(c.leaveId));
+        }
+      });
+
+      const candidateLeaves: {
+        leaveId: string;
+        startDate: string;
+        endDate: string;
+        rawRec: any;
+      }[] = [];
+
+      const processRec = (rec: any) => {
+        if (!rec) return;
+        const rEmp = String(rec.employeeId || '').trim().toLowerCase();
+        if (rEmp !== normEmpId) return;
+
+        const st = String(rec.status || '').toLowerCase();
+        if (st === 'cancelled' || st === 'rejected' || st === 'deleted' || st === 'voided') return;
+        if (st === 'returned' || st === 'closed') return;
+        if (rec.leaveId && closedLeaveIds.has(String(rec.leaveId))) return;
+        if (rec.actualReturnDate) return;
+
+        const startDate = parseDateToISO(rec.leaveStartDate);
+        if (!startDate) return;
+
+        let endDate = '';
+        const matchingExts = (allExtensions || []).filter(
+          (e) => (e?.leaveId && e.leaveId === rec.leaveId) || (rec.leaveId && e?.extensionId?.startsWith(rec.leaveId))
+        );
+        if (matchingExts.length > 0) {
+          const sortedExts = [...matchingExts].sort((a, b) =>
+            String(b.newExpectedReturnDate || '').localeCompare(String(a.newExpectedReturnDate || ''))
+          );
+          if (sortedExts[0]?.newExpectedReturnDate) {
+            const extRetIso = parseDateToISO(sortedExts[0].newExpectedReturnDate);
+            if (extRetIso) {
+              endDate = getPreviousCalendarDay(extRetIso);
+            }
+          }
+        }
+
+        if (!endDate) {
+          endDate = getRecordActualLeaveEndDate(rec);
+        }
+        if (!endDate && rec.expectedReturnDate) {
+          const expRetIso = parseDateToISO(rec.expectedReturnDate);
+          if (expRetIso) {
+            endDate = getPreviousCalendarDay(expRetIso);
+          }
+        }
+        if (!endDate) {
+          endDate = startDate;
+        }
+
+        candidateLeaves.push({
+          leaveId: rec.leaveId || '',
+          startDate,
+          endDate,
+          rawRec: rec,
+        });
+      };
+
+      const processedIds = new Set<string>();
+      const processUnique = (rec: any) => {
+        const id = rec?.leaveId;
+        if (id) {
+          if (processedIds.has(id)) return;
+          processedIds.add(id);
+        }
+        processRec(rec);
+      };
+
+      (allCombinedLeaveRecords || []).forEach(processUnique);
+
+      // Active leaves
+      const activeLeaves = candidateLeaves.filter(
+        (l) => l.startDate <= todayIso && todayIso <= l.endDate
+      );
+      if (activeLeaves.length > 0) {
+        return {
+          isOnLeave: true,
+          isOverdue: false,
+          daysOnDuty: 0,
+          lastReturnIso: '',
+        };
+      }
+
+      // Overdue leaves
+      const overdueLeaves = candidateLeaves.filter(
+        (l) => l.startDate <= todayIso && todayIso > l.endDate
+      );
+      if (overdueLeaves.length > 0) {
+        return {
+          isOnLeave: false,
+          isOverdue: true,
+          daysOnDuty: 0,
+          lastReturnIso: '',
+        };
+      }
+
+      // Present on Duty: search closed return dates
+      const closedReturnDates: string[] = [];
+      const processClosedRec = (rec: any) => {
+        if (!rec) return;
+        const rEmp = String(rec.employeeId || '').trim().toLowerCase();
+        if (rEmp !== normEmpId) return;
+
+        if (rec.actualReturnDate) {
+          const st = String(rec.status || '').toLowerCase();
+          if (st === 'returned' || st === 'closed' || closedLeaveIds.has(String(rec.leaveId))) {
+            closedReturnDates.push(rec.actualReturnDate);
+          }
+        }
+      };
+
+      (allCombinedLeaveRecords || []).forEach(processClosedRec);
+      (allClosures || []).forEach((c) => {
+        if (c.employeeId && String(c.employeeId).trim().toLowerCase() === normEmpId && c.actualReturnDate) {
+          closedReturnDates.push(c.actualReturnDate);
+        }
+      });
+
+      if (closedReturnDates.length > 0) {
+        closedReturnDates.sort((a, b) => {
+          const isoA = parseDateToISO(a) || a;
+          const isoB = parseDateToISO(b) || b;
+          return isoB.localeCompare(isoA);
+        });
+
+        const lastReturnIso = parseDateToISO(closedReturnDates[0]) || closedReturnDates[0];
+        const retObj = new Date(lastReturnIso);
+        const todayObj = new Date(todayIso);
+        const diffTime = todayObj.getTime() - retObj.getTime();
+        const diffDays = Math.floor(diffTime / (1000 * 3600 * 24));
+        const daysOnDuty = Math.max(0, diffDays + 1);
+
+        return {
+          isOnLeave: false,
+          isOverdue: false,
+          daysOnDuty,
+          lastReturnIso,
+        };
+      }
+
+      // Fallback: calculate inclusive service days from joining date
+      let fallbackDays = 0;
+      if (emp.joiningDate) {
+        const joinIso = parseDateToISO(emp.joiningDate);
+        if (joinIso && joinIso <= todayIso) {
+          const joinObj = new Date(joinIso);
+          const todayObj = new Date(todayIso);
+          const diffTime = todayObj.getTime() - joinObj.getTime();
+          const diffDays = Math.floor(diffTime / (1000 * 3600 * 24)) + 1;
+          fallbackDays = Math.max(0, diffDays);
+        }
+      }
+
+      return {
+        isOnLeave: false,
+        isOverdue: false,
+        daysOnDuty: fallbackDays,
+        lastReturnIso: employeeLastReturnMap.get(emp.employeeId) || '',
+      };
+    },
+    [allClosures, allExtensions, allCombinedLeaveRecords, employeeLastReturnMap]
+  );
+
   // Helper to compute Days on Duty for an employee
   const getDaysOnDuty = useCallback(
     (emp: Employee): number => {
-      const lastReturnIso = employeeLastReturnMap.get(emp.employeeId);
-      const today = new Date().toISOString().split('T')[0];
-
-      if (lastReturnIso) {
-        // Calculate days elapsed from last return date to today
-        return calculateEmployeeServiceDays(lastReturnIso, today) - 1;
-      }
-
-      // If return date is missing, calculate Days on Duty from joining date
-      return calculateEmployeeServiceDays(emp.joiningDate, today);
+      return getAuthoritativeDutyStatusInfo(emp).daysOnDuty;
     },
-    [employeeLastReturnMap]
+    [getAuthoritativeDutyStatusInfo]
   );
 
   // Helper to check if employee is currently On Leave
   const isEmployeeOnLeave = useCallback(
     (emp: Employee): boolean => {
-      const normEmpId = emp.employeeId.trim().toLowerCase();
       const duty = emp.dutyStatus || (emp.employeeStatus as string);
       if (duty === 'On Leave' || duty === 'Overdue') {
         return true;
       }
-      return leaveRecords.some((r) => {
-        if ((r.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
-        return r.status === 'Active' || r.status === 'Scheduled' || r.status === 'Overdue';
-      });
+      const info = getAuthoritativeDutyStatusInfo(emp);
+      return info.isOnLeave || info.isOverdue;
     },
-    [leaveRecords]
+    [getAuthoritativeDutyStatusInfo]
   );
 
   // Helper to inspect AL, CL, SL quota status for an employee
@@ -441,7 +653,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           employeeId: emp.employeeId,
           leaveTypeId: alLt.leaveTypeId,
           financialYearId: targetFY,
-          leaveRecords,
+          leaveRecords: allCombinedLeaveRecords,
           extensions: allExtensions,
           closures: allClosures,
         });
@@ -493,7 +705,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           employeeId: emp.employeeId,
           leaveTypeId: clLt.leaveTypeId,
           financialYearId: targetFY,
-          leaveRecords,
+          leaveRecords: allCombinedLeaveRecords,
           extensions: allExtensions,
           closures: allClosures,
         });
@@ -535,7 +747,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           employeeId: emp.employeeId,
           leaveTypeId: slLt.leaveTypeId,
           financialYearId: targetFY,
-          leaveRecords,
+          leaveRecords: allCombinedLeaveRecords,
           extensions: allExtensions,
           closures: allClosures,
         });
@@ -789,36 +1001,197 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   };
 
   // =========================================================================
-  // STATUS CALCULATION HELPERS FOR GAZETTED & ISLAMIC HOLIDAYS (PART 5)
-  // Ensures actual status: Assigned, Forfeited, Available (or empty if unconfigured/ineligible)
+  // AUTHORITATIVE EXPORT CALCULATION HELPERS & STATUS LOGIC (PARTS 4, 5, 6, 7, 8)
+  // Single Source of Truth matching AssignLeaveWizard:
+  // Strictly three statuses: Assigned (X Days), Available (X Days), Forfeited (X Days)
+  // Blank cell if unconfigured / ineligible; numeric values for card leaves.
   // =========================================================================
-  const ISLAMIC_EXPORT_COLUMNS: { name: string; key: IslamicHolidayKey }[] = [
-    { name: 'Muharram', key: 'MUHARRAM' },
-    { name: 'Rabi-ul-Awwal', key: 'RABI_UL_AWWAL' },
-    { name: 'Eid-ul-Fitr', key: 'EID_UL_FITR' },
-    { name: 'Eid-ul-Adha', key: 'EID_UL_ADHA' },
-  ];
 
+  const formatStatusWithDays = (
+    status: 'Assigned' | 'Available' | 'Forfeited',
+    days: number
+  ): string => {
+    const d = Math.max(0, Math.round(Number(days) || 0));
+    const dayText = d === 1 ? '1 Day' : `${d} Days`;
+    return `${status} (${dayText})`;
+  };
+
+  // 7 Official Gazetted categories in Pakistan Financial Year chronological order (Part 6)
+  const OFFICIAL_GAZETTED_CATEGORIES = useMemo(
+    () => [
+      { key: '14aug', defaultName: '14 August', month: 8, day: 14, defaultLtId: 'LT-GZ-14AUG' },
+      { key: '9nov', defaultName: '9 November', month: 11, day: 9, defaultLtId: 'LT-GZ-9NOV' },
+      { key: '25dec', defaultName: '25 December', month: 12, day: 25, defaultLtId: 'LT-GZ-25DEC' },
+      { key: '5feb', defaultName: '5 February', month: 2, day: 5, defaultLtId: 'LT-GZ-5FEB' },
+      { key: '23mar', defaultName: '23 March', month: 3, day: 23, defaultLtId: 'LT-GZ-23MAR' },
+      { key: '1may', defaultName: '1 May', month: 5, day: 1, defaultLtId: 'LT-GZ-1MAY' },
+      { key: '28may', defaultName: '28 May', month: 5, day: 28, defaultLtId: 'LT-GZ-28MAY' },
+    ],
+    []
+  );
+
+  // Dynamic Gazetted Leave category definitions for selected FY (Part 6)
+  const dynamicGazettedColumns = useMemo(() => {
+    const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(selectedFY);
+    const fyStartYear = parseInt(fyStart.split('-')[0], 10);
+    const fyEndYear = parseInt(fyEnd.split('-')[0], 10);
+
+    return OFFICIAL_GAZETTED_CATEGORIES.map((def) => {
+      const year = def.month >= 7 ? fyStartYear : fyEndYear;
+      const mm = String(def.month).padStart(2, '0');
+      const dd = String(def.day).padStart(2, '0');
+      const calculatedDate = `${year}-${mm}-${dd}`;
+
+      const matchedLt = leaveTypes.find((lt) => {
+        if (!isGazettedCategory(lt)) return false;
+        const n = (lt.leaveTypeName || '').toLowerCase().trim();
+        const c = (lt.leaveCode || '').toLowerCase().trim();
+        const id = (lt.leaveTypeId || '').toLowerCase().trim();
+        return (
+          n === def.defaultName.toLowerCase() ||
+          n.includes(def.defaultName.toLowerCase()) ||
+          c.includes(def.key) ||
+          id.includes(def.key)
+        );
+      });
+
+      const matchedEv = gazettedEvents.find((ev: any) => {
+        if (matchedLt && (ev.leaveTypeId === matchedLt.leaveTypeId || ev.leaveCode === matchedLt.leaveCode)) {
+          if (ev.financialYearId === selectedFY) return true;
+          const d = ev.eventDate || ev.date || '';
+          return d >= fyStart && d <= fyEnd;
+        }
+        const evName = String(ev.eventName || ev.name || '').toLowerCase();
+        if (evName.includes(def.defaultName.toLowerCase())) {
+          if (ev.financialYearId === selectedFY) return true;
+          const d = ev.eventDate || ev.date || '';
+          return d >= fyStart && d <= fyEnd;
+        }
+        return false;
+      });
+
+      const eventDate = matchedEv?.eventDate || (matchedEv as any)?.date || calculatedDate;
+      const rawEvId = matchedEv?.eventId || (matchedEv as any)?.id || matchedLt?.leaveTypeId || def.defaultLtId;
+      const evId = rawEvId.startsWith(selectedFY) ? rawEvId : `${selectedFY}_${rawEvId}`;
+      const name = matchedLt?.leaveTypeName || matchedEv?.eventName || def.defaultName;
+
+      return {
+        key: def.key,
+        name,
+        header: `${name} (${selectedFY})`,
+        eventDate,
+        evId,
+        rawEvId,
+        leaveType: matchedLt,
+        matchingEvent: matchedEv,
+        leaveTypeId: matchedLt?.leaveTypeId || def.defaultLtId,
+      };
+    });
+  }, [selectedFY, leaveTypes, gazettedEvents, OFFICIAL_GAZETTED_CATEGORIES]);
+
+  // Current Hijri Year Number and label for the selected Financial Year (Part 7)
+  const curHijriNum = useMemo(() => getHijriYearNumber(selectedFY), [selectedFY]);
+  const curHijriYearLabel = useMemo(() => `${curHijriNum} AH`, [curHijriNum]);
+
+  // Dynamic Islamic Holiday category definitions for selected FY / Hijri Year (Part 7)
+  const dynamicIslamicEvents = useMemo(() => {
+    const list: {
+      key: string;
+      holidayKey: IslamicHolidayKey;
+      name: string;
+      header: string;
+      token: string;
+      eventId: string;
+      approvedDays: number;
+      startDate?: string;
+      eventDates?: string[];
+      matchingEvent?: IslamicHolidayEvent;
+      leaveType?: LeaveType;
+    }[] = [];
+
+    // 1. Add canonical holiday keys
+    ISLAMIC_HOLIDAY_KEYS.forEach((holidayKey) => {
+      const token = getIslamicEventToken(curHijriNum, holidayKey);
+      const matchedEv = islamicEvents.find((ev: any) => {
+        const evKey = (ev.holidayKey || '').toUpperCase().trim();
+        if (evKey !== holidayKey) return false;
+        const evHNum = ev.hijriYear ? getHijriYearNumber(ev.hijriYear) : (ev.startDate ? getHijriYearNumber(ev.startDate) : undefined);
+        if (evHNum === curHijriNum) return true;
+        if (ev.eventId === token) return true;
+        if (ev.financialYearId === selectedFY) return true;
+        return false;
+      });
+
+      const matchedLt = leaveTypes.find((lt) => {
+        if (!isEidIslamicCategory(lt)) return false;
+        return getIslamicHolidayKeyFromRecord(lt) === holidayKey;
+      });
+
+      const defaultDays =
+        matchedEv?.approvedDays !== undefined && matchedEv?.approvedDays !== null && !isNaN(Number(matchedEv.approvedDays)) && Number(matchedEv.approvedDays) > 0
+          ? Number(matchedEv.approvedDays)
+          : (matchedEv as any)?.days !== undefined && (matchedEv as any)?.days !== null && !isNaN(Number((matchedEv as any).days)) && Number((matchedEv as any).days) > 0
+          ? Number((matchedEv as any).days)
+          : HOLIDAY_KEY_DEFAULTS[holidayKey]?.defaultDays ||
+            matchedLt?.maxAllowedPerRequest ||
+            2;
+      const name = matchedEv?.eventName || matchedLt?.leaveTypeName || HOLIDAY_KEY_DEFAULTS[holidayKey]?.eventName;
+      const eventId = matchedEv?.eventId || token;
+
+      list.push({
+        key: holidayKey,
+        holidayKey,
+        name,
+        header: `${name} (${selectedFY})`,
+        token,
+        eventId,
+        approvedDays: defaultDays,
+        startDate: matchedEv?.startDate || '',
+        eventDates: matchedEv?.eventDates || (matchedEv?.startDate ? [matchedEv.startDate] : []),
+        matchingEvent: matchedEv,
+        leaveType: matchedLt,
+      });
+    });
+
+    // 2. Also include any custom Islamic events in islamicEvents that match this Hijri Year or FY
+    islamicEvents.forEach((ev: any) => {
+      const evHNum = ev.hijriYear ? getHijriYearNumber(ev.hijriYear) : (ev.startDate ? getHijriYearNumber(ev.startDate) : undefined);
+      const matchesHNum = evHNum === curHijriNum || ev.financialYearId === selectedFY;
+      if (!matchesHNum) return;
+      const evKey = (ev.holidayKey || '').toUpperCase().trim() as IslamicHolidayKey;
+      const alreadyInList = list.some((item) => item.eventId === ev.eventId || (evKey && item.holidayKey === evKey));
+      if (!alreadyInList) {
+        const token = ev.eventId || getIslamicEventToken(curHijriNum, evKey || 'CUSTOM');
+        const defaultDays = ev.approvedDays || ev.days || 2;
+        const name = ev.eventName || 'Islamic Holiday';
+        list.push({
+          key: ev.eventId || evKey || name,
+          holidayKey: evKey || ('CUSTOM' as any),
+          name,
+          header: `${name} (${selectedFY})`,
+          token,
+          eventId: ev.eventId || token,
+          approvedDays: defaultDays,
+          startDate: ev.startDate || '',
+          eventDates: ev.eventDates || (ev.startDate ? [ev.startDate] : []),
+          matchingEvent: ev,
+          leaveType: undefined,
+        });
+      }
+    });
+
+    return list;
+  }, [curHijriNum, selectedFY, islamicEvents, leaveTypes]);
+
+  // Authoritative Gazetted Leave Status (Part 6)
   const getGazettedExportStatus = (
     emp: Employee,
-    lt: LeaveType,
+    gazItem: (typeof dynamicGazettedColumns)[0],
     targetFY: string
   ): string => {
     const normEmpId = (emp.employeeId || '').trim().toLowerCase();
     const isEmpEligible = (emp as any).gazettedEligible !== false;
-
-    const matchedEv = gazettedEvents.find((ev: any) => {
-      if (ev.leaveTypeId !== lt.leaveTypeId && ev.leaveCode !== lt.leaveCode) return false;
-      if (ev.financialYearId === targetFY) return true;
-      const d = ev.eventDate || ev.date || '';
-      const { startDate: fS, endDate: fE } = getFinancialYearDateRange(targetFY);
-      return d >= fS && d <= fE;
-    });
-
-    const derived = deriveGazettedEventDate({ leaveType: lt, financialYearId: targetFY, eventsList: gazettedEvents });
-    const eventDate = matchedEv?.eventDate || (matchedEv as any)?.date || derived.eventDate;
-    const rawEvId = matchedEv?.eventId || (matchedEv as any)?.id || lt.leaveTypeId;
-    const evId = rawEvId.startsWith(targetFY) ? rawEvId : `${targetFY}_${rawEvId}`;
+    const { eventDate, evId, rawEvId, leaveTypeId, leaveType: lt } = gazItem;
 
     // 1. Check Forfeitures FIRST
     const isForfeited = forfeitureRecords.some((f) => {
@@ -834,81 +1207,78 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       const fId = f.id || '';
       const fLt = f.leaveTypeId || '';
 
-      if (opp === evId || opp === rawEvId || opp === lt.leaveTypeId || opp === `${targetFY}_${lt.leaveTypeId}`) return true;
-      if (fId === `${emp.employeeId}_${evId}` || fId === `${emp.employeeId}_${rawEvId}` || fId === `${emp.employeeId}_${targetFY}_${lt.leaveTypeId}`) return true;
-      if (fLt && (fLt === lt.leaveTypeId || fLt === evId || fLt === rawEvId)) return true;
+      if (opp === evId || opp === rawEvId || opp === leaveTypeId || opp === `${targetFY}_${leaveTypeId}`) return true;
+      if (fId === `${emp.employeeId}_${evId}` || fId === `${emp.employeeId}_${rawEvId}` || fId === `${emp.employeeId}_${targetFY}_${leaveTypeId}`) return true;
+      if (fLt && (fLt === leaveTypeId || fLt === evId || fLt === rawEvId)) return true;
       return false;
     });
 
     if (isForfeited) {
-      return 'Forfeited';
+      const fRec = forfeitureRecords.find((f) => {
+        if ((f.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+        const opp = f.opportunityId || '';
+        return opp === evId || opp === rawEvId || opp === leaveTypeId;
+      });
+      const days = (fRec as any)?.days || (fRec as any)?.forfeitedDays || 1;
+      return formatStatusWithDays('Forfeited', days);
     }
 
-    // 2. Check authoritative Gazetted schedule
-    const gazSched = calculateEmployeeGazettedEntitlements({
-      employee: emp,
-      financialYearId: targetFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      leaveTypes,
-      gazettedHolidayEvents: gazettedEvents,
-      employeeQuotas,
-      carryForwardRecords,
-    });
-
-    const ent = gazSched.entitlements.find(
-      (e) => (e.eventId === evId || e.eventId === rawEvId || e.leaveTypeId === lt.leaveTypeId) && e.financialYearId === targetFY
-    );
-
-    if (ent && (ent.state === 'CONSUMED' || (ent.state as string) === 'ASSIGNED')) {
-      return 'Assigned';
-    }
-
-    // 3. Check Leave Records strictly for this financial year
+    // 2. Check allCombinedLeaveRecords strictly within targetFY
     const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(targetFY);
-    const isAssignedInRecords = leaveRecords.some((rec) => {
-      if ((rec.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+    let assignedDays = 0;
+    const isAssigned = allCombinedLeaveRecords.some((rec) => {
+      if (!rec || (rec.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
       const st = String(rec.status || '').toLowerCase();
-      if (st === 'cancelled' || st === 'rejected') return false;
+      if (st === 'cancelled' || st === 'rejected' || st === 'deleted') return false;
 
       const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
       const recMatchesFY = !recFY || recFY === targetFY || (rec.leaveStartDate && rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd);
       if (!recMatchesFY) return false;
 
       const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
-      return allocs.some((a: any) => {
-        if (!a) return false;
-        const isGaz = isGazettedCategory(a.category || a.leaveTypeName) || isGazettedCategory((rec as any).category);
-        if (!isGaz) return false;
+      if (Array.isArray(allocs) && allocs.length > 0) {
+        const match = allocs.find((a: any) => {
+          if (!a) return false;
+          const isGaz = isGazettedCategory(a.category || a.leaveTypeName) || isGazettedCategory((rec as any).category);
+          if (!isGaz) return false;
 
-        const allocFY = a.financialYearId || recFY;
-        if (allocFY && allocFY !== targetFY) return false;
+          const allocFY = a.financialYearId || recFY;
+          if (allocFY && allocFY !== targetFY) return false;
 
-        if (a.token === evId || a.opportunityId === evId || a.eventId === evId || a.token === rawEvId || a.eventId === rawEvId) return true;
-        if (Array.isArray(a.consumedEntitlements) && (a.consumedEntitlements.includes(evId) || a.consumedEntitlements.includes(rawEvId) || a.consumedEntitlements.includes(lt.leaveTypeId))) return true;
-        if (allocFY === targetFY && a.leaveTypeId === lt.leaveTypeId) return true;
-        return false;
-      }) || (
+          if (a.token === evId || a.opportunityId === evId || a.eventId === evId || a.token === rawEvId || a.eventId === rawEvId) return true;
+          if (Array.isArray(a.consumedEntitlements) && (a.consumedEntitlements.includes(evId) || a.consumedEntitlements.includes(rawEvId) || a.consumedEntitlements.includes(leaveTypeId))) return true;
+          if (allocFY === targetFY && a.leaveTypeId === leaveTypeId) return true;
+          return false;
+        });
+        if (match) {
+          assignedDays = Number(match.days || match.allocatedDays || 1);
+          return true;
+        }
+      }
+
+      if (
         isGazettedCategory((rec as any).category) &&
         recMatchesFY &&
         (
           (rec as any).token === evId ||
           (rec as any).token === rawEvId ||
           (Array.isArray((rec as any).consumedEntitlements) && ((rec as any).consumedEntitlements.includes(evId) || (rec as any).consumedEntitlements.includes(rawEvId))) ||
-          ((rec as any).leaveTypeId === lt.leaveTypeId && recFY === targetFY)
+          ((rec as any).leaveTypeId === leaveTypeId && recFY === targetFY)
         )
-      );
+      ) {
+        assignedDays = Number(rec.totalDays || rec.leaveDays || 1);
+        return true;
+      }
+
+      return false;
     });
 
-    if (isAssignedInRecords) {
-      return 'Assigned';
+    if (isAssigned) {
+      return formatStatusWithDays('Assigned', assignedDays || 1);
     }
 
-    // 4. Check eligibility & service date
-    if (!isEmpEligible) {
-      return '';
-    }
+    // 3. Eligibility Check
+    if (!isEmpEligible) return '';
 
     const cleanJoiningIso = parseDateToISO(emp.joiningDate);
     const cleanEventIso = parseDateToISO(eventDate) || eventDate;
@@ -916,35 +1286,29 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       return '';
     }
 
-    return 'Available';
+    const gzMinService = typeof lt?.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
+      ? Math.max(0, lt.minimumServiceDays)
+      : 1;
+    const todayIso = new Date().toISOString().split('T')[0];
+    const totalServiceDays = cleanJoiningIso ? calculateEmployeeServiceDays(cleanJoiningIso, todayIso) : 0;
+    if (totalServiceDays < gzMinService) {
+      return '';
+    }
+
+    return formatStatusWithDays('Available', 1);
   };
 
+  // Authoritative Islamic Holiday Status (Part 7)
   const getIslamicExportStatus = (
     emp: Employee,
-    holidayKey: IslamicHolidayKey,
+    islItem: (typeof dynamicIslamicEvents)[0],
     targetFY: string
   ): string => {
     const normEmpId = (emp.employeeId || '').trim().toLowerCase();
     const isEmpEligible = (emp as any).islamicEligible !== false;
+    const { holidayKey, token, eventId, approvedDays, matchingEvent, leaveType: matchingLt } = islItem;
 
-    const hNum = getHijriYearNumber(targetFY);
-    const hYearLabel = `${hNum} AH`;
-    const token = getIslamicEventToken(hNum, holidayKey);
-
-    const matchedEv = islamicEvents.find((ev: any) => {
-      const evKey = (ev.holidayKey || '').toUpperCase().trim();
-      if (evKey !== holidayKey) return false;
-      if (ev.hijriYear && ev.hijriYear.includes(String(hNum))) return true;
-      if (ev.eventId === `${hNum}_${holidayKey}` || (ev.eventId && ev.eventId.startsWith(`${hNum}_`))) return true;
-      const evHNum = ev.hijriYear ? getHijriYearNumber(ev.hijriYear) : (ev.startDate ? getHijriYearNumber(ev.startDate) : undefined);
-      if (evHNum === hNum) return true;
-      if (ev.financialYearId === targetFY) return true;
-      return false;
-    });
-
-    const evId = matchedEv?.eventId || token;
-
-    // 1. Check Forfeitures FIRST
+    // 1. Check Forfeitures FIRST (strict Hijri year match)
     const isForfeited = forfeitureRecords.some((f) => {
       if ((f.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
       if (f.status && f.status !== 'Forfeited') return false;
@@ -953,95 +1317,139 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
       const fFY = String(f.financialYearId || '');
       const fHNum = getHijriYearNumber(fFY) || getHijriYearNumber(f.opportunityId) || parseInt(fFY.replace(/[^0-9]/g, ''), 10);
-      if (fHNum && fHNum !== hNum) return false;
-      if (fFY && fFY !== targetFY && fFY !== hYearLabel && !fFY.includes(String(hNum))) return false;
+      if (fHNum && fHNum !== curHijriNum) return false;
+      if (fFY && fFY !== targetFY && fFY !== curHijriYearLabel && !fFY.includes(String(curHijriNum))) return false;
 
       const opp = (f.opportunityId || '').toUpperCase().trim();
       const fId = (f.id || '').toUpperCase().trim();
-      const fKeyUpper = holidayKey.toUpperCase();
-      const evIdUpper = (evId || '').toUpperCase().trim();
       const tokenUpper = token.toUpperCase().trim();
+      const evIdUpper = (eventId || '').toUpperCase().trim();
 
-      if (opp === tokenUpper || opp === evIdUpper || opp.includes(fKeyUpper)) return true;
+      if (opp === tokenUpper || opp === evIdUpper) return true;
       if (fId === `${emp.employeeId.toUpperCase()}_${tokenUpper}` || fId === `${emp.employeeId.toUpperCase()}_${evIdUpper}`) return true;
-      if (f.leaveTypeName && f.leaveTypeName.toUpperCase().includes(fKeyUpper)) return true;
       return false;
     });
 
     if (isForfeited) {
-      return 'Forfeited';
+      const fRec = forfeitureRecords.find((f) => {
+        if ((f.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+        const opp = (f.opportunityId || '').toUpperCase().trim();
+        return opp === token.toUpperCase() || opp === eventId.toUpperCase();
+      });
+      const days = (fRec as any)?.days || (fRec as any)?.forfeitedDays || approvedDays || 0;
+      return formatStatusWithDays('Forfeited', days);
     }
 
-    // 2. Check authoritative Islamic Schedule
-    const islSched = calculateEmployeeIslamicSchedule({
-      employee: emp,
-      financialYearId: targetFY,
-      islamicLeaveTypes: leaveTypes.filter(isEidIslamicCategory),
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      holidayEvents: islamicEvents,
-      employeeQuotas,
-    });
-
-    const ent = islSched.entitlements.find(
-      (e) => (e.holidayKey === holidayKey || e.token === token || (e.matchingEvent?.eventId && e.matchingEvent.eventId === evId)) &&
-             (e.hNum === hNum || e.financialYearId === targetFY) && !e.isCarriedForward
-    );
-
-    if (ent && (ent.state === 'CONSUMED' || (ent.state as string) === 'ASSIGNED')) {
-      return 'Assigned';
-    }
-
-    // 3. Check leave records
-    const isAssignedInRecords = leaveRecords.some((rec) => {
-      if ((rec.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+    // 2. Check allCombinedLeaveRecords strictly matching current Hijri year
+    let assignedDays = 0;
+    const isAssigned = allCombinedLeaveRecords.some((rec) => {
+      if (!rec || (rec.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
       const st = String(rec.status || '').toLowerCase();
-      if (st === 'cancelled' || st === 'rejected') return false;
+      if (st === 'cancelled' || st === 'rejected' || st === 'deleted') return false;
 
       const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
-      if (!Array.isArray(allocs)) return false;
+      if (Array.isArray(allocs) && allocs.length > 0) {
+        const match = allocs.find((a: any) => {
+          if (!a) return false;
+          const aDays = Number(a.days || a.allocatedDays || a.approvedDays || a.leaveDays || 0);
+          if (aDays <= 0 && Number(rec.totalLeaveDays || rec.leaveDays || rec.totalDays || 0) <= 0) return false;
 
-      return allocs.some((a: any) => {
-        if (!a || Number(a.days || 0) <= 0) return false;
-        const aLtId = String(a.leaveTypeId || '').toUpperCase().trim();
-        if (
-          aLtId === 'LT-001' || aLtId === 'LT-002' || aLtId === 'LT-003' || aLtId === 'LT-004' || aLtId === 'LT-005' ||
-          aLtId === 'AL' || aLtId === 'CL' || aLtId === 'SL' || aLtId === 'LWP' ||
-          aLtId.startsWith('LT-MO') || aLtId.startsWith('LT-GZ')
-        ) {
-          return false;
-        }
-        const aCat = String(a.category || '').toLowerCase();
-        if (aCat.includes('card') || aCat.includes('monthly') || aCat.includes('gazetted')) return false;
+          const aLtId = String(a.leaveTypeId || '').toUpperCase().trim();
+          if (
+            aLtId === 'LT-001' || aLtId === 'LT-002' || aLtId === 'LT-003' || aLtId === 'LT-004' || aLtId === 'LT-005' ||
+            aLtId === 'AL' || aLtId === 'CL' || aLtId === 'SL' || aLtId === 'LWP' ||
+            aLtId.startsWith('LT-MO') || aLtId.startsWith('LT-GZ')
+          ) return false;
+          const aCat = String(a.category || '').toLowerCase();
+          if (aCat.includes('card') || aCat.includes('monthly') || aCat.includes('gazetted')) return false;
 
-        if (a.eventId && evId && a.eventId === evId) {
-          const aHNum = getHijriYearFromRecord(a);
-          if (!aHNum || aHNum === hNum) return true;
-        }
-        if (a.token === token || (Array.isArray(a.consumedEntitlements) && a.consumedEntitlements.includes(token))) {
+          if (a.eventId && eventId && a.eventId === eventId) {
+            const aHNum = getHijriYearFromRecord(a);
+            if (!aHNum || aHNum === curHijriNum) return true;
+          }
+          if (a.token === token || (Array.isArray(a.consumedEntitlements) && a.consumedEntitlements.includes(token))) {
+            return true;
+          }
+
+          return isRecordMatchForIslamicEvent(
+            a,
+            matchingEvent || { eventId, holidayKey, hijriYear: curHijriYearLabel, financialYearId: targetFY },
+            curHijriNum,
+            holidayKey
+          );
+        });
+
+        if (match) {
+          assignedDays = Number(
+            match.days ||
+            match.allocatedDays ||
+            match.approvedDays ||
+            match.leaveDays ||
+            rec.totalLeaveDays ||
+            rec.leaveDays ||
+            rec.totalDays ||
+            approvedDays ||
+            0
+          );
           return true;
         }
+      }
 
-        return isRecordMatchForIslamicEvent(
-          a,
-          matchedEv || { eventId: token, holidayKey, hijriYear: hYearLabel, financialYearId: targetFY },
-          hNum,
-          holidayKey
-        );
-      });
+      // Fallback check for root leave record without allocs array
+      const recCat = String((rec as any).category || '').toLowerCase();
+      const recLtId = String((rec as any).leaveTypeId || '').toUpperCase().trim();
+      if (
+        !recCat.includes('card') && !recCat.includes('monthly') && !recCat.includes('gazetted') &&
+        !recLtId.startsWith('LT-MO') && !recLtId.startsWith('LT-GZ') &&
+        recLtId !== 'LT-001' && recLtId !== 'LT-002' && recLtId !== 'LT-003' && recLtId !== 'LT-004' && recLtId !== 'LT-005'
+      ) {
+        const recKey = getIslamicHolidayKeyFromRecord(rec);
+        const recToken = String((rec as any).token || (rec as any).opportunityId || '').trim();
+        const recEventId = String((rec as any).eventId || '').trim();
+        const recConsumed = Array.isArray((rec as any).consumedEntitlements)
+          ? (rec as any).consumedEntitlements.map((c: any) => String(c).trim())
+          : [];
+
+        const isRootMatch =
+          (recKey && recKey === holidayKey) ||
+          recToken === token ||
+          recEventId === eventId ||
+          recConsumed.includes(token) ||
+          isRecordMatchForIslamicEvent(
+            rec,
+            matchingEvent || { eventId, holidayKey, hijriYear: curHijriYearLabel, financialYearId: targetFY },
+            curHijriNum,
+            holidayKey
+          );
+
+        if (isRootMatch) {
+          const recHNum = getHijriYearFromRecord(rec);
+          if (!recHNum || recHNum === curHijriNum) {
+            assignedDays = Number(
+              rec.totalLeaveDays ||
+              rec.leaveDays ||
+              rec.totalDays ||
+              rec.days ||
+              rec.approvedDays ||
+              approvedDays ||
+              0
+            );
+            return true;
+          }
+        }
+      }
+
+      return false;
     });
 
-    if (isAssignedInRecords) {
-      return 'Assigned';
+    if (isAssigned) {
+      return formatStatusWithDays('Assigned', assignedDays || approvedDays);
     }
 
-    // 4. Check eligibility & service date
-    if (!isEmpEligible) {
-      return '';
-    }
+    // 3. Eligibility Check
+    if (!isEmpEligible) return '';
 
-    const eventDate = matchedEv?.startDate || (matchedEv?.eventDates && matchedEv.eventDates[0]);
+    const eventDate = matchingEvent?.startDate || (matchingEvent?.eventDates && matchingEvent.eventDates[0]);
     if (eventDate) {
       const cleanJoiningIso = parseDateToISO(emp.joiningDate);
       const cleanEventIso = parseDateToISO(eventDate);
@@ -1050,74 +1458,234 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       }
     }
 
-    return 'Available';
+    const islMinService = typeof matchingLt?.minimumServiceDays === 'number' && !isNaN(matchingLt.minimumServiceDays)
+      ? Math.max(0, matchingLt.minimumServiceDays)
+      : 1;
+    const todayIso = new Date().toISOString().split('T')[0];
+    const serviceCheck = matchingLt ? checkLeaveServiceEligibility(emp, matchingLt, todayIso) : { eligible: true };
+    if (!serviceCheck.eligible) {
+      return '';
+    }
+
+    return formatStatusWithDays('Available', approvedDays);
   };
 
+  // Authoritative Monthly Off Status (Part 5)
   const getMonthlyOffExportStatus = (
     emp: Employee,
-    meta: typeof CANONICAL_MONTH_MAPPINGS[0],
+    meta: (typeof CANONICAL_MONTH_MAPPINGS)[0],
     targetFY: string
   ): string => {
     const normEmpId = (emp.employeeId || '').trim().toLowerCase();
-    const moSched = calculateEmployeeMonthlyOffTokens({
-      employee: emp,
-      financialYearId: targetFY,
-      leaveRecords,
-      extensions: allExtensions,
-      closures: allClosures,
-      carryForwardRecords,
-      employeeQuotas,
-    });
+    const token = getFinancialYearMonthToken(meta, targetFY); // Corrected: meta first, targetFY second!
+    const rawToken = meta.monthToken; // e.g. "07"
+    const canonicalId = meta.canonicalId; // e.g. "LT-MO-JUL"
+    const canonicalCode = meta.canonicalCode; // e.g. "JUL-OFF"
+    const fyToken = `${targetFY}_${rawToken}`; // e.g. "FY-2026-27_07"
+    const fyCanonical = `${targetFY}_${canonicalId}`; // e.g. "FY-2026-27_LT-MO-JUL"
 
-    const tok = moSched.tokens.find((t) => t.token.includes(meta.monthToken));
-
-    const isMoForfeited = forfeitureRecords.some((f) => {
+    // 1. Check Forfeitures FIRST
+    const isForfeited = forfeitureRecords.some((f) => {
       if ((f.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
       if (f.status && f.status !== 'Forfeited') return false;
       const fCat = String(f.category || '').toLowerCase();
-      if (fCat && !fCat.includes('monthly')) return false;
-      const opp = f.opportunityId || '';
-      return opp === meta.monthToken || opp === `${targetFY}_${meta.monthToken}` || (tok && opp === tok.token);
+      if (fCat && !fCat.includes('monthly') && !fCat.includes('mo')) return false;
+
+      const fFY = f.financialYearId || '';
+      if (fFY && fFY !== targetFY) return false;
+
+      const opp = String(f.opportunityId || f.leaveTypeId || (f as any).token || '').trim();
+      return (
+        opp === rawToken ||
+        opp === token ||
+        opp === fyToken ||
+        opp === canonicalId ||
+        opp === canonicalCode ||
+        opp === fyCanonical ||
+        ((f as any).monthNumber !== undefined && (f as any).monthNumber === meta.monthNumber)
+      );
     });
 
-    if (isMoForfeited) return 'Forfeited';
-    if (tok?.state === 'CONSUMED') return 'Assigned';
-    if (tok?.state === 'EARNED_AVAILABLE') return 'Available';
-    return '';
+    if (isForfeited) {
+      const fRec = forfeitureRecords.find((f) => {
+        if ((f.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+        const opp = String(f.opportunityId || f.leaveTypeId || (f as any).token || '').trim();
+        return (
+          opp === rawToken ||
+          opp === token ||
+          opp === fyToken ||
+          opp === canonicalId ||
+          opp === canonicalCode ||
+          opp === fyCanonical ||
+          ((f as any).monthNumber !== undefined && (f as any).monthNumber === meta.monthNumber)
+        );
+      });
+      const days = (fRec as any)?.days || (fRec as any)?.forfeitedDays || 1;
+      return formatStatusWithDays('Forfeited', days);
+    }
+
+    // 2. Check allCombinedLeaveRecords strictly within targetFY
+    let assignedDays = 0;
+    const isAssigned = allCombinedLeaveRecords.some((rec) => {
+      if (!rec || (rec.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+      const st = String(rec.status || '').toLowerCase();
+      if (st === 'cancelled' || st === 'rejected' || st === 'deleted' || st === 'voided') return false;
+
+      const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+      const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(targetFY);
+      const recMatchesFY = !recFY || recFY === targetFY || (rec.leaveStartDate && rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd);
+      if (!recMatchesFY) return false;
+
+      const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
+      if (Array.isArray(allocs) && allocs.length > 0) {
+        const match = allocs.find((a: any) => {
+          if (!a) return false;
+          const isMo = isMonthlyOffCategory(a.category || a.leaveTypeName) || isMonthlyOffLeaveType(a);
+          if (!isMo) return false;
+
+          const allocFY = a.financialYearId || recFY;
+          if (allocFY && allocFY !== targetFY) return false;
+
+          const aToken = String(a.token || a.opportunityId || '').trim();
+          const aLtId = String(a.leaveTypeId || '').trim();
+          const aMonthToken = String(a.monthToken || '').trim();
+          const consumed = Array.isArray(a.consumedEntitlements) ? a.consumedEntitlements.map((c: any) => String(c).trim()) : [];
+
+          if (
+            aToken === token ||
+            aToken === rawToken ||
+            aToken === fyToken ||
+            aMonthToken === rawToken ||
+            aLtId === canonicalId ||
+            aLtId === canonicalCode ||
+            a.monthNumber === meta.monthNumber
+          ) {
+            return true;
+          }
+
+          if (consumed.includes(token) || consumed.includes(rawToken) || consumed.includes(canonicalId) || consumed.includes(fyToken)) {
+            return true;
+          }
+
+          return false;
+        });
+        if (match) {
+          assignedDays = Number(match.days || match.allocatedDays || 1);
+          return true;
+        }
+      }
+
+      if (
+        (isMonthlyOffCategory((rec as any).category) || isMonthlyOffLeaveType(rec)) &&
+        recMatchesFY
+      ) {
+        const recToken = String((rec as any).token || (rec as any).opportunityId || '').trim();
+        const recConsumed = Array.isArray((rec as any).consumedEntitlements) ? (rec as any).consumedEntitlements.map((c: any) => String(c).trim()) : [];
+        if (
+          recToken === token ||
+          recToken === rawToken ||
+          recToken === fyToken ||
+          (rec as any).leaveTypeId === canonicalId ||
+          (rec as any).monthNumber === meta.monthNumber ||
+          recConsumed.includes(token) ||
+          recConsumed.includes(rawToken) ||
+          recConsumed.includes(canonicalId)
+        ) {
+          assignedDays = Number(rec.totalDays || rec.leaveDays || 1);
+          return true;
+        }
+      }
+
+      return false;
+    });
+
+    if (isAssigned) {
+      return formatStatusWithDays('Assigned', assignedDays || 1);
+    }
+
+    // 3. Eligibility Check
+    if ((emp as any).monthlyOffEligible === false) return '';
+
+    const moMinService = getMonthlyOffMinimumServiceDays(leaveTypes, token);
+    const monthEndDate = getMonthTokenEndDate(token);
+
+    // If employee joined after this month ended, they were not with the farm in this month -> Blank ("")
+    if (emp.joiningDate) {
+      const joinIso = parseDateToISO(emp.joiningDate);
+      if (joinIso && joinIso > monthEndDate) {
+        return '';
+      }
+    }
+
+    // Check service tenure as of monthEndDate (or todayIso for current/past months)
+    const todayIso = new Date().toISOString().split('T')[0];
+    const calcRefDate = monthEndDate < todayIso ? monthEndDate : todayIso;
+    const effectiveStart = (emp as any).monthlyOffEffectiveDate || emp.joiningDate;
+
+    if (effectiveStart) {
+      const startIso = parseDateToISO(effectiveStart);
+      if (startIso) {
+        const tenureInDays = calculateEmployeeServiceDays(startIso, calcRefDate);
+        if (tenureInDays < moMinService) {
+          return '';
+        }
+      }
+    }
+
+    return formatStatusWithDays('Available', 1);
   };
 
   // =========================================================================
-  // MAIN EXCEL EXPORT WORKFLOW WITH SELECTABLE COLUMNS (PARTS 2, 3, 4, 5, 6, 7)
+  // MAIN EXCEL EXPORT WORKFLOW WITH SELECTABLE COLUMNS (PARTS 1, 2, 3, 4, 5, 6, 7)
   // Preserves 3 sections and column order: Carried Forward, Current Quota, Encashed (AL only), Used, Remaining Balance
   // =========================================================================
-  const [selectedExportColumns, setSelectedExportColumns] = useState<Record<string, boolean>>({
-    // Section 1: Employee Information
-    empId: true,
-    empName: true,
-    farm: true,
-    designation: true,
-    dateOfReturn: true,
-    daysOnDuty: true,
-    // Section 2: Card Leaves - AL
-    alCarryForward: true,
-    alQuota: true,
-    alEncashed: true,
-    alUsed: true,
-    alRemaining: true,
-    // Section 2: Card Leaves - CL
-    clCarryForward: true,
-    clQuota: true,
-    clUsed: true,
-    clRemaining: true,
-    // Section 2: Card Leaves - SL
-    slCarryForward: true,
-    slQuota: true,
-    slUsed: true,
-    slRemaining: true,
-    // Section 3: Other Leave Categories
-    monthlyOff: true,
-    gazettedLeaves: true,
-    islamicHolidays: true,
+  const [selectedExportColumns, setSelectedExportColumns] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {
+      // Section 1: Employee Information
+      empId: true,
+      empName: true,
+      farm: true,
+      designation: true,
+      dateOfReturn: true,
+      daysOnDuty: true,
+      // Section 2: Card Leaves - AL
+      alCarryForward: true,
+      alQuota: true,
+      alEncashed: true,
+      alUsed: true,
+      alRemaining: true,
+      // Section 2: Card Leaves - CL
+      clCarryForward: true,
+      clQuota: true,
+      clUsed: true,
+      clRemaining: true,
+      // Section 2: Card Leaves - SL
+      slCarryForward: true,
+      slQuota: true,
+      slUsed: true,
+      slRemaining: true,
+      // Section 3: Master Categories
+      monthlyOff: true,
+      gazettedLeaves: true,
+      islamicHolidays: true,
+    };
+
+    // Add all 12 Monthly Off keys
+    CANONICAL_MONTH_MAPPINGS.forEach((m) => {
+      init[`mo_${m.monthToken}`] = true;
+    });
+
+    // Add all 7 Gazetted keys
+    OFFICIAL_GAZETTED_CATEGORIES.forEach((g) => {
+      init[`gaz_${g.key}`] = true;
+    });
+
+    // Add Islamic keys
+    ISLAMIC_HOLIDAY_KEYS.forEach((k) => {
+      init[`isl_${k}`] = true;
+    });
+
+    return init;
   });
 
   const handleToggleAllExportColumns = (select: boolean) => {
@@ -1125,7 +1693,46 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     Object.keys(selectedExportColumns).forEach((k) => {
       updated[k] = select;
     });
+    CANONICAL_MONTH_MAPPINGS.forEach((m) => {
+      updated[`mo_${m.monthToken}`] = select;
+    });
+    OFFICIAL_GAZETTED_CATEGORIES.forEach((g) => {
+      updated[`gaz_${g.key}`] = select;
+    });
+    dynamicIslamicEvents.forEach((ev) => {
+      updated[`isl_${ev.key}`] = select;
+    });
     setSelectedExportColumns(updated);
+  };
+
+  const handleToggleMonthlyOffCategory = (checked: boolean) => {
+    setSelectedExportColumns((prev) => {
+      const next = { ...prev, monthlyOff: checked };
+      CANONICAL_MONTH_MAPPINGS.forEach((m) => {
+        next[`mo_${m.monthToken}`] = checked;
+      });
+      return next;
+    });
+  };
+
+  const handleToggleGazettedCategory = (checked: boolean) => {
+    setSelectedExportColumns((prev) => {
+      const next = { ...prev, gazettedLeaves: checked };
+      OFFICIAL_GAZETTED_CATEGORIES.forEach((g) => {
+        next[`gaz_${g.key}`] = checked;
+      });
+      return next;
+    });
+  };
+
+  const handleToggleIslamicCategory = (checked: boolean) => {
+    setSelectedExportColumns((prev) => {
+      const next = { ...prev, islamicHolidays: checked };
+      dynamicIslamicEvents.forEach((ev) => {
+        next[`isl_${ev.key}`] = checked;
+      });
+      return next;
+    });
   };
 
   const handleExecuteMainExcelExport = () => {
@@ -1160,45 +1767,47 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     if (selectedExportColumns.slRemaining) columns.push({ header: 'SL Remaining Balance', key: 'slRemaining', width: 22 });
 
     // Section 3: Other Leave Categories
-    // Dynamic Monthly Off
-    if (selectedExportColumns.monthlyOff) {
-      CANONICAL_MONTH_MAPPINGS.forEach((meta) => {
-        columns.push({ header: `${meta.monthName} Off (${selectedFY})`, key: `mo_${meta.monthToken}`, width: 20 });
-      });
-    }
+    // Dynamic Monthly Off (All 12 Months)
+    CANONICAL_MONTH_MAPPINGS.forEach((meta) => {
+      const colKey = `mo_${meta.monthToken}`;
+      if (selectedExportColumns[colKey] ?? selectedExportColumns.monthlyOff) {
+        columns.push({ header: `${meta.monthName} Off (${selectedFY})`, key: colKey, width: 20 });
+      }
+    });
 
-      // Dynamic Gazetted Leaves
-    if (selectedExportColumns.gazettedLeaves) {
-      const gazTypes = leaveTypes.filter((lt) => lt.category === 'Gazetted Leaves');
-      const list = gazTypes.length > 0 ? gazTypes : ([{ leaveTypeId: 'LT-GZ-14AUG', leaveTypeName: '14 August' }] as unknown as LeaveType[]);
-      list.forEach((lt) => {
-        columns.push({ header: `${lt.leaveTypeName} (${selectedFY})`, key: `gaz_${lt.leaveTypeId}`, width: 22 });
-      });
-    }
+    // Dynamic Gazetted Leaves (All 7 Categories)
+    dynamicGazettedColumns.forEach((gazItem) => {
+      const colKey = `gaz_${gazItem.key}`;
+      if (selectedExportColumns[colKey] ?? selectedExportColumns.gazettedLeaves) {
+        columns.push({ header: gazItem.header, key: colKey, width: 22 });
+      }
+    });
 
     // Dynamic Islamic Holidays
-    if (selectedExportColumns.islamicHolidays) {
-      ISLAMIC_EXPORT_COLUMNS.forEach((col) => {
-        columns.push({ header: `${col.name} (${selectedFY})`, key: `isl_${col.name}`, width: 22 });
-      });
-    }
+    dynamicIslamicEvents.forEach((islItem) => {
+      const colKey = `isl_${islItem.key}`;
+      if (selectedExportColumns[colKey] ?? selectedExportColumns.islamicHolidays) {
+        columns.push({ header: islItem.header, key: colKey, width: 22 });
+      }
+    });
 
-    // Critical Requirement (Part 2): Export ONLY employees matching the applied filters, preserving sort order
+    // Critical Requirement: Export ONLY employees matching active filters in sorted order
     const rows = sortedFilteredEmployees.map((emp) => {
       const cb = employeeCardBalancesMap.get(emp.employeeId) || getEmployeeCardLeaveBalances(emp);
-      const lastReturn = employeeLastReturnMap.get(emp.employeeId);
-      const dod = getDaysOnDuty(emp);
+      const dutyInfo = getAuthoritativeDutyStatusInfo(emp);
 
-      // Blank values rule (Part 6): If not configured / missing, keep empty string (never dash, never placeholder).
-      // Zero values rule (Part 6): If actual numeric value is 0, display 0.
+      // Blank values rule (Part 3): If not configured / missing, keep empty string ("").
+      // Zero values rule (Part 3): If actual numeric value is 0, display 0.
       const r: Record<string, any> = {
+        // Section 1: Employee Information
         empId: emp.employeeId || '',
         empName: emp.employeeName || '',
         farm: emp.farm || '',
         designation: emp.designation || '',
-        dateOfReturn: lastReturn ? formatDate(lastReturn) : '',
-        daysOnDuty: typeof dod === 'number' && !isNaN(dod) ? dod : '',
+        dateOfReturn: dutyInfo.lastReturnIso ? formatDate(dutyInfo.lastReturnIso) : '',
+        daysOnDuty: typeof dutyInfo.daysOnDuty === 'number' && !isNaN(dutyInfo.daysOnDuty) ? dutyInfo.daysOnDuty : '',
 
+        // Section 2: Card Leaves
         // AL
         alCarryForward: cb.isALConfigured ? cb.alCarryForward : '',
         alQuota: cb.isALConfigured ? cb.alQuota : '',
@@ -1219,25 +1828,29 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         slRemaining: cb.isSLConfigured ? cb.slRemaining : '',
       };
 
-      if (selectedExportColumns.monthlyOff) {
-        CANONICAL_MONTH_MAPPINGS.forEach((meta) => {
-          r[`mo_${meta.monthToken}`] = getMonthlyOffExportStatus(emp, meta, selectedFY);
-        });
-      }
+      // Section 3: Monthly Off (All 12 Months)
+      CANONICAL_MONTH_MAPPINGS.forEach((meta) => {
+        const colKey = `mo_${meta.monthToken}`;
+        if (selectedExportColumns[colKey] ?? selectedExportColumns.monthlyOff) {
+          r[colKey] = getMonthlyOffExportStatus(emp, meta, selectedFY);
+        }
+      });
 
-      if (selectedExportColumns.gazettedLeaves) {
-        const gazTypes = leaveTypes.filter((lt) => lt.category === 'Gazetted Leaves');
-        const list = gazTypes.length > 0 ? gazTypes : ([{ leaveTypeId: 'LT-GZ-14AUG', leaveTypeName: '14 August' }] as unknown as LeaveType[]);
-        list.forEach((lt) => {
-          r[`gaz_${lt.leaveTypeId}`] = getGazettedExportStatus(emp, lt, selectedFY);
-        });
-      }
+      // Section 3: Gazetted Leaves (All 7 Categories)
+      dynamicGazettedColumns.forEach((gazItem) => {
+        const colKey = `gaz_${gazItem.key}`;
+        if (selectedExportColumns[colKey] ?? selectedExportColumns.gazettedLeaves) {
+          r[colKey] = getGazettedExportStatus(emp, gazItem, selectedFY);
+        }
+      });
 
-      if (selectedExportColumns.islamicHolidays) {
-        ISLAMIC_EXPORT_COLUMNS.forEach((col) => {
-          r[`isl_${col.name}`] = getIslamicExportStatus(emp, col.key, selectedFY);
-        });
-      }
+      // Section 3: Islamic Holidays (Dynamic Events)
+      dynamicIslamicEvents.forEach((islItem) => {
+        const colKey = `isl_${islItem.key}`;
+        if (selectedExportColumns[colKey] ?? selectedExportColumns.islamicHolidays) {
+          r[colKey] = getIslamicExportStatus(emp, islItem, selectedFY);
+        }
+      });
 
       return r;
     });
@@ -1265,7 +1878,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Leave Balances');
 
-    // Reliable Excel workbook generation & direct binary download (Part 7)
+    // Reliable Excel workbook generation & direct binary download (Part 8)
     const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([excelBuffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8',
@@ -1897,42 +2510,106 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               </div>
 
               {/* Group 3: Dynamic Category Columns */}
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3">
                 <span className="font-bold text-slate-800 block">3. Other Leave Categories</span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.monthlyOff}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, monthlyOff: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>Monthly Off (Dynamic 12 Months)</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.gazettedLeaves}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, gazettedLeaves: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>Gazetted Leaves (Dynamic Types)</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.islamicHolidays}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, islamicHolidays: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>Islamic Holidays (Dynamic Events)</span>
-                  </label>
+
+                {/* 1. Monthly Off (All 12 Months) */}
+                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.monthlyOff}
+                        onChange={(e) => handleToggleMonthlyOffCategory(e.target.checked)}
+                        className="rounded text-blue-600"
+                      />
+                      <span>Monthly Off (All 12 Months - {selectedFY})</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 pt-0.5">
+                    {CANONICAL_MONTH_MAPPINGS.map((meta) => {
+                      const colKey = `mo_${meta.monthToken}`;
+                      return (
+                        <label key={colKey} className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedExportColumns[colKey])}
+                            onChange={(e) =>
+                              setSelectedExportColumns({ ...selectedExportColumns, [colKey]: e.target.checked })
+                            }
+                            className="rounded text-blue-600"
+                          />
+                          <span>{meta.monthName} Off</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Gazetted Leaves (All 7 Categories) */}
+                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.gazettedLeaves}
+                        onChange={(e) => handleToggleGazettedCategory(e.target.checked)}
+                        className="rounded text-blue-600"
+                      />
+                      <span>Gazetted Leaves (All 7 Categories - {selectedFY})</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
+                    {dynamicGazettedColumns.map((gazItem) => {
+                      const colKey = `gaz_${gazItem.key}`;
+                      return (
+                        <label key={colKey} className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedExportColumns[colKey])}
+                            onChange={(e) =>
+                              setSelectedExportColumns({ ...selectedExportColumns, [colKey]: e.target.checked })
+                            }
+                            className="rounded text-blue-600"
+                          />
+                          <span>{gazItem.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Islamic Holidays (Dynamic Events) */}
+                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.islamicHolidays}
+                        onChange={(e) => handleToggleIslamicCategory(e.target.checked)}
+                        className="rounded text-blue-600"
+                      />
+                      <span>Islamic Holidays ({curHijriYearLabel} - {selectedFY})</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
+                    {dynamicIslamicEvents.map((islItem) => {
+                      const colKey = `isl_${islItem.key}`;
+                      return (
+                        <label key={colKey} className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedExportColumns[colKey])}
+                            onChange={(e) =>
+                              setSelectedExportColumns({ ...selectedExportColumns, [colKey]: e.target.checked })
+                            }
+                            className="rounded text-blue-600"
+                          />
+                          <span>{islItem.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
