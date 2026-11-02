@@ -20,6 +20,7 @@ import {
   IslamicHolidayEvent,
   LeaveForfeitureRecord,
   LeaveEncashmentRecord,
+  IslamicHolidayKey,
 } from '../../types';
 import {
   calculateAuthoritativeLeaveUsage,
@@ -40,11 +41,18 @@ import {
 } from '../../utils/monthlyOffUtils';
 import {
   calculateEmployeeGazettedEntitlements,
+  deriveGazettedEventDate,
+  isGazettedCategory,
 } from '../../utils/gazettedLeaveUtils';
 import {
   calculateEmployeeIslamicSchedule,
   getPreviousAndCurrentHijriYears,
   isEidIslamicCategory,
+  getHijriYearNumber,
+  getIslamicEventToken,
+  isRecordMatchForIslamicEvent,
+  getHijriYearFromRecord,
+  ISLAMIC_HOLIDAY_KEYS,
 } from '../../utils/islamicLeaveUtils';
 import { formatDate, parseDateToISO } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
@@ -66,6 +74,9 @@ import {
   FileSpreadsheet,
   Info,
   AlertTriangle,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 
 interface LeaveBalancesModuleProps {
@@ -644,35 +655,468 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
 
 
+  // Pre-computed map of card leave balances for fast table rendering and sorting
+  const employeeCardBalancesMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof getEmployeeCardLeaveBalances>>();
+    activeEmployees.forEach((emp) => {
+      map.set(emp.employeeId, getEmployeeCardLeaveBalances(emp, selectedFY));
+    });
+    return map;
+  }, [activeEmployees, getEmployeeCardLeaveBalances, selectedFY]);
+
   // =========================================================================
-  // MAIN EXCEL EXPORT WORKFLOW WITH SELECTABLE COLUMNS
+  // TABLE SORTING LOGIC (PART 1)
+  // Default sorting: Employee ID in ascending numerical order (1, 2, 3... 9, 10)
+  // =========================================================================
+  type SortField =
+    | 'employeeId'
+    | 'employeeName'
+    | 'farm'
+    | 'designation'
+    | 'alRemaining'
+    | 'clRemaining'
+    | 'slRemaining';
+  type SortDirection = 'asc' | 'desc';
+
+  const [sortField, setSortField] = useState<SortField>('employeeId');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDirection('asc');
+    }
+  };
+
+  // Natural numeric comparison for Employee IDs (e.g. 1, 2, ... 9, 10, or EMP-2 vs EMP-10)
+  const compareEmployeeId = (aId: string = '', bId: string = ''): number => {
+    const cleanA = String(aId || '').trim();
+    const cleanB = String(bId || '').trim();
+    const numA = Number(cleanA);
+    const numB = Number(cleanB);
+    if (!isNaN(numA) && !isNaN(numB) && cleanA !== '' && cleanB !== '') {
+      return numA - numB;
+    }
+    return cleanA.localeCompare(cleanB, undefined, { numeric: true, sensitivity: 'base' });
+  };
+
+  // Atomically sorted filtered employees
+  const sortedFilteredEmployees = useMemo(() => {
+    const list = [...filteredEmployees];
+    list.sort((a, b) => {
+      let comparison = 0;
+      if (sortField === 'employeeId') {
+        comparison = compareEmployeeId(a.employeeId, b.employeeId);
+      } else if (sortField === 'employeeName') {
+        comparison = (a.employeeName || '').localeCompare(b.employeeName || '', undefined, { sensitivity: 'base' });
+      } else if (sortField === 'farm') {
+        comparison = (a.farm || '').localeCompare(b.farm || '', undefined, { sensitivity: 'base' });
+      } else if (sortField === 'designation') {
+        comparison = (a.designation || '').localeCompare(b.designation || '', undefined, { sensitivity: 'base' });
+      } else if (sortField === 'alRemaining') {
+        const cbA = employeeCardBalancesMap.get(a.employeeId);
+        const cbB = employeeCardBalancesMap.get(b.employeeId);
+        const confA = cbA?.isALConfigured ?? false;
+        const confB = cbB?.isALConfigured ?? false;
+        if (!confA && !confB) comparison = 0;
+        else if (!confA) comparison = 1;
+        else if (!confB) comparison = -1;
+        else comparison = (cbA?.alRemaining || 0) - (cbB?.alRemaining || 0);
+      } else if (sortField === 'clRemaining') {
+        const cbA = employeeCardBalancesMap.get(a.employeeId);
+        const cbB = employeeCardBalancesMap.get(b.employeeId);
+        const confA = cbA?.isCLConfigured ?? false;
+        const confB = cbB?.isCLConfigured ?? false;
+        if (!confA && !confB) comparison = 0;
+        else if (!confA) comparison = 1;
+        else if (!confB) comparison = -1;
+        else comparison = (cbA?.clRemaining || 0) - (cbB?.clRemaining || 0);
+      } else if (sortField === 'slRemaining') {
+        const cbA = employeeCardBalancesMap.get(a.employeeId);
+        const cbB = employeeCardBalancesMap.get(b.employeeId);
+        const confA = cbA?.isSLConfigured ?? false;
+        const confB = cbB?.isSLConfigured ?? false;
+        if (!confA && !confB) comparison = 0;
+        else if (!confA) comparison = 1;
+        else if (!confB) comparison = -1;
+        else comparison = (cbA?.slRemaining || 0) - (cbB?.slRemaining || 0);
+      }
+
+      // Tie-breaker: Always sort by Employee ID in ascending order
+      if (comparison === 0 && sortField !== 'employeeId') {
+        comparison = compareEmployeeId(a.employeeId, b.employeeId);
+      }
+
+      return sortDirection === 'asc' ? comparison : -comparison;
+    });
+    return list;
+  }, [filteredEmployees, sortField, sortDirection, employeeCardBalancesMap]);
+
+  // Render header with sort indicators
+  const renderSortHeader = (
+    field: SortField,
+    label: string,
+    align: 'left' | 'right' = 'left',
+    widthClass: string = ''
+  ) => {
+    const isSorted = sortField === field;
+    return (
+      <th
+        className={`px-3.5 py-3 ${widthClass} cursor-pointer hover:bg-slate-100/90 transition select-none group`}
+        onClick={() => handleSort(field)}
+        title={`Sort by ${label} (${isSorted ? (sortDirection === 'asc' ? 'Descending' : 'Ascending') : 'Ascending'})`}
+      >
+        <div className={`flex items-center gap-1.5 ${align === 'right' ? 'justify-end' : 'justify-start'}`}>
+          <span className={isSorted ? 'text-blue-900 font-extrabold' : 'text-slate-600'}>
+            {label}
+          </span>
+          <span className="shrink-0">
+            {isSorted ? (
+              sortDirection === 'asc' ? (
+                <ArrowUp className="w-3.5 h-3.5 text-blue-600 stroke-[2.5]" />
+              ) : (
+                <ArrowDown className="w-3.5 h-3.5 text-blue-600 stroke-[2.5]" />
+              )
+            ) : (
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 opacity-40 group-hover:opacity-100 transition" />
+            )}
+          </span>
+        </div>
+      </th>
+    );
+  };
+
+  // =========================================================================
+  // STATUS CALCULATION HELPERS FOR GAZETTED & ISLAMIC HOLIDAYS (PART 5)
+  // Ensures actual status: Assigned, Forfeited, Available (or empty if unconfigured/ineligible)
+  // =========================================================================
+  const ISLAMIC_EXPORT_COLUMNS: { name: string; key: IslamicHolidayKey }[] = [
+    { name: 'Muharram', key: 'MUHARRAM' },
+    { name: 'Rabi-ul-Awwal', key: 'RABI_UL_AWWAL' },
+    { name: 'Eid-ul-Fitr', key: 'EID_UL_FITR' },
+    { name: 'Eid-ul-Adha', key: 'EID_UL_ADHA' },
+  ];
+
+  const getGazettedExportStatus = (
+    emp: Employee,
+    lt: LeaveType,
+    targetFY: string
+  ): string => {
+    const normEmpId = (emp.employeeId || '').trim().toLowerCase();
+    const isEmpEligible = (emp as any).gazettedEligible !== false;
+
+    const matchedEv = gazettedEvents.find((ev: any) => {
+      if (ev.leaveTypeId !== lt.leaveTypeId && ev.leaveCode !== lt.leaveCode) return false;
+      if (ev.financialYearId === targetFY) return true;
+      const d = ev.eventDate || ev.date || '';
+      const { startDate: fS, endDate: fE } = getFinancialYearDateRange(targetFY);
+      return d >= fS && d <= fE;
+    });
+
+    const derived = deriveGazettedEventDate({ leaveType: lt, financialYearId: targetFY, eventsList: gazettedEvents });
+    const eventDate = matchedEv?.eventDate || (matchedEv as any)?.date || derived.eventDate;
+    const rawEvId = matchedEv?.eventId || (matchedEv as any)?.id || lt.leaveTypeId;
+    const evId = rawEvId.startsWith(targetFY) ? rawEvId : `${targetFY}_${rawEvId}`;
+
+    // 1. Check Forfeitures FIRST
+    const isForfeited = forfeitureRecords.some((f) => {
+      if ((f.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+      if (f.status && f.status !== 'Forfeited') return false;
+      const fCat = String(f.category || '').toLowerCase();
+      if (fCat && !fCat.includes('gazetted')) return false;
+
+      const fFY = f.financialYearId || '';
+      if (fFY && fFY !== targetFY) return false;
+
+      const opp = f.opportunityId || '';
+      const fId = f.id || '';
+      const fLt = f.leaveTypeId || '';
+
+      if (opp === evId || opp === rawEvId || opp === lt.leaveTypeId || opp === `${targetFY}_${lt.leaveTypeId}`) return true;
+      if (fId === `${emp.employeeId}_${evId}` || fId === `${emp.employeeId}_${rawEvId}` || fId === `${emp.employeeId}_${targetFY}_${lt.leaveTypeId}`) return true;
+      if (fLt && (fLt === lt.leaveTypeId || fLt === evId || fLt === rawEvId)) return true;
+      return false;
+    });
+
+    if (isForfeited) {
+      return 'Forfeited';
+    }
+
+    // 2. Check authoritative Gazetted schedule
+    const gazSched = calculateEmployeeGazettedEntitlements({
+      employee: emp,
+      financialYearId: targetFY,
+      leaveRecords,
+      extensions: allExtensions,
+      closures: allClosures,
+      leaveTypes,
+      gazettedHolidayEvents: gazettedEvents,
+      employeeQuotas,
+      carryForwardRecords,
+    });
+
+    const ent = gazSched.entitlements.find(
+      (e) => (e.eventId === evId || e.eventId === rawEvId || e.leaveTypeId === lt.leaveTypeId) && e.financialYearId === targetFY
+    );
+
+    if (ent && (ent.state === 'CONSUMED' || (ent.state as string) === 'ASSIGNED')) {
+      return 'Assigned';
+    }
+
+    // 3. Check Leave Records strictly for this financial year
+    const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(targetFY);
+    const isAssignedInRecords = leaveRecords.some((rec) => {
+      if ((rec.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+      const st = String(rec.status || '').toLowerCase();
+      if (st === 'cancelled' || st === 'rejected') return false;
+
+      const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+      const recMatchesFY = !recFY || recFY === targetFY || (rec.leaveStartDate && rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd);
+      if (!recMatchesFY) return false;
+
+      const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
+      return allocs.some((a: any) => {
+        if (!a) return false;
+        const isGaz = isGazettedCategory(a.category || a.leaveTypeName) || isGazettedCategory((rec as any).category);
+        if (!isGaz) return false;
+
+        const allocFY = a.financialYearId || recFY;
+        if (allocFY && allocFY !== targetFY) return false;
+
+        if (a.token === evId || a.opportunityId === evId || a.eventId === evId || a.token === rawEvId || a.eventId === rawEvId) return true;
+        if (Array.isArray(a.consumedEntitlements) && (a.consumedEntitlements.includes(evId) || a.consumedEntitlements.includes(rawEvId) || a.consumedEntitlements.includes(lt.leaveTypeId))) return true;
+        if (allocFY === targetFY && a.leaveTypeId === lt.leaveTypeId) return true;
+        return false;
+      }) || (
+        isGazettedCategory((rec as any).category) &&
+        recMatchesFY &&
+        (
+          (rec as any).token === evId ||
+          (rec as any).token === rawEvId ||
+          (Array.isArray((rec as any).consumedEntitlements) && ((rec as any).consumedEntitlements.includes(evId) || (rec as any).consumedEntitlements.includes(rawEvId))) ||
+          ((rec as any).leaveTypeId === lt.leaveTypeId && recFY === targetFY)
+        )
+      );
+    });
+
+    if (isAssignedInRecords) {
+      return 'Assigned';
+    }
+
+    // 4. Check eligibility & service date
+    if (!isEmpEligible) {
+      return '';
+    }
+
+    const cleanJoiningIso = parseDateToISO(emp.joiningDate);
+    const cleanEventIso = parseDateToISO(eventDate) || eventDate;
+    if (cleanJoiningIso && cleanEventIso && cleanJoiningIso > cleanEventIso) {
+      return '';
+    }
+
+    return 'Available';
+  };
+
+  const getIslamicExportStatus = (
+    emp: Employee,
+    holidayKey: IslamicHolidayKey,
+    targetFY: string
+  ): string => {
+    const normEmpId = (emp.employeeId || '').trim().toLowerCase();
+    const isEmpEligible = (emp as any).islamicEligible !== false;
+
+    const hNum = getHijriYearNumber(targetFY);
+    const hYearLabel = `${hNum} AH`;
+    const token = getIslamicEventToken(hNum, holidayKey);
+
+    const matchedEv = islamicEvents.find((ev: any) => {
+      const evKey = (ev.holidayKey || '').toUpperCase().trim();
+      if (evKey !== holidayKey) return false;
+      if (ev.hijriYear && ev.hijriYear.includes(String(hNum))) return true;
+      if (ev.eventId === `${hNum}_${holidayKey}` || (ev.eventId && ev.eventId.startsWith(`${hNum}_`))) return true;
+      const evHNum = ev.hijriYear ? getHijriYearNumber(ev.hijriYear) : (ev.startDate ? getHijriYearNumber(ev.startDate) : undefined);
+      if (evHNum === hNum) return true;
+      if (ev.financialYearId === targetFY) return true;
+      return false;
+    });
+
+    const evId = matchedEv?.eventId || token;
+
+    // 1. Check Forfeitures FIRST
+    const isForfeited = forfeitureRecords.some((f) => {
+      if ((f.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+      if (f.status && f.status !== 'Forfeited') return false;
+      const fCat = String(f.category || '').toLowerCase();
+      if (fCat && !fCat.includes('islamic') && !fCat.includes('eid')) return false;
+
+      const fFY = String(f.financialYearId || '');
+      const fHNum = getHijriYearNumber(fFY) || getHijriYearNumber(f.opportunityId) || parseInt(fFY.replace(/[^0-9]/g, ''), 10);
+      if (fHNum && fHNum !== hNum) return false;
+      if (fFY && fFY !== targetFY && fFY !== hYearLabel && !fFY.includes(String(hNum))) return false;
+
+      const opp = (f.opportunityId || '').toUpperCase().trim();
+      const fId = (f.id || '').toUpperCase().trim();
+      const fKeyUpper = holidayKey.toUpperCase();
+      const evIdUpper = (evId || '').toUpperCase().trim();
+      const tokenUpper = token.toUpperCase().trim();
+
+      if (opp === tokenUpper || opp === evIdUpper || opp.includes(fKeyUpper)) return true;
+      if (fId === `${emp.employeeId.toUpperCase()}_${tokenUpper}` || fId === `${emp.employeeId.toUpperCase()}_${evIdUpper}`) return true;
+      if (f.leaveTypeName && f.leaveTypeName.toUpperCase().includes(fKeyUpper)) return true;
+      return false;
+    });
+
+    if (isForfeited) {
+      return 'Forfeited';
+    }
+
+    // 2. Check authoritative Islamic Schedule
+    const islSched = calculateEmployeeIslamicSchedule({
+      employee: emp,
+      financialYearId: targetFY,
+      islamicLeaveTypes: leaveTypes.filter(isEidIslamicCategory),
+      leaveRecords,
+      extensions: allExtensions,
+      closures: allClosures,
+      holidayEvents: islamicEvents,
+      employeeQuotas,
+    });
+
+    const ent = islSched.entitlements.find(
+      (e) => (e.holidayKey === holidayKey || e.token === token || (e.matchingEvent?.eventId && e.matchingEvent.eventId === evId)) &&
+             (e.hNum === hNum || e.financialYearId === targetFY) && !e.isCarriedForward
+    );
+
+    if (ent && (ent.state === 'CONSUMED' || (ent.state as string) === 'ASSIGNED')) {
+      return 'Assigned';
+    }
+
+    // 3. Check leave records
+    const isAssignedInRecords = leaveRecords.some((rec) => {
+      if ((rec.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+      const st = String(rec.status || '').toLowerCase();
+      if (st === 'cancelled' || st === 'rejected') return false;
+
+      const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
+      if (!Array.isArray(allocs)) return false;
+
+      return allocs.some((a: any) => {
+        if (!a || Number(a.days || 0) <= 0) return false;
+        const aLtId = String(a.leaveTypeId || '').toUpperCase().trim();
+        if (
+          aLtId === 'LT-001' || aLtId === 'LT-002' || aLtId === 'LT-003' || aLtId === 'LT-004' || aLtId === 'LT-005' ||
+          aLtId === 'AL' || aLtId === 'CL' || aLtId === 'SL' || aLtId === 'LWP' ||
+          aLtId.startsWith('LT-MO') || aLtId.startsWith('LT-GZ')
+        ) {
+          return false;
+        }
+        const aCat = String(a.category || '').toLowerCase();
+        if (aCat.includes('card') || aCat.includes('monthly') || aCat.includes('gazetted')) return false;
+
+        if (a.eventId && evId && a.eventId === evId) {
+          const aHNum = getHijriYearFromRecord(a);
+          if (!aHNum || aHNum === hNum) return true;
+        }
+        if (a.token === token || (Array.isArray(a.consumedEntitlements) && a.consumedEntitlements.includes(token))) {
+          return true;
+        }
+
+        return isRecordMatchForIslamicEvent(
+          a,
+          matchedEv || { eventId: token, holidayKey, hijriYear: hYearLabel, financialYearId: targetFY },
+          hNum,
+          holidayKey
+        );
+      });
+    });
+
+    if (isAssignedInRecords) {
+      return 'Assigned';
+    }
+
+    // 4. Check eligibility & service date
+    if (!isEmpEligible) {
+      return '';
+    }
+
+    const eventDate = matchedEv?.startDate || (matchedEv?.eventDates && matchedEv.eventDates[0]);
+    if (eventDate) {
+      const cleanJoiningIso = parseDateToISO(emp.joiningDate);
+      const cleanEventIso = parseDateToISO(eventDate);
+      if (cleanJoiningIso && cleanEventIso && cleanJoiningIso > cleanEventIso) {
+        return '';
+      }
+    }
+
+    return 'Available';
+  };
+
+  const getMonthlyOffExportStatus = (
+    emp: Employee,
+    meta: typeof CANONICAL_MONTH_MAPPINGS[0],
+    targetFY: string
+  ): string => {
+    const normEmpId = (emp.employeeId || '').trim().toLowerCase();
+    const moSched = calculateEmployeeMonthlyOffTokens({
+      employee: emp,
+      financialYearId: targetFY,
+      leaveRecords,
+      extensions: allExtensions,
+      closures: allClosures,
+      carryForwardRecords,
+      employeeQuotas,
+    });
+
+    const tok = moSched.tokens.find((t) => t.token.includes(meta.monthToken));
+
+    const isMoForfeited = forfeitureRecords.some((f) => {
+      if ((f.employeeId || '').trim().toLowerCase() !== normEmpId) return false;
+      if (f.status && f.status !== 'Forfeited') return false;
+      const fCat = String(f.category || '').toLowerCase();
+      if (fCat && !fCat.includes('monthly')) return false;
+      const opp = f.opportunityId || '';
+      return opp === meta.monthToken || opp === `${targetFY}_${meta.monthToken}` || (tok && opp === tok.token);
+    });
+
+    if (isMoForfeited) return 'Forfeited';
+    if (tok?.state === 'CONSUMED') return 'Assigned';
+    if (tok?.state === 'EARNED_AVAILABLE') return 'Available';
+    return '';
+  };
+
+  // =========================================================================
+  // MAIN EXCEL EXPORT WORKFLOW WITH SELECTABLE COLUMNS (PARTS 2, 3, 4, 5, 6, 7)
+  // Preserves 3 sections and column order: Carried Forward, Current Quota, Encashed (AL only), Used, Remaining Balance
   // =========================================================================
   const [selectedExportColumns, setSelectedExportColumns] = useState<Record<string, boolean>>({
-    // Employee Info
+    // Section 1: Employee Information
     empId: true,
     empName: true,
     farm: true,
     designation: true,
     dateOfReturn: true,
     daysOnDuty: true,
-    // Card Leaves
-    alQuota: true,
+    // Section 2: Card Leaves - AL
     alCarryForward: true,
+    alQuota: true,
+    alEncashed: true,
     alUsed: true,
     alRemaining: true,
-    clQuota: true,
+    // Section 2: Card Leaves - CL
     clCarryForward: true,
+    clQuota: true,
     clUsed: true,
     clRemaining: true,
-    slQuota: true,
+    // Section 2: Card Leaves - SL
     slCarryForward: true,
+    slQuota: true,
     slUsed: true,
     slRemaining: true,
-    // Monthly Off
+    // Section 3: Other Leave Categories
     monthlyOff: true,
-    // Gazetted
     gazettedLeaves: true,
-    // Islamic
     islamicHolidays: true,
   });
 
@@ -687,6 +1131,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   const handleExecuteMainExcelExport = () => {
     const columns: { header: string; key: string; width: number }[] = [];
 
+    // Section 1: Employee Information
     if (selectedExportColumns.empId) columns.push({ header: 'Employee ID', key: 'empId', width: 14 });
     if (selectedExportColumns.empName) columns.push({ header: 'Employee Name', key: 'empName', width: 22 });
     if (selectedExportColumns.farm) columns.push({ header: 'Farm', key: 'farm', width: 12 });
@@ -694,21 +1139,27 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     if (selectedExportColumns.dateOfReturn) columns.push({ header: 'Date of Return', key: 'dateOfReturn', width: 15 });
     if (selectedExportColumns.daysOnDuty) columns.push({ header: 'Days on Duty', key: 'daysOnDuty', width: 14 });
 
+    // Section 2: Card Leave Balances
+    // Annual Leave (AL) sequence: 1. Carried Forward, 2. Current Quota, 3. Encashed, 4. Used, 5. Remaining Balance
+    if (selectedExportColumns.alCarryForward) columns.push({ header: 'AL Carried Forward', key: 'alCarryForward', width: 18 });
     if (selectedExportColumns.alQuota) columns.push({ header: 'AL Current Quota', key: 'alQuota', width: 18 });
-    if (selectedExportColumns.alCarryForward) columns.push({ header: 'AL Carry Forward', key: 'alCarryForward', width: 18 });
-    if (selectedExportColumns.alUsed) columns.push({ header: 'AL Used', key: 'alUsed', width: 12 });
+    if (selectedExportColumns.alEncashed) columns.push({ header: 'AL Encashed', key: 'alEncashed', width: 16 });
+    if (selectedExportColumns.alUsed) columns.push({ header: 'AL Used', key: 'alUsed', width: 14 });
     if (selectedExportColumns.alRemaining) columns.push({ header: 'AL Remaining Balance', key: 'alRemaining', width: 22 });
 
+    // Casual Leave (CL) sequence: 1. Carried Forward, 2. Current Quota, 3. Used, 4. Remaining Balance (No Encashed)
+    if (selectedExportColumns.clCarryForward) columns.push({ header: 'CL Carried Forward', key: 'clCarryForward', width: 18 });
     if (selectedExportColumns.clQuota) columns.push({ header: 'CL Current Quota', key: 'clQuota', width: 18 });
-    if (selectedExportColumns.clCarryForward) columns.push({ header: 'CL Carry Forward', key: 'clCarryForward', width: 18 });
-    if (selectedExportColumns.clUsed) columns.push({ header: 'CL Used', key: 'clUsed', width: 12 });
+    if (selectedExportColumns.clUsed) columns.push({ header: 'CL Used', key: 'clUsed', width: 14 });
     if (selectedExportColumns.clRemaining) columns.push({ header: 'CL Remaining Balance', key: 'clRemaining', width: 22 });
 
+    // Sick Leave (SL) sequence: 1. Carried Forward, 2. Current Quota, 3. Used, 4. Remaining Balance (No Encashed)
+    if (selectedExportColumns.slCarryForward) columns.push({ header: 'SL Carried Forward', key: 'slCarryForward', width: 18 });
     if (selectedExportColumns.slQuota) columns.push({ header: 'SL Current Quota', key: 'slQuota', width: 18 });
-    if (selectedExportColumns.slCarryForward) columns.push({ header: 'SL Carry Forward', key: 'slCarryForward', width: 18 });
-    if (selectedExportColumns.slUsed) columns.push({ header: 'SL Used', key: 'slUsed', width: 12 });
+    if (selectedExportColumns.slUsed) columns.push({ header: 'SL Used', key: 'slUsed', width: 14 });
     if (selectedExportColumns.slRemaining) columns.push({ header: 'SL Remaining Balance', key: 'slRemaining', width: 22 });
 
+    // Section 3: Other Leave Categories
     // Dynamic Monthly Off
     if (selectedExportColumns.monthlyOff) {
       CANONICAL_MONTH_MAPPINGS.forEach((meta) => {
@@ -716,10 +1167,10 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       });
     }
 
-    // Dynamic Gazetted Leaves
+      // Dynamic Gazetted Leaves
     if (selectedExportColumns.gazettedLeaves) {
       const gazTypes = leaveTypes.filter((lt) => lt.category === 'Gazetted Leaves');
-      const list = gazTypes.length > 0 ? gazTypes : [{ leaveTypeId: 'LT-GZ-14AUG', leaveTypeName: '14 August' }];
+      const list = gazTypes.length > 0 ? gazTypes : ([{ leaveTypeId: 'LT-GZ-14AUG', leaveTypeName: '14 August' }] as unknown as LeaveType[]);
       list.forEach((lt) => {
         columns.push({ header: `${lt.leaveTypeName} (${selectedFY})`, key: `gaz_${lt.leaveTypeId}`, width: 22 });
       });
@@ -727,110 +1178,64 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
     // Dynamic Islamic Holidays
     if (selectedExportColumns.islamicHolidays) {
-      ['Muharram', 'Rabi-ul-Awwal', 'Eid-ul-Fitr', 'Eid-ul-Adha'].forEach((name) => {
-        columns.push({ header: `${name} (${selectedFY})`, key: `isl_${name}`, width: 22 });
+      ISLAMIC_EXPORT_COLUMNS.forEach((col) => {
+        columns.push({ header: `${col.name} (${selectedFY})`, key: `isl_${col.name}`, width: 22 });
       });
     }
 
-    const rows = filteredEmployees.map((emp) => {
-      const cb = getEmployeeCardLeaveBalances(emp);
+    // Critical Requirement (Part 2): Export ONLY employees matching the applied filters, preserving sort order
+    const rows = sortedFilteredEmployees.map((emp) => {
+      const cb = employeeCardBalancesMap.get(emp.employeeId) || getEmployeeCardLeaveBalances(emp);
       const lastReturn = employeeLastReturnMap.get(emp.employeeId);
       const dod = getDaysOnDuty(emp);
 
+      // Blank values rule (Part 6): If not configured / missing, keep empty string (never dash, never placeholder).
+      // Zero values rule (Part 6): If actual numeric value is 0, display 0.
       const r: Record<string, any> = {
-        empId: emp.employeeId,
-        empName: emp.employeeName,
-        farm: emp.farm,
-        designation: emp.designation,
-        dateOfReturn: lastReturn ? formatDate(lastReturn) : '—',
-        daysOnDuty: `${dod} Days`,
+        empId: emp.employeeId || '',
+        empName: emp.employeeName || '',
+        farm: emp.farm || '',
+        designation: emp.designation || '',
+        dateOfReturn: lastReturn ? formatDate(lastReturn) : '',
+        daysOnDuty: typeof dod === 'number' && !isNaN(dod) ? dod : '',
 
-        alQuota: cb.isALConfigured ? cb.alQuota : 'Quota Not Configured',
-        alCarryForward: cb.alCarryForward,
-        alUsed: cb.alUsed,
-        alRemaining: cb.isALConfigured ? cb.alRemaining : 'Quota Not Configured',
+        // AL
+        alCarryForward: cb.isALConfigured ? cb.alCarryForward : '',
+        alQuota: cb.isALConfigured ? cb.alQuota : '',
+        alEncashed: cb.isALConfigured ? cb.alEncashed : '',
+        alUsed: cb.isALConfigured ? cb.alUsed : '',
+        alRemaining: cb.isALConfigured ? cb.alRemaining : '',
 
-        clQuota: cb.isCLConfigured ? cb.clQuota : 'Quota Not Configured',
-        clCarryForward: cb.clCarryForward,
-        clUsed: cb.clUsed,
-        clRemaining: cb.isCLConfigured ? cb.clRemaining : 'Quota Not Configured',
+        // CL
+        clCarryForward: cb.isCLConfigured ? cb.clCarryForward : '',
+        clQuota: cb.isCLConfigured ? cb.clQuota : '',
+        clUsed: cb.isCLConfigured ? cb.clUsed : '',
+        clRemaining: cb.isCLConfigured ? cb.clRemaining : '',
 
-        slQuota: cb.isSLConfigured ? cb.slQuota : 'Quota Not Configured',
-        slCarryForward: cb.slCarryForward,
-        slUsed: cb.slUsed,
-        slRemaining: cb.isSLConfigured ? cb.slRemaining : 'Quota Not Configured',
+        // SL
+        slCarryForward: cb.isSLConfigured ? cb.slCarryForward : '',
+        slQuota: cb.isSLConfigured ? cb.slQuota : '',
+        slUsed: cb.isSLConfigured ? cb.slUsed : '',
+        slRemaining: cb.isSLConfigured ? cb.slRemaining : '',
       };
 
       if (selectedExportColumns.monthlyOff) {
-        const moSched = calculateEmployeeMonthlyOffTokens({
-          employee: emp,
-          financialYearId: selectedFY,
-          leaveRecords,
-          extensions: allExtensions,
-          closures: allClosures,
-          carryForwardRecords,
-          employeeQuotas,
-        });
         CANONICAL_MONTH_MAPPINGS.forEach((meta) => {
-          const tok = moSched.tokens.find((t) => t.token.includes(meta.monthToken));
-          r[`mo_${meta.monthToken}`] =
-            tok?.state === 'CONSUMED'
-              ? 'Assigned — 1 Day'
-              : tok?.state === 'EARNED_AVAILABLE'
-              ? 'Available — 1 Day'
-              : '';
+          r[`mo_${meta.monthToken}`] = getMonthlyOffExportStatus(emp, meta, selectedFY);
         });
       }
 
       if (selectedExportColumns.gazettedLeaves) {
-        const gazSched = calculateEmployeeGazettedEntitlements({
-          employee: emp,
-          financialYearId: selectedFY,
-          leaveRecords,
-          extensions: allExtensions,
-          closures: allClosures,
-          leaveTypes,
-          gazettedHolidayEvents: gazettedEvents,
-          employeeQuotas,
-          carryForwardRecords,
-        });
         const gazTypes = leaveTypes.filter((lt) => lt.category === 'Gazetted Leaves');
-        const list = gazTypes.length > 0 ? gazTypes : [{ leaveTypeId: 'LT-GZ-14AUG', leaveTypeName: '14 August' }];
+        const list = gazTypes.length > 0 ? gazTypes : ([{ leaveTypeId: 'LT-GZ-14AUG', leaveTypeName: '14 August' }] as unknown as LeaveType[]);
         list.forEach((lt) => {
-          const ent = gazSched.entitlements.find((e) => e.leaveTypeId === lt.leaveTypeId);
-          r[`gaz_${lt.leaveTypeId}`] =
-            ent?.state === 'CONSUMED'
-              ? 'Assigned — 1 Day'
-              : ent?.state === 'EARNED_AVAILABLE'
-              ? 'Available — 1 Day'
-              : '';
+          r[`gaz_${lt.leaveTypeId}`] = getGazettedExportStatus(emp, lt, selectedFY);
         });
       }
 
       if (selectedExportColumns.islamicHolidays) {
-        const islSched = calculateEmployeeIslamicSchedule({
-          employee: emp,
-          financialYearId: selectedFY,
-          islamicLeaveTypes: leaveTypes.filter(isEidIslamicCategory),
-          leaveRecords,
-          extensions: allExtensions,
-          closures: allClosures,
-          holidayEvents: islamicEvents,
-          employeeQuotas,
-        });
-        ['Muharram', 'Rabi-ul-Awwal', 'Eid-ul-Fitr', 'Eid-ul-Adha'].forEach((name) => {
-          const ent = islSched.entitlements.find(
-            (e) =>
-              e.leaveTypeName?.toLowerCase().includes(name.toLowerCase()) ||
-              e.leaveCode?.toLowerCase().includes(name.toLowerCase())
-          );
-          const dCount = ent?.entitledDays || ent?.matchingEvent?.approvedDays || 1;
-          r[`isl_${name}`] =
-            ent?.state === 'CONSUMED'
-              ? `Assigned — ${dCount} Day${dCount > 1 ? 's' : ''}`
-              : ent?.state === 'EARNED_AVAILABLE'
-              ? `Available — ${dCount} Day${dCount > 1 ? 's' : ''}`
-              : '';
+        ISLAMIC_EXPORT_COLUMNS.forEach((col) => {
+          r[`isl_${col.name}`] = getIslamicExportStatus(emp, col.key, selectedFY);
         });
       }
 
@@ -838,7 +1243,14 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     });
 
     const headers = columns.map((c) => c.header);
-    const dataRows = rows.map((r) => columns.map((c) => r[c.key] ?? ''));
+    const dataRows = rows.map((r) =>
+      columns.map((c) => {
+        const val = r[c.key];
+        if (val === null || val === undefined) return '';
+        return val;
+      })
+    );
+
     const sheetData = [
       ["K&N's GP POULTRY FARM LEAVE MANAGEMENT SYSTEM"],
       [`LEAVE BALANCES REPORT - Financial Year: ${selectedFY}`],
@@ -847,11 +1259,25 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       headers,
       ...dataRows,
     ];
+
     const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
     worksheet['!cols'] = columns.map((c) => ({ wch: c.width || 18 }));
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Leave Balances');
-    XLSX.writeFile(workbook, `Leave_Balances_Export_${selectedFY}.xlsx`);
+
+    // Reliable Excel workbook generation & direct binary download (Part 7)
+    const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([excelBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Leave_Balances_Export_${selectedFY}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
 
     setIsExportModalOpen(false);
   };
@@ -1062,7 +1488,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
           <span className="text-xs font-bold text-slate-700">
-            Active Staff Roster ({filteredEmployees.length} Employee{filteredEmployees.length === 1 ? '' : 's'})
+            Active Staff Roster ({sortedFilteredEmployees.length} Employee{sortedFilteredEmployees.length === 1 ? '' : 's'})
           </span>
           <span className="text-[11px] font-mono text-slate-400">
             Financial Year: {selectedFY}
@@ -1073,26 +1499,26 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           <table className="w-full text-left border-collapse text-xs" style={{ tableLayout: 'auto' }}>
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold select-none">
-                <th className="px-3.5 py-3 whitespace-nowrap w-28">Employee ID</th>
-                <th className="px-3 py-3 w-48">Employee Name</th>
-                <th className="px-3 py-3 w-32">Farm</th>
-                <th className="px-3 py-3 w-44">Designation</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap w-24">AL Balance</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap w-24">CL Balance</th>
-                <th className="px-3 py-3 text-right whitespace-nowrap w-24">SL Balance</th>
-                <th className="px-3.5 py-3 text-center whitespace-nowrap w-44">Actions</th>
+                {renderSortHeader('employeeId', 'Employee ID', 'left', 'w-32 whitespace-nowrap')}
+                {renderSortHeader('employeeName', 'Employee Name', 'left', 'w-48')}
+                {renderSortHeader('farm', 'Farm', 'left', 'w-32')}
+                {renderSortHeader('designation', 'Designation', 'left', 'w-44')}
+                {renderSortHeader('alRemaining', 'AL Balance', 'right', 'w-28 whitespace-nowrap')}
+                {renderSortHeader('clRemaining', 'CL Balance', 'right', 'w-28 whitespace-nowrap')}
+                {renderSortHeader('slRemaining', 'SL Balance', 'right', 'w-28 whitespace-nowrap')}
+                <th className="px-3.5 py-3 text-center whitespace-nowrap w-44 cursor-default text-slate-600 font-bold">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
-              {filteredEmployees.length === 0 ? (
+              {sortedFilteredEmployees.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-400">
                     No active employees match the selected filter criteria.
                   </td>
                 </tr>
               ) : (
-                filteredEmployees.map((emp) => {
-                  const cardBalances = getEmployeeCardLeaveBalances(emp);
+                sortedFilteredEmployees.map((emp) => {
+                  const cardBalances = employeeCardBalancesMap.get(emp.employeeId) || getEmployeeCardLeaveBalances(emp);
 
                   return (
                     <tr key={emp.employeeId} className="hover:bg-slate-50/80 transition">
@@ -1206,7 +1632,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
             <p className="text-xs text-slate-500">
               Select which column groups and fields to include in the exported Excel file for all{' '}
-              <strong className="text-slate-800">{filteredEmployees.length} matching active employees</strong>.
+              <strong className="text-slate-800">{sortedFilteredEmployees.length} matching active employees</strong>.
             </p>
 
             <div className="flex items-center gap-2 pb-2">
@@ -1301,144 +1727,172 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                 </div>
               </div>
 
-              {/* Group 2: Card Leave Balance */}
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+              {/* Group 2: Card Leave Balance (AL, CL, SL) */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3">
                 <span className="font-bold text-slate-800 block">2. Card Leave Balance (AL, CL, SL)</span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.alRemaining}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, alRemaining: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>AL Remaining Balance</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.alQuota}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, alQuota: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>AL Current Quota</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.alCarryForward}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, alCarryForward: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>AL Carry Forward</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.alUsed}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, alUsed: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>AL Used</span>
-                  </label>
 
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.clRemaining}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, clRemaining: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>CL Remaining Balance</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.clQuota}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, clQuota: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>CL Current Quota</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.clCarryForward}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, clCarryForward: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>CL Carry Forward</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.clUsed}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, clUsed: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>CL Used</span>
-                  </label>
+                {/* Annual Leave (AL): 1. Carried Forward, 2. Current Quota, 3. Encashed, 4. Used, 5. Remaining Balance */}
+                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80 space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-700 block">Annual Leave (AL):</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.alCarryForward}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, alCarryForward: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>AL Carried Forward</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.alQuota}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, alQuota: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>AL Current Quota</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.alEncashed}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, alEncashed: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span className="text-amber-800 font-semibold">AL Encashed</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.alUsed}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, alUsed: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>AL Used</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.alRemaining}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, alRemaining: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>AL Remaining Balance</span>
+                    </label>
+                  </div>
+                </div>
 
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.slRemaining}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, slRemaining: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>SL Remaining Balance</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.slQuota}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, slQuota: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>SL Current Quota</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.slCarryForward}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, slCarryForward: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>SL Carry Forward</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedExportColumns.slUsed}
-                      onChange={(e) =>
-                        setSelectedExportColumns({ ...selectedExportColumns, slUsed: e.target.checked })
-                      }
-                      className="rounded text-blue-600"
-                    />
-                    <span>SL Used</span>
-                  </label>
+                {/* Casual Leave (CL): 1. Carried Forward, 2. Current Quota, 3. Used, 4. Remaining Balance */}
+                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80 space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-700 block">Casual Leave (CL):</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.clCarryForward}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, clCarryForward: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>CL Carried Forward</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.clQuota}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, clQuota: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>CL Current Quota</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.clUsed}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, clUsed: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>CL Used</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.clRemaining}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, clRemaining: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>CL Remaining Balance</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Sick Leave (SL): 1. Carried Forward, 2. Current Quota, 3. Used, 4. Remaining Balance */}
+                <div className="bg-white p-2.5 rounded-lg border border-slate-200/80 space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-700 block">Sick Leave (SL):</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.slCarryForward}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, slCarryForward: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>SL Carried Forward</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.slQuota}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, slQuota: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>SL Current Quota</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.slUsed}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, slUsed: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>SL Used</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportColumns.slRemaining}
+                        onChange={(e) =>
+                          setSelectedExportColumns({ ...selectedExportColumns, slRemaining: e.target.checked })
+                        }
+                        className="rounded text-blue-600"
+                      />
+                      <span>SL Remaining Balance</span>
+                    </label>
+                  </div>
                 </div>
               </div>
 
