@@ -1206,84 +1206,31 @@ export async function verifyExportCaller(authHeader: string | undefined): Promis
 }
 
 export const EXPORTABLE_FIELDS_SEQUENCE: Array<{ key: string; header: string }> = [
+  { key: 'employeeStatus', header: 'Employee Status' },
+  { key: 'dutyStatus', header: 'Duty Status' },
   { key: 'employeeId', header: 'Employee ID' },
   { key: 'employeeName', header: 'Employee Name' },
   { key: 'fatherName', header: 'Father Name' },
   { key: 'designation', header: 'Designation' },
   { key: 'farm', header: 'Farm' },
-  { key: 'joiningDate', header: 'Joining Date' },
+  { key: 'joiningDate', header: 'Date' },
   { key: 'dateOfBirth', header: 'Date of Birth' },
   { key: 'lastTransferDate', header: 'Last Transfer Date' },
   { key: 'cnicNumber', header: 'CNIC Number' },
-  { key: 'cnicExpiryDate', header: 'CNIC Expiry Date' },
+  { key: 'cnicExpiryDate', header: 'CNIC Expiry' },
   { key: 'location', header: 'Location' },
   { key: 'mobileNumber', header: 'Mobile Number' },
-  { key: 'employmentStatus', header: 'Employment Status' },
-  { key: 'employeeStatus', header: 'Employee Status' },
-  { key: 'createdDate', header: 'Created Date' },
-  { key: 'totalService', header: 'Total Service' },
-  { key: 'employeeAge', header: 'Employee Age' },
+  { key: 'alRemainingBalance', header: 'AL Remaining Balance' },
+  { key: 'clRemainingBalance', header: 'CL Remaining Balance' },
+  { key: 'slRemainingBalance', header: 'SL Remaining Balance' },
 ];
-
-export function calculateCompletedYearsAge(dobStr?: string): string {
-  if (!dobStr || typeof dobStr !== 'string' || !dobStr.trim()) return '';
-  const result = calculateCalendarDuration(dobStr, undefined, {
-    isBirthDate: true,
-    fallbackInvalid: '',
-    fallbackFuture: '',
-  });
-  return (result === 'Not Available' || result === 'N/A') ? '' : result;
-}
-
-export function calculateCompletedYearsAgeNumber(dobStr?: string): number | null {
-  if (!dobStr || typeof dobStr !== 'string' || !dobStr.trim()) return null;
-  const ageText = calculateCompletedYearsAge(dobStr);
-  if (ageText === 'Not Available') return null;
-  const num = parseInt(ageText, 10);
-  return isNaN(num) ? null : num;
-}
-
-export function calculateTotalServiceYearsNumber(joiningDateStr?: string): number | null {
-  if (!joiningDateStr || typeof joiningDateStr !== 'string' || !joiningDateStr.trim()) return null;
-  const cleanStr = joiningDateStr.trim();
-  let startY: number, startM: number, startD: number;
-  if (cleanStr.includes('-')) {
-    const parts = cleanStr.split('T')[0].split('-');
-    if (parts.length !== 3) return null;
-    startY = parseInt(parts[0], 10);
-    startM = parseInt(parts[1], 10) - 1;
-    startD = parseInt(parts[2], 10);
-  } else if (cleanStr.includes('/')) {
-    const parts = cleanStr.split('/');
-    if (parts.length !== 3) return null;
-    startD = parseInt(parts[0], 10);
-    startM = parseInt(parts[1], 10) - 1;
-    startY = parseInt(parts[2], 10);
-  } else {
-    return null;
-  }
-  if (isNaN(startY) || isNaN(startM) || isNaN(startD)) return null;
-
-  const startDate = new Date(startY, startM, startD);
-  const now = new Date();
-  let years = now.getFullYear() - startY;
-  const monthDiff = now.getMonth() - startM;
-  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < startD)) {
-    years--;
-  }
-  return years < 0 ? null : years;
-}
 
 export async function handleExportEmployees(
   caller: ExportCaller,
   filters: any = {},
   selectedColumns: string[] = []
 ) {
-  if (!Array.isArray(selectedColumns) || selectedColumns.length === 0) {
-    throw { status: 400, message: 'At least one column must be selected for export.' };
-  }
-
-  // 1. Fetch all employees and farms from Firestore
+  // 1. Fetch all employees, farms, quotas, and leave data
   const [allEmps, allFarms] = await Promise.all([
     getAllEmployeesServer(caller.token),
     getAllFarmsServer(caller.token),
@@ -1312,85 +1259,33 @@ export async function handleExportEmployees(
 
   // 4. Apply filters
   const filtered = authorizedEmps.filter((emp) => {
-    // Farm filter
     if (reqFarm !== 'ALL' && (emp.farm || '').toLowerCase() !== reqFarm.toLowerCase()) {
       return false;
     }
 
-    // Designation filter
     const reqDesig = (filters.designation || 'ALL').trim();
     if (reqDesig !== 'ALL' && (emp.designation || '').toLowerCase() !== reqDesig.toLowerCase()) {
       return false;
     }
 
-    // Employment Status filter
     const reqEmpStatus = (filters.employmentStatus || 'ALL').trim();
     if (reqEmpStatus !== 'ALL' && (emp.employmentStatus || 'Active').toLowerCase() !== reqEmpStatus.toLowerCase()) {
       return false;
     }
 
-    // Duty / Leave Status filter
     const reqDutyStatus = (filters.employeeStatus || 'ALL').trim();
     if (reqDutyStatus !== 'ALL' && (emp.employeeStatus || '').toLowerCase() !== reqDutyStatus.toLowerCase()) {
       return false;
     }
 
-    // Employee ID filter
     const reqId = (filters.employeeId || '').trim().toLowerCase();
     if (reqId && !(emp.employeeId || '').toLowerCase().includes(reqId)) {
       return false;
     }
 
-    // Employee Name filter
     const reqName = (filters.employeeName || '').trim().toLowerCase();
     if (reqName && !(emp.employeeName || '').toLowerCase().includes(reqName)) {
       return false;
-    }
-
-    // Employment Type filter
-    const reqEmpType = (filters.employmentType || 'ALL').trim();
-    if (reqEmpType !== 'ALL' && (emp.employmentType || '').toLowerCase() !== reqEmpType.toLowerCase()) {
-      return false;
-    }
-
-    // Joining Date Range
-    const joinFrom = filters.joiningDateFrom ? String(filters.joiningDateFrom).trim().split('T')[0] : '';
-    const joinTo = filters.joiningDateTo ? String(filters.joiningDateTo).trim().split('T')[0] : '';
-    const empJoin = emp.joiningDate ? String(emp.joiningDate).trim().split('T')[0] : '';
-    if (joinFrom || joinTo) {
-      if (!empJoin) return false;
-      if (joinFrom && empJoin < joinFrom) return false;
-      if (joinTo && empJoin > joinTo) return false;
-    }
-
-    // Date of Birth Range
-    const dobFrom = filters.dobFrom ? String(filters.dobFrom).trim().split('T')[0] : '';
-    const dobTo = filters.dobTo ? String(filters.dobTo).trim().split('T')[0] : '';
-    const empDob = emp.dateOfBirth ? String(emp.dateOfBirth).trim().split('T')[0] : '';
-    if (dobFrom || dobTo) {
-      if (!empDob) return false;
-      if (dobFrom && empDob < dobFrom) return false;
-      if (dobTo && empDob > dobTo) return false;
-    }
-
-    // Age Range (Min / Max completed years)
-    const ageMin = filters.ageMin !== undefined && filters.ageMin !== '' && filters.ageMin !== null ? parseInt(String(filters.ageMin), 10) : null;
-    const ageMax = filters.ageMax !== undefined && filters.ageMax !== '' && filters.ageMax !== null ? parseInt(String(filters.ageMax), 10) : null;
-    if (ageMin !== null || ageMax !== null) {
-      const empAgeYears = calculateCompletedYearsAgeNumber(emp.dateOfBirth);
-      if (empAgeYears === null) return false;
-      if (ageMin !== null && empAgeYears < ageMin) return false;
-      if (ageMax !== null && empAgeYears > ageMax) return false;
-    }
-
-    // Total Service Range (Min / Max years)
-    const sMin = filters.serviceMinYears !== undefined && filters.serviceMinYears !== '' && filters.serviceMinYears !== null ? parseInt(String(filters.serviceMinYears), 10) : null;
-    const sMax = filters.serviceMaxYears !== undefined && filters.serviceMaxYears !== '' && filters.serviceMaxYears !== null ? parseInt(String(filters.serviceMaxYears), 10) : null;
-    if (sMin !== null || sMax !== null) {
-      const empServiceYears = calculateTotalServiceYearsNumber(emp.joiningDate);
-      if (empServiceYears === null) return false;
-      if (sMin !== null && empServiceYears < sMin) return false;
-      if (sMax !== null && empServiceYears > sMax) return false;
     }
 
     return true;
@@ -1403,72 +1298,68 @@ export async function handleExportEmployees(
     };
   }
 
-  // 5. Build Column Ordering according to EXPORTABLE_FIELDS_SEQUENCE
-  const selectedSet = new Set(selectedColumns);
-  const activeColumns = EXPORTABLE_FIELDS_SEQUENCE.filter((col) => selectedSet.has(col.key));
-
-  if (activeColumns.length === 0) {
-    throw { status: 400, message: 'At least one valid column must be selected for export.' };
-  }
-
-  // 6. Construct Headers and Data Rows
+  const activeColumns = EXPORTABLE_FIELDS_SEQUENCE;
   const headers = activeColumns.map((col) => col.header);
+
+  const cleanVal = (val: string | null | undefined): string => {
+    if (!val || val === 'Not Available' || val === '—' || val === 'N/A' || val === 'NULL' || val === 'UNDEFINED') {
+      return '';
+    }
+    return String(val).trim();
+  };
+
   const rows = filtered.map((emp) => {
     return activeColumns.map((col) => {
       switch (col.key) {
-        case 'employeeId':
-          return emp.employeeId || '—';
-        case 'employeeName':
-          return emp.employeeName || '—';
-        case 'fatherName':
-          return emp.fatherName || '—';
-        case 'designation':
-          return emp.designation || '—';
-        case 'farm':
-          return farmMap.get((emp.farm || '').toLowerCase()) || emp.farm || '—';
-        case 'joiningDate':
-          return emp.joiningDate ? String(emp.joiningDate).split('T')[0] : '—';
-        case 'dateOfBirth':
-          return emp.dateOfBirth ? String(emp.dateOfBirth).split('T')[0] : '—';
-        case 'lastTransferDate':
-          return emp.lastTransferDate || emp.transferDate ? String(emp.lastTransferDate || emp.transferDate).split('T')[0] : '—';
-        case 'cnicNumber':
-          return emp.cnicNumber || '—';
-        case 'cnicExpiryDate':
-          return emp.cnicExpiryDate ? String(emp.cnicExpiryDate).split('T')[0] : '—';
-        case 'location':
-          return emp.location || '—';
-        case 'mobileNumber':
-          return emp.mobileNumber || '—';
-        case 'employmentStatus':
-          return emp.employmentStatus || 'Active';
         case 'employeeStatus':
-          return emp.employeeStatus || 'Present/Active';
-        case 'createdDate':
-          return emp.createdDate ? String(emp.createdDate).split('T')[0] : '—';
-        case 'totalService':
-          return calculateTotalService(emp.joiningDate);
-        case 'employeeAge':
-          return calculateCompletedYearsAge(emp.dateOfBirth);
+          return cleanVal(emp.employeeStatus || emp.employmentStatus) || 'Active';
+        case 'dutyStatus':
+          return cleanVal(emp.dutyStatus) || 'Present on Duty';
+        case 'employeeId':
+          return cleanVal(emp.employeeId);
+        case 'employeeName':
+          return cleanVal(emp.employeeName);
+        case 'fatherName':
+          return cleanVal(emp.fatherName);
+        case 'designation':
+          return cleanVal(emp.designation);
+        case 'farm':
+          return cleanVal(farmMap.get((emp.farm || '').toLowerCase())) || cleanVal(emp.farm);
+        case 'joiningDate':
+          return cleanVal(emp.joiningDate ? String(emp.joiningDate).split('T')[0] : '');
+        case 'dateOfBirth':
+          return cleanVal(emp.dateOfBirth ? String(emp.dateOfBirth).split('T')[0] : '');
+        case 'lastTransferDate':
+          return cleanVal(emp.lastTransferDate || emp.transferDate ? String(emp.lastTransferDate || emp.transferDate).split('T')[0] : '');
+        case 'cnicNumber':
+          return cleanVal(emp.cnicNumber);
+        case 'cnicExpiryDate':
+          return cleanVal(emp.cnicExpiryDate ? String(emp.cnicExpiryDate).split('T')[0] : '');
+        case 'location':
+          return cleanVal(emp.location);
+        case 'mobileNumber':
+          return cleanVal(emp.mobileNumber);
+        case 'alRemainingBalance':
+        case 'clRemainingBalance':
+        case 'slRemainingBalance':
+          return '';
         default:
-          return (emp as any)[col.key] || '—';
+          return (emp as any)[col.key] || '';
       }
     });
   });
 
-  // 7. Create Excel Worksheet & Workbook
   const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-
   worksheet['!cols'] = activeColumns.map((col) => ({
     wch: Math.max(col.header.length + 4, 16),
   }));
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Employees');
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'All Employees');
 
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
   const dateStr = new Date().toISOString().split('T')[0];
-  const filename = `Employees_Export_${dateStr}.xlsx`;
+  const filename = `All_Employees_Export_${dateStr}.xlsx`;
 
   return {
     success: true,
@@ -1477,4 +1368,5 @@ export async function handleExportEmployees(
     recordCount: filtered.length,
   };
 }
+
 
