@@ -58,7 +58,12 @@ import {
   Check,
   Search,
   Loader2,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
+
+export type SortColumn = 'employeeId' | 'employeeName' | 'farm' | 'designation' | 'joiningDate' | 'totalService' | 'age';
 
 export interface BulkImportProgress {
   status: 'idle' | 'ready' | 'importing' | 'completed' | 'completed_with_errors' | 'failed';
@@ -243,6 +248,30 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const [joiningDateFrom, setJoiningDateFrom] = useState('');
   const [joiningDateTo, setJoiningDateTo] = useState('');
 
+  // Table Column Sorting State (Default: Employee ID ascending)
+  const [sortColumn, setSortColumn] = useState<SortColumn>('employeeId');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+
+  const handleSort = (col: SortColumn) => {
+    if (sortColumn === col) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortColumn(col);
+      setSortDirection('asc');
+    }
+  };
+
+  const renderSortIcon = (col: SortColumn) => {
+    if (sortColumn !== col) {
+      return <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
+    }
+    return sortDirection === 'asc' ? (
+      <ArrowUp className="w-3.5 h-3.5 text-blue-600 font-bold shrink-0" />
+    ) : (
+      <ArrowDown className="w-3.5 h-3.5 text-blue-600 font-bold shrink-0" />
+    );
+  };
+
   const getFarmDisplayName = (farmIdOrName: string) => {
     if (!farmIdOrName) return '-';
     const found = farms.find(
@@ -312,6 +341,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     employeeStatus: 'Active',
     employmentStatus: 'Active',
   });
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Delete Confirmation Modal
   const [employeeToDelete, setEmployeeToDelete] = useState<Employee | null>(null);
@@ -616,7 +646,24 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   // Edit Employee Profile
   const handleSaveEditProfile = async () => {
-    if (!editingEmployee) return;
+    if (!editingEmployee || isSavingEdit) return;
+
+    if (!editForm.employeeName.trim()) {
+      setNotification({ type: 'error', text: 'Employee Name is required.' });
+      return;
+    }
+    if (!editForm.designation.trim()) {
+      setNotification({ type: 'error', text: 'Designation is required.' });
+      return;
+    }
+    if (!editForm.joiningDate.trim()) {
+      setNotification({ type: 'error', text: 'Joining Date is required.' });
+      return;
+    }
+
+    setIsSavingEdit(true);
+    setNotification(null);
+
     try {
       const cnicExpParsed = parseFlexibleDate(editForm.cnicExpiryDate ? editForm.cnicExpiryDate.trim() : '');
       const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (editForm.cnicExpiryDate ? editForm.cnicExpiryDate.trim() : '');
@@ -641,7 +688,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       setEditingEmployee(null);
       await loadAllData();
     } catch (err: any) {
+      console.error('Error saving employee profile:', err);
       setNotification({ type: 'error', text: 'Failed to update employee profile: ' + (err.message || '') });
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -1419,6 +1469,44 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     return matchesSearch && matchesFarm && matchesDesig && matchesEmpStatus && matchesDutyStatus && matchesDob && matchesJoining;
   });
 
+  const compareEmployeeIds = (idA: string, idB: string) => {
+    const cleanA = (idA || '').trim();
+    const cleanB = (idB || '').trim();
+    if (/^\d+$/.test(cleanA) && /^\d+$/.test(cleanB)) {
+      return parseInt(cleanA, 10) - parseInt(cleanB, 10);
+    }
+    return cleanA.localeCompare(cleanB, undefined, { numeric: true, sensitivity: 'base' });
+  };
+
+  const sortedEmployees = React.useMemo(() => {
+    return [...filteredEmployees].sort((a, b) => {
+      let comparison = 0;
+      if (sortColumn === 'employeeId') {
+        comparison = compareEmployeeIds(a.employeeId, b.employeeId);
+      } else if (sortColumn === 'employeeName') {
+        comparison = (a.employeeName || '').localeCompare(b.employeeName || '', undefined, { sensitivity: 'base' });
+      } else if (sortColumn === 'farm') {
+        comparison = getFarmDisplayName(a.farm).localeCompare(getFarmDisplayName(b.farm), undefined, { sensitivity: 'base' });
+      } else if (sortColumn === 'designation') {
+        comparison = (a.designation || '').localeCompare(b.designation || '', undefined, { sensitivity: 'base' });
+      } else if (sortColumn === 'joiningDate') {
+        const timeA = a.joiningDate ? new Date(a.joiningDate).getTime() || 0 : 0;
+        const timeB = b.joiningDate ? new Date(b.joiningDate).getTime() || 0 : 0;
+        comparison = timeA - timeB;
+      } else if (sortColumn === 'totalService') {
+        const timeA = a.joiningDate ? new Date(a.joiningDate).getTime() || 0 : Date.now();
+        const timeB = b.joiningDate ? new Date(b.joiningDate).getTime() || 0 : Date.now();
+        comparison = timeB - timeA;
+      } else if (sortColumn === 'age') {
+        const dobA = a.dateOfBirth ? new Date(a.dateOfBirth).getTime() || 0 : Date.now();
+        const dobB = b.dateOfBirth ? new Date(b.dateOfBirth).getTime() || 0 : Date.now();
+        comparison = dobB - dobA;
+      }
+
+      return sortDirection === 'asc' ? comparison : -comparison;
+    });
+  }, [filteredEmployees, sortColumn, sortDirection, farms]);
+
   const selectedEmployee = selectedEmployeeId
     ? employees.find((e) => e.employeeId === selectedEmployeeId) || null
     : null;
@@ -1785,14 +1873,77 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               <table className="w-full text-left text-xs text-slate-700 border-collapse">
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] border-b border-slate-200">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Employee ID</th>
-                    <th className="px-4 py-3 font-semibold">Employee Name</th>
-                    <th className="px-4 py-3 font-semibold">Farm Name</th>
-                    <th className="px-4 py-3 font-semibold">Designation</th>
-                    <th className="px-4 py-3 font-semibold">Employee Joining Date</th>
-                    <th className="px-4 py-3 font-semibold">Total Service</th>
-                    <th className="px-4 py-3 font-semibold">Age</th>
-                    <th className="px-4 py-3 font-semibold text-right">Action</th>
+                    <th
+                      onClick={() => handleSort('employeeId')}
+                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
+                      title="Click to sort by Employee ID"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span>Employee ID</span>
+                        {renderSortIcon('employeeId')}
+                      </div>
+                    </th>
+                    <th
+                      onClick={() => handleSort('employeeName')}
+                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
+                      title="Click to sort by Name"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span>Name</span>
+                        {renderSortIcon('employeeName')}
+                      </div>
+                    </th>
+                    <th
+                      onClick={() => handleSort('farm')}
+                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
+                      title="Click to sort by Farm"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span>Farm</span>
+                        {renderSortIcon('farm')}
+                      </div>
+                    </th>
+                    <th
+                      onClick={() => handleSort('designation')}
+                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
+                      title="Click to sort by Designation"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span>Designation</span>
+                        {renderSortIcon('designation')}
+                      </div>
+                    </th>
+                    <th
+                      onClick={() => handleSort('joiningDate')}
+                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
+                      title="Click to sort by Joining Date"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span>Joining Date</span>
+                        {renderSortIcon('joiningDate')}
+                      </div>
+                    </th>
+                    <th
+                      onClick={() => handleSort('totalService')}
+                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
+                      title="Click to sort by Total Service"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span>Total Service</span>
+                        {renderSortIcon('totalService')}
+                      </div>
+                    </th>
+                    <th
+                      onClick={() => handleSort('age')}
+                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
+                      title="Click to sort by Age"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span>Age</span>
+                        {renderSortIcon('age')}
+                      </div>
+                    </th>
+                    <th className="px-4 py-3 font-semibold text-right select-none">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1802,14 +1953,14 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                         Loading employee records...
                       </td>
                     </tr>
-                  ) : filteredEmployees.length === 0 ? (
+                  ) : sortedEmployees.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
                         No employees found matching the specified filters.
                       </td>
                     </tr>
                   ) : (
-                    filteredEmployees.map((emp) => {
+                    sortedEmployees.map((emp) => {
                       return (
                         <tr
                           key={emp.employeeId}
@@ -1843,7 +1994,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-semibold text-xs transition cursor-pointer shadow-2xs border border-blue-200 hover:border-blue-600"
                               >
                                 <Eye className="w-3.5 h-3.5" />
-                                <span>View Profile</span>
+                                <span>Profile</span>
                               </button>
                               <button
                                 type="button"
@@ -1867,7 +2018,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               </table>
             </div>
             <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500 flex items-center justify-between">
-              <span>Showing {filteredEmployees.length} of {employees.length} employees (Click any row to view profile)</span>
+              <span>Showing {sortedEmployees.length} of {employees.length} employees (Click any row to view profile)</span>
               <span>K&N's GP Poultry Farm Record System</span>
             </div>
           </div>
@@ -1877,89 +2028,21 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       {/* SUB-VIEW 1B: SELECTED EMPLOYEE PROFILE (BIO DATA & TRANSFER TABS) */}
       {activeSubTab === 'list' && selectedEmployee && !editingEmployee && (
         <div className="space-y-5 animate-fadeIn">
-          {/* Top Breadcrumb & Back Button */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2">
+          {/* Top Back Button */}
+          <div className="pb-1">
             <button
               type="button"
               onClick={handleBackToEmployeeList}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer w-fit"
             >
               <ArrowLeft className="w-4 h-4 text-slate-500" />
-              <span>Back to Employee Directory</span>
+              <span>Back</span>
             </button>
-
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <span>Employee Directory</span>
-              <span>/</span>
-              <span className="font-semibold text-slate-900">{selectedEmployee.employeeName} ({selectedEmployee.employeeId})</span>
-            </div>
           </div>
 
-          {/* Selected Employee Summary Card */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-bold text-xl shadow-xs">
-                  {selectedEmployee.employeeName ? selectedEmployee.employeeName.charAt(0).toUpperCase() : 'E'}
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-extrabold text-slate-900">{selectedEmployee.employeeName}</h2>
-                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
-                      {selectedEmployee.employeeId}
-                    </span>
-                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
-                      (selectedEmployee.employeeStatus || selectedEmployee.employmentStatus) === 'Inactive'
-                        ? 'bg-rose-50 text-rose-700 border-rose-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    }`}>
-                      Status: {selectedEmployee.employeeStatus || selectedEmployee.employmentStatus || 'Active'}
-                    </span>
-                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
-                      (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'On Leave'
-                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                        : (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'Overdue'
-                        ? 'bg-rose-50 text-rose-700 border-rose-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    }`}>
-                      Duty: {selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string) || 'Present / On Duty'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 mt-1">
-                    <span className="flex items-center gap-1 font-medium text-slate-700">
-                      <Briefcase className="w-3.5 h-3.5 text-slate-400" />
-                      {selectedEmployee.designation || 'Unassigned Designation'}
-                    </span>
-                    <span className="flex items-center gap-1 font-medium text-slate-700">
-                      <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                      {getFarmDisplayName(selectedEmployee.farm)} ({selectedEmployee.farm})
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Two Tabs Navigation */}
-              <div className="flex items-center gap-1.5 p-1 bg-slate-100 border border-slate-200 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setDetailsTab('biodata')}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    detailsTab === 'biodata'
-                      ? 'bg-white text-blue-700 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>Employee Bio Data</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* TAB 1: EMPLOYEE BIO DATA */}
-          {detailsTab === 'biodata' && (
-            <div className="space-y-5 animate-fadeIn">
-              {/* Bio Data Action Bar (Edit Employee & Delete Employee inside Bio Data tab) */}
+          {/* Main Employee Master Bio Data Section */}
+          <div className="space-y-5">
+            {/* Bio Data Action Bar (Edit Employee & Delete Employee inside Bio Data tab) */}
               <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">Employee Master Bio Data</h3>
@@ -2298,7 +2381,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 </div>
               </div>
             </div>
-          )}
         </div>
       )}
 
@@ -2311,7 +2393,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 <button
                   type="button"
                   onClick={() => setEditingEmployee(null)}
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+                  disabled={isSavingEdit}
+                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Back to All Employees"
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -2329,23 +2412,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     Edit Employee Profile
                   </h2>
                 </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingEmployee(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveEditProfile}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
-                >
-                  Save Changes
-                </button>
               </div>
             </div>
 
@@ -2533,8 +2599,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3 pt-6 border-t border-slate-200">
               <button
                 type="button"
+                disabled={isSavingEdit}
                 onClick={() => setEditingEmployee(null)}
-                className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
+                className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Cancel & Back to All Employees</span>
@@ -2543,18 +2610,29 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               <div className="w-full sm:w-auto flex items-center justify-end gap-3">
                 <button
                   type="button"
+                  disabled={isSavingEdit}
                   onClick={() => setEditingEmployee(null)}
-                  className="px-4 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
+                  disabled={isSavingEdit}
                   onClick={handleSaveEditProfile}
-                  className="flex items-center justify-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed min-w-[140px]"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Save Changes</span>
+                  {isSavingEdit ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                      <span>Saving Changes...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Save Changes</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>
