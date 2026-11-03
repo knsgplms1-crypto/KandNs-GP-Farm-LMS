@@ -501,8 +501,19 @@ export const LeaveTypesModule: React.FC = () => {
         await commitChunkedOperations(db, migrationOps, 15, 150);
       }
 
-      list.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
-      setLeaveTypes(list);
+      // Deduplicate leave types by leaveTypeId
+      const seenIds = new Set<string>();
+      const uniqueList: LeaveType[] = [];
+      for (const lt of list) {
+        const tid = (lt.leaveTypeId || '').trim();
+        if (tid && !seenIds.has(tid)) {
+          seenIds.add(tid);
+          uniqueList.push(lt);
+        }
+      }
+
+      uniqueList.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+      setLeaveTypes(uniqueList);
     } catch (err: any) {
       console.error('Failed to load leave types:', err);
       setNotification({ type: 'error', text: 'Failed to load Leave Types: ' + (err.message || '') });
@@ -837,7 +848,7 @@ export const LeaveTypesModule: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredList.map((lt, idx) => (
-                <tr key={lt.leaveTypeId} className="hover:bg-slate-50/80 transition">
+                <tr key={`${lt.leaveTypeId}-${idx}`} className="hover:bg-slate-50/80 transition">
                   <td className="py-3 px-4 text-slate-400 font-mono text-[11px] text-center">
                     {lt.displayOrder || idx + 1}
                   </td>

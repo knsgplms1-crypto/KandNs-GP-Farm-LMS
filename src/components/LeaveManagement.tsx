@@ -114,8 +114,19 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
         });
       }
 
-      ltList.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
-      setLeaveTypes(ltList.filter((lt) => lt.status === 'Active'));
+      // Deduplicate leave types by leaveTypeId to guarantee unique keys across all submodules
+      const seenLtIds = new Set<string>();
+      const uniqueLtList: LeaveType[] = [];
+      for (const lt of ltList) {
+        const tid = (lt.leaveTypeId || '').trim();
+        if (tid && !seenLtIds.has(tid)) {
+          seenLtIds.add(tid);
+          uniqueLtList.push(lt);
+        }
+      }
+
+      uniqueLtList.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+      setLeaveTypes(uniqueLtList.filter((lt) => lt.status === 'Active'));
 
       // 3. Employees
       const empSnap = await getDocs(collection(db, 'Employees'));
@@ -174,14 +185,13 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     setActiveTab('assign');
   };
 
-  // Submodule definitions in exact specified order (Leave Balances is #1)
+  // Submodule definitions in exact specified order
   const SUBMODULES = [
-    { id: 'balance' as const, label: '1. Leave Balances', icon: Scale },
-    { id: 'assign' as const, label: '2. Assign Leave', icon: PlusCircle },
-    { id: 'active_leaves' as const, label: '3. Leaves Without Closure', icon: Clock },
-    { id: 'transactions' as const, label: '4. Leaves Transactions', icon: History },
-    { id: 'closure' as const, label: '5. Leave Return Closure', icon: CheckSquare },
-    { id: 'islamic_events' as const, label: '6. Islamic Holiday Events', icon: Moon },
+    { id: 'assign' as const, label: 'Assign Leave', icon: PlusCircle },
+    { id: 'balance' as const, label: 'Leave Balances', icon: Scale },
+    { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock },
+    { id: 'transactions' as const, label: 'Leave Transactions', icon: History },
+    { id: 'islamic_events' as const, label: 'Islamic Holiday Events', icon: Moon },
   ];
 
   return (
@@ -245,7 +255,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
       {/* Sub-Modules Navigation Tabs */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
           {SUBMODULES.map((sub) => {
             const Icon = sub.icon;
             const isActive = activeTab === sub.id;
@@ -256,10 +266,8 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
                 type="button"
                 onClick={() => {
                   setActiveTab(sub.id);
-                  if (sub.id !== 'closure') {
-                    setClosurePreselectId(undefined);
-                    setClosureSourceTab(null);
-                  }
+                  setClosurePreselectId(undefined);
+                  setClosureSourceTab(null);
                 }}
                 className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
                   isActive

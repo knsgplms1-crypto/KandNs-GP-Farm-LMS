@@ -90,6 +90,8 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 interface LeaveBalancesModuleProps {
@@ -206,6 +208,24 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   const [dateOfReturnTo, setDateOfReturnTo] = useState('');
   const [minDaysOnDuty, setMinDaysOnDuty] = useState<string>('');
   const [maxDaysOnDuty, setMaxDaysOnDuty] = useState<string>('');
+
+  // Pagination State for Leave Balances Table (100 records per page)
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const pageSize = 100;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    searchQuery,
+    farmFilter,
+    designationFilter,
+    statusFilter,
+    dateOfReturnFrom,
+    dateOfReturnTo,
+    minDaysOnDuty,
+    maxDaysOnDuty,
+    selectedFY,
+  ]);
 
   // Main Excel Export Modal State
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -2097,129 +2117,173 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         </div>
       </div>
 
-      {/* Employee Data Table (Single table, no pagination, page scrolls naturally) */}
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-          <span className="text-xs font-bold text-slate-700">
-            Active Staff Roster ({sortedFilteredEmployees.length} Employee{sortedFilteredEmployees.length === 1 ? '' : 's'})
-          </span>
-          <span className="text-[11px] font-mono text-slate-400">
-            Financial Year: {selectedFY}
-          </span>
-        </div>
+      {/* Employee Data Table */}
+      {(() => {
+        const totalBalanceRecords = sortedFilteredEmployees.length;
+        const totalBalancePages = Math.ceil(totalBalanceRecords / pageSize) || 1;
+        const validBalanceCurrentPage = Math.min(Math.max(1, currentPage), totalBalancePages);
+        const startIdx = (validBalanceCurrentPage - 1) * pageSize;
+        const paginatedEmployees = sortedFilteredEmployees.slice(startIdx, startIdx + pageSize);
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs" style={{ tableLayout: 'auto' }}>
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold select-none">
-                {renderSortHeader('employeeId', 'Employee ID', 'left', 'w-32 whitespace-nowrap')}
-                {renderSortHeader('employeeName', 'Employee Name', 'left', 'w-48')}
-                {renderSortHeader('farm', 'Farm', 'left', 'w-32')}
-                {renderSortHeader('designation', 'Designation', 'left', 'w-44')}
-                {renderSortHeader('alRemaining', 'AL Balance', 'right', 'w-28 whitespace-nowrap')}
-                {renderSortHeader('clRemaining', 'CL Balance', 'right', 'w-28 whitespace-nowrap')}
-                {renderSortHeader('slRemaining', 'SL Balance', 'right', 'w-28 whitespace-nowrap')}
-                <th className="px-3.5 py-3 text-center whitespace-nowrap w-44 cursor-default text-slate-600 font-bold">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-800">
-              {sortedFilteredEmployees.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
-                    No active employees match the selected filter criteria.
-                  </td>
-                </tr>
-              ) : (
-                sortedFilteredEmployees.map((emp) => {
-                  const cardBalances = employeeCardBalancesMap.get(emp.employeeId) || getEmployeeCardLeaveBalances(emp);
+        return (
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+              <span className="text-xs font-bold text-slate-700">
+                Active Staff Roster ({totalBalanceRecords} Employee{totalBalanceRecords === 1 ? '' : 's'})
+              </span>
+              <span className="text-[11px] font-mono text-slate-400">
+                Financial Year: {selectedFY}
+              </span>
+            </div>
 
-                  return (
-                    <tr key={emp.employeeId} className="hover:bg-slate-50/80 transition">
-                      {/* 1. Employee ID */}
-                      <td className="px-3.5 py-3 font-mono font-bold text-blue-600 whitespace-nowrap">
-                        {emp.employeeId}
-                      </td>
-
-                      {/* 2. Employee Name */}
-                      <td className="px-3 py-3 font-bold text-slate-900 break-words">
-                        {emp.employeeName}
-                      </td>
-
-                      {/* 3. Farm */}
-                      <td className="px-3 py-3 text-slate-600 break-words">
-                        {emp.farm}
-                      </td>
-
-                      {/* 4. Designation */}
-                      <td className="px-3 py-3 text-slate-600 break-words">
-                        {emp.designation}
-                      </td>
-
-                      {/* 5. AL Balance */}
-                      <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
-                        {cardBalances.isALConfigured ? (
-                          <span className="font-extrabold text-blue-900 text-sm">
-                            {cardBalances.alRemaining}
-                          </span>
-                        ) : (
-                          <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                            Quota Not Configured
-                          </span>
-                        )}
-                      </td>
-
-                      {/* 6. CL Balance */}
-                      <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
-                        {cardBalances.isCLConfigured ? (
-                          <span className="font-extrabold text-blue-900 text-sm">
-                            {cardBalances.clRemaining}
-                          </span>
-                        ) : (
-                          <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                            Quota Not Configured
-                          </span>
-                        )}
-                      </td>
-
-                      {/* 7. SL Balance */}
-                      <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
-                        {cardBalances.isSLConfigured ? (
-                          <span className="font-extrabold text-blue-900 text-sm">
-                            {cardBalances.slRemaining}
-                          </span>
-                        ) : (
-                          <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                            Quota Not Configured
-                          </span>
-                        )}
-                      </td>
-
-                      {/* 8. Actions */}
-                      <td className="px-3.5 py-3 whitespace-nowrap text-center">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenBalanceDetail(emp, selectedFY)}
-                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px] whitespace-nowrap"
-                          >
-                            Balance Detail
-                          </button>
-                          <button
-                            type="button"
-                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px] whitespace-nowrap"
-                          >
-                            Leave Card
-                          </button>
-                        </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs" style={{ tableLayout: 'auto' }}>
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold select-none">
+                    {renderSortHeader('employeeId', 'Employee ID', 'left', 'w-32 whitespace-nowrap')}
+                    {renderSortHeader('employeeName', 'Employee Name', 'left', 'w-48')}
+                    {renderSortHeader('farm', 'Farm', 'left', 'w-32')}
+                    {renderSortHeader('designation', 'Designation', 'left', 'w-44')}
+                    {renderSortHeader('alRemaining', 'AL Balance', 'right', 'w-28 whitespace-nowrap')}
+                    {renderSortHeader('clRemaining', 'CL Balance', 'right', 'w-28 whitespace-nowrap')}
+                    {renderSortHeader('slRemaining', 'SL Balance', 'right', 'w-28 whitespace-nowrap')}
+                    <th className="px-3.5 py-3 text-center whitespace-nowrap w-32 cursor-default text-slate-600 font-bold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-800">
+                  {paginatedEmployees.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                        No active employees match the selected filter criteria.
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                  ) : (
+                    paginatedEmployees.map((emp) => {
+                      const cardBalances = employeeCardBalancesMap.get(emp.employeeId) || getEmployeeCardLeaveBalances(emp);
+
+                      return (
+                        <tr key={emp.employeeId} className="hover:bg-slate-50/80 transition">
+                          {/* 1. Employee ID */}
+                          <td className="px-3.5 py-3 font-mono font-bold text-blue-600 whitespace-nowrap">
+                            {emp.employeeId}
+                          </td>
+
+                          {/* 2. Employee Name */}
+                          <td className="px-3 py-3 font-bold text-slate-900 break-words">
+                            {emp.employeeName}
+                          </td>
+
+                          {/* 3. Farm */}
+                          <td className="px-3 py-3 text-slate-600 break-words">
+                            {emp.farm}
+                          </td>
+
+                          {/* 4. Designation */}
+                          <td className="px-3 py-3 text-slate-600 break-words">
+                            {emp.designation}
+                          </td>
+
+                          {/* 5. AL Balance */}
+                          <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
+                            {cardBalances.isALConfigured ? (
+                              <span className="font-extrabold text-blue-900 text-sm">
+                                {cardBalances.alRemaining}
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                Quota Not Configured
+                              </span>
+                            )}
+                          </td>
+
+                          {/* 6. CL Balance */}
+                          <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
+                            {cardBalances.isCLConfigured ? (
+                              <span className="font-extrabold text-blue-900 text-sm">
+                                {cardBalances.clRemaining}
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                Quota Not Configured
+                              </span>
+                            )}
+                          </td>
+
+                          {/* 7. SL Balance */}
+                          <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
+                            {cardBalances.isSLConfigured ? (
+                              <span className="font-extrabold text-blue-900 text-sm">
+                                {cardBalances.slRemaining}
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                Quota Not Configured
+                              </span>
+                            )}
+                          </td>
+
+                          {/* 8. Actions (Leave Card button removed per Change 1.2) */}
+                          <td className="px-3.5 py-3 whitespace-nowrap text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenBalanceDetail(emp, selectedFY)}
+                                className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px] whitespace-nowrap"
+                              >
+                                Balance Detail
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination Footer */}
+            <div className="bg-slate-50 border-t border-slate-200 px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-700">
+                  Total Active Staff: <strong className="font-mono text-blue-700">{totalBalanceRecords}</strong>
+                </span>
+                {totalBalanceRecords > 0 && (
+                  <span className="text-[11px] text-slate-400">
+                    (Showing {startIdx + 1} - {Math.min(startIdx + pageSize, totalBalanceRecords)} of {totalBalanceRecords})
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={validBalanceCurrentPage <= 1}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </button>
+
+                <span className="font-mono font-bold text-slate-800 text-[11px] px-2 py-1 bg-white border border-slate-200 rounded-md shadow-2xs">
+                  Page {validBalanceCurrentPage} of {totalBalancePages}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.min(totalBalancePages, p + 1))}
+                  disabled={validBalanceCurrentPage >= totalBalancePages}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* MAIN LEAVE BALANCES EXCEL EXPORT MODAL */}
