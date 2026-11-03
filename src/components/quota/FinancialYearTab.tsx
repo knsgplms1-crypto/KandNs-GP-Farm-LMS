@@ -34,6 +34,8 @@ interface FinancialYearTabProps {
   isGuest: boolean;
   userName: string;
   onRefreshData: () => Promise<void>;
+  onUpdateFinancialYears?: (updatedList: FinancialYear[], newSelectedFYId?: string) => void;
+  onDeleteFinancialYear?: (deletedId: string) => void;
 }
 
 export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
@@ -45,6 +47,8 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
   isPM,
   userName,
   onRefreshData,
+  onUpdateFinancialYears,
+  onDeleteFinancialYear,
 }) => {
   const [showModal, setShowModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -188,7 +192,31 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
       });
 
       setShowModal(false);
-      await onRefreshData();
+
+      if (onUpdateFinancialYears) {
+        let updatedFYList = [...financialYears];
+        if (formData.status === 'Current') {
+          updatedFYList = updatedFYList.map((f) => {
+            if (f.status === 'Current' && f.id !== cleanId) {
+              return {
+                ...f,
+                status: (f.endDate < now.split('T')[0] ? 'Closed' : 'Upcoming') as 'Closed' | 'Upcoming',
+                lastUpdated: now,
+              };
+            }
+            return f;
+          });
+        }
+        const existingIdx = updatedFYList.findIndex((f) => f.id === cleanId);
+        if (existingIdx >= 0) {
+          updatedFYList[existingIdx] = fyDocData;
+        } else {
+          updatedFYList.push(fyDocData);
+        }
+        onUpdateFinancialYears(updatedFYList, formData.status === 'Current' ? cleanId : undefined);
+      } else {
+        await onRefreshData();
+      }
     } catch (err: any) {
       console.error('Failed to save financial year:', err);
       setModalError('Failed to save financial year: ' + (err.message || ''));
@@ -220,8 +248,14 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
         type: 'success',
         text: `Financial Year "${deletingFY.yearName}" deleted successfully.`,
       });
+      const idToDelete = deletingFY.id;
       setDeletingFY(null);
-      await onRefreshData();
+
+      if (onDeleteFinancialYear) {
+        onDeleteFinancialYear(idToDelete);
+      } else {
+        await onRefreshData();
+      }
     } catch (err: any) {
       setNotification({ type: 'error', text: 'Failed to delete: ' + (err.message || '') });
     } finally {

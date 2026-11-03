@@ -27,6 +27,9 @@ import {
   Calendar,
   Loader2,
   RefreshCw,
+  ShieldAlert,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 import { INITIAL_DEFAULT_FINANCIAL_YEARS } from './quota/quotaUtils';
 import { reconcileEmployeeQuotasList } from '../utils/leaveCalculations';
@@ -35,6 +38,16 @@ import { QuotaDashboardTab } from './quota/QuotaDashboardTab';
 import { EmployeeQuotaSetupTab } from './quota/EmployeeQuotaSetupTab';
 import { CarryForwardTab } from './quota/CarryForwardTab';
 import { FinancialYearTab } from './quota/FinancialYearTab';
+
+// In-memory module cache for static master collections within active session
+interface StaticMasterDataCache {
+  farms: Farm[];
+  designations: Designation[];
+  leaveTypes: LeaveType[];
+  cachedAt: number;
+}
+let staticMasterCache: StaticMasterDataCache | null = null;
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 export const QuotaManagement: React.FC = () => {
   const { userProfile } = useAuth();
@@ -62,9 +75,12 @@ export const QuotaManagement: React.FC = () => {
   const [carryForwardRecords, setCarryForwardRecords] = useState<CarryForwardRecord[]>([]);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
   const [selectedFYId, setSelectedFYId] = useState<string>('');
-  const [loading, setLoading] = useState(true);
 
-  // One-time Orphaned Quota Data Cleanup State
+  // Independent Granular Loading States
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Controlled Orphaned Quota Data Cleanup State
   const [cleanupResult, setCleanupResult] = useState<{
     eqDeleted: number;
     eqsDeleted: number;
@@ -76,11 +92,94 @@ export const QuotaManagement: React.FC = () => {
   } | null>(null);
   const [cleaningUp, setCleaningUp] = useState(false);
 
+  // Targeted State Updates — Update only affected entities without unmounting or full reload
+  const handleUpdateEmployeeQuota = (setupData: EmployeeQuotaSetup, updatedQuotas: EmployeeQuota[]) => {
+    setQuotaSetups((prev) => {
+      const idx = prev.findIndex((s) => s.id === setupData.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = setupData;
+        return next;
+      }
+      return [...prev, setupData];
+    });
+
+    setQuotas((prev) => {
+      const map = new Map(prev.map((q) => [q.id, q]));
+      for (const uq of updatedQuotas) {
+        map.set(uq.id, uq);
+      }
+      return Array.from(map.values());
+    });
+  };
+
+  const handleUpdateCarryForward = (newCFRecords: CarryForwardRecord[], updatedTargetQuotas: EmployeeQuota[]) => {
+    setCarryForwardRecords((prev) => {
+      const map = new Map(prev.map((r) => [r.id, r]));
+      for (const r of newCFRecords) {
+        map.set(r.id, r);
+      }
+      return Array.from(map.values());
+    });
+
+    setQuotas((prev) => {
+      const map = new Map(prev.map((q) => [q.id, q]));
+      for (const tq of updatedTargetQuotas) {
+        map.set(tq.id, tq);
+      }
+      return Array.from(map.values());
+    });
+  };
+
+  const handleUpdateFinancialYears = (updatedFYList: FinancialYear[], newSelectedFYId?: string) => {
+    setFinancialYears(updatedFYList);
+    if (newSelectedFYId) {
+      setSelectedFYId(newSelectedFYId);
+    }
+  };
+
+  const handleDeleteFinancialYear = (deletedFYId: string) => {
+    setFinancialYears((prev) => {
+      const filtered = prev.filter((f) => f.id !== deletedFYId);
+      if (selectedFYId === deletedFYId) {
+        const current = filtered.find((f) => f.status === 'Current') || filtered[0];
+        if (current) setSelectedFYId(current.id);
+      }
+      return filtered;
+    });
+  };
+
+  const handleResetEmployeeQuota = (
+    employeeId: string,
+    fyId: string,
+    resetQuotasList: EmployeeQuota[],
+    resetSetup: EmployeeQuotaSetup
+  ) => {
+    setQuotaSetups((prev) => {
+      const idx = prev.findIndex((s) => s.id === resetSetup.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = resetSetup;
+        return next;
+      }
+      return [...prev, resetSetup];
+    });
+
+    setQuotas((prev) => {
+      const map = new Map(prev.map((q) => [q.id, q]));
+      for (const rq of resetQuotasList) {
+        map.set(rq.id, rq);
+      }
+      return Array.from(map.values());
+    });
+  };
+
+  // Controlled, On-Demand Orphaned Cleanup (Isolated from normal initialization)
   const runOrphanedCleanup = async () => {
-    if (!isPM) return;
+    if (!isPM || cleaningUp) return;
     setCleaningUp(true);
     try {
-      // 1. Fetch ALL employee documents to get the definitive set of existing employees
+      // 1. Fetch employee documents to derive authoritative set of existing employee IDs
       const empSnap = await getDocs(collection(db, 'Employees'));
       const existingEmployeeIds = new Set<string>();
       empSnap.docs.forEach((d) => {
@@ -91,12 +190,14 @@ export const QuotaManagement: React.FC = () => {
         }
       });
 
-      // 2. Fetch the 5 collections to find orphaned entries
-      const eqSnap = await getDocs(collection(db, 'EmployeeQuotas'));
-      const eqsSnap = await getDocs(collection(db, 'EmployeeQuotaSetups'));
-      const qaSnap = await getDocs(collection(db, 'QuotaAdjustments'));
-      const cfSnap = await getDocs(collection(db, 'CarryForwardRecords'));
-      const lbSnap = await getDocs(collection(db, 'LeaveBalances'));
+      // 2. Fetch the 5 collections concurrently to inspect for orphaned entries
+      const [eqSnap, eqsSnap, qaSnap, cfSnap, lbSnap] = await Promise.all([
+        getDocs(collection(db, 'EmployeeQuotas')),
+        getDocs(collection(db, 'EmployeeQuotaSetups')),
+        getDocs(collection(db, 'QuotaAdjustments')),
+        getDocs(collection(db, 'CarryForwardRecords')),
+        getDocs(collection(db, 'LeaveBalances')),
+      ]);
 
       let eqDeleted = 0;
       let eqsDeleted = 0;
@@ -176,12 +277,12 @@ export const QuotaManagement: React.FC = () => {
         hasRun: true,
       });
 
-      // If any records were deleted, reload the master data to ensure the UI is in sync
+      // If any records were deleted, perform silent background refresh without unmounting
       if (eqDeleted > 0 || eqsDeleted > 0 || qaDeleted > 0 || cfDeleted > 0 || lbDeleted > 0) {
-        await loadMasterData();
+        await loadMasterData(true, true);
       }
     } catch (err) {
-      console.error('Error during one-time orphaned quota cleanup:', err);
+      console.error('Error during orphaned quota cleanup:', err);
       setCleanupResult({
         eqDeleted: 0,
         eqsDeleted: 0,
@@ -196,98 +297,173 @@ export const QuotaManagement: React.FC = () => {
     }
   };
 
-  // Load all required collections
-  const loadMasterData = async () => {
-    setLoading(true);
+  // Optimized, Parallelized Master Data Fetcher with Safe In-Memory Caching
+  const loadMasterData = async (isSilent = false, forceBypassCache = false) => {
+    if (!isSilent && employees.length === 0) {
+      setIsInitialLoading(true);
+    } else {
+      setIsRefreshing(true);
+    }
+
     try {
-      // 1. Farms
-      const farmSnap = await getDocs(collection(db, 'Farms'));
-      setFarms(farmSnap.docs.map((d) => d.data() as Farm));
+      const now = Date.now();
+      const hasValidStaticCache =
+        !forceBypassCache &&
+        staticMasterCache !== null &&
+        now - staticMasterCache.cachedAt < CACHE_TTL_MS;
 
-      // 2. Designations
-      const desigSnap = await getDocs(collection(db, 'Designations'));
-      setDesignations(desigSnap.docs.map((d) => d.data() as Designation));
+      // Parallel query execution
+      if (hasValidStaticCache && staticMasterCache) {
+        setFarms(staticMasterCache.farms);
+        setDesignations(staticMasterCache.designations);
+        setLeaveTypes(staticMasterCache.leaveTypes);
 
-      // 3. Leave Types (Master source for leave rules)
-      const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
-      const ltList = ltSnap.docs
-        .map((d) => d.data() as LeaveType)
-        .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
-      setLeaveTypes(ltList);
+        const [empSnap, fySnap, setupSnap, qSnap, cfSnap, recSnap] = await Promise.all([
+          getDocs(collection(db, 'Employees')),
+          getDocs(collection(db, 'FinancialYears')),
+          getDocs(collection(db, 'EmployeeQuotaSetups')),
+          getDocs(collection(db, 'EmployeeQuotas')),
+          getDocs(collection(db, 'CarryForwardRecords')),
+          getDocs(collection(db, 'LeaveRecords')),
+        ]);
 
-      // 4. Employees
-      const empSnap = await getDocs(collection(db, 'Employees'));
-      let empList = empSnap.docs.map((d) => d.data() as Employee);
-      empList = empList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
-      if (!isPM) {
-        empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
-      }
-      setEmployees(empList);
-
-      // 5. Financial Years (Seed defaults if none exist)
-      const fySnap = await getDocs(collection(db, 'FinancialYears'));
-      let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
-
-      if (fyList.length === 0) {
-        const batch = writeBatch(db);
-        for (const defFY of INITIAL_DEFAULT_FINANCIAL_YEARS) {
-          batch.set(doc(db, 'FinancialYears', defFY.id), defFY);
+        let empList = empSnap.docs.map((d) => d.data() as Employee);
+        empList = empList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
+        if (!isPM) {
+          empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
         }
-        await withExponentialBackoff(() => batch.commit());
-        fyList = [...INITIAL_DEFAULT_FINANCIAL_YEARS];
+        setEmployees(empList);
+
+        let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
+        if (fyList.length === 0) {
+          const batch = writeBatch(db);
+          for (const defFY of INITIAL_DEFAULT_FINANCIAL_YEARS) {
+            batch.set(doc(db, 'FinancialYears', defFY.id), defFY);
+          }
+          await withExponentialBackoff(() => batch.commit());
+          fyList = [...INITIAL_DEFAULT_FINANCIAL_YEARS];
+        }
+        setFinancialYears(fyList);
+
+        const currentFY = fyList.find((f) => f.status === 'Current') || fyList[0];
+        if (currentFY && !selectedFYId) {
+          setSelectedFYId(currentFY.id);
+        }
+
+        const recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
+        setLeaveRecords(recList);
+
+        const setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
+        setQuotaSetups(setupsList);
+
+        const qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+        const reconciledQuotas = reconcileEmployeeQuotasList({
+          quotas: qList,
+          employees: empList,
+          leaveTypes: staticMasterCache.leaveTypes,
+          financialYears: fyList,
+          leaveRecords: recList,
+          selectedFYId: selectedFYId || currentFY?.id,
+        });
+        setQuotas(reconciledQuotas);
+
+        setCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
+      } else {
+        // Fetch all 9 collections in parallel
+        const [
+          farmSnap,
+          desigSnap,
+          ltSnap,
+          empSnap,
+          fySnap,
+          setupSnap,
+          qSnap,
+          cfSnap,
+          recSnap,
+        ] = await Promise.all([
+          getDocs(collection(db, 'Farms')),
+          getDocs(collection(db, 'Designations')),
+          getDocs(collection(db, 'LeaveTypes')),
+          getDocs(collection(db, 'Employees')),
+          getDocs(collection(db, 'FinancialYears')),
+          getDocs(collection(db, 'EmployeeQuotaSetups')),
+          getDocs(collection(db, 'EmployeeQuotas')),
+          getDocs(collection(db, 'CarryForwardRecords')),
+          getDocs(collection(db, 'LeaveRecords')),
+        ]);
+
+        const farmList = farmSnap.docs.map((d) => d.data() as Farm);
+        setFarms(farmList);
+
+        const desigList = desigSnap.docs.map((d) => d.data() as Designation);
+        setDesignations(desigList);
+
+        const ltList = ltSnap.docs
+          .map((d) => d.data() as LeaveType)
+          .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+        setLeaveTypes(ltList);
+
+        // Cache static master data in memory
+        staticMasterCache = {
+          farms: farmList,
+          designations: desigList,
+          leaveTypes: ltList,
+          cachedAt: Date.now(),
+        };
+
+        let empList = empSnap.docs.map((d) => d.data() as Employee);
+        empList = empList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
+        if (!isPM) {
+          empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
+        }
+        setEmployees(empList);
+
+        let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
+        if (fyList.length === 0) {
+          const batch = writeBatch(db);
+          for (const defFY of INITIAL_DEFAULT_FINANCIAL_YEARS) {
+            batch.set(doc(db, 'FinancialYears', defFY.id), defFY);
+          }
+          await withExponentialBackoff(() => batch.commit());
+          fyList = [...INITIAL_DEFAULT_FINANCIAL_YEARS];
+        }
+        setFinancialYears(fyList);
+
+        const currentFY = fyList.find((f) => f.status === 'Current') || fyList[0];
+        if (currentFY && !selectedFYId) {
+          setSelectedFYId(currentFY.id);
+        }
+
+        const recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
+        setLeaveRecords(recList);
+
+        const setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
+        setQuotaSetups(setupsList);
+
+        const qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+        const reconciledQuotas = reconcileEmployeeQuotasList({
+          quotas: qList,
+          employees: empList,
+          leaveTypes: ltList,
+          financialYears: fyList,
+          leaveRecords: recList,
+          selectedFYId: selectedFYId || currentFY?.id,
+        });
+        setQuotas(reconciledQuotas);
+
+        setCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
       }
-
-      setFinancialYears(fyList);
-
-      // Active current FY
-      const currentFY = fyList.find((f) => f.status === 'Current') || fyList[0];
-      if (currentFY && !selectedFYId) {
-        setSelectedFYId(currentFY.id);
-      }
-
-      // 6. Leave Records
-      const recSnap = await getDocs(collection(db, 'LeaveRecords'));
-      const recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-      setLeaveRecords(recList);
-
-      // 7. Employee Quota Setups (Master year packages)
-      const setupSnap = await getDocs(collection(db, 'EmployeeQuotaSetups'));
-      const setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
-      setQuotaSetups(setupsList);
-
-      // 8. Employee Quotas - Reconcile dynamically with authoritative leave usage engine
-      const qSnap = await getDocs(collection(db, 'EmployeeQuotas'));
-      let qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
-
-      const reconciledQuotas = reconcileEmployeeQuotasList({
-        quotas: qList,
-        employees: empList,
-        leaveTypes: ltList,
-        financialYears: fyList,
-        leaveRecords: recList,
-        selectedFYId: selectedFYId || currentFY?.id,
-      });
-      setQuotas(reconciledQuotas);
-
-      // 9. Carry Forward Records
-      const cfSnap = await getDocs(collection(db, 'CarryForwardRecords'));
-      setCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
     } catch (err: any) {
       console.error('Error loading quota master data:', err);
     } finally {
-      setLoading(false);
+      setIsInitialLoading(false);
+      setIsRefreshing(false);
     }
   };
 
   useEffect(() => {
-    loadMasterData();
+    loadMasterData(false);
   }, [userProfile]);
-
-  useEffect(() => {
-    if (!loading && isPM && !cleanupResult?.hasRun && !cleaningUp) {
-      runOrphanedCleanup();
-    }
-  }, [loading, isPM]);
 
   const currentFY =
     financialYears.find((f) => f.id === selectedFYId) ||
@@ -301,15 +477,6 @@ export const QuotaManagement: React.FC = () => {
       setNavTargetFilter(filterState);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="min-h-[400px] flex flex-col items-center justify-center text-slate-500 space-y-3">
-        <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
-        <p className="text-xs uppercase tracking-widest font-semibold">Loading Quota Management...</p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
@@ -325,40 +492,74 @@ export const QuotaManagement: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={loadMasterData}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer self-start md:self-auto"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Refresh Data</span>
-        </button>
+        <div className="flex items-center gap-2 self-start md:self-auto flex-wrap">
+          {/* Production Manager On-Demand Orphan Cleanup Utility */}
+          {isPM && (
+            <button
+              type="button"
+              onClick={runOrphanedCleanup}
+              disabled={cleaningUp || isRefreshing}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-amber-300 hover:bg-amber-50 text-amber-800 rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-50"
+              title="Run Orphaned Quota Data Cleanup Check"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+              <span>{cleaningUp ? 'Checking Orphans...' : 'Check Orphan Data'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => loadMasterData(true, true)}
+            disabled={isRefreshing || cleaningUp}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-blue-600' : ''}`} />
+            <span>{isRefreshing ? 'Refreshing...' : 'Refresh Data'}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Cleanup Notification Banner - Hidden when Successful so it does not clutter the UI */}
-      {isPM && cleanupResult?.hasRun && !cleanupResult.success && (
-        <div className="p-4 rounded-2xl border transition-all bg-rose-50/50 border-rose-200 text-rose-800 space-y-2">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-2.5 w-2.5 relative">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
-              </span>
-              <h3 className="text-xs font-bold uppercase tracking-wider">
-                Orphaned Quota Cleanup Status: Failed
-              </h3>
-            </div>
+      {/* Orphaned Cleanup Status Banner - Dismissible on Success */}
+      {isPM && cleanupResult?.hasRun && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs flex items-center justify-between gap-3 ${
+            cleanupResult.success
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {cleanupResult.success ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span>
+              {cleanupResult.success
+                ? `Orphaned Data Check Complete: Cleaned ${cleanupResult.eqDeleted} quota, ${cleanupResult.eqsDeleted} setup, ${cleanupResult.qaDeleted} adjustment, ${cleanupResult.cfDeleted} carry forward, and ${cleanupResult.lbDeleted} balance record(s).`
+                : 'Automated check encountered an error while scanning for orphaned quota records.'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {!cleanupResult.success && (
+              <button
+                type="button"
+                onClick={runOrphanedCleanup}
+                disabled={cleaningUp}
+                className="text-[10px] font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-2.5 py-1 rounded-lg cursor-pointer transition shadow-2xs"
+              >
+                {cleaningUp ? 'Running...' : 'Retry'}
+              </button>
+            )}
             <button
-              onClick={runOrphanedCleanup}
-              disabled={cleaningUp}
-              className="text-[10px] font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-3 py-1 rounded-xl cursor-pointer transition shadow-xs self-start sm:self-auto"
+              type="button"
+              onClick={() => setCleanupResult(null)}
+              className="text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
             >
-              {cleaningUp ? 'Running...' : 'Re-Run Cleanup'}
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          <p className="text-xs text-slate-600">
-            Automated guard checks encountered an error during orphaned quota cleanup.
-          </p>
         </div>
       )}
 
@@ -425,75 +626,97 @@ export const QuotaManagement: React.FC = () => {
         </button>
       </div>
 
-      {/* Module 1: Dashboard */}
-      {activeTab === 'dashboard' && (
-        <QuotaDashboardTab
-          currentFY={currentFY}
-          allFYs={financialYears}
-          selectedFYId={selectedFYId}
-          onSelectFY={setSelectedFYId}
-          employees={employees}
-          quotaSetups={quotaSetups}
-          carryForwardRecords={carryForwardRecords}
-          onNavigateTab={handleDashboardNavigate}
-          isPM={isPM}
-        />
+      {/* Subtle Background Refresh Progress Indicator */}
+      {isRefreshing && (
+        <div className="w-full bg-blue-100 h-1 overflow-hidden rounded-full animate-pulse">
+          <div className="bg-blue-600 h-full w-1/3 animate-[pulse_1s_ease-in-out_infinite]" />
+        </div>
       )}
 
-      {/* Module 2: Employee Quota Setup */}
-      {activeTab === 'setup' && (
-        <EmployeeQuotaSetupTab
-          employees={employees}
-          farms={farms}
-          designations={designations}
-          leaveTypes={leaveTypes}
-          financialYears={financialYears}
-          selectedFYId={selectedFYId}
-          onSelectFY={setSelectedFYId}
-          quotas={quotas}
-          quotaSetups={quotaSetups}
-          leaveRecords={leaveRecords}
-          isPM={isPM}
-          isGuest={isGuest}
-          userFarmId={userFarmId}
-          userName={userName}
-          onRefreshData={loadMasterData}
-          preselectedEmpId={navTargetFilter?.empId}
-          initialFilterMode={navTargetFilter?.filter}
-        />
-      )}
+      {/* Content Area — Displays initial loader only on very first boot with no data */}
+      {isInitialLoading && financialYears.length === 0 ? (
+        <div className="min-h-[380px] bg-white border border-slate-200 rounded-2xl flex flex-col items-center justify-center text-slate-500 space-y-3 p-12">
+          <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+          <p className="text-xs uppercase tracking-widest font-semibold">Loading Quota Management...</p>
+        </div>
+      ) : (
+        <>
+          {/* Module 1: Dashboard */}
+          {activeTab === 'dashboard' && (
+            <QuotaDashboardTab
+              currentFY={currentFY}
+              allFYs={financialYears}
+              selectedFYId={selectedFYId}
+              onSelectFY={setSelectedFYId}
+              employees={employees}
+              quotaSetups={quotaSetups}
+              carryForwardRecords={carryForwardRecords}
+              onNavigateTab={handleDashboardNavigate}
+              isPM={isPM}
+            />
+          )}
 
-      {/* Module 3: Carry Forward Wizard */}
-      {activeTab === 'carry_forward' && (
-        <CarryForwardTab
-          employees={employees}
-          farms={farms}
-          leaveTypes={leaveTypes}
-          financialYears={financialYears}
-          selectedFYId={selectedFYId}
-          quotas={quotas}
-          carryForwardRecords={carryForwardRecords}
-          isPM={isPM}
-          isGuest={isGuest}
-          userFarmId={userFarmId}
-          userName={userName}
-          onRefreshData={loadMasterData}
-        />
-      )}
+          {/* Module 2: Employee Quota Setup */}
+          {activeTab === 'setup' && (
+            <EmployeeQuotaSetupTab
+              employees={employees}
+              farms={farms}
+              designations={designations}
+              leaveTypes={leaveTypes}
+              financialYears={financialYears}
+              selectedFYId={selectedFYId}
+              onSelectFY={setSelectedFYId}
+              quotas={quotas}
+              quotaSetups={quotaSetups}
+              leaveRecords={leaveRecords}
+              isPM={isPM}
+              isGuest={isGuest}
+              userFarmId={userFarmId}
+              userName={userName}
+              onRefreshData={() => loadMasterData(true, true)}
+              onUpdateEmployeeQuota={handleUpdateEmployeeQuota}
+              onResetEmployeeQuota={handleResetEmployeeQuota}
+              preselectedEmpId={navTargetFilter?.empId}
+              initialFilterMode={navTargetFilter?.filter}
+            />
+          )}
 
-      {/* Module 4: Financial Year Management */}
-      {activeTab === 'fy' && (
-        <FinancialYearTab
-          financialYears={financialYears}
-          selectedFYId={selectedFYId}
-          onSelectFY={setSelectedFYId}
-          quotas={quotas}
-          leaveRecords={leaveRecords}
-          isPM={isPM}
-          isGuest={isGuest}
-          userName={userName}
-          onRefreshData={loadMasterData}
-        />
+          {/* Module 3: Carry Forward Wizard */}
+          {activeTab === 'carry_forward' && (
+            <CarryForwardTab
+              employees={employees}
+              farms={farms}
+              leaveTypes={leaveTypes}
+              financialYears={financialYears}
+              selectedFYId={selectedFYId}
+              quotas={quotas}
+              carryForwardRecords={carryForwardRecords}
+              isPM={isPM}
+              isGuest={isGuest}
+              userFarmId={userFarmId}
+              userName={userName}
+              onRefreshData={() => loadMasterData(true, true)}
+              onUpdateCarryForward={handleUpdateCarryForward}
+            />
+          )}
+
+          {/* Module 4: Financial Year Management */}
+          {activeTab === 'fy' && (
+            <FinancialYearTab
+              financialYears={financialYears}
+              selectedFYId={selectedFYId}
+              onSelectFY={setSelectedFYId}
+              quotas={quotas}
+              leaveRecords={leaveRecords}
+              isPM={isPM}
+              isGuest={isGuest}
+              userName={userName}
+              onRefreshData={() => loadMasterData(true, true)}
+              onUpdateFinancialYears={handleUpdateFinancialYears}
+              onDeleteFinancialYear={handleDeleteFinancialYear}
+            />
+          )}
+        </>
       )}
     </div>
   );

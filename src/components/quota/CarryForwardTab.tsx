@@ -44,6 +44,7 @@ interface CarryForwardTabProps {
   userFarmId: string;
   userName: string;
   onRefreshData: () => Promise<void>;
+  onUpdateCarryForward?: (newRecords: CarryForwardRecord[], updatedQuotas: EmployeeQuota[]) => void;
 }
 
 export interface CheckPendingCarryForwardParams {
@@ -142,6 +143,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   userFarmId,
   userName,
   onRefreshData,
+  onUpdateCarryForward,
 }) => {
   // Wizard steps: 1: Select FYs & Employees, 2: Review Amounts, 3: Summary & Confirm, 4: History View
   const [activeView, setActiveView] = useState<'wizard' | 'history'>('wizard');
@@ -368,6 +370,9 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
       const now = new Date().toISOString();
       const operations: Array<(b: any) => void> = [];
 
+      const processedCFDocs: CarryForwardRecord[] = [];
+      const processedTargetQuotas: EmployeeQuota[] = [];
+
       for (const item of itemsToProcess) {
         const carryAmount = Math.max(0, carryForwardAmounts[item.id] ?? item.eligibleAmount);
         const nonCarriedExpired = Math.max(0, item.closingBalance - carryAmount);
@@ -395,6 +400,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
           remarks: `Carried forward ${carryAmount} days from ${sourceFYId} to ${targetFYId}`,
         };
 
+        processedCFDocs.push(cfDoc);
         operations.push((b) =>
           b.set(doc(db, 'CarryForwardRecords', item.id), removeUndefinedFields(cfDoc), { merge: true })
         );
@@ -434,6 +440,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
           lastUpdatedBy: userName || 'Production Manager',
         };
 
+        processedTargetQuotas.push(targetQuotaData);
         operations.push((b) =>
           b.set(doc(db, 'EmployeeQuotas', targetQuotaDocId), removeUndefinedFields(targetQuotaData), { merge: true })
         );
@@ -448,7 +455,12 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
 
       setSelectedRecordIds([]);
       setWizardStep(1);
-      await onRefreshData();
+
+      if (onUpdateCarryForward) {
+        onUpdateCarryForward(processedCFDocs, processedTargetQuotas);
+      } else {
+        await onRefreshData();
+      }
     } catch (err: any) {
       console.error('Failed to process carry forward:', err);
       setNotification({ type: 'error', text: 'Failed to process carry forward: ' + (err.message || '') });

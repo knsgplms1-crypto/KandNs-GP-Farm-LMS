@@ -19,6 +19,7 @@ import {
 } from '../../utils/leaveCalculations';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { commitChunkedOperations } from '../../utils/firestoreUtils';
+import { ResetQuotaModal } from './ResetQuotaModal';
 import {
   Users,
   CheckCircle2,
@@ -33,6 +34,7 @@ import {
   Briefcase,
   Building2,
   User,
+  RotateCcw,
 } from 'lucide-react';
 
 interface EmployeeQuotaSetupTabProps {
@@ -51,6 +53,8 @@ interface EmployeeQuotaSetupTabProps {
   userFarmId: string;
   userName: string;
   onRefreshData: () => Promise<void>;
+  onUpdateEmployeeQuota?: (setup: EmployeeQuotaSetup, updatedQuotas: EmployeeQuota[]) => void;
+  onResetEmployeeQuota?: (empId: string, fyId: string, resetQuotas: EmployeeQuota[], resetSetup: EmployeeQuotaSetup) => void;
   preselectedEmpId?: string;
   initialFilterMode?: string;
   initialStep?: number;
@@ -73,6 +77,8 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   userFarmId,
   userName,
   onRefreshData,
+  onUpdateEmployeeQuota,
+  onResetEmployeeQuota,
   preselectedEmpId,
   initialFilterMode,
   initialStep,
@@ -80,6 +86,10 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 }) => {
   // Wizard active state: false = main Employee Quota Setup table view; true = dedicated wizard page
   const [isWizardActive, setIsWizardActive] = useState<boolean>(Boolean(preselectedEmpId));
+
+  // Reset Quota Modal State
+  const [resetModalOpen, setResetModalOpen] = useState<boolean>(false);
+  const [resetTargetEmployee, setResetTargetEmployee] = useState<Employee | null>(null);
 
   // Selected Financial Year & Selected Employee
   const [wizardFYId, setWizardFYId] = useState<string>(selectedFYId || financialYears[0]?.id || 'FY-2026-27');
@@ -372,6 +382,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       );
 
       // 2. Synchronize AL, CL, SL into EmployeeQuotas ledger ONLY
+      const savedQuotas: EmployeeQuota[] = [];
       for (const lt of cardLeaveTypes) {
         const qDocId = `${selectedEmployee.employeeId}_${wizardFYId}_${lt.leaveTypeId}`;
         const quotaAmount = basicQuotas[lt.leaveTypeId] || 0;
@@ -411,12 +422,13 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           carryForward,
           used: usage.netUsedDays,
           remaining,
-          createdDate: now,
-          createdBy: userName || 'Production Manager',
+          createdDate: existingQ?.createdDate || now,
+          createdBy: existingQ?.createdBy || (userName || 'Production Manager'),
           lastUpdated: now,
           lastUpdatedBy: userName || 'Production Manager',
         };
 
+        savedQuotas.push(qData);
         operations.push((b) =>
           b.set(doc(db, 'EmployeeQuotas', qDocId), removeUndefinedFields(qData), { merge: true })
         );
@@ -430,15 +442,18 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         text: `Quota Setup successfully saved and assigned for ${selectedEmployee.employeeName} (${selectedEmployee.employeeId}) in ${wizardFYId}!`,
       });
 
-      // Refresh master data via callback
-      await onRefreshData();
-
-      // Close wizard and return cleanly to the Employee Quota Setup table
-      setIsWizardActive(false);
-      setSelectedEmpId('');
-      if (onClose) {
-        onClose();
+      // Targeted parent state update (avoids full 9-collection reload)
+      if (onUpdateEmployeeQuota) {
+        onUpdateEmployeeQuota(setupData, savedQuotas);
+      } else {
+        await onRefreshData();
       }
+
+      // Mark existing setup as found so the UI reflects "Existing Configuration Loaded"
+      setExistingSetupFound(true);
+
+      // Preserve the current Employee Quota Setup screen after successful assignment as mandated.
+      // Do not reset the wizard or clear selected employee unexpectedly.
     } catch (err: any) {
       console.error('Failed to save quota setup:', err);
       const errMsg = err?.message || 'An unexpected error occurred while assigning quota.';
@@ -1020,15 +1035,34 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           {/* Action Controls */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             {/* Cancel Button */}
-            <button
-              type="button"
-              onClick={handleCancelWizard}
-              disabled={saving}
-              className="flex items-center justify-center gap-1.5 px-4 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 rounded-xl text-xs font-semibold shadow-2xs transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Cancel</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCancelWizard}
+                disabled={saving}
+                className="flex items-center justify-center gap-1.5 px-4 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 rounded-xl text-xs font-semibold shadow-2xs transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Back to Employee List</span>
+              </button>
+
+              {/* Optional Reset Quota to 0 for PM if existing configuration is present */}
+              {isPM && existingSetupFound && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetTargetEmployee(selectedEmployee);
+                    setResetModalOpen(true);
+                  }}
+                  disabled={saving}
+                  className="flex items-center justify-center gap-1.5 px-3.5 py-2 border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-semibold shadow-2xs transition disabled:opacity-40 cursor-pointer"
+                  title="Reset assigned quota for this employee in this financial year to 0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Quota</span>
+                </button>
+              )}
+            </div>
 
             {/* Confirm & Assign Quota Button */}
             <div className="flex items-center gap-2 justify-end">
@@ -1054,6 +1088,42 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Reset Quota Modal */}
+      {resetModalOpen && resetTargetEmployee && (
+        <ResetQuotaModal
+          isOpen={resetModalOpen}
+          onClose={() => {
+            setResetModalOpen(false);
+            setResetTargetEmployee(null);
+          }}
+          employee={resetTargetEmployee}
+          financialYearId={wizardFYId}
+          financialYears={financialYears}
+          quotas={quotas}
+          quotaSetups={quotaSetups}
+          leaveTypes={leaveTypes}
+          userName={userName}
+          onSuccess={() => {
+            setExistingSetupFound(false);
+            const zeroBq: Record<string, number> = {};
+            cardLeaveTypes.forEach((lt) => {
+              zeroBq[lt.leaveTypeId] = 0;
+            });
+            setBasicQuotas(zeroBq);
+            setEditingBasicQuotas({});
+            setNotification({
+              type: 'success',
+              text: `Quota successfully reset to 0 for ${resetTargetEmployee.employeeName} (${resetTargetEmployee.employeeId}) in ${wizardFYId}.`,
+            });
+          }}
+          onResetSuccess={(empId, fyId, resetQuotas, resetSetup) => {
+            if (onResetEmployeeQuota) {
+              onResetEmployeeQuota(empId, fyId, resetQuotas, resetSetup);
+            }
+          }}
+        />
       )}
     </div>
   );

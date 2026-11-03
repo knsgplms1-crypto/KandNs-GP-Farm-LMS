@@ -40,6 +40,12 @@ interface ResetQuotaModalProps {
   leaveTypes: LeaveType[];
   userName: string;
   onSuccess: () => Promise<void> | void;
+  onResetSuccess?: (
+    employeeId: string,
+    fyId: string,
+    resetQuotas: EmployeeQuota[],
+    resetSetup: EmployeeQuotaSetup
+  ) => void;
 }
 
 export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
@@ -53,6 +59,7 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
   leaveTypes,
   userName,
   onSuccess,
+  onResetSuccess,
 }) => {
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +98,7 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
 
       // 1. Reset each EmployeeQuotas document for this employee and FY
       // Sets assigned originalQuota to 0, preserves adjustments & carryForward
+      const updatedQuotasList: EmployeeQuota[] = [];
       for (const q of affectedQuotas) {
         const qRef = doc(db, 'EmployeeQuotas', q.id);
         const isUnlimited = q.quotaType === 'Unlimited';
@@ -100,15 +108,20 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
         const used = q.used || 0;
         const remaining = isUnlimited ? 999999 : Math.max(0, revisedQuota + carryForward - used);
 
+        const resetDoc: EmployeeQuota = {
+          ...q,
+          originalQuota: 0,
+          revisedQuota,
+          remaining,
+          lastUpdated: now,
+          lastUpdatedBy: userName || 'Production Manager',
+        };
+        updatedQuotasList.push(resetDoc);
+
         batch.set(
           qRef,
           removeUndefinedFields({
-            ...q,
-            originalQuota: 0,
-            revisedQuota,
-            remaining,
-            lastUpdated: now,
-            lastUpdatedBy: userName || 'Production Manager',
+            ...resetDoc,
             resetAt: now,
             resetBy: userName || 'Production Manager',
             resetReason: 'Explicit Quota Reset by Authorized User',
@@ -139,24 +152,30 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
         });
       }
 
+      const updatedSetupData: EmployeeQuotaSetup = {
+        id: setupDocId,
+        employeeId: employee.employeeId,
+        employeeName: employee.employeeName,
+        farmId: employee.farm,
+        designation: employee.designation,
+        financialYearId,
+        isCompleted: false,
+        status: 'Pending',
+        basicQuotas: zeroBasicQuotas,
+        monthlyOffMonths: [],
+        gazettedHolidayIds: [],
+        islamicHolidays: zeroIslamicConfig,
+        totalEntitlementDays: 0,
+        createdDate: existingSetup?.createdDate || now,
+        createdBy: existingSetup?.createdBy || (userName || 'Production Manager'),
+        lastUpdated: now,
+        lastUpdatedBy: userName || 'Production Manager',
+      };
+
       batch.set(
         setupRef,
         removeUndefinedFields({
-          id: setupDocId,
-          employeeId: employee.employeeId,
-          employeeName: employee.employeeName,
-          farmId: employee.farm,
-          designation: employee.designation,
-          financialYearId,
-          isCompleted: false,
-          status: 'Reset',
-          basicQuotas: zeroBasicQuotas,
-          monthlyOffMonths: [],
-          gazettedHolidayIds: [],
-          islamicHolidays: zeroIslamicConfig,
-          totalEntitlementDays: 0,
-          lastUpdated: now,
-          lastUpdatedBy: userName || 'Production Manager',
+          ...updatedSetupData,
           resetAt: now,
           resetBy: userName || 'Production Manager',
           resetReason: 'Explicit Quota Reset by Authorized User',
@@ -195,7 +214,13 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
       }
 
       await batch.commit();
-      await onSuccess();
+
+      if (onResetSuccess) {
+        onResetSuccess(employee.employeeId, financialYearId, updatedQuotasList, updatedSetupData);
+      }
+      if (onSuccess) {
+        await onSuccess();
+      }
       onClose();
     } catch (err: any) {
       console.error('Failed to reset employee quota:', err);
