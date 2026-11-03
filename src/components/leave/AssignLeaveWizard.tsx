@@ -69,6 +69,7 @@ import {
   ISLAMIC_HOLIDAY_KEYS,
   getPreviousAndCurrentHijriYears,
   getHijriYearNumber,
+  getFinancialYearIdForHijriYear,
   getCanonicalIslamicHolidayKey,
   isIslamicCategory,
   isEidIslamicCategory,
@@ -1055,8 +1056,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (tokenHNum && ev.holidayKey === tokenHolidayKey) {
         const evHNum = ev.hijriYear ? getHijriYearNumber(ev.hijriYear) : (ev.startDate ? getHijriYearNumber(ev.startDate) : undefined);
         if (evHNum === tokenHNum) return true;
-        if (tokenHNum === prevHijriNum && (ev.financialYearId === prevFYId || ev.financialYearId === 'FY-2025-26')) return true;
-        if (tokenHNum === curHijriNum && (ev.financialYearId === (targetFinancialYearId || targetFYId) || ev.financialYearId === 'FY-2026-27')) return true;
+        const evH = ev.financialYearId ? getHijriYearNumber(ev.financialYearId) : undefined;
+        if (evH && evH === tokenHNum) return true;
+        if (tokenHNum === prevHijriNum && (ev.financialYearId === prevFYId || ev.financialYearId === getFinancialYearIdForHijriYear(prevHijriNum))) return true;
+        if (tokenHNum === curHijriNum && (ev.financialYearId === (targetFinancialYearId || targetFYId) || ev.financialYearId === getFinancialYearIdForHijriYear(curHijriNum))) return true;
       }
       return false;
     });
@@ -1068,7 +1071,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         if (ev.relatedLeaveTypeId && (ev.relatedLeaveTypeId === keyWithoutCF || cleanKeyUpper.includes(ev.relatedLeaveTypeId.toUpperCase()))) {
           if (tokenHNum) {
             const evHNum = ev.hijriYear ? getHijriYearNumber(ev.hijriYear) : (ev.startDate ? getHijriYearNumber(ev.startDate) : undefined);
-            return evHNum === tokenHNum;
+            if (evHNum === tokenHNum) return true;
+            const evH = ev.financialYearId ? getHijriYearNumber(ev.financialYearId) : undefined;
+            if (evH && evH === tokenHNum) return true;
           }
           return true;
         }
@@ -1094,8 +1099,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         if (tokenHNum) {
           const evHNum = ev.hijriYear ? getHijriYearNumber(ev.hijriYear) : (ev.startDate ? getHijriYearNumber(ev.startDate) : undefined);
           if (evHNum === tokenHNum) return true;
-          if (tokenHNum === prevHijriNum && (ev.financialYearId === prevFYId || ev.financialYearId === 'FY-2025-26')) return true;
-          if (tokenHNum === curHijriNum && (ev.financialYearId === (targetFinancialYearId || targetFYId) || ev.financialYearId === 'FY-2026-27')) return true;
+          const evH = ev.financialYearId ? getHijriYearNumber(ev.financialYearId) : undefined;
+          if (evH && evH === tokenHNum) return true;
+          if (tokenHNum === prevHijriNum && (ev.financialYearId === prevFYId || ev.financialYearId === getFinancialYearIdForHijriYear(prevHijriNum))) return true;
+          if (tokenHNum === curHijriNum && (ev.financialYearId === (targetFinancialYearId || targetFYId) || ev.financialYearId === getFinancialYearIdForHijriYear(curHijriNum))) return true;
           return false;
         }
         return true;
@@ -1106,8 +1113,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const resolvedHNum = tokenHNum || (event?.hijriYear ? getHijriYearNumber(event.hijriYear) : undefined) || (event?.startDate ? getHijriYearNumber(event.startDate) : undefined) || (isExplicitCF ? prevHijriNum : curHijriNum);
     const isCarriedForward = isExplicitCF || (resolvedHNum === prevHijriNum);
     const sourceFY = isCarriedForward
-      ? (event?.financialYearId || (isExplicitCF ? rawKey.split('_')[1] : 'FY-2025-26'))
-      : (event?.financialYearId || 'FY-2026-27');
+      ? (event?.financialYearId || (isExplicitCF ? rawKey.split('_')[1] : (prevFYId || getFinancialYearIdForHijriYear(prevHijriNum))))
+      : (event?.financialYearId || (targetFYId || getFinancialYearIdForHijriYear(curHijriNum)));
 
     // 4. Resolve LeaveType
     let lt = leaveTypes.find((l) => l.leaveTypeId === keyWithoutCF || l.leaveTypeId === rawKey);
@@ -3001,7 +3008,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           const targetYearForSave = matchingIslamicEv?.financialYearId
             || islInfo.event?.financialYearId
             || (matchingIslamicEv?.startDate ? getFinancialYearFromDate(matchingIslamicEv.startDate) : undefined)
-            || (islInfo.hNum === prevHijriNum ? 'FY-2025-26' : 'FY-2026-27');
+            || (islInfo.hNum ? getFinancialYearIdForHijriYear(islInfo.hNum) : (islInfo.isCarriedForward ? prevFYId : targetFYId));
 
           const displayGregDate = eventStartDate ? formatDateToDDMonYYYY(eventStartDate) : undefined;
 
@@ -5459,8 +5466,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     const evHNum = ev.hijriYear ? getHijriYearNumber(ev.hijriYear) : (ev.startDate ? getHijriYearNumber(ev.startDate) : undefined);
                     if (evHNum === hNum) return true;
                     // Actual financial year association check
-                    if (hNum === prevHijriNum && ev.financialYearId === 'FY-2025-26') return true;
-                    if (hNum === curHijriNum && ev.financialYearId === 'FY-2026-27') return true;
+                    const evH = ev.financialYearId ? getHijriYearNumber(ev.financialYearId) : undefined;
+                    if (evH && evH === hNum) return true;
+                    if (hNum === prevHijriNum && (ev.financialYearId === prevFYId || ev.financialYearId === getFinancialYearIdForHijriYear(prevHijriNum))) return true;
+                    if (hNum === curHijriNum && (ev.financialYearId === targetFYId || ev.financialYearId === getFinancialYearIdForHijriYear(curHijriNum))) return true;
                     return false;
                   });
 
@@ -5485,7 +5494,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       eventName: matchedEvent.eventName || matchingLt?.leaveTypeName || HOLIDAY_KEY_DEFAULTS[holidayKey]?.eventName,
                       hijriYear: matchedEvent.hijriYear || hYearLabel,
                       hNum,
-                      financialYearId: matchedEvent.financialYearId || (hNum === prevHijriNum ? 'FY-2025-26' : 'FY-2026-27'),
+                      financialYearId: matchedEvent.financialYearId || (hNum === prevHijriNum ? (prevFYId || getFinancialYearIdForHijriYear(prevHijriNum)) : (targetFYId || getFinancialYearIdForHijriYear(curHijriNum))),
                       approvedDays,
                       eventDates,
                       startDate,
@@ -5506,7 +5515,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       eventName: matchingLt?.leaveTypeName || HOLIDAY_KEY_DEFAULTS[holidayKey]?.eventName,
                       hijriYear: hYearLabel,
                       hNum,
-                      financialYearId: hNum === prevHijriNum ? 'FY-2025-26' : 'FY-2026-27',
+                      financialYearId: hNum === prevHijriNum ? (prevFYId || getFinancialYearIdForHijriYear(prevHijriNum)) : (targetFYId || getFinancialYearIdForHijriYear(curHijriNum)),
                       approvedDays: defaultDays,
                       eventDates: suggestion.suggestedDates,
                       startDate: suggestion.suggestedStartDate || '',

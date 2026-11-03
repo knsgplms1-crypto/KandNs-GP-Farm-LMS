@@ -17,8 +17,10 @@ import {
   validateIslamicHolidayEvent,
   getPreviousAndCurrentHijriYears,
   getHijriYearNumber,
+  getFinancialYearIdForHijriYear,
   isIslamicCategory,
 } from '../../utils/islamicLeaveUtils';
+import { ensureCurrentHijriYearEventsInitialized } from '../../utils/islamicHolidaySync';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { formatDateToDDMonYYYY } from '../../utils/dateUtils';
 import {
@@ -98,7 +100,25 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
 
       // Fetch Islamic Holiday Events
       const evSnap = await getDocs(collection(db, 'IslamicHolidayEvents'));
-      const evList = evSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
+      let evList = evSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
+
+      // Automatic persistence for missing current Hijri year cards:
+      // Production Managers do NOT have to click Save Configuration manually!
+      const syncResult = await ensureCurrentHijriYearEventsInitialized({
+        existingEvents: evList,
+        leaveTypes: ltList,
+        isProductionManager: isPM,
+        userFullName: userProfile?.fullName,
+      });
+
+      // If new cards were persisted in Firestore by PM, reload fresh docs
+      if (syncResult.newlyInitializedCount > 0 && isPM) {
+        const freshSnap = await getDocs(collection(db, 'IslamicHolidayEvents'));
+        evList = freshSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
+      } else {
+        evList = syncResult.events;
+      }
+
       setEvents(evList);
     } catch (err: any) {
       console.error('Failed to load Islamic Holiday Events:', err);
@@ -110,7 +130,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [isPM]);
 
   // Active Islamic Leave Types defined in Leave Types module
   const activeIslamicLeaveTypes = useMemo(() => {
@@ -134,13 +154,15 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
       : lt.leaveTypeId.includes('RABI') ? 'RABI_UL_AWWAL'
       : 'EID_UL_FITR') as IslamicHolidayKey;
 
-    // Search existing event by hijriYear or eventId or startDate
+    // Search existing event by hijriYear, eventId, startDate or matching FY
     const match = events.find((ev) => {
       if (ev.holidayKey !== holidayKey && ev.relatedLeaveTypeId !== lt.leaveTypeId) return false;
+      if (ev.eventId === `${hNum}_${holidayKey}`) return true;
       if (ev.hijriYear && ev.hijriYear.includes(String(hNum))) return true;
       if (ev.eventId && ev.eventId.startsWith(String(hNum))) return true;
       if (ev.startDate && getHijriYearNumber(ev.startDate) === hNum) return true;
-      // Backward compatibility with Financial Year keys
+      const evH = ev.financialYearId ? getHijriYearNumber(ev.financialYearId) : undefined;
+      if (evH && evH === hNum) return true;
       if (hNum === 1447 && ev.financialYearId === 'FY-2025-26') return true;
       if (hNum === 1448 && ev.financialYearId === 'FY-2026-27') return true;
       return false;
@@ -169,7 +191,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
     const generatedId = `${hNum}_${holidayKey}`;
     const proposed: IslamicHolidayEvent = {
       eventId: generatedId,
-      financialYearId: hNum === 1448 ? 'FY-2026-27' : hNum === 1447 ? 'FY-2025-26' : `FY-${hNum}`,
+      financialYearId: getFinancialYearIdForHijriYear(hNum),
       hijriYear: hijriYearLabel,
       holidayKey,
       eventName: defaults?.eventName || lt.leaveTypeName,
@@ -229,7 +251,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
     setFormData({
       eventId: ev.eventId,
       hijriYear: ev.hijriYear || hYear,
-      financialYearId: ev.financialYearId || (hYear.includes('1448') ? 'FY-2026-27' : 'FY-2025-26'),
+      financialYearId: ev.financialYearId || getFinancialYearIdForHijriYear(parseInt(hYear.replace(/[^0-9]/g, ''), 10) || curHijriNum),
       holidayKey: ev.holidayKey,
       relatedLeaveTypeId: ev.relatedLeaveTypeId || `LT-ISL-${ev.holidayKey}`,
       eventName: ev.eventName,

@@ -16,6 +16,11 @@ import {
   handleExportEmployees,
 } from './server/adminService';
 import { isAdminConfigured } from './server/firebaseAdmin';
+import {
+  autoInitializeIslamicHolidayEventsServer,
+  getIslamicHolidayAutoInitStatus,
+  startScheduledIslamicHolidayCheck,
+} from './server/islamicHolidayService';
 import fs from 'fs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -201,6 +206,23 @@ async function startServer() {
     }
   });
 
+  // 8. ISLAMIC HOLIDAYS STATUS ENDPOINT
+  app.get('/api/islamic-holidays/status', (req, res) => {
+    return res.json(getIslamicHolidayAutoInitStatus());
+  });
+
+  // 9. ISLAMIC HOLIDAYS AUTO-INITIALIZATION ENDPOINT
+  app.post('/api/islamic-holidays/auto-init', async (req, res) => {
+    try {
+      const targetHNum = req.body?.targetHNum ? parseInt(req.body.targetHNum, 10) : undefined;
+      const result = await autoInitializeIslamicHolidayEventsServer(targetHNum);
+      return res.json(result);
+    } catch (err: any) {
+      console.error('[API ISLAMIC AUTO-INIT ERROR]:', err);
+      return res.status(500).json({ success: false, error: err?.message || String(err) });
+    }
+  });
+
   // Serve static public view interface (view.html / view)
   app.get(['/view', '/view.html'], (req, res) => {
     const publicViewPath = path.join(__dirname, 'public', 'view.html');
@@ -227,6 +249,9 @@ async function startServer() {
       res.sendFile(path.join(__dirname, 'dist', 'index.html'));
     });
   }
+
+  // Start scheduled background verification for automatic Hijri year transition
+  startScheduledIslamicHolidayCheck();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Express server running on http://0.0.0.0:${PORT}`);

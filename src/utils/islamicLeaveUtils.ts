@@ -125,6 +125,22 @@ export const ISLAMIC_HOLIDAY_KEYS: IslamicHolidayKey[] = [
   'EID_UL_ADHA',
 ];
 
+export const getFinancialYearIdForHijriYear = (hNum: number): string => {
+  const num = parseInt(String(hNum).replace(/[^0-9]/g, ''), 10) || 1448;
+  const startGYear = num + 578;
+  const endGYearShort = String(startGYear + 1).slice(-2);
+  return `FY-${startGYear}-${endGYearShort}`;
+};
+
+export const getHijriYearNumberFromFinancialYear = (fyId: string): number => {
+  const match = String(fyId).match(/FY-(\d{4})/i);
+  if (match) {
+    const startGYear = parseInt(match[1], 10);
+    if (!isNaN(startGYear)) return startGYear - 578;
+  }
+  return 1448;
+};
+
 /**
  * Calculates the numeric Hijri year for a given Gregorian date (or current date if omitted).
  */
@@ -132,8 +148,11 @@ export const getHijriYearNumber = (dateInput?: Date | string): number => {
   try {
     if (typeof dateInput === 'string') {
       const cleanStr = dateInput.trim();
-      if (cleanStr.includes('FY-2025-26')) return 1447;
-      if (cleanStr.includes('FY-2026-27')) return 1448;
+      const fyMatch = cleanStr.match(/FY-(\d{4})/i);
+      if (fyMatch) {
+        const startGYear = parseInt(fyMatch[1], 10);
+        if (!isNaN(startGYear)) return startGYear - 578;
+      }
       const directMatch = cleanStr.match(/\b(14\d\d|15\d\d)\b/);
       if (directMatch) {
         const parsedNum = parseInt(directMatch[1], 10);
@@ -456,13 +475,14 @@ export const isRecordMatchForIslamicEvent = (
   }
 
   // D. Financial Year and Carried Forward alignment
-  const evFY = event?.financialYearId || (targetHNum === 1447 ? 'FY-2025-26' : targetHNum === 1448 ? 'FY-2026-27' : '');
+  const evFY = event?.financialYearId || getFinancialYearIdForHijriYear(targetHNum);
   const isSltCF = slt.isCarriedForward === true || slt.isCarriedForward === 'true' || allTokens.some((t) => t.startsWith('CF_'));
 
-  if (targetHNum === 1447) {
+  const prevNum = getPreviousAndCurrentHijriYears().prevHijriNum;
+  if (targetHNum <= prevNum) {
     if (isSltCF) return true;
     if (evFY && (slt.financialYearId === evFY || slt.sourceFinancialYearId === evFY)) return true;
-  } else if (targetHNum === 1448) {
+  } else {
     if (!isSltCF && evFY && (slt.financialYearId === evFY || slt.sourceFinancialYearId === evFY)) return true;
   }
 
@@ -555,6 +575,18 @@ const KNOWN_ASTRONOMICAL_ISLAMIC_DATES: Record<string, Record<IslamicHolidayKey,
     EID_UL_FITR: { startDate: '2028-02-27', hijriDesc: '1 Shawwal 1449 AH' },
     EID_UL_ADHA: { startDate: '2028-05-05', hijriDesc: '10 Dhul-Hijjah 1449 AH' },
   },
+  '1450': {
+    MUHARRAM: { startDate: '2028-07-03', hijriDesc: '9-10 Muharram 1450 AH' },
+    RABI_UL_AWWAL: { startDate: '2028-08-03', hijriDesc: '12 Rabi-ul-Awwal 1450 AH' },
+    EID_UL_FITR: { startDate: '2029-02-15', hijriDesc: '1 Shawwal 1450 AH' },
+    EID_UL_ADHA: { startDate: '2029-04-24', hijriDesc: '10 Dhul-Hijjah 1450 AH' },
+  },
+  '1450 AH': {
+    MUHARRAM: { startDate: '2028-07-03', hijriDesc: '9-10 Muharram 1450 AH' },
+    RABI_UL_AWWAL: { startDate: '2028-08-03', hijriDesc: '12 Rabi-ul-Awwal 1450 AH' },
+    EID_UL_FITR: { startDate: '2029-02-15', hijriDesc: '1 Shawwal 1450 AH' },
+    EID_UL_ADHA: { startDate: '2029-04-24', hijriDesc: '10 Dhul-Hijjah 1450 AH' },
+  },
   'FY-2028-29': {
     MUHARRAM: { startDate: '2028-07-03', hijriDesc: '9-10 Muharram 1450 AH' },
     RABI_UL_AWWAL: { startDate: '2028-08-03', hijriDesc: '12 Rabi-ul-Awwal 1450 AH' },
@@ -573,7 +605,7 @@ export interface IslamicHolidayDateSuggestion {
 }
 
 /**
- * Calculates a suggested Gregorian date for an Islamic holiday within a given Financial Year (1 July - 30 June).
+ * Calculates a suggested Gregorian date for an Islamic holiday within a given Financial Year (1 July - 30 June) or Hijri Year.
  *
  * Workflow:
  * Islamic / Hijri Calendar -> System Suggested Gregorian Date -> Production Manager Review / Confirmation -> Final Company Date
@@ -582,20 +614,30 @@ export interface IslamicHolidayDateSuggestion {
  */
 export const getSuggestedIslamicHolidayDate = (
   holidayKey: IslamicHolidayKey,
-  financialYearId: string,
+  yearOrFinancialYearId: string,
   allowedDaysCount?: number
 ): IslamicHolidayDateSuggestion => {
   const defaults = HOLIDAY_KEY_DEFAULTS[holidayKey];
   const numDays = allowedDaysCount && allowedDaysCount > 0 ? allowedDaysCount : defaults.defaultDays;
-  const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(financialYearId);
+
+  // Resolve target Hijri number and Gregorian date boundaries
+  const parsedHNum = getHijriYearNumber(yearOrFinancialYearId);
+  const derivedFY = getFinancialYearIdForHijriYear(parsedHNum);
+  const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(derivedFY);
 
   let calculatedStartDate = '';
   let hijriDesc = defaults.hijriName;
 
-  // 1. Check known astronomical table first
-  if (KNOWN_ASTRONOMICAL_ISLAMIC_DATES[financialYearId]?.[holidayKey]) {
-    calculatedStartDate = KNOWN_ASTRONOMICAL_ISLAMIC_DATES[financialYearId][holidayKey].startDate;
-    hijriDesc = KNOWN_ASTRONOMICAL_ISLAMIC_DATES[financialYearId][holidayKey].hijriDesc;
+  // 1. Check known astronomical table first with input, numeric Hijri year, label, and derived FY
+  const tableEntry =
+    KNOWN_ASTRONOMICAL_ISLAMIC_DATES[yearOrFinancialYearId]?.[holidayKey] ||
+    KNOWN_ASTRONOMICAL_ISLAMIC_DATES[String(parsedHNum)]?.[holidayKey] ||
+    KNOWN_ASTRONOMICAL_ISLAMIC_DATES[`${parsedHNum} AH`]?.[holidayKey] ||
+    KNOWN_ASTRONOMICAL_ISLAMIC_DATES[derivedFY]?.[holidayKey];
+
+  if (tableEntry) {
+    calculatedStartDate = tableEntry.startDate;
+    hijriDesc = tableEntry.hijriDesc;
   }
 
   // 2. Dynamic Intl Islamic Calendar Scanner as universal engine
@@ -646,7 +688,7 @@ export const getSuggestedIslamicHolidayDate = (
 
   // 3. Fallback to middle of FY if no calculation succeeded
   if (!calculatedStartDate) {
-    const startYear = parseInt(fyStart.substring(0, 4), 10) || 2026;
+    const startYear = parseInt(fyStart.substring(0, 4), 10) || (parsedHNum + 578);
     if (holidayKey === 'MUHARRAM') calculatedStartDate = `${startYear}-07-20`;
     else if (holidayKey === 'RABI_UL_AWWAL') calculatedStartDate = `${startYear}-08-25`;
     else if (holidayKey === 'EID_UL_FITR') calculatedStartDate = `${startYear + 1}-03-15`;
@@ -670,6 +712,54 @@ export const getSuggestedIslamicHolidayDate = (
     hijriDescription: hijriDesc,
     note: 'System suggestion derived from Islamic calendar calculation. Production Manager must confirm or adjust final company date(s).',
   };
+};
+
+/**
+ * Generates the authoritative default IslamicHolidayEvent documents for a given numeric Hijri Year.
+ * Uses deterministic document ID: `${hNum}_${holidayKey}`.
+ * Respects active LeaveTypes if provided.
+ */
+export const generateDefaultIslamicHolidayEventsForYear = (
+  hNum: number,
+  activeLeaveTypes?: LeaveType[]
+): IslamicHolidayEvent[] => {
+  const hYearLabel = `${hNum} AH`;
+  const fyId = getFinancialYearIdForHijriYear(hNum);
+  const events: IslamicHolidayEvent[] = [];
+
+  ISLAMIC_HOLIDAY_KEYS.forEach((holidayKey) => {
+    const defaults = HOLIDAY_KEY_DEFAULTS[holidayKey];
+    const matchingLt = (activeLeaveTypes || []).find((lt) => {
+      const k = getIslamicHolidayKeyFromRecord(lt);
+      return k === holidayKey;
+    });
+
+    const defaultDays = matchingLt?.maxAllowedPerRequest || defaults?.defaultDays || 2;
+    const suggestion = getSuggestedIslamicHolidayDate(holidayKey, hYearLabel, defaultDays);
+    const generatedId = `${hNum}_${holidayKey}`;
+
+    events.push({
+      eventId: generatedId,
+      financialYearId: fyId,
+      hijriYear: hYearLabel,
+      holidayKey,
+      eventName: matchingLt?.leaveTypeName || defaults?.eventName || holidayKey,
+      category: 'Islamic Holidays',
+      declaredDays: defaultDays,
+      approvedDays: defaultDays,
+      eventDates: suggestion.suggestedDates,
+      gregorianDates: suggestion.suggestedDates,
+      hijriDates: Array.from({ length: defaultDays }, (_, i) => `${i + 1} Day`),
+      startDate: suggestion.suggestedStartDate,
+      endDate: suggestion.suggestedDates[suggestion.suggestedDates.length - 1] || suggestion.suggestedStartDate,
+      status: 'Active',
+      relatedLeaveTypeId: matchingLt?.leaveTypeId || `LT-ISL-${holidayKey}`,
+      createdBy: 'System Auto-Init',
+      createdDate: new Date().toISOString(),
+    });
+  });
+
+  return events;
 };
 
 /**
@@ -1048,6 +1138,8 @@ export const calculateEmployeeIslamicSchedule = ({
       if (ev.hijriYear && ev.hijriYear.includes(String(hNum))) return true;
       if (ev.eventId && ev.eventId.startsWith(`${hNum}_`)) return true;
       if (ev.startDate && getHijriYearNumber(ev.startDate) === hNum) return true;
+      const evH = ev.financialYearId ? getHijriYearNumber(ev.financialYearId) : undefined;
+      if (evH && evH === hNum) return true;
       if (hNum === 1447 && ev.financialYearId === 'FY-2025-26') return true;
       if (hNum === 1448 && ev.financialYearId === 'FY-2026-27') return true;
       return false;
@@ -1250,9 +1342,9 @@ export const calculateEmployeeIslamicSchedule = ({
       leaveTypeName: matchingEvent?.eventName || defaults.eventName,
       leaveCode: matchingLt.leaveCode || hKey,
       category: 'Islamic Holidays',
-      financialYearId: matchingEvent?.financialYearId || 'FY-2025-26',
+      financialYearId: matchingEvent?.financialYearId || getFinancialYearIdForHijriYear(prevHijriNum),
       isCarriedForward: true,
-      sourceFinancialYearId: matchingEvent?.financialYearId || 'FY-2025-26',
+      sourceFinancialYearId: matchingEvent?.financialYearId || getFinancialYearIdForHijriYear(prevHijriNum),
       targetFinancialYearId: financialYearId,
       sourceLabel: `Previous Hijri Year (${prevHijriYear})`,
       entitledDays: approvedDays,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginPage } from './components/LoginPage';
 import { AppLayout } from './components/AppLayout';
@@ -20,11 +20,44 @@ import { AttendanceManagement } from './components/attendance/AttendanceManageme
 import { MainNavModule } from './types';
 import { Loader2 } from 'lucide-react';
 
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from './firebase';
+import { ensureCurrentHijriYearEventsInitialized } from './utils/islamicHolidaySync';
+import { IslamicHolidayEvent, LeaveType } from './types';
+
 const MainApp: React.FC = () => {
   const { currentUser, userProfile, loading } = useAuth();
   const [currentModule, setCurrentModule] = useState<MainNavModule>('Dashboard');
   const [leaveInitialTab, setLeaveInitialTab] = useState<'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'>('balance');
   const [employeeInitialStatus, setEmployeeInitialStatus] = useState<string>('ALL');
+
+  // Safe background application startup verification:
+  // Automatically detects current Hijri year and initializes missing event cards in Firestore
+  // without requiring Production Manager to manually open the submodule or click save.
+  useEffect(() => {
+    if (userProfile) {
+      const runStartupCheck = async () => {
+        try {
+          const isPM = userProfile.role === 'Production Manager';
+          const [evSnap, ltSnap] = await Promise.all([
+            getDocs(collection(db, 'IslamicHolidayEvents')),
+            getDocs(collection(db, 'LeaveTypes')),
+          ]);
+          const existingEvents = evSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
+          const leaveTypes = ltSnap.docs.map((d) => d.data() as LeaveType);
+          await ensureCurrentHijriYearEventsInitialized({
+            existingEvents,
+            leaveTypes,
+            isProductionManager: isPM,
+            userFullName: userProfile.fullName,
+          });
+        } catch (err) {
+          console.warn('[APP STARTUP ISLAMIC CHECK]:', err);
+        }
+      };
+      runStartupCheck();
+    }
+  }, [userProfile?.uid, userProfile?.role]);
 
   const handleNavigate = (mod: MainNavModule, param?: string) => {
     setCurrentModule(mod);
