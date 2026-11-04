@@ -9,10 +9,7 @@ import {
   Clock,
   AlertCircle,
   CalendarCheck,
-  Filter,
   ArrowRight,
-  TrendingUp,
-  Layers,
 } from 'lucide-react';
 
 interface AttendanceDashboardProps {
@@ -73,13 +70,16 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
 
   const attendanceCreatedCount = activeRecordsForPeriod.length;
   const finalizedCount = activeRecordsForPeriod.filter((r) => r.status === 'Finalized').length;
-  const pendingFinalizationCount = activeRecordsForPeriod.filter((r) => r.status === 'Pending Finalization').length;
+  const unfinalizedCount = activeRecordsForPeriod.filter(
+    (r) => r.status === 'Unfinalized' || r.status === 'Pending Finalization'
+  ).length;
   // Not Created: Eligible Active Employees without an attendance record for selected period
   const notCreatedCount = Math.max(0, activeEmployees.length - attendanceCreatedCount);
 
-  const completionPercentage = activeEmployees.length > 0
-    ? Math.round((finalizedCount / activeEmployees.length) * 100)
-    : 0;
+  const completionPercentage =
+    activeEmployees.length > 0
+      ? Math.round((finalizedCount / activeEmployees.length) * 100)
+      : 0;
 
   return (
     <div className="space-y-6">
@@ -256,27 +256,27 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
             </div>
           </div>
 
-          {/* Card 6: Pending Finalization */}
+          {/* Card 6: Unfinalized Attendance */}
           <div
-            onClick={() => onNavigateToTab('create_view', selectedFY, selectedMonth, 'Pending Finalization')}
-            className="bg-white border border-slate-200 hover:border-amber-400 rounded-2xl p-5 shadow-xs cursor-pointer transition group"
+            onClick={() => onNavigateToTab('create_view', selectedFY, selectedMonth, 'Unfinalized')}
+            className="bg-white border border-slate-200 hover:border-orange-400 rounded-2xl p-5 shadow-xs cursor-pointer transition group"
           >
             <div className="flex items-center justify-between">
               <div>
-                <span className="text-xs font-semibold text-amber-700 block">Pending Finalization</span>
-                <span className="text-2xl font-extrabold text-amber-600 mt-1 block font-mono">
-                  {pendingFinalizationCount}
+                <span className="text-xs font-semibold text-orange-700 block">Unfinalized Attendance</span>
+                <span className="text-2xl font-extrabold text-orange-600 mt-1 block font-mono">
+                  {unfinalizedCount}
                 </span>
                 <span className="text-[11px] text-slate-400 block mt-0.5">
                   Saved draft attendance
                 </span>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center group-hover:scale-105 transition">
+              <div className="w-12 h-12 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center group-hover:scale-105 transition">
                 <Clock className="w-6 h-6" />
               </div>
             </div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-amber-600 font-semibold">
-              <span>View pending</span>
+            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-orange-600 font-semibold">
+              <span>View unfinalized</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition" />
             </div>
           </div>

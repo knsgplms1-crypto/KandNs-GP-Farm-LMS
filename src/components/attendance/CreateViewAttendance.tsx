@@ -170,6 +170,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   const [showFinalizeModal, setShowFinalizeModal] = useState<boolean>(false);
   const [blankDatesWarning, setBlankDatesWarning] = useState<number>(0);
 
+  // Unfinalize Confirmation Modal State
+  const [recordToUnfinalize, setRecordToUnfinalize] = useState<AttendanceRecord | null>(null);
+  const [unfinalizing, setUnfinalizing] = useState<boolean>(false);
+
   // Delete Confirmation Modal State
   const [recordToDelete, setRecordToDelete] = useState<AttendanceRecord | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
@@ -403,7 +407,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       month: selectedMonth,
       monthNumber: mInfo.monthNumber,
       year,
-      status: 'Pending Finalization',
+      status: 'Unfinalized',
       manualAttendance: {},
       createdDate: nowIso,
       createdBy: userName || 'Authorized Staff',
@@ -523,26 +527,37 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   };
 
   // Check blank dates before finalization
-  const handleInitiateFinalize = () => {
-    if (!activeRecord || !selectedEmployeeObj) return;
+  const handleInitiateFinalize = (targetRecord?: AttendanceRecord, targetEmp?: Employee) => {
+    const rec = targetRecord || activeRecord;
+    const emp = targetEmp || selectedEmployeeObj;
+    if (!rec || !emp) return;
 
-    const totalDays = getDaysInMonth(activeMonthInfo.year, activeMonthInfo.monthNumber);
+    if (targetRecord) {
+      setActiveRecord(rec);
+      setSelectedEmployeeId(emp.employeeId);
+      setSelectedFY(rec.financialYearId);
+      setSelectedMonth(rec.month);
+    }
+
+    const mInfo = FY_MONTHS.find((m) => m.monthName === rec.month) || FY_MONTHS[0];
+    const year = rec.year || getCalendarYearForMonth(rec.financialYearId, mInfo.monthNumber);
+    const totalDays = getDaysInMonth(year, mInfo.monthNumber);
     let blankCount = 0;
 
     for (let d = 1; d <= totalDays; d++) {
-      const mm = String(activeMonthInfo.monthNumber).padStart(2, '0');
+      const mm = String(mInfo.monthNumber).padStart(2, '0');
       const dd = String(d).padStart(2, '0');
-      const dateStr = `${activeMonthInfo.year}-${mm}-${dd}`;
+      const dateStr = `${year}-${mm}-${dd}`;
 
       const res = resolveDateAttendanceStatus({
         dateStr,
-        employee: selectedEmployeeObj,
+        employee: emp,
         leaveRecords,
         combinedTransactions,
         leaveTypes,
         holidayEvents,
         islamicEvents,
-        manualAttendance: activeRecord.manualAttendance,
+        manualAttendance: rec.manualAttendance,
       });
 
       if (res.displayCode === '') {
@@ -588,6 +603,37 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       setSaveError('Failed to finalize attendance: ' + (err?.message || 'Network error'));
     } finally {
       setSavingStatus(false);
+    }
+  };
+
+  // Confirm Unfinalize Attendance Record
+  const handleConfirmUnfinalize = async () => {
+    if (!recordToUnfinalize) return;
+    setUnfinalizing(true);
+    setSaveError(null);
+
+    const nowIso = new Date().toISOString();
+    const unfinalizedRecord: AttendanceRecord = {
+      ...recordToUnfinalize,
+      status: 'Unfinalized',
+      lastModified: nowIso,
+      lastModifiedBy: userName || 'Authorized Staff',
+    };
+
+    try {
+      await onSaveAttendanceRecord(unfinalizedRecord);
+
+      // If we are currently viewing this record in wizard step 2, update activeRecord in memory so editing unlocks immediately
+      if (activeRecord && activeRecord.id === unfinalizedRecord.id) {
+        setActiveRecord(unfinalizedRecord);
+      }
+
+      setRecordToUnfinalize(null);
+    } catch (err: any) {
+      console.error('Error unfinalizing attendance record:', err);
+      setSaveError('Failed to unfinalize attendance: ' + (err?.message || 'Network error'));
+    } finally {
+      setUnfinalizing(false);
     }
   };
 
@@ -639,8 +685,14 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       }
 
       // 4. Attendance Status Filter
-      if (filterStatus !== 'ALL' && rec.status !== filterStatus) {
-        return false;
+      if (filterStatus !== 'ALL') {
+        if (filterStatus === 'Unfinalized') {
+          if (rec.status !== 'Unfinalized' && rec.status !== 'Pending Finalization') {
+            return false;
+          }
+        } else if (rec.status !== filterStatus) {
+          return false;
+        }
       }
 
       // 5. Employee Search Filter
@@ -783,6 +835,52 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Continue Finalization</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Render Unfinalize Confirmation Modal
+  const renderUnfinalizeModal = () => {
+    if (!recordToUnfinalize) return null;
+    return (
+      <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 animate-fadeIn">
+          <div className="flex items-center gap-3 text-amber-600">
+            <RotateCcw className="w-6 h-6 shrink-0" />
+            <h3 className="font-bold text-slate-900 text-base">Unfinalize Attendance Record</h3>
+          </div>
+
+          <div className="text-xs text-slate-600 space-y-2 leading-relaxed">
+            <p>
+              Are you sure you want to unfinalize this attendance record for{' '}
+              <strong>{recordToUnfinalize.employeeName}</strong> ({recordToUnfinalize.employeeId}) for{' '}
+              <strong>
+                {recordToUnfinalize.month} ({recordToUnfinalize.financialYearId})
+              </strong>
+              ? This action will make the record editable again.
+            </p>
+          </div>
+
+          <div className="pt-2 flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              disabled={unfinalizing}
+              onClick={() => setRecordToUnfinalize(null)}
+              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={unfinalizing}
+              onClick={handleConfirmUnfinalize}
+              className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{unfinalizing ? 'Unfinalizing...' : 'Confirm Unfinalize'}</span>
             </button>
           </div>
         </div>
@@ -1144,106 +1242,41 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
           {/* STEP 2: REVIEW, EDIT, AND FINALIZE ATTENDANCE */}
           {wizardStep === 2 && activeRecord && selectedEmployeeObj && (
             <div className="space-y-6">
-              {/* Employee Bio Data Banner */}
-              <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-blue-950 text-white rounded-2xl p-5 shadow-sm border border-slate-700 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-blue-600 flex items-center justify-center font-extrabold text-base">
-                      {(selectedEmployeeObj.employeeName || 'EM').slice(0, 2).toUpperCase()}
+              {/* Calendar Status Header */}
+              {(() => {
+                const isNewRec = !attendanceRecords.some((r) => r.id === activeRecord.id);
+                return (
+                  <div className="bg-slate-900 text-white p-3.5 sm:px-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs border border-slate-800">
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        Attendance Status:
+                      </span>
+                      {isNewRec ? (
+                        <span className="px-3.5 py-1 bg-blue-600 text-white font-extrabold text-xs rounded-full uppercase tracking-wider flex items-center gap-2 shadow-xs">
+                          <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                          STATUS: NEW RECORD
+                        </span>
+                      ) : activeRecord.status === 'Finalized' ? (
+                        <span className="px-3.5 py-1 bg-emerald-600 text-white font-extrabold text-xs rounded-full uppercase tracking-wider flex items-center gap-2 shadow-xs">
+                          <span className="w-2 h-2 rounded-full bg-white" />
+                          STATUS: FINALIZED
+                        </span>
+                      ) : (
+                        <span className="px-3.5 py-1 bg-orange-500 text-white font-extrabold text-xs rounded-full uppercase tracking-wider flex items-center gap-2 shadow-xs">
+                          <span className="w-2 h-2 rounded-full bg-white" />
+                          STATUS: UNFINALIZED
+                        </span>
+                      )}
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-blue-900 border border-blue-700">
-                          {selectedEmployeeObj.employeeId}
-                        </span>
-                        <span className="text-xs text-blue-300 font-semibold uppercase">
-                          Employee Muster
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                            activeRecord.status === 'Finalized'
-                              ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
-                              : 'bg-amber-950 text-amber-300 border-amber-700'
-                          }`}
-                        >
-                          {activeRecord.status}
-                        </span>
-                      </div>
-                      <h3 className="text-lg font-bold text-white mt-1">
-                        {selectedEmployeeObj.employeeName}
-                      </h3>
+
+                    <div className="text-xs text-slate-300 flex items-center gap-2">
+                      <span className="text-slate-400">Employee:</span>
+                      <strong className="text-white font-bold">{selectedEmployeeObj.employeeName}</strong>
+                      <span className="font-mono text-blue-300">({selectedEmployeeObj.employeeId})</span>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    {canExport && activeRecord.status === 'Finalized' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const totalDays = getDaysInMonth(
-                            activeMonthInfo.year,
-                            activeMonthInfo.monthNumber
-                          );
-                          const rDays = [];
-                          for (let d = 1; d <= totalDays; d++) {
-                            const mm = String(activeMonthInfo.monthNumber).padStart(2, '0');
-                            const dd = String(d).padStart(2, '0');
-                            rDays.push(
-                              resolveDateAttendanceStatus({
-                                dateStr: `${activeMonthInfo.year}-${mm}-${dd}`,
-                                employee: selectedEmployeeObj,
-                                leaveRecords,
-                                combinedTransactions,
-                                leaveTypes,
-                                holidayEvents,
-                                islamicEvents,
-                                manualAttendance: activeRecord.manualAttendance,
-                              })
-                            );
-                          }
-                          exportAttendanceToExcel({
-                            attendanceRecord: activeRecord,
-                            employee: selectedEmployeeObj,
-                            resolvedDays: rDays,
-                          });
-                        }}
-                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Download Excel (.xlsx)</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Bio Data Details Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-700 text-xs">
-                  <div>
-                    <span className="text-slate-400 text-[11px] block">Farm / Unit</span>
-                    <span className="font-semibold text-slate-200 mt-0.5 block truncate">
-                      {selectedEmployeeObj.farm || '—'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[11px] block">Designation</span>
-                    <span className="font-semibold text-slate-200 mt-0.5 block truncate">
-                      {selectedEmployeeObj.designation || '—'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[11px] block">Joining Date</span>
-                    <span className="font-mono text-slate-200 mt-0.5 block">
-                      {formatDate(selectedEmployeeObj.joiningDate)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[11px] block">Period</span>
-                    <span className="font-semibold text-blue-300 mt-0.5 block">
-                      {activeRecord.month} ({activeRecord.financialYearId})
-                    </span>
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Attendance Calendar (Live Editing & Review) */}
               <AttendanceCalendar
@@ -1273,48 +1306,69 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                   <span>Back to Step 1</span>
                 </button>
 
-                <div className="flex items-center gap-2.5">
-                  {canEdit && activeRecord.status !== 'Finalized' && (
-                    <button
-                      type="button"
-                      onClick={handleSaveAndExit}
-                      disabled={savingStatus}
-                      className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
-                      title="Save attendance record and return to Attendance Records"
-                    >
-                      <FileSpreadsheet className="w-4 h-4" />
-                      <span>Save Attendance Record</span>
-                    </button>
-                  )}
+                {(() => {
+                  const isNewRec = !attendanceRecords.some((r) => r.id === activeRecord.id);
+                  return (
+                    <div className="flex items-center gap-2.5">
+                      {/* Save Attendance Record button */}
+                      {canEdit && activeRecord.status !== 'Finalized' && (
+                        <button
+                          type="button"
+                          onClick={handleSaveAndExit}
+                          disabled={savingStatus}
+                          className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                          title="Save attendance record and return to Attendance Records"
+                        >
+                          <FileSpreadsheet className="w-4 h-4" />
+                          <span>Save Attendance Record</span>
+                        </button>
+                      )}
 
-                  {canFinalize && activeRecord.status !== 'Finalized' && (
-                    <button
-                      type="button"
-                      onClick={handleInitiateFinalize}
-                      disabled={savingStatus}
-                      className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Finalize Attendance</span>
-                    </button>
-                  )}
+                      {/* Finalize button: ONLY shown for saved unfinalized records, NOT during initial creation */}
+                      {canFinalize && !isNewRec && activeRecord.status !== 'Finalized' && (
+                        <button
+                          type="button"
+                          onClick={() => handleInitiateFinalize()}
+                          disabled={savingStatus}
+                          className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Finalize Attendance</span>
+                        </button>
+                      )}
 
-                  {activeRecord.status === 'Finalized' && (
-                    <button
-                      type="button"
-                      onClick={handleCancelWizard}
-                      className="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-semibold cursor-pointer"
-                    >
-                      Done / Return to Records
-                    </button>
-                  )}
-                </div>
+                      {/* Unfinalize button: ONLY shown for finalized records */}
+                      {canFinalize && !isNewRec && activeRecord.status === 'Finalized' && (
+                        <button
+                          type="button"
+                          onClick={() => setRecordToUnfinalize(activeRecord)}
+                          disabled={savingStatus || unfinalizing}
+                          className="px-5 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                          <span>Unfinalize Attendance</span>
+                        </button>
+                      )}
+
+                      {activeRecord.status === 'Finalized' && (
+                        <button
+                          type="button"
+                          onClick={handleCancelWizard}
+                          className="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-semibold cursor-pointer"
+                        >
+                          Done / Return to Records
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
         </div>
 
         {renderFinalizeModal()}
+        {renderUnfinalizeModal()}
         {renderDeleteModal()}
       </div>
     );
@@ -1451,9 +1505,9 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
               onChange={(e) => setFilterStatus(e.target.value)}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
             >
-              <option value="ALL">All Statuses</option>
+              <option value="ALL">All Status</option>
               <option value="Finalized">Finalized</option>
-              <option value="Pending Finalization">Pending Finalization</option>
+              <option value="Unfinalized">Unfinalized</option>
             </select>
           </div>
 
@@ -1611,10 +1665,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                           className={`inline-block px-2.5 py-0.5 rounded-full font-bold text-[10px] border ${
                             isFinal
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                              : 'bg-amber-50 text-amber-800 border-amber-300'
+                              : 'bg-orange-50 text-orange-800 border-orange-300'
                           }`}
                         >
-                          {rec.status}
+                          {isFinal ? 'Finalized' : 'Unfinalized'}
                         </span>
                       </td>
                       <td className="px-3 py-3 text-slate-500 font-mono text-[11px]">
@@ -1622,27 +1676,53 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Action 1: Edit */}
+                          {/* Button 1: Edit */}
                           {canEdit && (
                             <button
                               type="button"
                               onClick={() => handleOpenExistingRecord(rec, 2)}
-                              className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 transition cursor-pointer"
+                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer shadow-2xs shrink-0"
                               title="Edit Attendance Record"
                             >
-                              <Edit2 className="w-3.5 h-3.5" />
+                              Edit
                             </button>
                           )}
 
-                          {/* Action 2: Delete */}
+                          {/* Button 2: Finalize or Unfinalize */}
+                          {canFinalize && (
+                            isFinal ? (
+                              <button
+                                type="button"
+                                onClick={() => setRecordToUnfinalize(rec)}
+                                className="px-2.5 py-1 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-[11px] font-bold transition cursor-pointer shadow-2xs shrink-0"
+                                title="Unfinalize Attendance Record"
+                              >
+                                Unfinalize
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const targetEmp = employees.find((e) => e.employeeId === rec.employeeId);
+                                  handleInitiateFinalize(rec, targetEmp);
+                                }}
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer shadow-2xs shrink-0"
+                                title="Finalize Attendance Record"
+                              >
+                                Finalize
+                              </button>
+                            )
+                          )}
+
+                          {/* Button 3: Delete */}
                           {canDelete && (
                             <button
                               type="button"
                               onClick={() => setRecordToDelete(rec)}
-                              className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 transition cursor-pointer"
+                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer shadow-2xs shrink-0"
                               title="Delete Record"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
                             </button>
                           )}
                         </div>
@@ -1656,6 +1736,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         </div>
       </div>
 
+      {renderUnfinalizeModal()}
       {renderDeleteModal()}
     </div>
   );

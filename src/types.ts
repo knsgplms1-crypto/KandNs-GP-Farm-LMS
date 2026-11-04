@@ -558,7 +558,7 @@ export type DailyAttendanceStatus =
   | 'Before Joining' // Dates before employee joining date
   | ''; // Blank / Unrecorded
 
-export type AttendanceFinalizeStatus = 'Pending Finalization' | 'Finalized';
+export type AttendanceFinalizeStatus = 'Pending Finalization' | 'Finalized' | 'Unfinalized';
 
 export interface AttendanceRecord {
   id: string; // ${employeeId}_${financialYearId}_${month}
