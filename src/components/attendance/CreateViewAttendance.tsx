@@ -10,6 +10,7 @@ import {
   IslamicHolidayEvent,
   EmployeeQuotaSetup,
   Farm,
+  AttendanceCalendarColors,
 } from '../../types';
 import {
   FY_MONTHS,
@@ -72,6 +73,7 @@ interface CreateViewAttendanceProps {
   initialFilters?: { fy?: string; month?: string; status?: string };
   isTier2Loading?: boolean;
   onEnsureTier2Data?: () => Promise<void>;
+  cardColors?: AttendanceCalendarColors;
 }
 
 export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
@@ -99,6 +101,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   initialFilters,
   isTier2Loading,
   onEnsureTier2Data,
+  cardColors,
 }) => {
   // Dynamically determine current month name based on current date
   const defaultCurrentMonth = useMemo(() => {
@@ -1314,6 +1317,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 manualAttendance={activeRecord.manualAttendance}
                 onMarkAttendance={handleMarkAttendance}
                 readOnly={!canEdit || activeRecord.status === 'Finalized'}
+                cardColors={cardColors}
               />
 
               {/* Step 2 Bottom Controls */}

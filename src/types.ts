@@ -587,3 +587,23 @@ export interface AttendanceRecord {
   finalizedBy?: string;
 }
 
+export interface CalendarCardColorConfig {
+  key: string; // e.g. 'P', 'A', 'OD', 'TRF', 'RES', 'LFT', 'AL', 'CL', 'SL', 'LWP', 'MO', 'GL_GAZETTED', 'GL_ISLAMIC'
+  code: string; // Attendance code: 'P', 'A', 'OD', 'TRF', 'RES', 'LFT', 'AL', 'CL', 'SL', 'LWP', 'MO', 'GL'
+  description: string; // Full description: 'Present', 'Absent', 'Out Duty', 'Transferred', 'Resigned', 'Left', 'Annual Leave', 'Casual Leave', 'Sick Leave', 'Leave Without Pay', 'Monthly', 'Gazetted', 'Islamic'
+  bgColor: string; // Background hex color
+  textColor: string; // Text hex color
+  borderColor: string; // Border hex color
+}
+
+export type AttendanceCalendarColors = Record<string, CalendarCardColorConfig>;
+
+export interface AttendanceSettingsConfig {
+  id?: string;
+  compensatoryOffRules?: Record<string, any>; // Reserved / empty for now
+  monthlyOffRules?: Record<string, any>; // Reserved / empty for now
+  calendarCardColors: AttendanceCalendarColors;
+  lastUpdated?: string;
+  lastUpdatedBy?: string;
+}
+

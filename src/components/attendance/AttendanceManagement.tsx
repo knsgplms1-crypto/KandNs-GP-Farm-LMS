@@ -20,12 +20,19 @@ import {
   IslamicHolidayEvent,
   EmployeeQuotaSetup,
   Farm,
+  AttendanceCalendarColors,
 } from '../../types';
 import { AttendanceDashboard } from './AttendanceDashboard';
+import { AttendanceSettingsSubmodule } from './AttendanceSettingsSubmodule';
+import {
+  loadAttendanceSettingsFromDb,
+  getEffectiveCalendarCardColors,
+} from '../../utils/attendanceColorUtils';
 import { getCurrentAttendancePeriod } from '../../utils/attendanceUtils';
 import {
   LayoutDashboard,
   FileSpreadsheet,
+  Settings,
   Loader2,
   RefreshCw,
   AlertTriangle,
@@ -51,6 +58,7 @@ interface AttendanceCache {
   islamicEvents: IslamicHolidayEvent[];
   quotaSetups: EmployeeQuotaSetup[];
   tier2Loaded: boolean;
+  calendarCardColors?: AttendanceCalendarColors;
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache lifetime
@@ -69,8 +77,15 @@ export const AttendanceManagement: React.FC = () => {
     Date.now() - attendanceCache.timestamp < CACHE_TTL_MS
   );
 
-  // Tab State: Dashboard and Attendance Records
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'create_view'>('dashboard');
+  // Tab State: 1. Attendance Dashboard, 2. Attendance Records, 3. Attendance Settings
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'create_view' | 'settings'>('dashboard');
+
+  // Attendance Calendar Card Colors configuration state
+  const [cardColors, setCardColors] = useState<AttendanceCalendarColors>(() =>
+    hasValidCache && attendanceCache?.calendarCardColors
+      ? attendanceCache.calendarCardColors
+      : getEffectiveCalendarCardColors(null)
+  );
 
   // Deep linking / filter transfer states
   const [initialFiltersForRecords, setInitialFiltersForRecords] = useState<{
@@ -129,6 +144,7 @@ export const AttendanceManagement: React.FC = () => {
   const canFinalize = hasPermission(userProfile, 'attendance', 'finalize');
   const canDelete = hasPermission(userProfile, 'attendance', 'delete');
   const canExport = hasPermission(userProfile, 'attendance', 'export');
+  const canManageSettings = hasPermission(userProfile, 'attendance', 'settings');
 
   // Background loader for Tier 2 data (Leave records, transactions, holiday events, leave types, quota setups)
   const loadTier2Data = async (): Promise<void> => {
@@ -218,12 +234,13 @@ export const AttendanceManagement: React.FC = () => {
     setError(null);
 
     try {
-      // Execute all 4 primary queries in parallel
-      const [empSnap, farmSnap, fySnap, attSnap] = await Promise.all([
+      // Execute primary collections and attendance settings queries in parallel
+      const [empSnap, farmSnap, fySnap, attSnap, settingsDoc] = await Promise.all([
         getDocs(collection(db, 'Employees')),
         getDocs(collection(db, 'Farms')),
         getDocs(collection(db, 'FinancialYears')),
         getDocs(collection(db, 'AttendanceRecords')),
+        loadAttendanceSettingsFromDb(),
       ]);
 
       // 1. Employees
@@ -251,7 +268,11 @@ export const AttendanceManagement: React.FC = () => {
       }
       setAttendanceRecords(aList);
 
-      // Update in-memory cache with Tier 1
+      // 5. Attendance Settings Colors
+      const loadedColors = settingsDoc.calendarCardColors;
+      setCardColors(loadedColors);
+
+      // Update in-memory cache with Tier 1 and Settings
       attendanceCache = {
         userKey: currentUserKey,
         timestamp: Date.now(),
@@ -266,6 +287,7 @@ export const AttendanceManagement: React.FC = () => {
         islamicEvents: attendanceCache?.islamicEvents || [],
         quotaSetups: attendanceCache?.quotaSetups || [],
         tier2Loaded: false,
+        calendarCardColors: loadedColors,
       };
 
       // Module is ready to display!
@@ -403,6 +425,19 @@ export const AttendanceManagement: React.FC = () => {
             <FileSpreadsheet className="w-4 h-4" />
             <span>Attendance Records</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('settings')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+              activeTab === 'settings'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <Settings className="w-4 h-4" />
+            <span>Attendance Settings</span>
+          </button>
         </div>
 
         {/* Refresh button */}
@@ -475,8 +510,22 @@ export const AttendanceManagement: React.FC = () => {
             initialFilters={initialFiltersForRecords}
             isTier2Loading={isTier2Loading}
             onEnsureTier2Data={ensureTier2Ready}
+            cardColors={cardColors}
           />
         </Suspense>
+      )}
+
+      {/* TAB 3: ATTENDANCE SETTINGS */}
+      {activeTab === 'settings' && (
+        <AttendanceSettingsSubmodule
+          currentColors={cardColors}
+          onSettingsSaved={(newColors) => {
+            setCardColors(newColors);
+            if (attendanceCache) {
+              attendanceCache.calendarCardColors = newColors;
+            }
+          }}
+        />
       )}
     </div>
   );

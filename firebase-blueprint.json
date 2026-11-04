@@ -398,6 +398,19 @@
         "lastUpdated": { "type": "string" }
       },
       "required": ["id", "employeeId", "financialYearId", "status", "encashedDate", "encashedBy"]
+    },
+    "AttendanceSettings": {
+      "title": "AttendanceSettings",
+      "description": "Configuration settings for Attendance sub-module including calendar card colors and rules",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "calendarCardColors": { "type": "object" },
+        "lastUpdated": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedByEmail": { "type": "string" }
+      },
+      "required": ["id", "calendarCardColors"]
     }
   }
 }

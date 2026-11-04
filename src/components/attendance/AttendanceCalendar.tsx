@@ -6,6 +6,7 @@ import {
   LeaveType,
   GazettedHolidayEvent,
   IslamicHolidayEvent,
+  AttendanceCalendarColors,
 } from '../../types';
 import {
   getCalendarDaysForMonth,
@@ -15,6 +16,10 @@ import {
 } from '../../utils/attendanceUtils';
 import { formatDate } from '../../utils/dateUtils';
 import { resolveMonthlyOffMetadata } from '../../utils/monthlyOffUtils';
+import {
+  getAttendanceCardStyle,
+  getEffectiveCalendarCardColors,
+} from '../../utils/attendanceColorUtils';
 import {
   Info,
   CheckCircle2,
@@ -104,6 +109,7 @@ interface AttendanceCalendarProps {
   manualAttendance: Record<string, 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | string>;
   onMarkAttendance?: (dateStr: string, status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | '') => void;
   readOnly?: boolean;
+  cardColors?: AttendanceCalendarColors;
 }
 
 interface ContextMenuOptionConfig {
@@ -166,7 +172,13 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
   manualAttendance,
   onMarkAttendance,
   readOnly = false,
+  cardColors,
 }) => {
+  // Centralized effective card colors
+  const effectiveColors = React.useMemo(() => {
+    return getEffectiveCalendarCardColors(cardColors);
+  }, [cardColors]);
+
   // Calendar Grid Days
   const { days, leadingBlankCount } = React.useMemo(() => {
     return getCalendarDaysForMonth(year, monthNumber);
@@ -337,21 +349,38 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
           </p>
         </div>
 
-        {/* Legend pills showing the exact color system */}
+        {/* Legend pills showing the exact centralized color system */}
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="px-2 py-0.5 rounded-md font-bold bg-emerald-800 text-white shadow-2xs">P (Present)</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-red-600 text-white shadow-2xs">A (Absent)</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-emerald-400 text-emerald-950 border border-emerald-500">OD (Out Duty)</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-teal-600 text-white shadow-2xs">TRF (Transferred)</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-orange-600 text-white shadow-2xs">RES (Resigned)</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-slate-700 text-white shadow-2xs">LFT (Left)</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-yellow-200 text-yellow-950 border border-yellow-400">AL</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-orange-200 text-orange-950 border border-orange-400">CL</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-sky-200 text-sky-950 border border-sky-400">SL</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-slate-300 text-slate-900 border border-slate-400">LWP</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-pink-200 text-pink-950 border border-pink-400">MO</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-[#78350f] text-white">GL (Gazetted)</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-purple-600 text-white">GL (Islamic)</span>
+          {([
+            { key: 'P', label: 'P (Present)' },
+            { key: 'A', label: 'A (Absent)' },
+            { key: 'OD', label: 'OD (Out Duty)' },
+            { key: 'TRF', label: 'TRF (Transferred)' },
+            { key: 'RES', label: 'RES (Resigned)' },
+            { key: 'LFT', label: 'LFT (Left)' },
+            { key: 'AL', label: 'AL' },
+            { key: 'CL', label: 'CL' },
+            { key: 'SL', label: 'SL' },
+            { key: 'LWP', label: 'LWP' },
+            { key: 'MO', label: 'MO' },
+            { key: 'GL_GAZETTED', label: 'GL (Gazetted)' },
+            { key: 'GL_ISLAMIC', label: 'GL (Islamic)' },
+          ] as const).map((item) => {
+            const conf = effectiveColors[item.key];
+            return (
+              <span
+                key={item.key}
+                style={{
+                  backgroundColor: conf.bgColor,
+                  color: conf.textColor,
+                  borderColor: conf.borderColor,
+                }}
+                className="px-2 py-0.5 rounded-md font-bold border shadow-2xs select-none"
+              >
+                {item.label}
+              </span>
+            );
+          })}
         </div>
       </div>
 
@@ -402,6 +431,12 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
             });
 
             const detailsText = getLeaveDetailsText(resolved);
+            const cardStyle = getAttendanceCardStyle(
+              resolved.displayCode,
+              resolved.category,
+              resolved.displayLabel,
+              effectiveColors
+            );
 
             return (
               <div
@@ -411,7 +446,18 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
                 onTouchStart={(e) => handleTouchStart(e, resolved)}
                 onTouchEnd={handleTouchEnd}
                 onTouchMove={handleTouchMove}
-                className={`relative min-h-[85px] sm:min-h-[105px] rounded-xl p-1.5 sm:p-2 border transition-all select-none flex flex-col justify-between shadow-2xs group cursor-pointer ${resolved.bgColorClass}`}
+                style={
+                  cardStyle.isConfigured
+                    ? {
+                        backgroundColor: cardStyle.bgColor,
+                        color: cardStyle.textColor,
+                        borderColor: cardStyle.borderColor,
+                      }
+                    : undefined
+                }
+                className={`relative min-h-[85px] sm:min-h-[105px] rounded-xl p-1.5 sm:p-2 border transition-all select-none flex flex-col justify-between shadow-2xs group cursor-pointer ${
+                  cardStyle.isConfigured ? '' : resolved.bgColorClass
+                }`}
               >
                 {/* Top Row: Date Number at Top-Left Corner */}
                 <div className="flex items-start justify-between leading-none">
@@ -487,20 +533,29 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
 
             {contextMenu.resolved.canManualMark ? (
               <div className="space-y-0.5 py-0.5">
-                {CONTEXT_MENU_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.code}
-                    type="button"
-                    onClick={(e) => handleSelectStatus(e, contextMenu.dateStr, opt.code)}
-                    className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center justify-between cursor-pointer font-medium text-slate-800 transition-colors"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className={`w-3 h-3 rounded-full shrink-0 border ${opt.dotColorClass}`} />
-                      <span className="text-xs font-semibold text-slate-800">{opt.menuName}</span>
-                    </div>
-                    <span className="text-[10px] font-mono font-bold text-slate-400">{opt.code}</span>
-                  </button>
-                ))}
+                {CONTEXT_MENU_OPTIONS.map((opt) => {
+                  const optColor = effectiveColors[opt.code];
+                  return (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={(e) => handleSelectStatus(e, contextMenu.dateStr, opt.code)}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center justify-between cursor-pointer font-medium text-slate-800 transition-colors"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0 border"
+                          style={{
+                            backgroundColor: optColor ? optColor.bgColor : undefined,
+                            borderColor: optColor ? optColor.borderColor : undefined,
+                          }}
+                        />
+                        <span className="text-xs font-semibold text-slate-800">{opt.menuName}</span>
+                      </div>
+                      <span className="text-[10px] font-mono font-bold text-slate-400">{opt.code}</span>
+                    </button>
+                  );
+                })}
               </div>
             ) : (
               <div className="px-2.5 py-2 text-[11px] text-amber-700 bg-amber-50 rounded-lg">
@@ -557,9 +612,30 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-blue-950">Short Code:</span>
-                    <span className="font-mono font-bold px-2 py-0.5 rounded bg-white border border-blue-300 text-blue-800">
-                      {detailModalDay.displayCode}
-                    </span>
+                    {(() => {
+                      const leaveBadge = getAttendanceCardStyle(
+                        detailModalDay.displayCode,
+                        detailModalDay.category,
+                        detailModalDay.displayLabel,
+                        effectiveColors
+                      );
+                      return (
+                        <span
+                          style={
+                            leaveBadge.isConfigured
+                              ? {
+                                  backgroundColor: leaveBadge.bgColor,
+                                  color: leaveBadge.textColor,
+                                  borderColor: leaveBadge.borderColor,
+                                }
+                              : undefined
+                          }
+                          className="font-mono font-bold px-2 py-0.5 rounded border border-blue-300 text-blue-800 shadow-2xs"
+                        >
+                          {detailModalDay.displayCode}
+                        </span>
+                      );
+                    })()}
                   </div>
                   {detailModalDay.eventLabel && (
                     <div className="flex items-center justify-between">
@@ -587,23 +663,30 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-slate-700">Attendance Status:</span>
-                    <span
-                      className={`font-bold px-2.5 py-1 rounded-full text-xs shadow-2xs ${
-                        detailModalDay.displayCode === 'P'
-                          ? 'bg-emerald-800 text-white'
-                          : detailModalDay.displayCode === 'A'
-                          ? 'bg-red-600 text-white'
-                          : detailModalDay.displayCode === 'OD'
-                          ? 'bg-emerald-400 text-emerald-950'
-                          : detailModalDay.displayCode === 'TRF'
-                          ? 'bg-teal-600 text-white'
-                          : detailModalDay.displayCode === 'RES'
-                          ? 'bg-orange-600 text-white'
-                          : 'bg-slate-700 text-white'
-                      }`}
-                    >
-                      {detailModalDay.displayLabel}
-                    </span>
+                    {(() => {
+                      const manualBadge = getAttendanceCardStyle(
+                        detailModalDay.displayCode,
+                        detailModalDay.category,
+                        detailModalDay.displayLabel,
+                        effectiveColors
+                      );
+                      return (
+                        <span
+                          style={
+                            manualBadge.isConfigured
+                              ? {
+                                  backgroundColor: manualBadge.bgColor,
+                                  color: manualBadge.textColor,
+                                  borderColor: manualBadge.borderColor,
+                                }
+                              : undefined
+                          }
+                          className="font-bold px-2.5 py-1 rounded-full text-xs shadow-2xs border"
+                        >
+                          {detailModalDay.displayLabel}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-slate-700">Short Code:</span>

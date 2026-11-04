@@ -192,7 +192,7 @@ service cloud.firestore {
     // 12. WebsiteSystemSettings Collection
     match /WebsiteSystemSettings/{settingId} {
       allow read: if true; // Public read for login page branding/info
-      allow create, update, delete: if isProductionManager();
+      allow create, update, delete: if isProductionManager() || (settingId == 'attendanceSettings' && isActiveUser());
     }
 
     // 14. FinancialYears Collection
@@ -280,5 +280,12 @@ service cloud.firestore {
     match /LeaveEncashments/{encashmentId} {
       allow read, write: if isAuthenticated();
     }
+
+    // 22. AttendanceSettings Collection
+    match /AttendanceSettings/{settingId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isProductionManager() || (isActiveUser() && (getUserData().role == 'Farm Manager' || getUserData().role == 'Office Clerk'));
+    }
   }
 }
+

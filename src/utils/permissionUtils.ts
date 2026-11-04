@@ -188,6 +188,7 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
       { key: 'finalize', label: 'Finalize Attendance', description: 'Finalize monthly attendance records' },
       { key: 'delete', label: 'Delete Attendance', description: 'Delete monthly attendance records' },
       { key: 'export', label: 'Export Attendance', description: 'Download finalized attendance Excel files' },
+      { key: 'settings', label: 'Attendance Settings', description: 'Configure attendance rules and calendar card colors' },
     ],
   },
   {
@@ -231,7 +232,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     backup_restore: { export: true, restore: true },
     website_settings: { manage: true },
     user_settings: { view: true, change_password: true, change_login_id: true },
-    attendance: { view: true, create: true, edit: true, finalize: true, delete: true, export: true, record: true, approve: true },
+    attendance: { view: true, create: true, edit: true, finalize: true, delete: true, export: true, record: true, approve: true, settings: true },
     payroll: { view: true, process: true, export: true },
   },
 
@@ -257,7 +258,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     backup_restore: { export: false, restore: false },
     website_settings: { manage: false },
     user_settings: { view: true, change_password: true, change_login_id: false },
-    attendance: { view: true, create: true, edit: true, finalize: true, delete: true, export: true, record: true, approve: false },
+    attendance: { view: true, create: true, edit: true, finalize: true, delete: true, export: true, record: true, approve: false, settings: false },
     payroll: { view: false, process: false, export: false },
   },
 
@@ -284,7 +285,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     backup_restore: { export: false, restore: false },
     website_settings: { manage: false },
     user_settings: { view: true, change_password: true, change_login_id: false },
-    attendance: { view: true, create: true, edit: true, finalize: true, delete: false, export: true, record: true, approve: false },
+    attendance: { view: true, create: true, edit: true, finalize: true, delete: false, export: true, record: true, approve: false, settings: false },
     payroll: { view: false, process: false, export: false },
   },
 };
