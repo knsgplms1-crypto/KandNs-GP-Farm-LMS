@@ -589,14 +589,18 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
     try {
       await onSaveAttendanceRecord(finalizedRecord);
-      setWizardOpen(false);
-      setActiveRecord(null);
-      setDuplicateWarning(null);
-      setWizardStep(1);
-      setSelectedEmployeeId('');
-      setEmployeeSearchTerm('');
-      if (onClearInitialWizard) {
-        onClearInitialWizard();
+      if (wizardOpen) {
+        setWizardOpen(false);
+        setActiveRecord(null);
+        setDuplicateWarning(null);
+        setWizardStep(1);
+        setSelectedEmployeeId('');
+        setEmployeeSearchTerm('');
+        if (onClearInitialWizard) {
+          onClearInitialWizard();
+        }
+      } else {
+        setActiveRecord(null);
       }
     } catch (err: any) {
       console.error('Finalization save error:', err);
@@ -1736,6 +1740,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         </div>
       </div>
 
+      {renderFinalizeModal()}
       {renderUnfinalizeModal()}
       {renderDeleteModal()}
     </div>
