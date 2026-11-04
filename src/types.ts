@@ -546,9 +546,15 @@ export type MainNavModule =
   | 'Backup & Restore';
 
 
+export type ManualAttendanceStatus = 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT';
+
 export type DailyAttendanceStatus =
-  | 'P' // Present (Green)
+  | 'P' // Present (Dark Green)
   | 'A' // Absent (Red)
+  | 'OD' // Out Duty (Light Green)
+  | 'TRF' // Transferred (Teal)
+  | 'RES' // Resigned (Deep Orange)
+  | 'LFT' // Left (Deep Grey)
   | 'AL' // Annual Leave (Yellow)
   | 'CL' // Casual Leave (Orange)
   | 'SL' // Sick Leave (Sky Blue)
@@ -571,8 +577,8 @@ export interface AttendanceRecord {
   monthNumber: number; // 1-12 (e.g. 10 for October)
   year: number; // calendar year (e.g. 2026)
   status: AttendanceFinalizeStatus;
-  // Manual attendance marking for dates (YYYY-MM-DD): 'P' | 'A'
-  manualAttendance: Record<string, 'P' | 'A'>;
+  // Manual attendance marking for dates (YYYY-MM-DD): 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT'
+  manualAttendance: Record<string, ManualAttendanceStatus | string>;
   createdDate: string;
   createdBy: string;
   lastModified: string;

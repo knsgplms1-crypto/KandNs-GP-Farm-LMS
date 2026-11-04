@@ -16,9 +16,12 @@ import { WebsiteSettings } from './components/WebsiteSettings';
 import { QuotaManagement } from './components/QuotaManagement';
 import { AnnualLeaveEncashmentModule } from './components/encashment/AnnualLeaveEncashmentModule';
 import { EmployeeTransferModule } from './components/EmployeeTransferModule';
-import { AttendanceManagement } from './components/attendance/AttendanceManagement';
 import { MainNavModule } from './types';
 import { Loader2 } from 'lucide-react';
+
+const AttendanceManagement = React.lazy(() =>
+  import('./components/attendance/AttendanceManagement').then((m) => ({ default: m.AttendanceManagement }))
+);
 
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from './firebase';
@@ -98,7 +101,20 @@ const MainApp: React.FC = () => {
       {currentModule === 'User Management' && <UserManagement />}
       {currentModule === 'Backup & Restore' && <BackupRestore />}
       {currentModule === 'Designations' && <DesignationsMaster />}
-      {currentModule === 'Attendance Management' && <AttendanceManagement />}
+      {currentModule === 'Attendance Management' && (
+        <React.Suspense
+          fallback={
+            <div className="flex flex-col items-center justify-center min-h-[350px] space-y-3 text-slate-500">
+              <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+              <span className="text-xs font-semibold tracking-wider uppercase">
+                Loading Attendance Management...
+              </span>
+            </div>
+          }
+        >
+          <AttendanceManagement />
+        </React.Suspense>
+      )}
       {currentModule === 'Website Settings' && <WebsiteSettings />}
       {currentModule === 'User Settings' && <SettingsModule />}
     </AppLayout>

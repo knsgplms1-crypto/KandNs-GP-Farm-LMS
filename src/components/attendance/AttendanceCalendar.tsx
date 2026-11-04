@@ -36,6 +36,9 @@ function getLeaveDetailsText(resolved: ResolvedAttendanceDay): string {
     if (resolved.displayCode === 'Before Joining') {
       return 'Before Joining';
     }
+    if (['P', 'A', 'OD', 'TRF', 'RES', 'LFT'].includes(resolved.displayCode)) {
+      return resolved.displayLabel;
+    }
     return '';
   }
 
@@ -98,10 +101,56 @@ interface AttendanceCalendarProps {
   leaveTypes: LeaveType[];
   holidayEvents?: GazettedHolidayEvent[];
   islamicEvents?: IslamicHolidayEvent[];
-  manualAttendance: Record<string, 'P' | 'A'>;
-  onMarkAttendance?: (dateStr: string, status: 'P' | 'A' | '') => void;
+  manualAttendance: Record<string, 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | string>;
+  onMarkAttendance?: (dateStr: string, status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | '') => void;
   readOnly?: boolean;
 }
+
+interface ContextMenuOptionConfig {
+  code: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT';
+  menuName: string;
+  status: string;
+  dotColorClass: string;
+}
+
+const CONTEXT_MENU_OPTIONS: ContextMenuOptionConfig[] = [
+  {
+    code: 'P',
+    menuName: 'Present (P)',
+    status: 'Present',
+    dotColorClass: 'bg-emerald-800 border-emerald-900',
+  },
+  {
+    code: 'A',
+    menuName: 'Absent (A)',
+    status: 'Absent',
+    dotColorClass: 'bg-red-600 border-red-700',
+  },
+  {
+    code: 'OD',
+    menuName: 'Out Duty (OD)',
+    status: 'Out Duty',
+    dotColorClass: 'bg-emerald-400 border-emerald-500',
+  },
+  {
+    code: 'TRF',
+    menuName: 'Transferred (TRF)',
+    status: 'Transferred',
+    dotColorClass: 'bg-teal-600 border-teal-700',
+  },
+  {
+    code: 'RES',
+    menuName: 'Resigned (RES)',
+    status: 'Resigned',
+    dotColorClass: 'bg-orange-600 border-orange-700',
+  },
+  {
+    code: 'LFT',
+    menuName: 'Left (LFT)',
+    status: 'Left',
+    dotColorClass: 'bg-slate-700 border-slate-800',
+  },
+];
 
 export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
   year,
@@ -135,9 +184,10 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
   // Cell Details Modal State
   const [detailModalDay, setDetailModalDay] = useState<ResolvedAttendanceDay | null>(null);
 
-  // Long-press timer for mobile press-and-hold
+  // Long-press timer and tracking for mobile press-and-hold
   const touchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const isLongPressActiveRef = useRef<boolean>(false);
 
   // Close context menu on window click or scroll
   useEffect(() => {
@@ -154,22 +204,23 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
     };
   }, [contextMenu]);
 
-  // Handle right-click (desktop)
+  // Handle right-click (desktop) -> opens 6-option context menu
   const handleCellContextMenu = (e: React.MouseEvent, resolved: ResolvedAttendanceDay) => {
     e.preventDefault();
     e.stopPropagation();
 
     if (readOnly) {
-      setDetailModalDay(resolved);
       return;
     }
 
     const clickX = e.clientX;
     const clickY = e.clientY;
-    const menuWidth = 190;
-    const menuHeight = 160;
-    const adjustedX = clickX + menuWidth > window.innerWidth ? window.innerWidth - menuWidth - 10 : clickX;
-    const adjustedY = clickY + menuHeight > window.innerHeight ? window.innerHeight - menuHeight - 10 : clickY;
+    const menuWidth = 210;
+    const menuHeight = 280;
+    const adjustedX =
+      clickX + menuWidth > window.innerWidth ? Math.max(10, window.innerWidth - menuWidth - 10) : clickX;
+    const adjustedY =
+      clickY + menuHeight > window.innerHeight ? Math.max(10, window.innerHeight - menuHeight - 10) : clickY;
 
     setContextMenu({
       visible: true,
@@ -180,19 +231,24 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
     });
   };
 
-  // Mobile Touch Handlers (Press-and-hold)
+  // Mobile Touch Handlers (Press-and-hold) -> opens 6-option context menu
   const handleTouchStart = (e: React.TouchEvent, resolved: ResolvedAttendanceDay) => {
     if (readOnly) return;
     const touch = e.touches[0];
     touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+    isLongPressActiveRef.current = false;
 
     touchTimerRef.current = setTimeout(() => {
-      const clickX = touch.clientX;
-      const clickY = touch.clientY;
-      const menuWidth = 190;
-      const menuHeight = 160;
-      const adjustedX = clickX + menuWidth > window.innerWidth ? window.innerWidth - menuWidth - 10 : clickX;
-      const adjustedY = clickY + menuHeight > window.innerHeight ? window.innerHeight - menuHeight - 10 : clickY;
+      isLongPressActiveRef.current = true;
+      const currentTouch = touchStartPosRef.current;
+      const clickX = currentTouch ? currentTouch.x : touch.clientX;
+      const clickY = currentTouch ? currentTouch.y : touch.clientY;
+      const menuWidth = 210;
+      const menuHeight = 280;
+      const adjustedX =
+        clickX + menuWidth > window.innerWidth ? Math.max(10, window.innerWidth - menuWidth - 10) : clickX;
+      const adjustedY =
+        clickY + menuHeight > window.innerHeight ? Math.max(10, window.innerHeight - menuHeight - 10) : clickY;
 
       setContextMenu({
         visible: true,
@@ -201,8 +257,11 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
         dateStr: resolved.dateStr,
         resolved,
       });
+
       if (navigator.vibrate) {
-        navigator.vibrate(40);
+        try {
+          navigator.vibrate(40);
+        } catch (_) {}
       }
     }, 500);
   };
@@ -213,6 +272,12 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
       touchTimerRef.current = null;
     }
     touchStartPosRef.current = null;
+    // Keep isLongPressActiveRef true momentarily so subsequent click event is swallowed
+    if (isLongPressActiveRef.current) {
+      setTimeout(() => {
+        isLongPressActiveRef.current = false;
+      }, 350);
+    }
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
@@ -229,28 +294,30 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
     }
   };
 
-  // Open Details Modal safely (never triggers context menu)
-  const handleOpenDetails = (e: React.MouseEvent, resolved: ResolvedAttendanceDay) => {
+  // Normal click / single tap handler -> opens existing Details modal
+  const handleCardClick = (e: React.MouseEvent, resolved: ResolvedAttendanceDay) => {
     e.preventDefault();
     e.stopPropagation();
+
+    // Prevent long-press release from triggering normal tap action
+    if (isLongPressActiveRef.current) {
+      return;
+    }
+
     setContextMenu(null);
     setDetailModalDay(resolved);
   };
 
-  // Context Menu Action Handlers
-  const handleMarkPresent = (dateStr: string) => {
+  // Context Menu Status Selection Handler
+  const handleSelectStatus = (
+    e: React.MouseEvent,
+    dateStr: string,
+    status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
     setContextMenu(null);
-    onMarkAttendance?.(dateStr, 'P');
-  };
-
-  const handleMarkAbsent = (dateStr: string) => {
-    setContextMenu(null);
-    onMarkAttendance?.(dateStr, 'A');
-  };
-
-  const handleClearMarking = (dateStr: string) => {
-    setContextMenu(null);
-    onMarkAttendance?.(dateStr, '');
+    onMarkAttendance?.(dateStr, status);
   };
 
   return (
@@ -270,10 +337,14 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
           </p>
         </div>
 
-        {/* Legend pills */}
+        {/* Legend pills showing the exact color system */}
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="px-2 py-0.5 rounded-md font-bold bg-emerald-500 text-white shadow-2xs">P (Present)</span>
-          <span className="px-2 py-0.5 rounded-md font-bold bg-rose-500 text-white shadow-2xs">A (Absent)</span>
+          <span className="px-2 py-0.5 rounded-md font-bold bg-emerald-800 text-white shadow-2xs">P (Present)</span>
+          <span className="px-2 py-0.5 rounded-md font-bold bg-red-600 text-white shadow-2xs">A (Absent)</span>
+          <span className="px-2 py-0.5 rounded-md font-bold bg-emerald-400 text-emerald-950 border border-emerald-500">OD (Out Duty)</span>
+          <span className="px-2 py-0.5 rounded-md font-bold bg-teal-600 text-white shadow-2xs">TRF (Transferred)</span>
+          <span className="px-2 py-0.5 rounded-md font-bold bg-orange-600 text-white shadow-2xs">RES (Resigned)</span>
+          <span className="px-2 py-0.5 rounded-md font-bold bg-slate-700 text-white shadow-2xs">LFT (Left)</span>
           <span className="px-2 py-0.5 rounded-md font-bold bg-yellow-200 text-yellow-950 border border-yellow-400">AL</span>
           <span className="px-2 py-0.5 rounded-md font-bold bg-orange-200 text-orange-950 border border-orange-400">CL</span>
           <span className="px-2 py-0.5 rounded-md font-bold bg-sky-200 text-sky-950 border border-sky-400">SL</span>
@@ -290,7 +361,7 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
           <span className="flex items-center gap-1.5 font-medium">
             <Info className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span>
-              <strong>Right-click</strong> (desktop) or <strong>press and hold</strong> (mobile) on any cell to mark <strong>Present</strong> or <strong>Absent</strong>. Click any cell to view full details.
+              <strong>Right-click</strong> (desktop) or <strong>press and hold</strong> (mobile) on any cell to open attendance options. <strong>Click or tap</strong> to view details.
             </span>
           </span>
         </div>
@@ -335,7 +406,7 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
             return (
               <div
                 key={day.dateStr}
-                onClick={(e) => handleOpenDetails(e, resolved)}
+                onClick={(e) => handleCardClick(e, resolved)}
                 onContextMenu={(e) => handleCellContextMenu(e, resolved)}
                 onTouchStart={(e) => handleTouchStart(e, resolved)}
                 onTouchEnd={handleTouchEnd}
@@ -349,7 +420,7 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
                   </span>
                 </div>
 
-                {/* Center: Leave Code Centered, with Leave Details Directly Below */}
+                {/* Center: Attendance / Leave Code Centered, with Details Text Directly Below */}
                 <div className="flex-1 flex flex-col items-center justify-center text-center my-auto px-0.5">
                   {resolved.displayCode === 'Before Joining' ? (
                     <span className="text-[10px] sm:text-xs font-bold text-slate-500 bg-white/70 px-1.5 py-0.5 rounded border border-slate-300 block">
@@ -376,74 +447,71 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
         </div>
       </div>
 
-      {/* Desktop / Mobile Context Menu */}
+      {/* Desktop / Mobile Context Menu (Exactly 6 options in specified order) */}
       {contextMenu && contextMenu.visible && (
-        <div
-          style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
-          className="fixed z-50 w-48 bg-white border border-slate-300 rounded-2xl shadow-2xl p-1.5 text-xs text-slate-800 space-y-1 animate-fadeIn"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
-            <span className="font-bold text-slate-900">{formatDate(contextMenu.dateStr)}</span>
-            <button
-              onClick={() => setContextMenu(null)}
-              className="text-slate-400 hover:text-slate-600 p-0.5"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
+        <>
+          {/* Backdrop to close context menu on click or tap outside */}
+          <div
+            className="fixed inset-0 z-40 bg-transparent"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu(null);
+            }}
+            onTouchStart={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu(null);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setContextMenu(null);
+            }}
+          />
 
-          {/* Action 1: View Details */}
-          <button
-            type="button"
-            onClick={(e) => handleOpenDetails(e, contextMenu.resolved)}
-            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center gap-2 cursor-pointer font-medium text-slate-700"
+          <div
+            style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
+            className="fixed z-50 w-52 bg-white border border-slate-300 rounded-2xl shadow-2xl p-1.5 text-xs text-slate-800 space-y-1 animate-fadeIn"
+            onClick={(e) => e.stopPropagation()}
           >
-            <Info className="w-3.5 h-3.5 text-blue-600" />
-            <span>View Details</span>
-          </button>
-
-          {/* Action 2: Present (Only if permitted) */}
-          {contextMenu.resolved.canManualMark ? (
-            <>
+            <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
+              <span className="font-bold text-slate-900">{formatDate(contextMenu.dateStr)}</span>
               <button
                 type="button"
-                onClick={() => handleMarkPresent(contextMenu.dateStr)}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-emerald-50 text-emerald-800 flex items-center gap-2 cursor-pointer font-semibold"
+                onClick={() => setContextMenu(null)}
+                className="text-slate-400 hover:text-slate-600 p-0.5 rounded cursor-pointer"
               >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Mark Present (P)</span>
+                <X className="w-3.5 h-3.5" />
               </button>
-
-              <button
-                type="button"
-                onClick={() => handleMarkAbsent(contextMenu.dateStr)}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-50 text-rose-800 flex items-center gap-2 cursor-pointer font-semibold"
-              >
-                <XCircle className="w-3.5 h-3.5 text-rose-600" />
-                <span>Mark Absent (A)</span>
-              </button>
-
-              {manualAttendance[contextMenu.dateStr] && (
-                <button
-                  type="button"
-                  onClick={() => handleClearMarking(contextMenu.dateStr)}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-slate-500 flex items-center gap-2 cursor-pointer font-medium border-t border-slate-100 mt-1"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Clear Marking</span>
-                </button>
-              )}
-            </>
-          ) : (
-            <div className="px-2.5 py-2 text-[11px] text-amber-700 bg-amber-50 rounded-lg">
-              Manual marking is disabled because an active Leave Transaction covers this date.
             </div>
-          )}
-        </div>
+
+            {contextMenu.resolved.canManualMark ? (
+              <div className="space-y-0.5 py-0.5">
+                {CONTEXT_MENU_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={(e) => handleSelectStatus(e, contextMenu.dateStr, opt.code)}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center justify-between cursor-pointer font-medium text-slate-800 transition-colors"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className={`w-3 h-3 rounded-full shrink-0 border ${opt.dotColorClass}`} />
+                      <span className="text-xs font-semibold text-slate-800">{opt.menuName}</span>
+                    </div>
+                    <span className="text-[10px] font-mono font-bold text-slate-400">{opt.code}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="px-2.5 py-2 text-[11px] text-amber-700 bg-amber-50 rounded-lg">
+                Manual marking is disabled because an active Leave Transaction covers this date.
+              </div>
+            )}
+          </div>
+        </>
       )}
 
-      {/* Date Details Modal */}
+      {/* Existing Date Details Modal (Preserved exactly) */}
       {detailModalDay && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl border border-slate-200 animate-fadeIn">
@@ -514,14 +582,24 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
                     </div>
                   )}
                 </div>
-              ) : detailModalDay.displayCode === 'P' || detailModalDay.displayCode === 'A' ? (
-                /* PRESENT OR ABSENT */
+              ) : ['P', 'A', 'OD', 'TRF', 'RES', 'LFT'].includes(detailModalDay.displayCode) ? (
+                /* MANUAL ATTENDANCE (P, A, OD, TRF, RES, LFT) */
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-slate-700">Attendance Status:</span>
                     <span
-                      className={`font-bold px-2.5 py-1 rounded-full text-white ${
-                        detailModalDay.displayCode === 'P' ? 'bg-emerald-600' : 'bg-rose-600'
+                      className={`font-bold px-2.5 py-1 rounded-full text-xs shadow-2xs ${
+                        detailModalDay.displayCode === 'P'
+                          ? 'bg-emerald-800 text-white'
+                          : detailModalDay.displayCode === 'A'
+                          ? 'bg-red-600 text-white'
+                          : detailModalDay.displayCode === 'OD'
+                          ? 'bg-emerald-400 text-emerald-950'
+                          : detailModalDay.displayCode === 'TRF'
+                          ? 'bg-teal-600 text-white'
+                          : detailModalDay.displayCode === 'RES'
+                          ? 'bg-orange-600 text-white'
+                          : 'bg-slate-700 text-white'
                       }`}
                     >
                       {detailModalDay.displayLabel}
@@ -543,7 +621,7 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
                     <span>Before Joining</span>
                   </div>
                   <p className="text-[11px] text-amber-800">
-                    This date precedes the employee's official joining date ({formatDate(employee.joiningDate)}). You can still mark Present or Absent through the context menu if authorized.
+                    This date precedes the employee's official joining date ({formatDate(employee.joiningDate)}). You can still mark attendance through the context menu if authorized.
                   </p>
                 </div>
               ) : (

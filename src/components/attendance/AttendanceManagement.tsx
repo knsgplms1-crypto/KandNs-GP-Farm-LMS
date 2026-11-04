@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import {
   collection,
   getDocs,
   doc,
   setDoc,
   deleteDoc,
-  onSnapshot,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
@@ -23,7 +22,6 @@ import {
   Farm,
 } from '../../types';
 import { AttendanceDashboard } from './AttendanceDashboard';
-import { CreateViewAttendance } from './CreateViewAttendance';
 import { getCurrentAttendancePeriod } from '../../utils/attendanceUtils';
 import {
   LayoutDashboard,
@@ -33,10 +31,43 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 
+// Code-split heavy CreateViewAttendance (which includes AttendanceCalendar and Excel exporter)
+const CreateViewAttendance = lazy(() =>
+  import('./CreateViewAttendance').then((m) => ({ default: m.CreateViewAttendance }))
+);
+
+// Module-level in-memory cache to ensure instant transitions when switching tabs
+interface AttendanceCache {
+  userKey: string;
+  timestamp: number;
+  employees: Employee[];
+  farms: Farm[];
+  financialYears: FinancialYear[];
+  attendanceRecords: AttendanceRecord[];
+  leaveRecords: LeaveRecord[];
+  combinedTransactions: CombinedLeaveTransaction[];
+  leaveTypes: LeaveType[];
+  holidayEvents: GazettedHolidayEvent[];
+  islamicEvents: IslamicHolidayEvent[];
+  quotaSetups: EmployeeQuotaSetup[];
+  tier2Loaded: boolean;
+}
+
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache lifetime
+let attendanceCache: AttendanceCache | null = null;
+let activeTier2Promise: Promise<void> | null = null;
+
 export const AttendanceManagement: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
-  const userFarmId = userProfile?.assignedFarmId || '';
+  const currentUserKey = `${userProfile?.uid || ''}_${userProfile?.role || ''}_${userProfile?.assignedFarmId || ''}`;
+
+  // Check if existing cache is fresh and valid for the current user
+  const hasValidCache = Boolean(
+    attendanceCache &&
+    attendanceCache.userKey === currentUserKey &&
+    Date.now() - attendanceCache.timestamp < CACHE_TTL_MS
+  );
 
   // Tab State: Dashboard and Attendance Records
   const [activeTab, setActiveTab] = useState<'dashboard' | 'create_view'>('dashboard');
@@ -52,19 +83,43 @@ export const AttendanceManagement: React.FC = () => {
     month: string;
   } | null>(null);
 
-  // Data Collections
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [farms, setFarms] = useState<Farm[]>([]);
-  const [financialYears, setFinancialYears] = useState<FinancialYear[]>([]);
-  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
-  const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
-  const [combinedTransactions, setCombinedTransactions] = useState<CombinedLeaveTransaction[]>([]);
-  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
-  const [holidayEvents, setHolidayEvents] = useState<GazettedHolidayEvent[]>([]);
-  const [islamicEvents, setIslamicEvents] = useState<IslamicHolidayEvent[]>([]);
-  const [quotaSetups, setQuotaSetups] = useState<EmployeeQuotaSetup[]>([]);
+  // Tier 1 Data Collections (Required for Dashboard & Records Table)
+  const [employees, setEmployees] = useState<Employee[]>(() =>
+    hasValidCache ? attendanceCache!.employees : []
+  );
+  const [farms, setFarms] = useState<Farm[]>(() =>
+    hasValidCache ? attendanceCache!.farms : []
+  );
+  const [financialYears, setFinancialYears] = useState<FinancialYear[]>(() =>
+    hasValidCache ? attendanceCache!.financialYears : []
+  );
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(() =>
+    hasValidCache ? attendanceCache!.attendanceRecords : []
+  );
 
-  const [loading, setLoading] = useState<boolean>(true);
+  // Tier 2 Data Collections (Deferred for Calendar & Leave calculations)
+  const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>(() =>
+    hasValidCache ? attendanceCache!.leaveRecords : []
+  );
+  const [combinedTransactions, setCombinedTransactions] = useState<CombinedLeaveTransaction[]>(() =>
+    hasValidCache ? attendanceCache!.combinedTransactions : []
+  );
+  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>(() =>
+    hasValidCache ? attendanceCache!.leaveTypes : []
+  );
+  const [holidayEvents, setHolidayEvents] = useState<GazettedHolidayEvent[]>(() =>
+    hasValidCache ? attendanceCache!.holidayEvents : []
+  );
+  const [islamicEvents, setIslamicEvents] = useState<IslamicHolidayEvent[]>(() =>
+    hasValidCache ? attendanceCache!.islamicEvents : []
+  );
+  const [quotaSetups, setQuotaSetups] = useState<EmployeeQuotaSetup[]>(() =>
+    hasValidCache ? attendanceCache!.quotaSetups : []
+  );
+
+  // Loading States
+  const [loading, setLoading] = useState<boolean>(() => !hasValidCache);
+  const [isTier2Loading, setIsTier2Loading] = useState<boolean>(() => !(hasValidCache && attendanceCache!.tier2Loaded));
   const [error, setError] = useState<string | null>(null);
 
   // Permissions
@@ -75,13 +130,103 @@ export const AttendanceManagement: React.FC = () => {
   const canDelete = hasPermission(userProfile, 'attendance', 'delete');
   const canExport = hasPermission(userProfile, 'attendance', 'export');
 
-  // Load all foundational data
-  const fetchData = async () => {
+  // Background loader for Tier 2 data (Leave records, transactions, holiday events, leave types, quota setups)
+  const loadTier2Data = async (): Promise<void> => {
+    if (activeTier2Promise) {
+      return activeTier2Promise;
+    }
+    setIsTier2Loading(true);
+
+    const promise = (async () => {
+      try {
+        const [ltSnap, gazSnap, islSnap, setupSnap, recSnap, txnSnap] = await Promise.all([
+          getDocs(collection(db, 'LeaveTypes')),
+          getDocs(collection(db, 'GazettedHolidayEvents')),
+          getDocs(collection(db, 'IslamicHolidayEvents')),
+          getDocs(collection(db, 'EmployeeQuotaSetups')),
+          getDocs(collection(db, 'LeaveRecords')),
+          getDocs(collection(db, 'LeavesTransactions')),
+        ]);
+
+        const ltList = ltSnap.docs.map((d) => d.data() as LeaveType);
+        const gazList = gazSnap.docs.map((d) => d.data() as GazettedHolidayEvent);
+        const islList = islSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
+        const setupList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
+
+        let rList = recSnap.docs.map((d) => d.data() as LeaveRecord);
+        if (!isPM) {
+          rList = rList.filter((r) => canAccessFarm(userProfile, r.farmId));
+        }
+
+        let tList = txnSnap.docs.map((d) => d.data() as CombinedLeaveTransaction);
+        if (!isPM) {
+          tList = tList.filter((t) => canAccessFarm(userProfile, t.farm));
+        }
+
+        setLeaveTypes(ltList);
+        setHolidayEvents(gazList);
+        setIslamicEvents(islList);
+        setQuotaSetups(setupList);
+        setLeaveRecords(rList);
+        setCombinedTransactions(tList);
+
+        if (attendanceCache) {
+          attendanceCache.leaveTypes = ltList;
+          attendanceCache.holidayEvents = gazList;
+          attendanceCache.islamicEvents = islList;
+          attendanceCache.quotaSetups = setupList;
+          attendanceCache.leaveRecords = rList;
+          attendanceCache.combinedTransactions = tList;
+          attendanceCache.tier2Loaded = true;
+          attendanceCache.timestamp = Date.now();
+        }
+      } catch (err: any) {
+        console.warn('[ATTENDANCE TIER 2 BACKGROUND LOAD]:', err);
+      } finally {
+        setIsTier2Loading(false);
+        activeTier2Promise = null;
+      }
+    })();
+
+    activeTier2Promise = promise;
+    return promise;
+  };
+
+  // Helper to ensure Tier 2 data is loaded before finalization or wizard calendar review
+  const ensureTier2Ready = async (): Promise<void> => {
+    if (attendanceCache?.tier2Loaded) {
+      return;
+    }
+    if (activeTier2Promise) {
+      await activeTier2Promise;
+      return;
+    }
+    await loadTier2Data();
+  };
+
+  // Tier 1 Data Loader (Parallel execution of primary collections)
+  const fetchTier1Data = async (forceRefresh = false) => {
+    if (!forceRefresh && hasValidCache) {
+      // Re-trigger background Tier 2 if not loaded
+      if (!attendanceCache!.tier2Loaded) {
+        loadTier2Data();
+      }
+      return;
+    }
+
     setLoading(true);
     setError(null);
+
     try {
+      // Execute all 4 primary queries in parallel
+      const [empSnap, farmSnap, fySnap, attSnap] = await Promise.all([
+        getDocs(collection(db, 'Employees')),
+        getDocs(collection(db, 'Farms')),
+        getDocs(collection(db, 'FinancialYears')),
+        getDocs(collection(db, 'AttendanceRecords')),
+      ]);
+
       // 1. Employees
-      const empSnap = await getDocs(collection(db, 'Employees'));
       let eList = empSnap.docs.map((d) => d.data() as Employee);
       if (!isPM) {
         eList = eList.filter((e) => canAccessFarm(userProfile, e.farm));
@@ -89,7 +234,6 @@ export const AttendanceManagement: React.FC = () => {
       setEmployees(eList);
 
       // 2. Farms
-      const farmSnap = await getDocs(collection(db, 'Farms'));
       let fList = farmSnap.docs.map((d) => d.data() as Farm);
       if (!isPM) {
         fList = fList.filter((f) => canAccessFarm(userProfile, f.farmId));
@@ -97,61 +241,48 @@ export const AttendanceManagement: React.FC = () => {
       setFarms(fList);
 
       // 3. Financial Years
-      const fySnap = await getDocs(collection(db, 'FinancialYears'));
       const fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
       setFinancialYears(fyList);
 
-      // 4. Leave Types
-      const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
-      const ltList = ltSnap.docs.map((d) => d.data() as LeaveType);
-      setLeaveTypes(ltList);
-
-      // 5. Gazetted Holiday Events
-      const gazSnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
-      setHolidayEvents(gazSnap.docs.map((d) => d.data() as GazettedHolidayEvent));
-
-      // 6. Islamic Holiday Events
-      const islSnap = await getDocs(collection(db, 'IslamicHolidayEvents'));
-      setIslamicEvents(islSnap.docs.map((d) => d.data() as IslamicHolidayEvent));
-
-      // 7. Quota Setups
-      const setupSnap = await getDocs(collection(db, 'EmployeeQuotaSetups'));
-      setQuotaSetups(setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup));
-
-      // 8. Leave Records
-      const recSnap = await getDocs(collection(db, 'LeaveRecords'));
-      let rList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-      if (!isPM) {
-        rList = rList.filter((r) => canAccessFarm(userProfile, r.farmId));
-      }
-      setLeaveRecords(rList);
-
-      // 9. LeavesTransactions
-      const txnSnap = await getDocs(collection(db, 'LeavesTransactions'));
-      let tList = txnSnap.docs.map((d) => d.data() as CombinedLeaveTransaction);
-      if (!isPM) {
-        tList = tList.filter((t) => canAccessFarm(userProfile, t.farm));
-      }
-      setCombinedTransactions(tList);
-
-      // 10. Attendance Records
-      const attSnap = await getDocs(collection(db, 'AttendanceRecords'));
+      // 4. Attendance Records
       let aList = attSnap.docs.map((d) => d.data() as AttendanceRecord);
       if (!isPM) {
         aList = aList.filter((a) => canAccessFarm(userProfile, a.farmId));
       }
       setAttendanceRecords(aList);
+
+      // Update in-memory cache with Tier 1
+      attendanceCache = {
+        userKey: currentUserKey,
+        timestamp: Date.now(),
+        employees: eList,
+        farms: fList,
+        financialYears: fyList,
+        attendanceRecords: aList,
+        leaveRecords: attendanceCache?.leaveRecords || [],
+        combinedTransactions: attendanceCache?.combinedTransactions || [],
+        leaveTypes: attendanceCache?.leaveTypes || [],
+        holidayEvents: attendanceCache?.holidayEvents || [],
+        islamicEvents: attendanceCache?.islamicEvents || [],
+        quotaSetups: attendanceCache?.quotaSetups || [],
+        tier2Loaded: false,
+      };
+
+      // Module is ready to display!
+      setLoading(false);
+
+      // Immediately launch Tier 2 in the background (non-blocking)
+      loadTier2Data();
     } catch (err: any) {
       console.error('Error fetching Attendance module foundational data:', err);
       setError(err?.message || 'Failed to load Attendance data from server.');
-    } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
-  }, [userProfile]);
+    fetchTier1Data();
+  }, [userProfile?.uid, userProfile?.role, userProfile?.assignedFarmId]);
 
   // Current Financial Year ID determined dynamically from current date (1 July - 30 June)
   const currentFYId = useMemo(() => {
@@ -163,15 +294,16 @@ export const AttendanceManagement: React.FC = () => {
     const docRef = doc(db, 'AttendanceRecords', record.id);
     await setDoc(docRef, record, { merge: true });
 
-    // Update local state smoothly
+    // Update local state and memory cache smoothly
     setAttendanceRecords((prev) => {
       const idx = prev.findIndex((r) => r.id === record.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = record;
-        return copy;
+      const updated = idx >= 0
+        ? prev.map((item, i) => (i === idx ? record : item))
+        : [record, ...prev];
+      if (attendanceCache) {
+        attendanceCache.attendanceRecords = updated;
       }
-      return [record, ...prev];
+      return updated;
     });
   };
 
@@ -180,7 +312,20 @@ export const AttendanceManagement: React.FC = () => {
     const docRef = doc(db, 'AttendanceRecords', recordId);
     await deleteDoc(docRef);
 
-    setAttendanceRecords((prev) => prev.filter((r) => r.id !== recordId));
+    setAttendanceRecords((prev) => {
+      const updated = prev.filter((r) => r.id !== recordId);
+      if (attendanceCache) {
+        attendanceCache.attendanceRecords = updated;
+      }
+      return updated;
+    });
+  };
+
+  // Manual refresh handler
+  const handleRefresh = async () => {
+    attendanceCache = null;
+    activeTier2Promise = null;
+    await fetchTier1Data(true);
   };
 
   // Tab navigation from Dashboard
@@ -263,7 +408,7 @@ export const AttendanceManagement: React.FC = () => {
         {/* Refresh button */}
         <button
           type="button"
-          onClick={fetchData}
+          onClick={handleRefresh}
           className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer self-end sm:self-center"
           title="Refresh attendance data"
         >
@@ -275,7 +420,7 @@ export const AttendanceManagement: React.FC = () => {
       {error && (
         <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-center justify-between text-xs text-rose-800">
           <span>{error}</span>
-          <button onClick={fetchData} className="font-bold underline cursor-pointer">
+          <button onClick={handleRefresh} className="font-bold underline cursor-pointer">
             Retry
           </button>
         </div>
@@ -293,32 +438,45 @@ export const AttendanceManagement: React.FC = () => {
         />
       )}
 
-      {/* TAB 2: ATTENDANCE RECORDS */}
+      {/* TAB 2: ATTENDANCE RECORDS (Code-split with fallback) */}
       {activeTab === 'create_view' && (
-        <CreateViewAttendance
-          employees={employees}
-          farms={farms}
-          financialYears={financialYears}
-          attendanceRecords={attendanceRecords}
-          leaveRecords={leaveRecords}
-          combinedTransactions={combinedTransactions}
-          leaveTypes={leaveTypes}
-          holidayEvents={holidayEvents}
-          islamicEvents={islamicEvents}
-          quotaSetups={quotaSetups}
-          currentFYId={currentFYId}
-          userName={userProfile?.fullName || 'Staff'}
-          canCreate={canCreate}
-          canEdit={canEdit}
-          canFinalize={canFinalize}
-          canDelete={canDelete}
-          canExport={canExport}
-          onSaveAttendanceRecord={handleSaveAttendanceRecord}
-          onDeleteAttendanceRecord={handleDeleteAttendanceRecord}
-          initialWizardState={initialWizardTrigger}
-          onClearInitialWizard={() => setInitialWizardTrigger(null)}
-          initialFilters={initialFiltersForRecords}
-        />
+        <Suspense
+          fallback={
+            <div className="flex flex-col items-center justify-center min-h-[350px] space-y-3 text-slate-500">
+              <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+              <span className="text-xs font-semibold tracking-wider uppercase">
+                Loading Attendance Records...
+              </span>
+            </div>
+          }
+        >
+          <CreateViewAttendance
+            employees={employees}
+            farms={farms}
+            financialYears={financialYears}
+            attendanceRecords={attendanceRecords}
+            leaveRecords={leaveRecords}
+            combinedTransactions={combinedTransactions}
+            leaveTypes={leaveTypes}
+            holidayEvents={holidayEvents}
+            islamicEvents={islamicEvents}
+            quotaSetups={quotaSetups}
+            currentFYId={currentFYId}
+            userName={userProfile?.fullName || 'Staff'}
+            canCreate={canCreate}
+            canEdit={canEdit}
+            canFinalize={canFinalize}
+            canDelete={canDelete}
+            canExport={canExport}
+            onSaveAttendanceRecord={handleSaveAttendanceRecord}
+            onDeleteAttendanceRecord={handleDeleteAttendanceRecord}
+            initialWizardState={initialWizardTrigger}
+            onClearInitialWizard={() => setInitialWizardTrigger(null)}
+            initialFilters={initialFiltersForRecords}
+            isTier2Loading={isTier2Loading}
+            onEnsureTier2Data={ensureTier2Ready}
+          />
+        </Suspense>
       )}
     </div>
   );

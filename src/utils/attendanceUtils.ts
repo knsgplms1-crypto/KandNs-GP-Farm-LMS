@@ -271,7 +271,7 @@ export function resolveDateAttendanceStatus(params: {
   leaveTypes: LeaveType[];
   holidayEvents?: GazettedHolidayEvent[];
   islamicEvents?: IslamicHolidayEvent[];
-  manualAttendance?: Record<string, 'P' | 'A'>;
+  manualAttendance?: Record<string, string>;
 }): ResolvedAttendanceDay {
   const {
     dateStr,
@@ -686,16 +686,16 @@ export function resolveDateAttendanceStatus(params: {
     };
   }
 
-  // 2. Check for Manual Marking (Present or Absent)
+  // 2. Check for Manual Marking (Present, Absent, Out Duty, Transferred, Resigned, Left)
   const manual = manualAttendance[dateStr];
   if (manual === 'P') {
     return {
       dateStr,
       displayCode: 'P',
       displayLabel: 'Present',
-      bgColorClass: 'bg-emerald-500 text-white border-emerald-600',
+      bgColorClass: 'bg-emerald-800 text-white border-emerald-900', // Dark Green
       textColorClass: 'text-white',
-      borderColorClass: 'border-emerald-600',
+      borderColorClass: 'border-emerald-900',
       isLeave: false,
       canManualMark: true,
       isBeforeJoining: false,
@@ -706,9 +706,61 @@ export function resolveDateAttendanceStatus(params: {
       dateStr,
       displayCode: 'A',
       displayLabel: 'Absent',
-      bgColorClass: 'bg-rose-500 text-white border-rose-600',
+      bgColorClass: 'bg-red-600 text-white border-red-700', // Red
       textColorClass: 'text-white',
-      borderColorClass: 'border-rose-600',
+      borderColorClass: 'border-red-700',
+      isLeave: false,
+      canManualMark: true,
+      isBeforeJoining: false,
+    };
+  }
+  if (manual === 'OD') {
+    return {
+      dateStr,
+      displayCode: 'OD',
+      displayLabel: 'Out Duty',
+      bgColorClass: 'bg-emerald-400 text-emerald-950 border-emerald-500', // Light Green
+      textColorClass: 'text-emerald-950',
+      borderColorClass: 'border-emerald-500',
+      isLeave: false,
+      canManualMark: true,
+      isBeforeJoining: false,
+    };
+  }
+  if (manual === 'TRF') {
+    return {
+      dateStr,
+      displayCode: 'TRF',
+      displayLabel: 'Transferred',
+      bgColorClass: 'bg-teal-600 text-white border-teal-700', // Teal
+      textColorClass: 'text-white',
+      borderColorClass: 'border-teal-700',
+      isLeave: false,
+      canManualMark: true,
+      isBeforeJoining: false,
+    };
+  }
+  if (manual === 'RES') {
+    return {
+      dateStr,
+      displayCode: 'RES',
+      displayLabel: 'Resigned',
+      bgColorClass: 'bg-orange-600 text-white border-orange-700', // Deep Orange
+      textColorClass: 'text-white',
+      borderColorClass: 'border-orange-700',
+      isLeave: false,
+      canManualMark: true,
+      isBeforeJoining: false,
+    };
+  }
+  if (manual === 'LFT') {
+    return {
+      dateStr,
+      displayCode: 'LFT',
+      displayLabel: 'Left',
+      bgColorClass: 'bg-slate-700 text-white border-slate-800', // Deep Grey
+      textColorClass: 'text-white',
+      borderColorClass: 'border-slate-800',
       isLeave: false,
       canManualMark: true,
       isBeforeJoining: false,
@@ -726,7 +778,7 @@ export function resolveDateAttendanceStatus(params: {
       textColorClass: 'text-slate-500',
       borderColorClass: 'border-slate-300',
       isLeave: false,
-      canManualMark: true, // Authorized user can change Before Joining to P or A!
+      canManualMark: true, // Authorized user can change Before Joining to P, A, OD, TRF, RES, LFT!
       isBeforeJoining: true,
       detailsNote: `Date is prior to employee's official joining date (${formatDate(employee.joiningDate)}).`,
     };
@@ -753,6 +805,10 @@ export function calculateMonthlyAttendanceSummary(resolvedDays: ResolvedAttendan
   totalDays: number;
   presentCount: number;
   absentCount: number;
+  outDutyCount: number;
+  transferredCount: number;
+  resignedCount: number;
+  leftCount: number;
   annualLeaveCount: number;
   casualLeaveCount: number;
   sickLeaveCount: number;
@@ -765,6 +821,10 @@ export function calculateMonthlyAttendanceSummary(resolvedDays: ResolvedAttendan
 } {
   let presentCount = 0;
   let absentCount = 0;
+  let outDutyCount = 0;
+  let transferredCount = 0;
+  let resignedCount = 0;
+  let leftCount = 0;
   let annualLeaveCount = 0;
   let casualLeaveCount = 0;
   let sickLeaveCount = 0;
@@ -782,6 +842,18 @@ export function calculateMonthlyAttendanceSummary(resolvedDays: ResolvedAttendan
         break;
       case 'A':
         absentCount++;
+        break;
+      case 'OD':
+        outDutyCount++;
+        break;
+      case 'TRF':
+        transferredCount++;
+        break;
+      case 'RES':
+        resignedCount++;
+        break;
+      case 'LFT':
+        leftCount++;
         break;
       case 'AL':
         annualLeaveCount++;
@@ -820,6 +892,10 @@ export function calculateMonthlyAttendanceSummary(resolvedDays: ResolvedAttendan
     totalDays: resolvedDays.length,
     presentCount,
     absentCount,
+    outDutyCount,
+    transferredCount,
+    resignedCount,
+    leftCount,
     annualLeaveCount,
     casualLeaveCount,
     sickLeaveCount,
@@ -921,6 +997,10 @@ export function exportAttendanceToExcel(params: {
   summaryRows.push(['Total Days in Month', '—', summary.totalDays]);
   summaryRows.push(['Present', 'P', summary.presentCount]);
   summaryRows.push(['Absent', 'A', summary.absentCount]);
+  summaryRows.push(['Out Duty', 'OD', summary.outDutyCount]);
+  summaryRows.push(['Transferred', 'TRF', summary.transferredCount]);
+  summaryRows.push(['Resigned', 'RES', summary.resignedCount]);
+  summaryRows.push(['Left', 'LFT', summary.leftCount]);
   summaryRows.push(['Annual Leave', 'AL', summary.annualLeaveCount]);
   summaryRows.push(['Casual Leave', 'CL', summary.casualLeaveCount]);
   summaryRows.push(['Sick Leave', 'SL', summary.sickLeaveCount]);

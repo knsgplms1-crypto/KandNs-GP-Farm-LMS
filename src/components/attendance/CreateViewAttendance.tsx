@@ -70,6 +70,8 @@ interface CreateViewAttendanceProps {
   initialWizardState?: { fyId: string; month: string } | null;
   onClearInitialWizard?: () => void;
   initialFilters?: { fy?: string; month?: string; status?: string };
+  isTier2Loading?: boolean;
+  onEnsureTier2Data?: () => Promise<void>;
 }
 
 export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
@@ -95,6 +97,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   initialWizardState,
   onClearInitialWizard,
   initialFilters,
+  isTier2Loading,
+  onEnsureTier2Data,
 }) => {
   // Dynamically determine current month name based on current date
   const defaultCurrentMonth = useMemo(() => {
@@ -372,6 +376,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       return;
     }
 
+    if (onEnsureTier2Data) {
+      await onEnsureTier2Data();
+    }
+
     // Double check duplicate before proceeding
     const existing = checkDuplicateRecord(selectedEmployeeId, selectedFY, selectedMonth);
     if (existing) {
@@ -474,7 +482,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   };
 
   // Open an existing record for editing / viewing
-  const handleOpenExistingRecord = (record: AttendanceRecord, step: 1 | 2 = 2) => {
+  const handleOpenExistingRecord = async (record: AttendanceRecord, step: 1 | 2 = 2) => {
+    if (step === 2 && onEnsureTier2Data) {
+      await onEnsureTier2Data();
+    }
     setActiveRecord(record);
     setSelectedFY(record.financialYearId);
     setSelectedMonth(record.month);
@@ -484,8 +495,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setWizardOpen(true);
   };
 
-  // Mark Present / Absent / Clear
-  const handleMarkAttendance = async (dateStr: string, status: 'P' | 'A' | '') => {
+  // Mark Attendance Status (P, A, OD, TRF, RES, LFT)
+  const handleMarkAttendance = async (
+    dateStr: string,
+    status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | ''
+  ) => {
     if (!activeRecord) return;
     setSaveError(null);
 
@@ -527,7 +541,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   };
 
   // Check blank dates before finalization
-  const handleInitiateFinalize = (targetRecord?: AttendanceRecord, targetEmp?: Employee) => {
+  const handleInitiateFinalize = async (targetRecord?: AttendanceRecord, targetEmp?: Employee) => {
+    if (onEnsureTier2Data) {
+      await onEnsureTier2Data();
+    }
     const rec = targetRecord || activeRecord;
     const emp = targetEmp || selectedEmployeeObj;
     if (!rec || !emp) return;
