@@ -9,7 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { hasPermission } from '../../utils/permissionUtils';
+import { hasPermission, canAccessFarm } from '../../utils/permissionUtils';
 import {
   Employee,
   FinancialYear,
@@ -20,6 +20,7 @@ import {
   GazettedHolidayEvent,
   IslamicHolidayEvent,
   EmployeeQuotaSetup,
+  Farm,
 } from '../../types';
 import { AttendanceDashboard } from './AttendanceDashboard';
 import { CreateViewAttendance } from './CreateViewAttendance';
@@ -53,6 +54,7 @@ export const AttendanceManagement: React.FC = () => {
 
   // Data Collections
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [farms, setFarms] = useState<Farm[]>([]);
   const [financialYears, setFinancialYears] = useState<FinancialYear[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
@@ -81,54 +83,62 @@ export const AttendanceManagement: React.FC = () => {
       // 1. Employees
       const empSnap = await getDocs(collection(db, 'Employees'));
       let eList = empSnap.docs.map((d) => d.data() as Employee);
-      if (!isPM && userFarmId) {
-        eList = eList.filter((e) => e.farm === userFarmId);
+      if (!isPM) {
+        eList = eList.filter((e) => canAccessFarm(userProfile, e.farm));
       }
       setEmployees(eList);
 
-      // 2. Financial Years
+      // 2. Farms
+      const farmSnap = await getDocs(collection(db, 'Farms'));
+      let fList = farmSnap.docs.map((d) => d.data() as Farm);
+      if (!isPM) {
+        fList = fList.filter((f) => canAccessFarm(userProfile, f.farmId));
+      }
+      setFarms(fList);
+
+      // 3. Financial Years
       const fySnap = await getDocs(collection(db, 'FinancialYears'));
       const fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
       setFinancialYears(fyList);
 
-      // 3. Leave Types
+      // 4. Leave Types
       const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
       const ltList = ltSnap.docs.map((d) => d.data() as LeaveType);
       setLeaveTypes(ltList);
 
-      // 4. Gazetted Holiday Events
+      // 5. Gazetted Holiday Events
       const gazSnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
       setHolidayEvents(gazSnap.docs.map((d) => d.data() as GazettedHolidayEvent));
 
-      // 5. Islamic Holiday Events
+      // 6. Islamic Holiday Events
       const islSnap = await getDocs(collection(db, 'IslamicHolidayEvents'));
       setIslamicEvents(islSnap.docs.map((d) => d.data() as IslamicHolidayEvent));
 
-      // 6. Quota Setups
+      // 7. Quota Setups
       const setupSnap = await getDocs(collection(db, 'EmployeeQuotaSetups'));
       setQuotaSetups(setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup));
 
-      // 7. Leave Records
+      // 8. Leave Records
       const recSnap = await getDocs(collection(db, 'LeaveRecords'));
       let rList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-      if (!isPM && userFarmId) {
-        rList = rList.filter((r) => r.farmId === userFarmId);
+      if (!isPM) {
+        rList = rList.filter((r) => canAccessFarm(userProfile, r.farmId));
       }
       setLeaveRecords(rList);
 
-      // 8. LeavesTransactions
+      // 9. LeavesTransactions
       const txnSnap = await getDocs(collection(db, 'LeavesTransactions'));
       let tList = txnSnap.docs.map((d) => d.data() as CombinedLeaveTransaction);
-      if (!isPM && userFarmId) {
-        tList = tList.filter((t) => t.farm === userFarmId);
+      if (!isPM) {
+        tList = tList.filter((t) => canAccessFarm(userProfile, t.farm));
       }
       setCombinedTransactions(tList);
 
-      // 9. Attendance Records
+      // 10. Attendance Records
       const attSnap = await getDocs(collection(db, 'AttendanceRecords'));
       let aList = attSnap.docs.map((d) => d.data() as AttendanceRecord);
-      if (!isPM && userFarmId) {
-        aList = aList.filter((a) => a.farmId === userFarmId);
+      if (!isPM) {
+        aList = aList.filter((a) => canAccessFarm(userProfile, a.farmId));
       }
       setAttendanceRecords(aList);
     } catch (err: any) {
@@ -287,6 +297,7 @@ export const AttendanceManagement: React.FC = () => {
       {activeTab === 'create_view' && (
         <CreateViewAttendance
           employees={employees}
+          farms={farms}
           financialYears={financialYears}
           attendanceRecords={attendanceRecords}
           leaveRecords={leaveRecords}
@@ -312,3 +323,4 @@ export const AttendanceManagement: React.FC = () => {
     </div>
   );
 };
+

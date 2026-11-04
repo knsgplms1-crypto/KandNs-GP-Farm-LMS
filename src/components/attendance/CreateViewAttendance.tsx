@@ -9,6 +9,7 @@ import {
   GazettedHolidayEvent,
   IslamicHolidayEvent,
   EmployeeQuotaSetup,
+  Farm,
 } from '../../types';
 import {
   FY_MONTHS,
@@ -22,12 +23,10 @@ import {
 import { formatDate } from '../../utils/dateUtils';
 import { AttendanceCalendar } from './AttendanceCalendar';
 import {
-  CalendarCheck,
   Plus,
   Filter,
   CheckCircle2,
   Clock,
-  Eye,
   Edit2,
   Trash2,
   Download,
@@ -43,10 +42,14 @@ import {
   ShieldCheck,
   AlertCircle,
   RotateCcw,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 
 interface CreateViewAttendanceProps {
   employees: Employee[];
+  farms: Farm[];
   financialYears: FinancialYear[];
   attendanceRecords: AttendanceRecord[];
   leaveRecords: LeaveRecord[];
@@ -71,6 +74,7 @@ interface CreateViewAttendanceProps {
 
 export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   employees,
+  farms,
   financialYears,
   attendanceRecords,
   leaveRecords,
@@ -92,17 +96,44 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   onClearInitialWizard,
   initialFilters,
 }) => {
-  // Filters for the table below
+  // Dynamically determine current month name based on current date
+  const defaultCurrentMonth = useMemo(() => {
+    return getCurrentAttendancePeriod(new Date(), financialYears).monthName;
+  }, [financialYears]);
+
+  // Filters for the Attendance Records table
+  const [filterFarm, setFilterFarm] = useState<string>('ALL');
   const [filterFY, setFilterFY] = useState<string>(initialFilters?.fy || 'ALL');
-  const [filterMonth, setFilterMonth] = useState<string>(initialFilters?.month || 'ALL');
+  const [filterMonth, setFilterMonth] = useState<string>(() => {
+    if (initialFilters?.month && initialFilters.month !== 'ALL') {
+      return initialFilters.month;
+    }
+    return defaultCurrentMonth;
+  });
   const [filterStatus, setFilterStatus] = useState<string>(initialFilters?.status || 'ALL');
   const [filterEmployeeTerm, setFilterEmployeeTerm] = useState<string>('');
+
+  // Sorting state for table columns
+  type SortField =
+    | 'employeeId'
+    | 'employeeName'
+    | 'farm'
+    | 'designation'
+    | 'financialYearId'
+    | 'month'
+    | 'status'
+    | 'lastModified';
+
+  const [sortField, setSortField] = useState<SortField>('month');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
   // Sync external filters (e.g. when navigated from dashboard cards)
   useEffect(() => {
     if (initialFilters) {
       if (initialFilters.fy !== undefined) setFilterFY(initialFilters.fy);
-      if (initialFilters.month !== undefined) setFilterMonth(initialFilters.month);
+      if (initialFilters.month !== undefined && initialFilters.month !== 'ALL') {
+        setFilterMonth(initialFilters.month);
+      }
       if (initialFilters.status !== undefined) setFilterStatus(initialFilters.status);
     }
   }, [initialFilters]);
@@ -116,25 +147,21 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     return currentFYId || getCurrentAttendancePeriod(new Date(), financialYears).financialYearId;
   });
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    return getCurrentAttendancePeriod(new Date(), financialYears).monthName;
+    return defaultCurrentMonth;
   });
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
   const [employeeSearchTerm, setEmployeeSearchTerm] = useState<string>('');
   const [employeeDropdownOpen, setEmployeeDropdownOpen] = useState<boolean>(false);
 
-  // Sync selectedFY and selectedMonth when financialYears/currentFYId loads (if not launched via initialWizardState)
-  useEffect(() => {
-    if (!initialWizardState) {
-      const curPeriod = getCurrentAttendancePeriod(new Date(), financialYears);
-      if (currentFYId) {
-        setSelectedFY(currentFYId);
-      } else if (financialYears.length > 0) {
-        setSelectedFY(curPeriod.financialYearId);
-      }
-    }
-  }, [currentFYId, financialYears, initialWizardState]);
+  // Immediate duplicate validation warning state
+  const [duplicateWarning, setDuplicateWarning] = useState<{
+    employeeId: string;
+    employeeName: string;
+    month: string;
+    financialYearId: string;
+  } | null>(null);
 
-  // Active Record being worked on in Step 2 / 3
+  // Active Record being worked on in Step 2
   const [activeRecord, setActiveRecord] = useState<AttendanceRecord | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savingStatus, setSavingStatus] = useState<boolean>(false);
@@ -147,10 +174,20 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   const [recordToDelete, setRecordToDelete] = useState<AttendanceRecord | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
 
-  // Duplicate Record Warning State
-  const [duplicateExistingRecord, setDuplicateExistingRecord] = useState<AttendanceRecord | null>(null);
-
   const employeeDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Sync selectedFY and selectedMonth when financialYears/currentFYId loads (if not launched via initialWizardState)
+  useEffect(() => {
+    if (!initialWizardState) {
+      const curPeriod = getCurrentAttendancePeriod(new Date(), financialYears);
+      if (currentFYId) {
+        setSelectedFY(currentFYId);
+      } else if (financialYears.length > 0) {
+        setSelectedFY(curPeriod.financialYearId);
+      }
+      setSelectedMonth(curPeriod.monthName);
+    }
+  }, [currentFYId, financialYears, initialWizardState]);
 
   // Handle external trigger to open wizard
   useEffect(() => {
@@ -159,7 +196,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       setSelectedMonth(initialWizardState.month);
       setWizardStep(1);
       setActiveRecord(null);
-      setDuplicateExistingRecord(null);
+      setDuplicateWarning(null);
+      setSelectedEmployeeId('');
       setWizardOpen(true);
       onClearInitialWizard?.();
     }
@@ -180,6 +218,24 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   const activeEmployees = useMemo(() => {
     return employees.filter((e) => (e.employmentStatus || 'Active') === 'Active');
   }, [employees]);
+
+  // Available farms list for dropdown filter
+  const availableFarms = useMemo(() => {
+    if (farms && farms.length > 0) {
+      return farms;
+    }
+    // Fallback: collect unique farm names from employees list
+    const uniqueFarms = Array.from(new Set(employees.map((e) => e.farm).filter(Boolean)));
+    return uniqueFarms.map((f) => ({
+      farmId: f,
+      farmName: f,
+      farmLocation: '',
+      farmStatus: 'Active' as const,
+      createdBy: '',
+      createdDate: '',
+      lastUpdated: '',
+    }));
+  }, [farms, employees]);
 
   // Quota configuration lookup
   const isEmployeeQuotaConfigured = (empId: string, fyId: string): boolean => {
@@ -206,7 +262,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     };
   }, [activeRecord, selectedMonth, selectedFY]);
 
-  // Filtered employees for dropdown search (text-based, no magnifying glass icon)
+  // Filtered employees for dropdown search
   const filteredEmployeesForDropdown = useMemo(() => {
     const term = employeeSearchTerm.trim().toLowerCase();
     if (!term) return activeEmployees;
@@ -227,6 +283,75 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     );
   };
 
+  // Immediate validation handler when an employee is clicked or selected
+  const handleSelectEmployee = (empId: string) => {
+    setEmployeeDropdownOpen(false);
+    setSaveError(null);
+
+    const existing = checkDuplicateRecord(empId, selectedFY, selectedMonth);
+    if (existing) {
+      const empObj = activeEmployees.find((e) => e.employeeId === empId);
+      const empName = empObj ? empObj.employeeName : empId;
+
+      // Immediately set warning & prevent employee from remaining selected
+      setDuplicateWarning({
+        employeeId: empId,
+        employeeName: empName,
+        month: selectedMonth,
+        financialYearId: selectedFY,
+      });
+      setSelectedEmployeeId('');
+      return;
+    }
+
+    // No duplicate found: clear warning and accept selection
+    setDuplicateWarning(null);
+    setSelectedEmployeeId(empId);
+  };
+
+  // Handle FY or Month change in Step 1 (re-validate if an employee is currently selected)
+  const handleFYChange = (newFY: string) => {
+    setSelectedFY(newFY);
+    if (selectedEmployeeId) {
+      const existing = checkDuplicateRecord(selectedEmployeeId, newFY, selectedMonth);
+      if (existing) {
+        const empObj = activeEmployees.find((e) => e.employeeId === selectedEmployeeId);
+        setDuplicateWarning({
+          employeeId: selectedEmployeeId,
+          employeeName: empObj ? empObj.employeeName : selectedEmployeeId,
+          month: selectedMonth,
+          financialYearId: newFY,
+        });
+        setSelectedEmployeeId('');
+      } else {
+        setDuplicateWarning(null);
+      }
+    } else {
+      setDuplicateWarning(null);
+    }
+  };
+
+  const handleMonthChange = (newMonth: string) => {
+    setSelectedMonth(newMonth);
+    if (selectedEmployeeId) {
+      const existing = checkDuplicateRecord(selectedEmployeeId, selectedFY, newMonth);
+      if (existing) {
+        const empObj = activeEmployees.find((e) => e.employeeId === selectedEmployeeId);
+        setDuplicateWarning({
+          employeeId: selectedEmployeeId,
+          employeeName: empObj ? empObj.employeeName : selectedEmployeeId,
+          month: newMonth,
+          financialYearId: selectedFY,
+        });
+        setSelectedEmployeeId('');
+      } else {
+        setDuplicateWarning(null);
+      }
+    } else {
+      setDuplicateWarning(null);
+    }
+  };
+
   // Start Step 1 -> Validate and open Step 2
   const handleProceedToStep2 = async () => {
     setSaveError(null);
@@ -243,10 +368,17 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       return;
     }
 
-    // Check duplicate
+    // Double check duplicate before proceeding
     const existing = checkDuplicateRecord(selectedEmployeeId, selectedFY, selectedMonth);
     if (existing) {
-      setDuplicateExistingRecord(existing);
+      const empObj = activeEmployees.find((e) => e.employeeId === selectedEmployeeId);
+      setDuplicateWarning({
+        employeeId: selectedEmployeeId,
+        employeeName: empObj ? empObj.employeeName : selectedEmployeeId,
+        month: selectedMonth,
+        financialYearId: selectedFY,
+      });
+      setSelectedEmployeeId('');
       return;
     }
 
@@ -287,7 +419,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   const handleCancelWizard = () => {
     setWizardOpen(false);
     setActiveRecord(null);
-    setDuplicateExistingRecord(null);
+    setDuplicateWarning(null);
     setSaveError(null);
     setWizardStep(1);
     setSelectedEmployeeId('');
@@ -300,13 +432,29 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Save attendance record and return to Attendance Records page upon completion
   const handleSaveAndExit = async () => {
     if (!activeRecord) return;
+
+    // Final duplicate check immediately before creation / saving
+    const existing = checkDuplicateRecord(
+      activeRecord.employeeId,
+      activeRecord.financialYearId,
+      activeRecord.month
+    );
+    const isNewDoc = !attendanceRecords.some((r) => r.id === activeRecord.id);
+
+    if (isNewDoc && existing) {
+      setSaveError(
+        `Attendance Record Already Exists! An attendance record for ${existing.employeeName} (${existing.employeeId}) already exists for ${existing.month} in Financial Year ${existing.financialYearId}.`
+      );
+      return;
+    }
+
     setSavingStatus(true);
     setSaveError(null);
     try {
       await onSaveAttendanceRecord(activeRecord);
       setWizardOpen(false);
       setActiveRecord(null);
-      setDuplicateExistingRecord(null);
+      setDuplicateWarning(null);
       setWizardStep(1);
       setSelectedEmployeeId('');
       setEmployeeSearchTerm('');
@@ -327,7 +475,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setSelectedFY(record.financialYearId);
     setSelectedMonth(record.month);
     setSelectedEmployeeId(record.employeeId);
-    setDuplicateExistingRecord(null);
+    setDuplicateWarning(null);
     setWizardStep(step);
     setWizardOpen(true);
   };
@@ -363,7 +511,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         await onSaveAttendanceRecord(updatedRecord);
       } catch (err: any) {
         console.error('Auto-save attendance error:', err);
-        setSaveError(`Failed to save attendance change for ${formatDate(dateStr)}: ${err?.message || 'Network error'}. Please try again.`);
+        setSaveError(
+          `Failed to save attendance change for ${formatDate(dateStr)}: ${
+            err?.message || 'Network error'
+          }. Please try again.`
+        );
       } finally {
         setSavingStatus(false);
       }
@@ -424,7 +576,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       await onSaveAttendanceRecord(finalizedRecord);
       setWizardOpen(false);
       setActiveRecord(null);
-      setDuplicateExistingRecord(null);
+      setDuplicateWarning(null);
       setWizardStep(1);
       setSelectedEmployeeId('');
       setEmployeeSearchTerm('');
@@ -457,12 +609,41 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     }
   };
 
-  // Filtered attendance records for the table below
-  const filteredRecords = useMemo(() => {
-    return attendanceRecords.filter((rec) => {
-      if (filterFY !== 'ALL' && rec.financialYearId !== filterFY) return false;
-      if (filterMonth !== 'ALL' && rec.month !== filterMonth) return false;
-      if (filterStatus !== 'ALL' && rec.status !== filterStatus) return false;
+  // Chronological ranking helper for sorting Month
+  const getChronologicalMonthRank = (rec: AttendanceRecord): number => {
+    const mInfo = FY_MONTHS.find((m) => m.monthName === rec.month) || FY_MONTHS[0];
+    const yr = rec.year || getCalendarYearForMonth(rec.financialYearId, mInfo.monthNumber);
+    return yr * 100 + mInfo.monthNumber;
+  };
+
+  // Filtered and Sorted attendance records for the table below
+  const filteredAndSortedRecords = useMemo(() => {
+    const filtered = attendanceRecords.filter((rec) => {
+      // 1. Farm Filter
+      if (filterFarm !== 'ALL') {
+        const emp = employees.find((e) => e.employeeId === rec.employeeId);
+        const recordFarm = rec.farmId || emp?.farm || '';
+        if (recordFarm.toLowerCase() !== filterFarm.toLowerCase()) {
+          return false;
+        }
+      }
+
+      // 2. Financial Year Filter
+      if (filterFY !== 'ALL' && rec.financialYearId !== filterFY) {
+        return false;
+      }
+
+      // 3. Month Filter (All Months removed - exact month match)
+      if (filterMonth && filterMonth !== 'ALL' && rec.month !== filterMonth) {
+        return false;
+      }
+
+      // 4. Attendance Status Filter
+      if (filterStatus !== 'ALL' && rec.status !== filterStatus) {
+        return false;
+      }
+
+      // 5. Employee Search Filter
       if (filterEmployeeTerm.trim()) {
         const term = filterEmployeeTerm.trim().toLowerCase();
         const idMatch = (rec.employeeId || '').toLowerCase().includes(term);
@@ -471,7 +652,91 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       }
       return true;
     });
-  }, [attendanceRecords, filterFY, filterMonth, filterStatus, filterEmployeeTerm]);
+
+    // Sorting logic
+    return [...filtered].sort((a, b) => {
+      let result = 0;
+
+      if (sortField === 'month') {
+        // Chronological month sorting
+        const rankA = getChronologicalMonthRank(a);
+        const rankB = getChronologicalMonthRank(b);
+        result = rankA - rankB;
+      } else if (sortField === 'employeeId') {
+        result = (a.employeeId || '').localeCompare(b.employeeId || '');
+      } else if (sortField === 'employeeName') {
+        result = (a.employeeName || '').localeCompare(b.employeeName || '');
+      } else if (sortField === 'farm') {
+        const empA = employees.find((e) => e.employeeId === a.employeeId);
+        const empB = employees.find((e) => e.employeeId === b.employeeId);
+        const farmA = a.farmId || empA?.farm || '';
+        const farmB = b.farmId || empB?.farm || '';
+        result = farmA.localeCompare(farmB);
+      } else if (sortField === 'designation') {
+        const empA = employees.find((e) => e.employeeId === a.employeeId);
+        const empB = employees.find((e) => e.employeeId === b.employeeId);
+        const desigA = a.designation || empA?.designation || '';
+        const desigB = b.designation || empB?.designation || '';
+        result = desigA.localeCompare(desigB);
+      } else if (sortField === 'financialYearId') {
+        result = (a.financialYearId || '').localeCompare(b.financialYearId || '');
+      } else if (sortField === 'status') {
+        result = (a.status || '').localeCompare(b.status || '');
+      } else if (sortField === 'lastModified') {
+        const timeA = new Date(a.lastModified || 0).getTime();
+        const timeB = new Date(b.lastModified || 0).getTime();
+        result = timeA - timeB;
+      }
+
+      if (sortDirection === 'desc') {
+        result = -result;
+      }
+
+      // Secondary tie-breaker: Employee ID ascending
+      if (result === 0) {
+        return (a.employeeId || '').localeCompare(b.employeeId || '');
+      }
+
+      return result;
+    });
+  }, [
+    attendanceRecords,
+    employees,
+    filterFarm,
+    filterFY,
+    filterMonth,
+    filterStatus,
+    filterEmployeeTerm,
+    sortField,
+    sortDirection,
+  ]);
+
+  // Handle Header Column Sort Toggle
+  const handleSortToggle = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      // Default to descending for Month & Last Modified, ascending for others
+      if (field === 'month' || field === 'lastModified') {
+        setSortDirection('desc');
+      } else {
+        setSortDirection('asc');
+      }
+    }
+  };
+
+  // Helper to render Column Sort Icon
+  const renderSortIcon = (field: SortField) => {
+    if (sortField !== field) {
+      return <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100" />;
+    }
+    return sortDirection === 'asc' ? (
+      <ArrowUp className="w-3 h-3 text-blue-400" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-blue-400" />
+    );
+  };
 
   // Render Finalize Confirmation Modal
   const renderFinalizeModal = () => {
@@ -487,7 +752,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
           <p className="text-xs text-slate-600 leading-relaxed">
             Are you sure you want to finalize this attendance for{' '}
             <strong>{activeRecord?.employeeName}</strong> ({activeRecord?.employeeId}) for{' '}
-            <strong>{activeRecord?.month} ({activeRecord?.financialYearId})</strong>?
+            <strong>
+              {activeRecord?.month} ({activeRecord?.financialYearId})
+            </strong>
+            ?
           </p>
 
           {blankDatesWarning > 0 && (
@@ -537,11 +805,15 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
             <p>
               Are you sure you want to delete the monthly attendance record for{' '}
               <strong>{recordToDelete.employeeName}</strong> ({recordToDelete.employeeId}) for{' '}
-              <strong>{recordToDelete.month} {recordToDelete.financialYearId}</strong>?
+              <strong>
+                {recordToDelete.month} {recordToDelete.financialYearId}
+              </strong>
+              ?
             </p>
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-800">
               <strong>Data Protection:</strong> Only this monthly Attendance record will be deleted.
-              Leave transactions, leave balances, employee quotas, employee setups, and employee profiles remain completely unaffected.
+              Leave transactions, leave balances, employee quotas, employee setups, and employee profiles
+              remain completely unaffected.
             </div>
           </div>
 
@@ -570,7 +842,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   };
 
   // =============================================================
-  // 1. SEPARATE DEDICATED WIZARD PAGE (OPENED ON CREATE / VIEW)
+  // 1. SEPARATE DEDICATED WIZARD PAGE (OPENED ON CREATE / EDIT)
   // =============================================================
   if (wizardOpen) {
     return (
@@ -608,7 +880,6 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Top Cancel button: clearly visible, returns to Attendance Records without saving */}
             <button
               type="button"
               onClick={handleCancelWizard}
@@ -650,7 +921,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 </h3>
                 <p className="text-xs text-slate-500">
                   {wizardStep === 1 && 'Specify the Financial Year, Month, and active staff member.'}
-                  {wizardStep === 2 && 'Review calendar, mark daily Present or Absent states, and finalize attendance.'}
+                  {wizardStep === 2 &&
+                    'Review calendar, mark daily Present or Absent states, and finalize attendance.'}
                 </p>
               </div>
             </div>
@@ -677,10 +949,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                   </label>
                   <select
                     value={selectedFY}
-                    onChange={(e) => {
-                      setSelectedFY(e.target.value);
-                      setDuplicateExistingRecord(null);
-                    }}
+                    onChange={(e) => handleFYChange(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
                   >
                     {financialYears.length > 0 ? (
@@ -692,9 +961,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                     ) : (
                       <option value={selectedFY}>{selectedFY}</option>
                     )}
-                    {financialYears.length > 0 && !financialYears.some((fy) => fy.id === selectedFY) && (
-                      <option value={selectedFY}>{selectedFY}</option>
-                    )}
+                    {financialYears.length > 0 &&
+                      !financialYears.some((fy) => fy.id === selectedFY) && (
+                        <option value={selectedFY}>{selectedFY}</option>
+                      )}
                   </select>
                 </div>
 
@@ -705,10 +975,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                   </label>
                   <select
                     value={selectedMonth}
-                    onChange={(e) => {
-                      setSelectedMonth(e.target.value);
-                      setDuplicateExistingRecord(null);
-                    }}
+                    onChange={(e) => handleMonthChange(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
                   >
                     {FY_MONTHS.map((m) => (
@@ -779,23 +1046,27 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                         filteredEmployeesForDropdown.map((emp) => {
                           const quotaConfigured = isEmployeeQuotaConfigured(emp.employeeId, selectedFY);
                           const isSelected = emp.employeeId === selectedEmployeeId;
+                          const hasDuplicate = Boolean(
+                            checkDuplicateRecord(emp.employeeId, selectedFY, selectedMonth)
+                          );
 
                           return (
                             <div
                               key={emp.employeeId}
-                              onClick={() => {
-                                setSelectedEmployeeId(emp.employeeId);
-                                setEmployeeDropdownOpen(false);
-                                setDuplicateExistingRecord(null);
-                              }}
+                              onClick={() => handleSelectEmployee(emp.employeeId)}
                               className={`p-3 hover:bg-slate-50 flex items-center justify-between text-xs cursor-pointer transition ${
                                 isSelected ? 'bg-blue-50/70 font-semibold' : ''
-                              }`}
+                              } ${hasDuplicate ? 'bg-amber-50/40' : ''}`}
                             >
                               <div className="space-y-0.5">
                                 <div className="flex items-center gap-2">
                                   <span className="font-mono font-bold text-blue-700">{emp.employeeId}</span>
                                   <span className="font-bold text-slate-900">{emp.employeeName}</span>
+                                  {hasDuplicate && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                      Record Exists
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-slate-500 flex items-center gap-2">
                                   <span>{emp.designation}</span>
@@ -807,7 +1078,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                               </div>
 
                               <div className="flex items-center gap-2">
-                                {!quotaConfigured && (
+                                {!quotaConfigured && !hasDuplicate && (
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                                     Quota Not Configured
                                   </span>
@@ -823,38 +1094,26 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 )}
               </div>
 
-              {/* DUPLICATE WARNING DIALOG / BANNER */}
-              {duplicateExistingRecord && (
-                <div className="p-4 bg-amber-50 border border-amber-300 rounded-2xl space-y-3 animate-fadeIn">
+              {/* IMMEDIATE DUPLICATE WARNING DIALOG / BANNER */}
+              {duplicateWarning && (
+                <div className="p-4 bg-amber-50 border border-amber-300 rounded-2xl space-y-2 animate-fadeIn">
                   <div className="flex items-start gap-2.5 text-xs text-amber-900">
                     <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                     <div>
-                      <strong className="block text-amber-950 font-bold">
-                        Attendance Record Already Exists
+                      <strong className="block text-amber-950 font-bold text-sm">
+                        Attendance Record Already Exists!
                       </strong>
-                      <p className="mt-0.5 text-amber-800">
-                        An attendance record for <strong>{duplicateExistingRecord.employeeName}</strong> ({duplicateExistingRecord.employeeId}) in <strong>{duplicateExistingRecord.month}</strong> ({duplicateExistingRecord.financialYearId}) is already on file.
-                        Current status: <strong>{duplicateExistingRecord.status}</strong>.
+                      <p className="mt-1 text-amber-900 leading-relaxed">
+                        An attendance record for <strong>{duplicateWarning.employeeName}</strong> (Employee ID:{' '}
+                        <strong>{duplicateWarning.employeeId}</strong>) already exists for{' '}
+                        <strong>{duplicateWarning.month}</strong> in Financial Year{' '}
+                        <strong>{duplicateWarning.financialYearId}</strong>.
+                      </p>
+                      <p className="mt-1.5 text-amber-800 text-[11px] font-semibold">
+                        You cannot create another attendance record for this employee for the same month and
+                        financial year. Please select another employee.
                       </p>
                     </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setDuplicateExistingRecord(null)}
-                      className="px-3.5 py-1.5 bg-white border border-amber-300 text-amber-900 text-xs font-semibold rounded-xl hover:bg-amber-100/50 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenExistingRecord(duplicateExistingRecord, 2)}
-                      className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer flex items-center gap-1.5"
-                    >
-                      <span>Open Existing Record</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </div>
               )}
@@ -921,7 +1180,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const totalDays = getDaysInMonth(activeMonthInfo.year, activeMonthInfo.monthNumber);
+                          const totalDays = getDaysInMonth(
+                            activeMonthInfo.year,
+                            activeMonthInfo.monthNumber
+                          );
                           const rDays = [];
                           for (let d = 1; d <= totalDays; d++) {
                             const mm = String(activeMonthInfo.monthNumber).padStart(2, '0');
@@ -1011,26 +1273,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                   <span>Back to Step 1</span>
                 </button>
 
-                <div className="flex items-center gap-2.5 flex-wrap justify-end">
-                  {savingStatus && (
-                    <span className="text-xs text-blue-600 font-semibold animate-pulse flex items-center gap-1 mr-2">
-                      <Clock className="w-3.5 h-3.5" />
-                      Saving changes...
-                    </span>
-                  )}
-
-                  {/* Cancel button: clearly visible, returns to Attendance Records without saving */}
-                  <button
-                    type="button"
-                    onClick={handleCancelWizard}
-                    className="px-5 py-2.5 bg-white border border-slate-300 hover:bg-rose-50 hover:text-rose-700 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
-                    title="Cancel wizard and return to Attendance Records without saving"
-                  >
-                    Cancel
-                  </button>
-
-                  {/* Save Draft / Pending Record and Return to Records */}
-                  {activeRecord.status !== 'Finalized' && (
+                <div className="flex items-center gap-2.5">
+                  {canEdit && activeRecord.status !== 'Finalized' && (
                     <button
                       type="button"
                       onClick={handleSaveAndExit}
@@ -1081,40 +1325,45 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // =============================================================
   return (
     <div className="space-y-6">
-      {/* SECTION A: TOP CONTROLS & CREATE BUTTON */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* SECTION 1: ATTENDANCE RECORDS HEADER (Removed Muster Roll labels, title on left, 2 buttons on right) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        {/* Title on the LEFT */}
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600 block">
-            Muster Roll Operations
-          </span>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-            Attendance Records
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Initialize monthly attendance records for active staff and maintain historical records.
-          </p>
+          <h2 className="text-lg font-bold text-slate-900 tracking-tight">Attendance Records</h2>
         </div>
 
-        {canCreate && (
+        {/* Buttons on the RIGHT: Create New Attendance & Download Monthly Attendance */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 shrink-0">
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => {
+                const curPeriod = getCurrentAttendancePeriod(new Date(), financialYears);
+                setSelectedFY(currentFYId || curPeriod.financialYearId);
+                setSelectedMonth(curPeriod.monthName);
+                setWizardStep(1);
+                setActiveRecord(null);
+                setDuplicateWarning(null);
+                setSelectedEmployeeId('');
+                setEmployeeSearchTerm('');
+                setWizardOpen(true);
+              }}
+              className="px-4 py-2.5 h-10 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create New Attendance</span>
+            </button>
+          )}
+
+          {/* Download Monthly Attendance button (UI only) */}
           <button
             type="button"
-            onClick={() => {
-              const curPeriod = getCurrentAttendancePeriod(new Date(), financialYears);
-              setSelectedFY(currentFYId || curPeriod.financialYearId);
-              setSelectedMonth(curPeriod.monthName);
-              setWizardStep(1);
-              setActiveRecord(null);
-              setDuplicateExistingRecord(null);
-              setSelectedEmployeeId('');
-              setEmployeeSearchTerm('');
-              setWizardOpen(true);
-            }}
-            className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-2 shrink-0"
+            className="px-4 py-2.5 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-2"
           >
-            <Plus className="w-4 h-4" />
-            <span>Create New Attendance</span>
+            <Download className="w-4 h-4" />
+            <span>Download Monthly Attendance</span>
           </button>
-        )}
+        </div>
       </div>
 
       {/* ERROR BANNER IF SAVE FAILED */}
@@ -1131,20 +1380,37 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         </div>
       )}
 
-      {/* SECTION B: EXISTING ATTENDANCE RECORDS LIST (DEDICATED) */}
+      {/* SECTION 2: ATTENDANCE RECORDS LIST & FILTERS */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden space-y-4 p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
           <div>
             <h3 className="font-bold text-slate-900 text-base">Monthly Attendance Records</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Displaying {filteredRecords.length} saved monthly attendance registers.
+              Displaying {filteredAndSortedRecords.length} saved monthly attendance registers.
             </p>
           </div>
         </div>
 
-        {/* Filters Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Filter 1: Financial Year */}
+        {/* Filters Bar: 5 Filters in Exact Order (1. Farm, 2. FY, 3. Month, 4. Status, 5. Employee Search) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {/* Filter 1: Farm */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Farm</label>
+            <select
+              value={filterFarm}
+              onChange={(e) => setFilterFarm(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
+            >
+              <option value="ALL">All Farms</option>
+              {availableFarms.map((f) => (
+                <option key={f.farmId} value={f.farmId}>
+                  {f.farmName || f.farmId}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Filter 2: Financial Year */}
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Financial Year</label>
             <select
@@ -1161,7 +1427,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
             </select>
           </div>
 
-          {/* Filter 2: Month */}
+          {/* Filter 3: Month (All Months Option Completely Removed) */}
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Month</label>
             <select
@@ -1169,7 +1435,6 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
               onChange={(e) => setFilterMonth(e.target.value)}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
             >
-              <option value="ALL">All Months</option>
               {FY_MONTHS.map((m) => (
                 <option key={m.monthName} value={m.monthName}>
                   {m.monthName}
@@ -1178,7 +1443,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
             </select>
           </div>
 
-          {/* Filter 3: Status */}
+          {/* Filter 4: Attendance Status */}
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Attendance Status</label>
             <select
@@ -1192,7 +1457,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
             </select>
           </div>
 
-          {/* Filter 4: Search Employee (plain text, no magnifying glass icon) */}
+          {/* Filter 5: Search Employee */}
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Search Employee</label>
             <div className="relative">
@@ -1207,7 +1472,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 <button
                   type="button"
                   onClick={() => setFilterEmployeeTerm('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -1216,30 +1481,115 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
           </div>
         </div>
 
-        {/* Responsive Table of Attendance Records */}
+        {/* Responsive Table of Attendance Records with Column Sorting & New Farm and Designation Columns */}
         <div className="overflow-x-auto border border-slate-200 rounded-2xl">
           <table className="w-full text-xs text-left text-slate-700">
             <thead className="bg-slate-900 text-white uppercase text-[11px] font-bold">
               <tr>
-                <th className="px-4 py-3">Employee ID</th>
-                <th className="px-4 py-3">Employee Name</th>
-                <th className="px-3 py-3">Financial Year</th>
-                <th className="px-3 py-3">Month</th>
-                <th className="px-3 py-3 text-center">Attendance Status</th>
-                <th className="px-3 py-3">Last Modified</th>
+                {/* 1. Employee ID */}
+                <th
+                  onClick={() => handleSortToggle('employeeId')}
+                  className="px-4 py-3 cursor-pointer select-none hover:bg-slate-800 transition group"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span>Employee ID</span>
+                    {renderSortIcon('employeeId')}
+                  </div>
+                </th>
+
+                {/* 2. Employee Name */}
+                <th
+                  onClick={() => handleSortToggle('employeeName')}
+                  className="px-4 py-3 cursor-pointer select-none hover:bg-slate-800 transition group"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span>Employee Name</span>
+                    {renderSortIcon('employeeName')}
+                  </div>
+                </th>
+
+                {/* 3. Farm (NEW) */}
+                <th
+                  onClick={() => handleSortToggle('farm')}
+                  className="px-3 py-3 cursor-pointer select-none hover:bg-slate-800 transition group"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span>Farm</span>
+                    {renderSortIcon('farm')}
+                  </div>
+                </th>
+
+                {/* 4. Designation (NEW) */}
+                <th
+                  onClick={() => handleSortToggle('designation')}
+                  className="px-3 py-3 cursor-pointer select-none hover:bg-slate-800 transition group"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span>Designation</span>
+                    {renderSortIcon('designation')}
+                  </div>
+                </th>
+
+                {/* 5. Financial Year */}
+                <th
+                  onClick={() => handleSortToggle('financialYearId')}
+                  className="px-3 py-3 cursor-pointer select-none hover:bg-slate-800 transition group"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span>Financial Year</span>
+                    {renderSortIcon('financialYearId')}
+                  </div>
+                </th>
+
+                {/* 6. Month */}
+                <th
+                  onClick={() => handleSortToggle('month')}
+                  className="px-3 py-3 cursor-pointer select-none hover:bg-slate-800 transition group"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span>Month</span>
+                    {renderSortIcon('month')}
+                  </div>
+                </th>
+
+                {/* 7. Attendance Status */}
+                <th
+                  onClick={() => handleSortToggle('status')}
+                  className="px-3 py-3 text-center cursor-pointer select-none hover:bg-slate-800 transition group"
+                >
+                  <div className="flex items-center justify-center gap-1.5">
+                    <span>Attendance Status</span>
+                    {renderSortIcon('status')}
+                  </div>
+                </th>
+
+                {/* 8. Last Modified */}
+                <th
+                  onClick={() => handleSortToggle('lastModified')}
+                  className="px-3 py-3 cursor-pointer select-none hover:bg-slate-800 transition group"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span>Last Modified</span>
+                    {renderSortIcon('lastModified')}
+                  </div>
+                </th>
+
+                {/* 9. Actions (Only Edit and Delete) */}
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredRecords.length === 0 ? (
+              {filteredAndSortedRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400 italic">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400 italic">
                     No attendance records match the selected filters.
                   </td>
                 </tr>
               ) : (
-                filteredRecords.map((rec) => {
+                filteredAndSortedRecords.map((rec) => {
                   const emp = employees.find((e) => e.employeeId === rec.employeeId);
+                  const farmDisplay = rec.farmId || emp?.farm || '—';
+                  const desigDisplay = rec.designation || emp?.designation || '—';
                   const isFinal = rec.status === 'Finalized';
 
                   return (
@@ -1250,12 +1600,12 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                       <td className="px-4 py-3 font-semibold text-slate-900">
                         {rec.employeeName}
                       </td>
+                      <td className="px-3 py-3 font-medium text-slate-700">{farmDisplay}</td>
+                      <td className="px-3 py-3 font-medium text-slate-600">{desigDisplay}</td>
                       <td className="px-3 py-3 font-medium text-slate-600">
                         {rec.financialYearId}
                       </td>
-                      <td className="px-3 py-3 font-medium text-slate-800">
-                        {rec.month}
-                      </td>
+                      <td className="px-3 py-3 font-medium text-slate-800">{rec.month}</td>
                       <td className="px-3 py-3 text-center">
                         <span
                           className={`inline-block px-2.5 py-0.5 rounded-full font-bold text-[10px] border ${
@@ -1272,79 +1622,19 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Action: View */}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenExistingRecord(rec, 2)}
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
-                            title="View Review"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* Action: Edit */}
+                          {/* Action 1: Edit */}
                           {canEdit && (
                             <button
                               type="button"
                               onClick={() => handleOpenExistingRecord(rec, 2)}
                               className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 transition cursor-pointer"
-                              title="Edit Attendance Calendar"
+                              title="Edit Attendance Record"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                           )}
 
-                          {/* Action: Finalize (Only when not finalized) */}
-                          {canFinalize && !isFinal && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                handleOpenExistingRecord(rec, 2);
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] transition cursor-pointer"
-                              title="Finalize Attendance"
-                            >
-                              Finalize
-                            </button>
-                          )}
-
-                          {/* Action: Download Excel (when Finalized) */}
-                          {canExport && isFinal && emp && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const mInfo = FY_MONTHS.find((m) => m.monthName === rec.month) || FY_MONTHS[0];
-                                const yr = getCalendarYearForMonth(rec.financialYearId, mInfo.monthNumber);
-                                const totalDays = getDaysInMonth(yr, mInfo.monthNumber);
-                                const rDays = [];
-                                for (let d = 1; d <= totalDays; d++) {
-                                  const mm = String(mInfo.monthNumber).padStart(2, '0');
-                                  const dd = String(d).padStart(2, '0');
-                                  rDays.push(resolveDateAttendanceStatus({
-                                    dateStr: `${yr}-${mm}-${dd}`,
-                                    employee: emp,
-                                    leaveRecords,
-                                    combinedTransactions,
-                                    leaveTypes,
-                                    holidayEvents,
-                                    islamicEvents,
-                                    manualAttendance: rec.manualAttendance,
-                                  }));
-                                }
-                                exportAttendanceToExcel({
-                                  attendanceRecord: rec,
-                                  employee: emp,
-                                  resolvedDays: rDays,
-                                });
-                              }}
-                              className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition cursor-pointer"
-                              title="Download Excel (.xlsx)"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {/* Action: Delete */}
+                          {/* Action 2: Delete */}
                           {canDelete && (
                             <button
                               type="button"
