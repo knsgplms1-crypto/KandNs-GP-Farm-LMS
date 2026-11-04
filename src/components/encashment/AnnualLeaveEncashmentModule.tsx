@@ -1052,18 +1052,17 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
 
             {/* Form Fields In Exact Specified Order */}
             <div className="space-y-4">
-              {/* Field A: Financial Year Dropdown (Default to current FY) */}
+              {/* Financial Year Dropdown (Default to current FY) */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  A. Financial Year <span className="text-rose-500">*</span>
+                  Financial Year <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
-                  <Calendar className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <select
                     value={wizardFY}
                     disabled={isSubmitting}
                     onChange={(e) => handleWizardFYChange(e.target.value)}
-                    className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition cursor-pointer"
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition cursor-pointer"
                   >
                     {financialYears.map((fy) => {
                       const fyKey = fy.id || (fy as any).financialYearId;
@@ -1081,13 +1080,12 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
                 </p>
               </div>
 
-              {/* Field B: Employee Search (Name or ID matching) */}
+              {/* Employee Search (Name or ID matching) */}
               <div className="relative" ref={autocompleteRef}>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  B. Employee Search <span className="text-rose-500">*</span>
+                  Employee Search <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     disabled={isSubmitting}
@@ -1099,7 +1097,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
                       if (selectedEmp) setSelectedEmp(null);
                     }}
                     onFocus={() => setIsEmpSuggestionsOpen(true)}
-                    className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="w-full px-3.5 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                   />
                   {empSearchInput && (
                     <button
@@ -1230,10 +1228,10 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
                 </div>
               )}
 
-              {/* Field E: Number of Leaves to Encash */}
+              {/* Number of Leaves to Encash */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  E. Number of Leaves to Encash <span className="text-rose-500">*</span>
+                  Number of Leaves to Encash <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="number"
