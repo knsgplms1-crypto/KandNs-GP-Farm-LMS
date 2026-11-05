@@ -465,7 +465,7 @@ export function findConflictingLeaveRecord<T extends {
   for (const rec of records) {
     if (employeeId && rec.employeeId && rec.employeeId !== employeeId) continue;
     const st = String(rec.status || '').toLowerCase();
-    if (st === 'returned' || st === 'cancelled' || st === 'rejected') continue;
+    if (st === 'cancelled' || st === 'rejected' || st === 'deleted') continue;
 
     const overlap = checkLeaveDateOverlap(newStartDate, newEndDate, rec);
     if (overlap.isOverlapping) {
@@ -473,7 +473,7 @@ export function findConflictingLeaveRecord<T extends {
         conflictingRecord: rec,
         actualStartDate: overlap.actualStartDate,
         actualEndDate: overlap.actualEndDate,
-        errorMessage: `Dates overlap with an existing active leave record (${rec.leaveId || 'Record'}: ${formatDate(overlap.actualStartDate)} to ${formatDate(overlap.actualEndDate)}).`,
+        errorMessage: `Dates overlap with an existing leave record (${rec.leaveId || 'Record'}: ${formatDate(overlap.actualStartDate)} to ${formatDate(overlap.actualEndDate)}).`,
       };
     }
   }
@@ -838,31 +838,22 @@ export function checkComprehensiveLeaveOverlap(options: {
     }
   });
 
-  // Evaluate overlaps across unified records
+  // Evaluate overlaps across unified records using original Leave End Date
+  let latestRecEnd = '';
+  let latestConflictingRecord: any = null;
+
   for (const unified of unifiedMap.values()) {
     const st = String(unified.status || '').toLowerCase();
-    if (st === 'cancelled' || st === 'rejected') continue;
+    if (st === 'cancelled' || st === 'rejected' || st === 'deleted') continue;
 
     const recStart = parseDateToISO(unified.leaveStartDate);
     if (!recStart) continue;
 
-    // Resolve authoritative actual leave end date
+    // Resolve authoritative Leave End Date stored in transaction (NEVER use Actual Return Date from Leave Closure)
     let recEnd = '';
 
-    // If actualReturnDate is present (from closure or return details)
-    if (unified.actualReturnDate) {
-      const retIso = parseDateToISO(unified.actualReturnDate);
-      if (retIso) {
-        if (retIso > recStart) {
-          recEnd = getPreviousCalendarDay(retIso);
-        } else {
-          recEnd = recStart;
-        }
-      }
-    }
-
-    // If not resolved from actualReturnDate, check extensions
-    if (!recEnd && unified.extensions && unified.extensions.length > 0) {
+    // Check extensions if present
+    if (unified.extensions && unified.extensions.length > 0) {
       const sorted = [...unified.extensions].sort((a, b) =>
         String(b.newExpectedReturnDate || '').localeCompare(String(a.newExpectedReturnDate || ''))
       );
@@ -871,7 +862,7 @@ export function checkComprehensiveLeaveOverlap(options: {
       }
     }
 
-    // If still not resolved, use getRecordActualLeaveEndDate
+    // Use original Leave End Date stored in transaction
     if (!recEnd) {
       recEnd = getRecordActualLeaveEndDate(unified);
     }
@@ -879,20 +870,46 @@ export function checkComprehensiveLeaveOverlap(options: {
       recEnd = recStart;
     }
 
-    // Interval Overlap Check:
-    // proposedStart <= recEnd && proposedEnd >= recStart
+    if (!latestRecEnd || recEnd > latestRecEnd) {
+      latestRecEnd = recEnd;
+      latestConflictingRecord = unified;
+    }
+
+    // Direct interval overlap check: proposedStart <= recEnd && proposedEnd >= recStart
     if (proposedStart <= recEnd && proposedEnd >= recStart) {
       const ltDisplay = unified.leaveTypeDisplay || extractLeaveTypeDisplay(unified) || 'AL';
       const startDisplay = formatPeriodDate(recStart);
       const endDisplay = formatPeriodDate(recEnd);
+      const earliestPermitted = getNextCalendarDay(recEnd);
+      const earliestDisplay = formatPeriodDate(earliestPermitted);
       return {
         conflictingRecord: unified,
         leaveTypeDisplay: ltDisplay,
         actualStartDate: recStart,
         actualEndDate: recEnd,
-        errorMessage: `Selected Leave Start Date overlaps with an existing leave record (Leave Type: ${ltDisplay}, Existing Period: ${startDisplay} to ${endDisplay}). Please select a valid date.`,
+        errorMessage: `Selected Leave Start Date overlaps with an existing leave record (Leave Type: ${ltDisplay}, Existing Period: ${startDisplay} to ${endDisplay}). Earliest permitted Leave Start Date is ${earliestDisplay}.`,
       };
     }
+  }
+
+  // Enforce Validation Rule: New Leave Start Date >= Latest Existing Leave End Date + 1 Calendar Day
+  if (latestRecEnd && proposedStart <= latestRecEnd) {
+    const ltDisplay = latestConflictingRecord
+      ? latestConflictingRecord.leaveTypeDisplay || extractLeaveTypeDisplay(latestConflictingRecord)
+      : 'Leave';
+    const recStart = latestConflictingRecord?.leaveStartDate ? parseDateToISO(latestConflictingRecord.leaveStartDate) : '';
+    const startDisplay = recStart ? formatPeriodDate(recStart) : '';
+    const endDisplay = formatPeriodDate(latestRecEnd);
+    const earliestPermitted = getNextCalendarDay(latestRecEnd);
+    const earliestDisplay = formatPeriodDate(earliestPermitted);
+
+    return {
+      conflictingRecord: latestConflictingRecord,
+      leaveTypeDisplay: ltDisplay,
+      actualStartDate: recStart,
+      actualEndDate: latestRecEnd,
+      errorMessage: `Selected Leave Start Date overlaps with an existing leave record (${ltDisplay}: ${startDisplay ? startDisplay + ' to ' : ''}${endDisplay}). Earliest permitted Leave Start Date is ${earliestDisplay}.`,
+    };
   }
 
   return null;
