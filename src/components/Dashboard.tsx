@@ -130,32 +130,23 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const recentClosures = allClosures.slice(0, 5);
 
   return (
-    <div className="bg-[#85BCE5] min-h-full -m-4 sm:-m-6 md:-m-8 p-4 sm:p-6 md:p-8 space-y-5 font-sans">
-      {/* Banner / Scope Info - Compact & Slim Top Header */}
-      <div className="bg-slate-900 border border-slate-800 px-5 py-3.5 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xl shadow-slate-900/30 text-white">
-        <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-400">
-            {isPM ? 'Company-wide Executive Portal' : `Assigned Scope: ${assignedFarm?.farmName || userFarmId}`}
-          </span>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-0.5 tracking-tight">
-            K&N's GP Farm Leave Dashboard
-          </h1>
-          <p className="text-xs text-slate-300 mt-0.5 max-w-xl leading-snug">
-            {isPM
-              ? 'Real-time oversight across all Grand Parent poultry breeding farms, staff active duty, leaves, and overdue rosters.'
-              : `Operational dashboard for ${assignedFarm?.farmName || userFarmId} with view-only or managerial staff permissions.`}
-          </p>
-        </div>
+    <div className="bg-white min-h-full -m-4 sm:-m-6 md:-m-8 p-4 sm:p-6 md:p-8 space-y-5 font-sans">
+      {/* Dashboard Header - Red background #E52B2B, 3 Left-Aligned Typography Lines */}
+      <div className="bg-[#E52B2B] border border-red-800 p-6 sm:p-7 rounded-2xl shadow-lg text-white space-y-1.5">
+        {/* LINE 1 — MAIN COMPANY TITLE */}
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight drop-shadow-xs">
+          K&N's GP Poultry Farms
+        </h1>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => onNavigate('Leave Management')}
-            className="flex items-center gap-2 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-md transition cursor-pointer"
-          >
-            <CalendarCheck className="w-4 h-4" />
-            <span>Manage Leaves</span>
-          </button>
-        </div>
+        {/* LINE 2 — SYSTEM TITLE */}
+        <h2 className="text-lg sm:text-xl font-bold text-[#FFD43B] tracking-tight">
+          Leave Management System
+        </h2>
+
+        {/* LINE 3 — DESCRIPTION */}
+        <p className="text-xs sm:text-sm font-medium text-white max-w-3xl leading-relaxed pt-0.5">
+          Real-time oversight across all Grand Parent poultry farms, staff active duty, leaves, and overdue rosters.
+        </p>
       </div>
 
       {fetchError && (

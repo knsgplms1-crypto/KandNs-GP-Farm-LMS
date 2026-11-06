@@ -26,9 +26,37 @@ import fs from 'fs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function getPort(): number {
+  const portIdx = process.argv.indexOf('--port') !== -1
+    ? process.argv.indexOf('--port')
+    : process.argv.indexOf('-p');
+  if (portIdx !== -1 && process.argv[portIdx + 1]) {
+    const parsed = parseInt(process.argv[portIdx + 1], 10);
+    if (!isNaN(parsed) && parsed > 0) return parsed;
+  }
+  // In AI Studio / Cloud Run, port 8080 is reserved for the nginx ingress proxy.
+  // The dev server and node server must run on port 3000.
+  if (process.env.PORT && process.env.PORT !== '8080') {
+    const envPort = parseInt(process.env.PORT, 10);
+    if (!isNaN(envPort) && envPort > 0) return envPort;
+  }
+  return 3000;
+}
+
+function getHost(): string {
+  const hostIdx = process.argv.indexOf('--host') !== -1
+    ? process.argv.indexOf('--host')
+    : process.argv.indexOf('-h');
+  if (hostIdx !== -1 && process.argv[hostIdx + 1] && !process.argv[hostIdx + 1].startsWith('-')) {
+    return process.argv[hostIdx + 1];
+  }
+  return '0.0.0.0';
+}
+
 async function startServer() {
   const app = express();
-  const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+  const PORT = getPort();
+  const HOST = getHost();
 
   app.use(express.json());
 
@@ -239,7 +267,10 @@ async function startServer() {
   // Serve static files or Vite dev middleware
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true, host: '0.0.0.0', port: 3000 },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -253,9 +284,29 @@ async function startServer() {
   // Start scheduled background verification for automatic Hijri year transition
   startScheduledIslamicHolidayCheck();
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Express server running on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`Express server running on http://${HOST}:${PORT}`);
+  });
+
+  server.on('error', (err: any) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Port ${PORT} is already in use by another process.`);
+    } else {
+      console.error('Server error:', err);
+    }
+  });
+
+  process.on('SIGTERM', () => {
+    server.close();
+    process.exit(0);
+  });
+  process.on('SIGINT', () => {
+    server.close();
+    process.exit(0);
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[FATAL SERVER START ERROR]:', err);
+  process.exit(1);
+});

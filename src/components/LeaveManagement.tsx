@@ -197,29 +197,23 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm text-white">
-        <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-400">
-            {isPM ? 'Company-wide Operations' : `Assigned Farm: ${userFarmId}`}
-          </span>
-          <h1 className="text-2xl font-extrabold text-white mt-1 tracking-tight flex items-center gap-2.5">
-            <CalendarCheck className="w-6 h-6 text-blue-500" />
-            Leave Operations Center
+      <div className="bg-[#E52B2B] border border-red-800 p-5 sm:p-6 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md text-white">
+        <div className="flex items-center gap-3">
+          <CalendarCheck className="w-7 h-7 text-white shrink-0" />
+          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-xs">
+            Leave Management
           </h1>
-          <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-            Authoritative Leave Management system covering live balances, assignment wizards, active monitoring, historical transaction logs, return closures, and Islamic holiday events.
-          </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={loadData}
             disabled={loading}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition cursor-pointer"
+            className="flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-100 text-[#E52B2B] text-xs font-bold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-80"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-blue-400' : ''}`} />
-            <span>Sync Data</span>
+            <RefreshCw className={`w-4 h-4 text-[#E52B2B] ${loading ? 'animate-spin' : ''}`} />
+            <span>Synchronize Data</span>
           </button>
         </div>
       </div>

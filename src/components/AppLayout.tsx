@@ -11,16 +11,14 @@ import {
   UserCog,
   Settings,
   LogOut,
-  Shield,
-  Menu,
-  X,
   MapPin,
   Database,
   Layers,
   Globe,
   Coins,
-  ArrowRightLeft,
   Banknote,
+  Menu,
+  X,
 } from 'lucide-react';
 
 export interface NavCardGroupItem {
@@ -194,7 +192,7 @@ interface AppLayoutProps {
 }
 
 export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate, children }) => {
-  const { currentUser, userProfile, assignedFarm, logout, systemSettings } = useAuth();
+  const { currentUser, userProfile, assignedFarm, logout } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
   const userRole = userProfile?.role || 'Office Clerk';
@@ -222,82 +220,67 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row font-sans selection:bg-blue-600 selection:text-white">
+    <div className="min-h-screen bg-white text-slate-900 flex flex-col md:flex-row font-sans selection:bg-[#E52B2B] selection:text-white">
       {/* Mobile Top Header */}
-      <div className="md:hidden flex items-center justify-between px-4 py-3 bg-slate-900 border-b border-slate-800 sticky top-0 z-50">
+      <div className="md:hidden flex items-center justify-between px-4 py-3 bg-[#E52B2B] border-b border-red-800 sticky top-0 z-50 text-white shadow-md">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-xs shadow-sm">
+          <div className="w-8 h-8 rounded-lg bg-white text-[#E52B2B] flex items-center justify-center font-black text-xs shadow-xs">
             K&N
           </div>
           <div>
-            <h1 className="text-xs font-bold text-white tracking-tight uppercase">K&N's GP Farm</h1>
-            <p className="text-[10px] text-blue-300 font-medium">Leave Management System</p>
+            <h1 className="text-xs font-bold text-white tracking-tight uppercase">K&N's GP Poultry Farms</h1>
+            <p className="text-[10px] text-[#FFD43B] font-semibold">Leave Management System</p>
           </div>
         </div>
         <button
           onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          className="p-2 rounded-lg bg-slate-800 text-slate-200 hover:text-white"
+          className="p-2 rounded-lg bg-red-800/80 text-white hover:bg-red-900 transition"
         >
           {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
       </div>
 
-      {/* Sidebar Navigation */}
+      {/* Left Sidebar Navigation */}
       <aside
         className={`${
           mobileMenuOpen ? 'block' : 'hidden'
-        } md:block w-full md:w-64 bg-slate-900 border-r border-slate-800 md:min-h-screen flex flex-col shrink-0 z-40`}
+        } md:block w-full md:w-64 bg-[#E52B2B] md:min-h-screen flex flex-col shrink-0 z-40 shadow-[6px_0_20px_rgba(0,0,0,0.25)] border-r border-[#8B0000]/30`}
       >
-        <div>
-          {/* SECTION 1: Logo & Brand Header */}
-          <div className="hidden md:flex items-center gap-3 px-5 py-5 border-b border-slate-800 bg-slate-950/40">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-extrabold text-sm shadow-sm shrink-0">
-              K&N
-            </div>
-            <div className="overflow-hidden">
-              <h1 className="text-sm font-bold text-white tracking-tight uppercase truncate">
-                {systemSettings?.companyName || "K&N's GP Poultry"}
-              </h1>
-              <p className="text-[11px] text-slate-400 font-medium leading-tight mt-0.5">
-                G.P. Poultry Farm Leave Management System
-              </p>
-            </div>
-          </div>
-
-          {/* SECTION 2: User Profile Section */}
-          <div className="px-4 py-3.5 mx-3 my-3 bg-slate-800/80 border border-slate-700/70 rounded-2xl shadow-sm space-y-3">
+        <div className="p-3 space-y-3">
+          {/* USER PROFILE SECTION - Very Top of Left Sidebar */}
+          <div className="bg-white border-[1.5px] border-[#8B0000] rounded-2xl p-4 shadow-[0_4px_12px_rgba(139,0,0,0.25)] space-y-3">
             <div className="space-y-1">
               {/* FIRST LINE: USER NAME */}
-              <div className="text-sm font-extrabold text-white tracking-tight truncate">
+              <div className="text-sm font-black text-slate-900 tracking-tight truncate">
                 {userProfile?.fullName || userProfile?.name || currentUser?.displayName || 'User'}
               </div>
 
               {/* SECOND LINE: USER ROLE */}
-              <div className="text-xs font-semibold text-blue-400 tracking-wide truncate">
+              <div className="text-xs font-bold text-[#E52B2B] tracking-wide truncate">
                 {userRole}
               </div>
 
               {/* THIRD LINE: USER SCOPE */}
-              <div className="text-[11px] font-medium text-slate-300 flex items-start gap-1.5 pt-0.5 leading-snug">
-                <MapPin className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
+              <div className="text-[11px] font-medium text-slate-600 flex items-start gap-1.5 pt-0.5 leading-snug">
+                <MapPin className="w-3.5 h-3.5 text-[#E52B2B] shrink-0 mt-0.5" />
                 <span className="break-words font-medium">
                   {getUserScopeText()}
                 </span>
               </div>
             </div>
 
-            {/* SIGN OUT BUTTON INSIDE USER PROFILE SECTION */}
+            {/* SIGN OUT BUTTON */}
             <button
               onClick={() => logout()}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:text-white bg-slate-700/70 hover:bg-slate-700 border border-slate-600/60 transition cursor-pointer shadow-xs"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[#E52B2B] hover:text-white bg-red-50 hover:bg-[#E52B2B] border border-red-200 hover:border-[#8B0000] transition-colors duration-150 cursor-pointer shadow-2xs group"
             >
-              <LogOut className="w-3.5 h-3.5 text-slate-300" />
+              <LogOut className="w-3.5 h-3.5 text-[#E52B2B] group-hover:text-white transition-colors duration-150" />
               <span>Sign Out</span>
             </button>
           </div>
 
-          {/* SECTION 3: Visual Navigation Cards / Navigation Links */}
-          <nav className="px-3 py-2 space-y-3">
+          {/* SIDEBAR NAVIGATION SECTION CARDS */}
+          <nav className="space-y-3">
             {NAV_CARD_GROUPS.map((group) => {
               const visibleGroupItems = group.items.filter((item) =>
                 isNavVisible(item.moduleId, item.action)
@@ -307,29 +290,35 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
               return (
                 <div
                   key={group.id}
-                  className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-2.5 shadow-sm space-y-1 transition-all"
+                  className="bg-white border-[1.5px] border-[#8B0000] rounded-2xl p-2.5 shadow-[0_4px_12px_rgba(139,0,0,0.25)] space-y-1 transition-all"
                 >
-                  <div className="space-y-1">
-                    {visibleGroupItems.map((item) => {
+                  <div className="space-y-0.5">
+                    {visibleGroupItems.map((item, index) => {
                       const Icon = item.icon;
                       const isActive = currentModule === item.label;
 
                       return (
-                        <button
-                          key={item.label}
-                          onClick={() => {
-                            onNavigate(item.label);
-                            setMobileMenuOpen(false);
-                          }}
-                          className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium tracking-wide transition-all cursor-pointer ${
-                            isActive
-                              ? 'bg-blue-600 text-white shadow-sm font-semibold'
-                              : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
-                          }`}
-                        >
-                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                          <span className="truncate">{item.label}</span>
-                        </button>
+                        <React.Fragment key={item.label}>
+                          {index > 0 && <div className="border-t border-[#E5BABA] my-1 mx-1" />}
+                          <button
+                            onClick={() => {
+                              onNavigate(item.label);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold tracking-wide transition-colors duration-150 cursor-pointer ${
+                              isActive
+                                ? 'bg-[#E52B2B] text-white shadow-xs'
+                                : 'text-[#E52B2B] bg-transparent hover:bg-[#E52B2B] hover:text-white group'
+                            }`}
+                          >
+                            <Icon
+                              className={`w-4 h-4 shrink-0 transition-colors duration-150 ${
+                                isActive ? 'text-white' : 'text-[#E52B2B] group-hover:text-white'
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </button>
+                        </React.Fragment>
                       );
                     })}
                   </div>
@@ -341,9 +330,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col min-w-0 bg-slate-50 overflow-y-auto">
+      <main className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
         <div className="p-4 sm:p-6 md:p-8 flex-1">{children}</div>
       </main>
     </div>
   );
 };
+
