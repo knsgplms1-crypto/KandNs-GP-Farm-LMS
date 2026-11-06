@@ -10,6 +10,7 @@ import {
   FinancialYear,
   EmployeeQuota,
   EmployeeQuotaSetup,
+  CarryForwardRecord,
   Farm,
   Designation,
   LeaveRecord,
@@ -34,7 +35,9 @@ import {
   Briefcase,
   Building2,
   User,
-  RotateCcw,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 
 interface EmployeeQuotaSetupTabProps {
@@ -47,6 +50,7 @@ interface EmployeeQuotaSetupTabProps {
   onSelectFY: (fyId: string) => void;
   quotas: EmployeeQuota[];
   quotaSetups: EmployeeQuotaSetup[];
+  carryForwardRecords?: CarryForwardRecord[];
   leaveRecords?: LeaveRecord[];
   isPM: boolean;
   isGuest: boolean;
@@ -71,6 +75,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   onSelectFY,
   quotas,
   quotaSetups,
+  carryForwardRecords = [],
   leaveRecords = [],
   isPM,
   isGuest,
@@ -467,24 +472,125 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
   };
 
-  // Reset pagination when filters change
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [wizardFYId, farmFilter, setupStatusFilter, empSearch]);
+  // Helper to calculate authoritative Annual Leave carry-forward display
+  const getAnnualCarryForwardDisplay = (
+    empId: string,
+    hasSetup: boolean
+  ): { text: string; numVal: number } => {
+    if (!hasSetup) {
+      return { text: '—', numVal: -1 };
+    }
 
-  // Filtered employees for Step 1 selection table
-  const filteredEmployees = useMemo(() => {
+    // 1. Check EmployeeQuotas ledger for AL in target FY
+    const matchedQuota = quotas.find(
+      (q) =>
+        q.employeeId === empId &&
+        q.financialYearId === wizardFYId &&
+        ((alLeaveType ? q.leaveTypeId === alLeaveType.leaveTypeId : false) ||
+          (alLeaveType?.leaveCode ? q.leaveTypeId === alLeaveType.leaveCode : false) ||
+          q.leaveTypeName?.toUpperCase().includes('ANNUAL'))
+    );
+
+    if (matchedQuota && matchedQuota.carryForward !== undefined && matchedQuota.carryForward !== null) {
+      const val = Number(matchedQuota.carryForward);
+      return { text: String(val), numVal: val };
+    }
+
+    // 2. Check CarryForwardRecords authoritative source for AL
+    const matchedCF = (carryForwardRecords || []).find(
+      (r) =>
+        r.employeeId === empId &&
+        r.newFinancialYearId === wizardFYId &&
+        ((alLeaveType && r.leaveTypeId === alLeaveType.leaveTypeId) ||
+          r.leaveTypeName?.toUpperCase().includes('ANNUAL') ||
+          r.leaveTypeId === 'AL') &&
+        r.status === 'Completed'
+    );
+
+    if (matchedCF) {
+      const val = Number(matchedCF.actualCarryForward ?? matchedCF.eligibleCarryForward ?? 0);
+      return { text: String(val), numVal: val };
+    }
+
+    // 3. Setup completed with no carry-forward days -> 0
+    return { text: '0', numVal: 0 };
+  };
+
+  type SortColumn =
+    | 'employeeId'
+    | 'employeeName'
+    | 'farm'
+    | 'designation'
+    | 'quotaStatus'
+    | 'annualCarryForward'
+    | 'al'
+    | 'cl'
+    | 'sl';
+
+  type SortDirection = 'asc' | 'desc';
+
+  // DEFAULT SORTING: Employee ID Ascending
+  const [sortColumn, setSortColumn] = useState<SortColumn>('employeeId');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+
+  const handleSort = (column: SortColumn) => {
+    if (sortColumn === column) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortColumn(column);
+      setSortDirection('asc');
+    }
+  };
+
+  // Base list of active staff for PM / Farm view
+  const baseEmployees = useMemo(() => {
     return employees.filter((emp) => {
       if ((emp.employmentStatus as string) === 'Inactive') return false;
       if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
-      if (farmFilter !== 'ALL' && emp.farm !== farmFilter) return false;
+      return true;
+    });
+  }, [employees, isPM, userFarmId]);
 
+  // Enriched staff objects with status, carry-forward, and quotas
+  const enrichedEmployees = useMemo(() => {
+    return baseEmployees.map((emp) => {
       const hasSetup = quotaSetups.some(
         (s) => s.employeeId === emp.employeeId && s.financialYearId === wizardFYId && s.isCompleted
       );
+      const annualCF = getAnnualCarryForwardDisplay(emp.employeeId, hasSetup);
+      const alQuotaDisplay = getQuotaDisplay(emp.employeeId, alLeaveType);
+      const clQuotaDisplay = getQuotaDisplay(emp.employeeId, clLeaveType);
+      const slQuotaDisplay = getQuotaDisplay(emp.employeeId, slLeaveType);
+
+      const alNum = typeof alQuotaDisplay === 'number' ? alQuotaDisplay : -1;
+      const clNum = typeof clQuotaDisplay === 'number' ? clQuotaDisplay : -1;
+      const slNum = typeof slQuotaDisplay === 'number' ? slQuotaDisplay : -1;
+
+      return {
+        emp,
+        hasSetup,
+        quotaStatusText: hasSetup ? 'Configured' : 'Pending Setup',
+        annualCFText: annualCF.text,
+        annualCFNum: annualCF.numVal,
+        alQuotaDisplay,
+        alNum,
+        clQuotaDisplay,
+        clNum,
+        slQuotaDisplay,
+        slNum,
+      };
+    });
+  }, [baseEmployees, quotaSetups, wizardFYId, alLeaveType, clLeaveType, slLeaveType, quotas, carryForwardRecords]);
+
+  // Filtered employee list (preserves all top page-level filters)
+  const filteredEmployeesEnriched = useMemo(() => {
+    return enrichedEmployees.filter((item) => {
+      const { emp, hasSetup } = item;
+
+      // Existing Top Page-Level Filters (Preserved)
+      if (farmFilter !== 'ALL' && emp.farm !== farmFilter) return false;
       if (setupStatusFilter === 'CONFIGURED' && !hasSetup) return false;
       if (setupStatusFilter === 'PENDING' && hasSetup) return false;
-
       if (empSearch.trim()) {
         const q = empSearch.toLowerCase().trim();
         const matchName = emp.employeeName.toLowerCase().includes(q);
@@ -492,19 +598,111 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         const matchDesig = (emp.designation || '').toLowerCase().includes(q);
         if (!matchName && !matchId && !matchDesig) return false;
       }
+
       return true;
     });
-  }, [employees, farmFilter, empSearch, setupStatusFilter, isPM, userFarmId, quotaSetups, wizardFYId]);
+  }, [enrichedEmployees, farmFilter, setupStatusFilter, empSearch]);
+
+  // Sorted employee list
+  const sortedEmployeesEnriched = useMemo(() => {
+    const list = [...filteredEmployeesEnriched];
+    const dirMultiplier = sortDirection === 'asc' ? 1 : -1;
+
+    list.sort((a, b) => {
+      switch (sortColumn) {
+        case 'employeeId': {
+          // Numerical sorting for Employee ID (1, 2, 3, ... 9, 10, 11)
+          const strA = (a.emp.employeeId || '').trim();
+          const strB = (b.emp.employeeId || '').trim();
+
+          const numA = parseInt(strA.replace(/\D/g, ''), 10);
+          const numB = parseInt(strB.replace(/\D/g, ''), 10);
+
+          if (!isNaN(numA) && !isNaN(numB) && numA !== numB) {
+            return (numA - numB) * dirMultiplier;
+          }
+          return strA.localeCompare(strB, undefined, { numeric: true, sensitivity: 'base' }) * dirMultiplier;
+        }
+
+        case 'employeeName':
+          return (
+            a.emp.employeeName.localeCompare(b.emp.employeeName, undefined, { sensitivity: 'base' }) * dirMultiplier
+          );
+
+        case 'farm':
+          return (a.emp.farm || '').localeCompare(b.emp.farm || '', undefined, { sensitivity: 'base' }) * dirMultiplier;
+
+        case 'designation':
+          return (
+            (a.emp.designation || '').localeCompare(b.emp.designation || '', undefined, { sensitivity: 'base' }) *
+            dirMultiplier
+          );
+
+        case 'quotaStatus': {
+          const valA = a.hasSetup ? 1 : 0;
+          const valB = b.hasSetup ? 1 : 0;
+          if (valA !== valB) {
+            return (valA - valB) * dirMultiplier;
+          }
+          const numA = parseInt(a.emp.employeeId.replace(/\D/g, ''), 10);
+          const numB = parseInt(b.emp.employeeId.replace(/\D/g, ''), 10);
+          if (!isNaN(numA) && !isNaN(numB)) return (numA - numB) * dirMultiplier;
+          return a.emp.employeeId.localeCompare(b.emp.employeeId, undefined, { numeric: true }) * dirMultiplier;
+        }
+
+        case 'annualCarryForward': {
+          if (a.annualCFNum !== b.annualCFNum) {
+            return (a.annualCFNum - b.annualCFNum) * dirMultiplier;
+          }
+          const numA = parseInt(a.emp.employeeId.replace(/\D/g, ''), 10);
+          const numB = parseInt(b.emp.employeeId.replace(/\D/g, ''), 10);
+          if (!isNaN(numA) && !isNaN(numB)) return (numA - numB) * dirMultiplier;
+          return a.emp.employeeId.localeCompare(b.emp.employeeId, undefined, { numeric: true }) * dirMultiplier;
+        }
+
+        case 'al': {
+          if (a.alNum !== b.alNum) {
+            return (a.alNum - b.alNum) * dirMultiplier;
+          }
+          return a.emp.employeeId.localeCompare(b.emp.employeeId, undefined, { numeric: true }) * dirMultiplier;
+        }
+
+        case 'cl': {
+          if (a.clNum !== b.clNum) {
+            return (a.clNum - b.clNum) * dirMultiplier;
+          }
+          return a.emp.employeeId.localeCompare(b.emp.employeeId, undefined, { numeric: true }) * dirMultiplier;
+        }
+
+        case 'sl': {
+          if (a.slNum !== b.slNum) {
+            return (a.slNum - b.slNum) * dirMultiplier;
+          }
+          return a.emp.employeeId.localeCompare(b.emp.employeeId, undefined, { numeric: true }) * dirMultiplier;
+        }
+
+        default:
+          return 0;
+      }
+    });
+
+    return list;
+  }, [filteredEmployeesEnriched, sortColumn, sortDirection]);
+
+  // Reset pagination when filter or sort changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [wizardFYId, farmFilter, setupStatusFilter, empSearch, sortColumn, sortDirection]);
 
   const pageSize = 50;
-  const totalCount = filteredEmployees.length;
+  const totalCount = sortedEmployeesEnriched.length;
   const totalPages = Math.ceil(totalCount / pageSize) || 1;
   const clampedPage = Math.min(currentPage, totalPages);
 
   const paginatedEmployees = useMemo(() => {
     const start = (clampedPage - 1) * pageSize;
-    return filteredEmployees.slice(start, start + pageSize);
-  }, [filteredEmployees, clampedPage, pageSize]);
+    return sortedEmployeesEnriched.slice(start, start + pageSize);
+  }, [sortedEmployeesEnriched, clampedPage, pageSize]);
 
   return (
     <div className="space-y-6">
@@ -630,9 +828,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             {/* Employee Search & Table */}
             <div className="space-y-3 pt-2">
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-                <label className="text-xs font-bold text-slate-700">
-                  Employees List <span className="text-slate-400 font-normal">({totalCount} found)</span>
-                </label>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-bold text-slate-700">
+                    Employees List <span className="text-slate-400 font-normal">({totalCount} found)</span>
+                  </label>
+                </div>
                 <div className="relative w-full sm:w-72">
                   <input
                     type="text"
@@ -648,33 +848,203 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               <div className="border border-slate-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                    {/* Header Row 1: Titles with Sorting */}
                     <tr>
-                      <th className="py-2.5 px-3">Employee ID</th>
-                      <th className="py-2.5 px-3">Name</th>
-                      <th className="py-2.5 px-3">Farm</th>
-                      <th className="py-2.5 px-3">Designation</th>
-                      <th className="py-2.5 px-3">Quota Status</th>
-                      <th className="py-2.5 px-3 text-center">AL</th>
-                      <th className="py-2.5 px-3 text-center">CL</th>
-                      <th className="py-2.5 px-3 text-center">SL</th>
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('employeeId')}
+                          className="flex items-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase"
+                          title="Sort by Employee ID"
+                        >
+                          <span>Employee ID</span>
+                          {sortColumn === 'employeeId' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('employeeName')}
+                          className="flex items-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase"
+                          title="Sort by Employee Name"
+                        >
+                          <span>Name</span>
+                          {sortColumn === 'employeeName' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('farm')}
+                          className="flex items-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase"
+                          title="Sort by Farm"
+                        >
+                          <span>Farm</span>
+                          {sortColumn === 'farm' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('designation')}
+                          className="flex items-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase"
+                          title="Sort by Designation"
+                        >
+                          <span>Designation</span>
+                          {sortColumn === 'designation' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('quotaStatus')}
+                          className="flex items-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase"
+                          title="Sort by Quota Status"
+                        >
+                          <span>Quota Status</span>
+                          {sortColumn === 'quotaStatus' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
+                      {/* NEW COLUMN: Annual Carry Forward (Immediately after Quota Status) */}
+                      <th className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('annualCarryForward')}
+                          className="flex items-center justify-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase mx-auto"
+                          title="Sort by Annual Carry Forward"
+                        >
+                          <span>Annual Carry Forward</span>
+                          {sortColumn === 'annualCarryForward' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
+                      <th className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('al')}
+                          className="flex items-center justify-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase mx-auto"
+                          title="Sort by Annual Leave Quota"
+                        >
+                          <span>AL</span>
+                          {sortColumn === 'al' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
+                      <th className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('cl')}
+                          className="flex items-center justify-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase mx-auto"
+                          title="Sort by Casual Leave Quota"
+                        >
+                          <span>CL</span>
+                          {sortColumn === 'cl' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
+                      <th className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('sl')}
+                          className="flex items-center justify-center gap-1.5 hover:text-blue-600 transition cursor-pointer font-bold uppercase mx-auto"
+                          title="Sort by Sick Leave Quota"
+                        >
+                          <span>SL</span>
+                          {sortColumn === 'sl' ? (
+                            sortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+
                       <th className="py-2.5 px-3 text-center">Actions</th>
                     </tr>
                   </thead>
+
                   <tbody className="divide-y divide-slate-100">
                     {paginatedEmployees.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="py-8 text-center text-slate-400 text-xs">
+                        <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
                           No employees found matching the selected filters.
                         </td>
                       </tr>
                     ) : (
-                      paginatedEmployees.map((emp) => {
-                        const hasSetup = quotaSetups.some(
-                          (s) => s.employeeId === emp.employeeId && s.financialYearId === wizardFYId && s.isCompleted
-                        );
-                        const alQuota = getQuotaDisplay(emp.employeeId, alLeaveType);
-                        const clQuota = getQuotaDisplay(emp.employeeId, clLeaveType);
-                        const slQuota = getQuotaDisplay(emp.employeeId, slLeaveType);
+                      paginatedEmployees.map((item) => {
+                        const { emp, hasSetup, annualCFText, alQuotaDisplay, clQuotaDisplay, slQuotaDisplay } = item;
 
                         return (
                           <tr
@@ -696,14 +1066,24 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                                 </span>
                               )}
                             </td>
+                            {/* NEW COLUMN: Annual Carry Forward (Immediately after Quota Status) */}
                             <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-700">
-                              {alQuota}
+                              {annualCFText === '—' ? (
+                                <span className="text-slate-400 font-normal">—</span>
+                              ) : (
+                                <span className={Number(annualCFText) > 0 ? 'text-blue-700 font-bold' : 'text-slate-700'}>
+                                  {annualCFText}
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-700">
-                              {clQuota}
+                              {alQuotaDisplay}
                             </td>
                             <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-700">
-                              {slQuota}
+                              {clQuotaDisplay}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-700">
+                              {slQuotaDisplay}
                             </td>
                             <td className="py-2.5 px-3 text-center">
                               <button
@@ -812,20 +1192,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             </div>
           </div>
 
-          {/* Wizard Header Info Card */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-blue-600" />
-                  Employee Quota Setup Wizard
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Configure Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL) quotas for Financial Year {wizardFYId}.
-                </p>
-              </div>
-            </div>
-          </div>
+
 
           {/* Feedback & Error Banners */}
           {notification && (
@@ -867,15 +1234,15 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
           {/* Single-Step Quota Assignment Content */}
           <div className="space-y-6">
-            {/* Selected Employee Details Card */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            {/* Target Employee Profile Card (Compact, Clean & Responsive) */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                     <User className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-slate-900">Target Employee Profile</h3>
+                    <h3 className="text-xs font-bold text-slate-900 leading-tight">Target Employee Profile</h3>
                     <p className="text-[11px] text-slate-500">Configuring card leave quota entitlements</p>
                   </div>
                 </div>
@@ -890,7 +1257,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50/70 border border-slate-100 rounded-xl p-3">
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
                     Employee Name
@@ -921,7 +1288,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               </div>
             </div>
 
-            {/* Quota Configuration Cards for AL, CL, SL */}
+            {/* Quota Configuration Cards for AL, CL, SL (White Section Background, Light Blue Card Backgrounds, White Textboxes) */}
             <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
               <div className="border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -950,17 +1317,17 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                     (lt.leaveTypeName || '').toUpperCase().includes('CASUAL');
 
                   const badgeColor = isAL
-                    ? 'bg-blue-100 text-blue-800 border-blue-200'
+                    ? 'bg-blue-100 text-blue-800 border-blue-300'
                     : isCL
-                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                    : 'bg-amber-100 text-amber-800 border-amber-200';
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    : 'bg-amber-100 text-amber-800 border-amber-300';
 
                   return (
                     <div
                       key={lt.leaveTypeId}
-                      className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 transition"
+                      className="bg-blue-50/75 border border-blue-200/90 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col justify-between hover:border-blue-300 transition"
                     >
-                      <div className="space-y-3">
+                      <div className="space-y-4">
                         {/* Card Header */}
                         <div className="flex items-start justify-between gap-2">
                           <div>
@@ -974,16 +1341,16 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                                 </span>
                               )}
                             </div>
-                            <span className="text-[10px] font-mono text-slate-400 mt-0.5 block">
+                            <span className="text-[10px] font-mono text-slate-500 mt-0.5 block">
                               {lt.leaveTypeId}
                             </span>
                           </div>
                         </div>
 
-                        {/* Policy Limit Details */}
-                        <div className="px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl text-xs text-slate-600 flex items-center justify-between">
-                          <span className="text-slate-500">Max Quota Policy:</span>
-                          <span className="font-semibold text-slate-800 font-mono">
+                        {/* Policy Limit Details (Pure White Background Box) */}
+                        <div className="px-3.5 py-2.5 bg-white border border-blue-100 rounded-xl text-xs text-slate-700 flex items-center justify-between shadow-2xs">
+                          <span className="text-slate-600 font-medium">Max Quota Policy:</span>
+                          <span className="font-bold text-slate-900 font-mono">
                             {lt.maximumQuota !== undefined && lt.maximumQuota !== null
                               ? `${lt.maximumQuota} days`
                               : '0 days'}
@@ -992,11 +1359,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                       </div>
 
                       {/* Input Field Section */}
-                      <div className="mt-4 pt-3 border-t border-slate-100">
-                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      <div className="mt-5 pt-4 border-t border-blue-200/60">
+                        <label className="block text-xs font-bold text-slate-800 mb-2">
                           Assigned Days Quota <span className="text-rose-500">*</span>
                         </label>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2.5">
                           <input
                             type="text"
                             inputMode="numeric"
@@ -1019,10 +1386,10 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                                 return copy;
                               });
                             }}
-                            className="w-full sm:w-32 px-3.5 py-2 bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 box-border transition"
+                            className="w-full sm:w-36 px-4 py-2.5 bg-white border border-blue-200 focus:border-blue-600 rounded-xl text-sm font-bold text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20 box-border shadow-2xs transition"
                             placeholder="0"
                           />
-                          <span className="text-xs font-medium text-slate-500">days</span>
+                          <span className="text-xs font-semibold text-slate-600">days</span>
                         </div>
                       </div>
                     </div>
@@ -1045,23 +1412,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                 <X className="w-3.5 h-3.5" />
                 <span>Back to Employee List</span>
               </button>
-
-              {/* Optional Reset Quota to 0 for PM if existing configuration is present */}
-              {isPM && existingSetupFound && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setResetTargetEmployee(selectedEmployee);
-                    setResetModalOpen(true);
-                  }}
-                  disabled={saving}
-                  className="flex items-center justify-center gap-1.5 px-3.5 py-2 border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-semibold shadow-2xs transition disabled:opacity-40 cursor-pointer"
-                  title="Reset assigned quota for this employee in this financial year to 0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Quota</span>
-                </button>
-              )}
             </div>
 
             {/* Confirm & Assign Quota Button */}

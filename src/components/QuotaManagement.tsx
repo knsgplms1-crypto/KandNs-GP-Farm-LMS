@@ -668,6 +668,7 @@ export const QuotaManagement: React.FC = () => {
               onSelectFY={setSelectedFYId}
               quotas={quotas}
               quotaSetups={quotaSetups}
+              carryForwardRecords={carryForwardRecords}
               leaveRecords={leaveRecords}
               isPM={isPM}
               isGuest={isGuest}
