@@ -40,7 +40,7 @@ interface LeaveManagementProps {
   initialTab?: 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events';
 }
 
-export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'balance' }) => {
+export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'assign' }) => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;

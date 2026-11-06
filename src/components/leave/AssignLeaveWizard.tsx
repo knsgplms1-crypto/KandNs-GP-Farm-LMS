@@ -166,6 +166,32 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Wizard Step: 1 to 6
   const [currentStep, setCurrentStep] = useState<number>(1);
 
+  // Smart auto-scroll refs and effect for Steps 3, 4, and 5 Section B
+  const step3SectionBRef = React.useRef<HTMLDivElement>(null);
+  const step4SectionBRef = React.useRef<HTMLDivElement>(null);
+  const step5SectionBRef = React.useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (currentStep === 3 || currentStep === 4 || currentStep === 5) {
+      const timer = setTimeout(() => {
+        const target =
+          currentStep === 3
+            ? step3SectionBRef.current
+            : currentStep === 4
+            ? step4SectionBRef.current
+            : step5SectionBRef.current;
+        if (target) {
+          try {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } catch {
+            target.scrollIntoView();
+          }
+        }
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [currentStep]);
+
   // Form State (Preserved across all Back/Next transitions)
   const [selectedEmpId, setSelectedEmpId] = useState(preselectedEmployeeId || '');
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(() => {
@@ -2659,7 +2685,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             records: formattedRecords,
           });
 
-          setStepError(message);
+          setStepError(null);
           setVerifyingClosures(false);
           return;
         }
@@ -3512,20 +3538,89 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     const assignedDisplay = !selectedEmployee ? '—' : `${assignedNumber}d`;
     const remainingDisplay = !selectedEmployee ? '—' : isUnlimited ? 'Unlimited' : `${remainingAfterAlloc}d`;
 
+    const cardStatusStyle = isForfeited
+      ? {
+          cardBg: '#E9A3A3',
+          cardBorder: '#8B0000',
+          titleColor: 'text-[#5c0000]',
+          codeColor: 'text-[#8B0000]',
+          badgeBg: 'bg-[#8B0000] text-white border border-[#5c0000]',
+          innerBoxBg: 'bg-white/90 border-[#8B0000]/30',
+          innerLabelColor: 'text-[#5c0000]',
+          innerValueColor: 'text-[#5c0000]',
+          balanceBoxBg: 'bg-white/95 border-2 border-[#8B0000]/40 text-[#5c0000]',
+          balanceLabelColor: 'text-[#5c0000]',
+          balanceNumColor: 'text-[#5c0000]',
+          assignInputBorder: 'border-[#8B0000]/60 text-[#5c0000]',
+          assignLabelColor: 'text-[#5c0000]',
+        }
+      : isSelected
+      ? {
+          cardBg: '#A5DDB2',
+          cardBorder: '#000000',
+          titleColor: 'text-black',
+          codeColor: 'text-slate-900',
+          badgeBg: 'bg-black text-white border border-black',
+          innerBoxBg: 'bg-white/90 border-black/30',
+          innerLabelColor: 'text-slate-900',
+          innerValueColor: 'text-black',
+          balanceBoxBg: 'bg-white/95 border-2 border-black/40 text-black',
+          balanceLabelColor: 'text-black',
+          balanceNumColor: 'text-black',
+          assignInputBorder: 'border-black text-black',
+          assignLabelColor: 'text-black',
+        }
+      : isAvailable
+      ? {
+          cardBg: '#B9E8C5',
+          cardBorder: '#145C2E',
+          titleColor: 'text-[#0B2D17]',
+          codeColor: 'text-[#145C2E]',
+          badgeBg: 'bg-[#145C2E] text-white border border-[#0d3d1e]',
+          innerBoxBg: 'bg-white/90 border-[#145C2E]/30',
+          innerLabelColor: 'text-[#145C2E]',
+          innerValueColor: 'text-slate-900',
+          balanceBoxBg: 'bg-white/95 border-2 border-[#145C2E]/40 text-slate-900',
+          balanceLabelColor: 'text-[#145C2E]',
+          balanceNumColor: 'text-[#145C2E]',
+          assignInputBorder: 'border-[#145C2E]/60 text-slate-900 focus:border-[#145C2E] focus:ring-[#145C2E]/20',
+          assignLabelColor: 'text-[#145C2E]',
+        }
+      : {
+          cardBg: '',
+          cardBorder: '',
+          titleColor: 'text-slate-700',
+          codeColor: 'text-slate-500',
+          badgeBg: 'bg-rose-100 text-rose-800 border border-rose-300',
+          innerBoxBg: 'bg-white/90 border-slate-200',
+          innerLabelColor: 'text-slate-600',
+          innerValueColor: 'text-slate-700',
+          balanceBoxBg: 'bg-slate-100/90 border border-slate-200 text-slate-500',
+          balanceLabelColor: 'text-slate-500',
+          balanceNumColor: 'text-slate-600',
+          assignInputBorder: 'border-slate-300 text-slate-800',
+          assignLabelColor: 'text-slate-600',
+        };
+
     return (
       <div
         key={lt.leaveTypeId}
         onClick={() => {
           if (isAvailable || isSelected) toggleCardLeave(lt);
         }}
+        style={
+          isForfeited || isSelected || isAvailable
+            ? { backgroundColor: cardStatusStyle.cardBg, borderColor: cardStatusStyle.cardBorder }
+            : undefined
+        }
         className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
           isForfeited
-            ? 'bg-red-50/95 border-2 border-[#991B1B] text-red-950 shadow-sm cursor-not-allowed'
+            ? 'shadow-xs cursor-not-allowed'
             : isSelected
-            ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 text-slate-900 shadow-sm cursor-pointer'
+            ? 'shadow-sm cursor-pointer'
             : !isEligible
             ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
-            : 'bg-emerald-50/90 border-2 border-[#166534] hover:border-[#166534] hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
+            : 'hover:shadow-md shadow-xs cursor-pointer'
         } space-y-2.5`}
       >
         {/* Card Header */}
@@ -3540,7 +3635,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   toggleCardLeave(lt);
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 mt-0.5 cursor-pointer shrink-0"
+                className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-black text-black' : 'accent-[#145C2E] text-[#145C2E]'}`}
                 aria-label={`Select ${lt.leaveTypeName}`}
               />
             ) : (
@@ -3553,22 +3648,22 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               />
             )}
             <div className="min-w-0">
-              <span className="font-bold text-slate-900 text-sm block leading-snug truncate" title={lt.leaveTypeName}>
+              <span className={`font-bold text-sm block leading-snug truncate ${cardStatusStyle.titleColor}`} title={lt.leaveTypeName}>
                 {lt.leaveTypeName}
               </span>
-              <span className="text-[11px] text-slate-500 font-mono font-medium block">
+              <span className={`text-[11px] font-mono font-bold block ${cardStatusStyle.codeColor}`}>
                 {lt.leaveCode || lt.leaveTypeId}
               </span>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
             {isForfeited ? (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-700 text-white border border-red-800">
+              <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStatusStyle.badgeBg}`}>
                 <Ban className="w-3 h-3 text-white" />
                 Forfeited
               </span>
             ) : isSelected ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-600 text-white border border-blue-700 font-mono">
+              <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStatusStyle.badgeBg}`}>
                 <CheckCircle2 className="w-3 h-3 text-white" />
                 Assigned ({assignedNumber}d)
               </span>
@@ -3578,7 +3673,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 Not Eligible
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-700 text-white border border-emerald-800">
+              <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStatusStyle.badgeBg}`}>
                 <CheckCircle2 className="w-3 h-3 text-white" />
                 Available
               </span>
@@ -3600,27 +3695,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         )}
 
         {/* The Essential Balance Fields */}
-        <div
-          className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors ${
-            isForfeited
-              ? 'bg-white/80 border-red-200'
-              : isSelected
-              ? 'bg-white/90 border-blue-300 shadow-2xs'
-              : 'bg-white/90 border-emerald-200'
-          }`}
-        >
+        <div className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors shadow-2xs ${cardStatusStyle.innerBoxBg}`}>
           {/* 1. Previous Financial Year Carry Forward */}
-          <div className="flex justify-between items-center gap-2 text-slate-600">
-            <span className="text-slate-600 font-medium text-[11px] leading-tight">
+          <div className="flex justify-between items-center gap-2">
+            <span className={`font-semibold text-[11px] leading-tight ${cardStatusStyle.innerLabelColor}`}>
               Previous Financial Year Carry Forward
             </span>
             <span
-              className={`font-mono font-semibold tabular-nums text-xs shrink-0 ${
+              className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
                 !selectedEmployee
                   ? 'text-slate-400'
                   : carryForwardDays > 0
-                  ? 'text-blue-700 font-bold'
-                  : 'text-slate-600'
+                  ? isSelected ? 'text-black' : isAvailable ? 'text-blue-800' : cardStatusStyle.innerValueColor
+                  : cardStatusStyle.innerValueColor
               }`}
             >
               {cfDisplay}
@@ -3628,19 +3715,17 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           </div>
 
           {/* 2. Current Year Quota */}
-          <div className="flex justify-between items-center gap-2 text-slate-600">
-            <span className="text-slate-600 font-medium text-[11px] leading-tight">
+          <div className="flex justify-between items-center gap-2">
+            <span className={`font-semibold text-[11px] leading-tight ${cardStatusStyle.innerLabelColor}`}>
               Current Year Quota
             </span>
             <span
-              className={`font-mono font-semibold tabular-nums text-xs shrink-0 ${
+              className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
                 !selectedEmployee
                   ? 'text-slate-400'
                   : isUnlimited
-                  ? 'text-emerald-700 font-bold'
-                  : currentYearQuota > 0
-                  ? 'text-slate-900 font-bold'
-                  : 'text-slate-600'
+                  ? isSelected ? 'text-black' : 'text-emerald-800 font-extrabold'
+                  : cardStatusStyle.innerValueColor
               }`}
             >
               {quotaDisplay}
@@ -3648,9 +3733,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           </div>
 
           {/* 3. Already Used */}
-          <div className="flex justify-between items-center gap-2 text-slate-600">
-            <span className="text-slate-600 font-medium text-[11px]">Already Used</span>
-            <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">
+          <div className="flex justify-between items-center gap-2">
+            <span className={`font-semibold text-[11px] ${cardStatusStyle.innerLabelColor}`}>Already Used</span>
+            <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStatusStyle.innerValueColor}`}>
               {usedDisplay}
             </span>
           </div>
@@ -3658,15 +3743,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           {isAL ? (
             <>
               {/* 4. Number of Leaves Encashed */}
-              <div className="flex justify-between items-center gap-2 text-slate-600">
-                <span className="text-slate-600 font-medium text-[11px]">Number of Leaves Encashed</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className={`font-semibold text-[11px] ${cardStatusStyle.innerLabelColor}`}>Number of Leaves Encashed</span>
                 <span
-                  className={`font-mono font-semibold tabular-nums text-xs shrink-0 ${
+                  className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
                     !selectedEmployee
                       ? 'text-slate-400'
                       : leavesEncashed > 0
-                      ? 'text-amber-700 font-bold'
-                      : 'text-slate-600'
+                      ? isSelected ? 'text-black font-extrabold' : 'text-amber-800 font-extrabold'
+                      : cardStatusStyle.innerValueColor
                   }`}
                 >
                   {encashedDisplay}
@@ -3674,16 +3759,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               </div>
 
               {/* 5. Available Balance */}
-              <div className="flex justify-between items-center gap-2 text-slate-600">
-                <span className="text-slate-600 font-medium text-[11px]">Available Balance</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className={`font-semibold text-[11px] ${cardStatusStyle.innerLabelColor}`}>Available Balance</span>
                 <span
                   className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
                     isUnlimited
-                      ? 'text-emerald-700'
+                      ? isSelected ? 'text-black' : 'text-emerald-800'
                       : !selectedEmployee
                       ? 'text-slate-400'
                       : remaining > 0
-                      ? 'text-slate-900'
+                      ? cardStatusStyle.innerValueColor
                       : 'text-slate-400'
                   }`}
                 >
@@ -3694,16 +3779,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           ) : (
             <>
               {/* 4. Available Balance */}
-              <div className="flex justify-between items-center gap-2 text-slate-600">
-                <span className="text-slate-600 font-medium text-[11px]">Available Balance</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className={`font-semibold text-[11px] ${cardStatusStyle.innerLabelColor}`}>Available Balance</span>
                 <span
                   className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
                     isUnlimited
-                      ? 'text-emerald-700'
+                      ? isSelected ? 'text-black' : 'text-emerald-800'
                       : !selectedEmployee
                       ? 'text-slate-400'
                       : remaining > 0
-                      ? 'text-slate-900'
+                      ? cardStatusStyle.innerValueColor
                       : 'text-slate-400'
                   }`}
                 >
@@ -3712,11 +3797,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               </div>
 
               {/* 5. Currently Assigned */}
-              <div className="flex justify-between items-center gap-2 text-slate-600">
-                <span className="text-slate-600 font-medium text-[11px]">Currently Assigned</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className={`font-semibold text-[11px] ${cardStatusStyle.innerLabelColor}`}>Currently Assigned</span>
                 <span
-                  className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
-                    assignedNumber > 0 ? 'text-slate-900 font-extrabold' : 'text-slate-500'
+                  className={`font-mono font-extrabold tabular-nums text-xs shrink-0 ${
+                    assignedNumber > 0 ? cardStatusStyle.innerValueColor : 'text-slate-500'
                   }`}
                 >
                   {assignedDisplay}
@@ -3726,38 +3811,26 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           )}
         </div>
 
-        {/* Input Allocation Section with Remaining Balance Box softer, lighter background */}
-        <div onClick={(e) => e.stopPropagation()} className="pt-1.5 border-t border-slate-200/80 space-y-1.5">
-          {/* 6. Remaining Balance - Soft, lighter background than surrounding card background */}
-          <div
-            className={`p-2.5 rounded-xl border flex items-center justify-between transition-colors shadow-2xs ${
-              isUnlimited
-                ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
-                : !selectedEmployee
-                ? 'bg-slate-100/90 border-slate-200 text-slate-500'
-                : Number(remainingAfterAlloc) > 0
-                ? 'bg-white/95 border-emerald-300/90 ring-1 ring-emerald-400/20 text-slate-900'
-                : 'bg-white/90 border-slate-200 text-slate-600'
-            }`}
-          >
+        {/* Input Allocation Section with Remaining Balance Box */}
+        <div onClick={(e) => e.stopPropagation()} className="pt-1.5 border-t border-black/10 space-y-1.5">
+          {/* 6. Remaining Balance Box */}
+          <div className={`p-2.5 rounded-xl border flex items-center justify-between transition-colors shadow-2xs ${cardStatusStyle.balanceBoxBg}`}>
             <div className="min-w-0 pr-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-900 block">
+              <span className={`text-[10px] font-extrabold uppercase tracking-wider block ${cardStatusStyle.balanceLabelColor}`}>
                 Remaining Balance
               </span>
-              <span className="text-[9px] text-slate-500 block leading-tight">
+              <span className="text-[9px] text-slate-600 block leading-tight font-medium">
                 After proposed assignment
               </span>
             </div>
             <div className="shrink-0 text-right">
               <span
-                className={`font-mono text-base font-extrabold tabular-nums ${
+                className={`font-mono text-base font-black tabular-nums ${
                   isUnlimited
-                    ? 'text-emerald-700'
+                    ? isSelected ? 'text-black' : 'text-emerald-800'
                     : !selectedEmployee
                     ? 'text-slate-400'
-                    : Number(remainingAfterAlloc) > 0
-                    ? 'text-emerald-800'
-                    : 'text-slate-600'
+                    : cardStatusStyle.balanceNumColor
                 }`}
               >
                 {remainingDisplay}
@@ -3767,7 +3840,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
           {/* Quantity Input Allocation & Clear Action */}
           <div className="flex items-center gap-2">
-            <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">Assign:</label>
+            <label className={`text-xs font-bold whitespace-nowrap ${cardStatusStyle.assignLabelColor}`}>Assign:</label>
             <input
               type="text"
               inputMode="numeric"
@@ -3803,10 +3876,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   setAllocatedDays({ ...allocatedDays, [lt.leaveTypeId]: 0 });
                 }
               }}
-              className={`flex-1 min-w-0 px-2.5 py-1.5 bg-white border rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
+              className={`flex-1 min-w-0 px-2.5 py-1.5 bg-white border-2 rounded-lg text-xs text-right font-mono font-bold focus:outline-none focus:ring-2 disabled:opacity-40 disabled:bg-slate-100 ${
                 hasEnteredValue && isServiceIneligible
                   ? 'border-rose-400 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
-                  : 'border-slate-300 text-slate-800 focus:ring-blue-500/20 focus:border-blue-500'
+                  : cardStatusStyle.assignInputBorder
               }`}
               aria-label={`Assigned days for ${lt.leaveTypeName}`}
             />
@@ -4188,59 +4261,113 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         </div>
       )}
 
-      {/* Pending Previous Leave Closure Warning Banner */}
+      {/* Previous Leave Closure Pending Modal Dialog (Requirement 5) */}
       {pendingClosureError && (
-        <div className="p-5 bg-rose-50 border-2 border-rose-300 rounded-2xl space-y-3 shadow-xs animate-in fade-in">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <h4 className="text-sm font-extrabold text-rose-900">
-                {pendingClosureError.title}
-              </h4>
-              <p className="text-xs text-rose-800 mt-1 font-medium leading-relaxed">
-                {pendingClosureError.message}
-              </p>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pending-closure-title"
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border-2 border-rose-300 max-w-2xl w-full p-6 space-y-5 animate-in zoom-in-95 relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-100 border border-rose-300 flex items-center justify-center text-rose-600 shrink-0 shadow-2xs">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="flex-1 min-w-0 pr-6">
+                <h4 id="pending-closure-title" className="text-base font-extrabold text-rose-950">
+                  {pendingClosureError.title}
+                </h4>
+                <p className="text-xs text-rose-800 mt-1 font-medium leading-relaxed">
+                  {pendingClosureError.message}
+                </p>
+                {selectedEmployee && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs bg-rose-50/80 border border-rose-200 rounded-xl px-3 py-1.5 font-medium text-rose-900">
+                    <span>Employee: <strong className="font-bold text-slate-900">{selectedEmployee.employeeName}</strong></span>
+                    <span>•</span>
+                    <span>ID: <strong className="font-mono font-bold text-blue-700">{selectedEmployee.employeeId}</strong></span>
+                    {selectedEmployee.farm && (
+                      <>
+                        <span>•</span>
+                        <span>Farm: <strong className="font-bold text-slate-800">{selectedEmployee.farm}</strong></span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+              {/* Dismiss 'X' Button */}
+              <button
+                type="button"
+                onClick={() => setPendingClosureError(null)}
+                className="absolute top-5 right-5 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                aria-label="Close dialog"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          </div>
 
-          {pendingClosureError.records && pendingClosureError.records.length > 0 && (
-            <div className="pt-3 border-t border-rose-200/80 space-y-2">
-              <span className="text-[11px] font-bold text-rose-900 uppercase tracking-wider block">
-                Outstanding Unclosed Leave Record{pendingClosureError.records.length > 1 ? 's' : ''}:
-              </span>
-              <div className="space-y-2">
-                {pendingClosureError.records.map((r) => (
-                  <div
-                    key={r.leaveId}
-                    className="flex flex-wrap items-center justify-between gap-2 p-3 bg-white border border-rose-200 rounded-xl text-xs font-mono shadow-2xs"
-                  >
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md border border-blue-200">
-                        {r.leaveId}
-                      </span>
-                      <span className="text-slate-700 font-sans text-xs">
-                        Start Date: <strong className="font-mono text-slate-900">{formatDate(r.leaveStartDate)}</strong>
-                      </span>
-                      <span className="text-slate-700 font-sans text-xs">
-                        End Date / Expected Return: <strong className="font-mono text-slate-900">{formatDate(r.leaveEndDate || r.expectedReturnDate)}</strong>
+            {/* Unclosed Records List */}
+            {pendingClosureError.records && pendingClosureError.records.length > 0 && (
+              <div className="pt-3 border-t border-rose-200/80 space-y-2">
+                <span className="text-[11px] font-bold text-rose-900 uppercase tracking-wider block">
+                  Outstanding Unclosed Leave Record{pendingClosureError.records.length > 1 ? 's' : ''}:
+                </span>
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  {pendingClosureError.records.map((r) => (
+                    <div
+                      key={r.leaveId}
+                      className="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-50 border border-rose-200 rounded-xl text-xs font-mono shadow-2xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md border border-blue-200">
+                          {r.leaveId}
+                        </span>
+                        <span className="text-slate-700 font-sans text-xs">
+                          Start Date: <strong className="font-mono text-slate-900">{formatDate(r.leaveStartDate)}</strong>
+                        </span>
+                        <span className="text-slate-700 font-sans text-xs">
+                          End Date / Expected Return: <strong className="font-mono text-slate-900">{formatDate(r.leaveEndDate || r.expectedReturnDate)}</strong>
+                        </span>
+                      </div>
+                      <span
+                        className={`font-sans text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                          r.status === 'Overdue'
+                            ? 'bg-rose-100 text-rose-800 border-rose-300'
+                            : r.status === 'Active'
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            : 'bg-blue-100 text-blue-800 border-blue-300'
+                        }`}
+                      >
+                        {r.status} (Closure Pending)
                       </span>
                     </div>
-                    <span
-                      className={`font-sans text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                        r.status === 'Overdue'
-                          ? 'bg-rose-100 text-rose-800 border-rose-300'
-                          : r.status === 'Active'
-                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                          : 'bg-blue-100 text-blue-800 border-blue-300'
-                      }`}
-                    >
-                      {r.status} (Closure Pending)
-                    </span>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
+            )}
+
+            {/* Modal Actions */}
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingClosureError(null)}
+                className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingClosureError(null)}
+                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"
+              >
+                OK
+              </button>
             </div>
-          )}
+          </div>
         </div>
       )}
 
@@ -4784,7 +4911,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 return assigned ? 'Assigned' : 'Pending';
               };
 
-              const renderMonthCard = (token: string, fyId: string) => {
+              const renderMonthCard = (token: string, fyId: string, isSectionB: boolean = false) => {
                 const status = getStatus(token, fyId);
                 const isSelected = selectedMonthlyOffTokens.includes(token);
                 const monthName = getMonthTokenDisplayName(token);
@@ -4837,22 +4964,82 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                 const isSelectable = status === 'Pending' && isEligible;
 
+                const cardStyle = isSelected
+                  ? {
+                      bg: '#7FB3E6',
+                      border: '#245A8D',
+                      titleColor: 'text-[#0A2540]',
+                      badgeBg: 'bg-[#245A8D] text-white border border-[#1A436B]',
+                      boxBg: 'bg-white/90 border-[#245A8D]/30',
+                      labelColor: 'text-[#1A436B]',
+                      valueColor: 'text-[#0A2540] font-extrabold',
+                      actionColor: 'text-[#245A8D]',
+                    }
+                  : status === 'Forfeited'
+                  ? {
+                      bg: '#E9A3A3',
+                      border: '#8B0000',
+                      titleColor: 'text-[#5c0000]',
+                      badgeBg: 'bg-[#8B0000] text-white border border-[#5c0000]',
+                      boxBg: 'bg-white/90 border-[#8B0000]/30',
+                      labelColor: 'text-[#5c0000]',
+                      valueColor: 'text-[#5c0000]',
+                      actionColor: 'text-[#5c0000]',
+                    }
+                  : status === 'Assigned'
+                  ? {
+                      bg: '#A5DDB2',
+                      border: '#000000',
+                      titleColor: 'text-black',
+                      badgeBg: 'bg-black text-white border border-black',
+                      boxBg: 'bg-white/90 border-black/30',
+                      labelColor: 'text-slate-900',
+                      valueColor: 'text-black font-extrabold',
+                      actionColor: 'text-black',
+                    }
+                  : isEligible
+                  ? {
+                      bg: '#B9E8C5',
+                      border: '#145C2E',
+                      titleColor: 'text-[#0B2D17]',
+                      badgeBg: 'bg-[#145C2E] text-white border border-[#0d3d1e]',
+                      boxBg: 'bg-white/90 border-[#145C2E]/30',
+                      labelColor: 'text-[#145C2E]',
+                      valueColor: 'text-slate-900',
+                      actionColor: 'text-[#145C2E]',
+                    }
+                  : {
+                      bg: '',
+                      border: '',
+                      titleColor: 'text-slate-700',
+                      badgeBg: 'bg-rose-100 text-rose-800 border border-rose-300',
+                      boxBg: 'bg-white/90 border-slate-200',
+                      labelColor: 'text-slate-600',
+                      valueColor: 'text-slate-700',
+                      actionColor: 'text-slate-400',
+                    };
+
                 return (
                   <div
                     key={`${fyId}_${token}`}
                     onClick={() => {
                       if (isSelectable) toggleMonthlyOffToken(token);
                     }}
+                    style={
+                      status === 'Forfeited' || status === 'Assigned' || isSelected || isEligible
+                        ? { backgroundColor: cardStyle.bg, borderColor: cardStyle.border }
+                        : undefined
+                    }
                     className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
-                        ? 'bg-red-50/95 border-2 border-[#991B1B] text-red-950 shadow-xs cursor-not-allowed'
+                        ? 'shadow-xs cursor-not-allowed'
                         : status === 'Assigned'
-                        ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-xs cursor-not-allowed'
+                        ? 'shadow-sm cursor-not-allowed'
+                        : isSelected
+                        ? 'shadow-md cursor-pointer ring-2 ring-[#245A8D]/40'
                         : !isEligible
                         ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
-                        : isSelected
-                        ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 shadow-sm cursor-pointer text-slate-900'
-                        : 'bg-emerald-50/90 border-2 border-[#166534] hover:border-[#166534] hover:bg-emerald-100/90 hover:shadow-md shadow-xs text-slate-900 cursor-pointer'
+                        : 'hover:shadow-md shadow-xs cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
@@ -4867,7 +5054,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               toggleMonthlyOffToken(token);
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 mt-0.5 cursor-pointer shrink-0"
+                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${monthName}`}
                           />
                         ) : (
@@ -4880,7 +5067,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0">
-                          <span className="font-bold text-slate-900 text-sm block leading-snug truncate" title={monthName}>
+                          <span className={`font-bold text-sm block leading-snug truncate ${cardStyle.titleColor}`} title={monthName}>
                             {monthName}
                           </span>
                         </div>
@@ -4888,17 +5075,17 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                       <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                         {status === 'Forfeited' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-700 text-white border border-red-800">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <Ban className="w-3 h-3 text-white" />
                             Forfeited
                           </span>
                         ) : status === 'Assigned' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-600 text-white border border-slate-700">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Assigned
                           </span>
                         ) : isSelected ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-600 text-white border border-blue-700 font-mono">
+                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Selected (1d)
                           </span>
@@ -4908,7 +5095,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             Not Eligible
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-700 text-white border border-emerald-800">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Available
                           </span>
@@ -4923,7 +5110,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                 e.stopPropagation();
                                 setActiveMenuToken(activeMenuToken === token ? null : token);
                               }}
-                              className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                              className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
                               title="Actions"
                               aria-label="Actions menu"
                             >
@@ -4976,27 +5163,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                     {/* Middle Details Box */}
                     <div
-                      className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors ${
-                        status === 'Forfeited'
-                          ? 'bg-white/80 border-rose-200'
-                          : status === 'Assigned'
-                          ? 'bg-white/80 border-slate-200'
-                          : isSelected
-                          ? 'bg-white border-blue-200 shadow-2xs'
-                          : 'bg-white/90 border-emerald-200'
-                      }`}
+                      className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors shadow-2xs ${cardStyle.boxBg}`}
                     >
-                      <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Financial Year</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{fyId}</span>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Financial Year</span>
+                        <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>{fyId}</span>
                       </div>
-                      <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Entitlement</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-900 shrink-0">1 Day</span>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Entitlement</span>
+                        <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>1 Day</span>
                       </div>
-                      <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Min. Service Required</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{moMinService} Days</span>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Min. Service Required</span>
+                        <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>{moMinService} Days</span>
                       </div>
                     </div>
                   </div>
@@ -5019,7 +5198,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                      {prevMonths.map((token) => renderMonthCard(token, prevFYId))}
+                      {prevMonths.map((token) => renderMonthCard(token, prevFYId, false))}
                     </div>
                   </div>
 
@@ -5036,7 +5215,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   </div>
 
                   {/* Section B: Current Financial Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
+                  <div
+                    ref={step3SectionBRef}
+                    className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm scroll-mt-24"
+                  >
                     <div className="flex items-center justify-between pb-1 border-b border-blue-200/80">
                       <div className="flex items-center gap-2">
                         <Calendar className="w-4 h-4 text-blue-800" />
@@ -5049,7 +5231,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                      {curMonths.map((token) => renderMonthCard(token, targetFYId))}
+                      {curMonths.map((token) => renderMonthCard(token, targetFYId, true))}
                     </div>
                   </div>
                 </div>
@@ -5216,7 +5398,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 return assigned ? 'Assigned' : 'Pending';
               };
 
-              const renderGazCard = (ev: any, fyId: string) => {
+              const renderGazCard = (ev: any, fyId: string, isSectionB: boolean = false) => {
                 const evId = ev.eventId;
                 const status = getGazStatus(ev, fyId);
                 const isSelected = selectedGazettedTokens.includes(evId);
@@ -5281,6 +5463,61 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                 const isSelectable = status === 'Pending' && isEligible && lt;
 
+                const cardStyle = isSelected
+                  ? {
+                      bg: '#7FB3E6',
+                      border: '#245A8D',
+                      titleColor: 'text-[#0A2540]',
+                      badgeBg: 'bg-[#245A8D] text-white border border-[#1A436B]',
+                      boxBg: 'bg-white/90 border-[#245A8D]/30',
+                      labelColor: 'text-[#1A436B]',
+                      valueColor: 'text-[#0A2540] font-extrabold',
+                      actionColor: 'text-[#245A8D]',
+                    }
+                  : status === 'Forfeited'
+                  ? {
+                      bg: '#E9A3A3',
+                      border: '#8B0000',
+                      titleColor: 'text-[#5c0000]',
+                      badgeBg: 'bg-[#8B0000] text-white border border-[#5c0000]',
+                      boxBg: 'bg-white/90 border-[#8B0000]/30',
+                      labelColor: 'text-[#5c0000]',
+                      valueColor: 'text-[#5c0000] font-extrabold',
+                      actionColor: 'text-[#5c0000]',
+                    }
+                  : status === 'Assigned'
+                  ? {
+                      bg: '#A5DDB2',
+                      border: '#000000',
+                      titleColor: 'text-black',
+                      badgeBg: 'bg-black text-white border border-black',
+                      boxBg: 'bg-white/90 border-black/30',
+                      labelColor: 'text-slate-900',
+                      valueColor: 'text-black font-extrabold',
+                      actionColor: 'text-black',
+                    }
+                  : isEligible
+                  ? {
+                      bg: '#B9E8C5',
+                      border: '#145C2E',
+                      titleColor: 'text-[#0B2D17]',
+                      badgeBg: 'bg-[#145C2E] text-white border border-[#0d3d1e]',
+                      boxBg: 'bg-white/90 border-[#145C2E]/30',
+                      labelColor: 'text-[#145C2E]',
+                      valueColor: 'text-slate-900 font-bold',
+                      actionColor: 'text-[#145C2E]',
+                    }
+                  : {
+                      bg: '',
+                      border: '',
+                      titleColor: 'text-slate-700',
+                      badgeBg: 'bg-rose-100 text-rose-800 border border-rose-300',
+                      boxBg: 'bg-white/90 border-slate-200',
+                      labelColor: 'text-slate-600',
+                      valueColor: 'text-slate-700',
+                      actionColor: 'text-slate-400',
+                    };
+
                 return (
                   <div
                     key={evId}
@@ -5298,16 +5535,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         }));
                       }
                     }}
+                    style={
+                      status === 'Forfeited' || status === 'Assigned' || isSelected || isEligible
+                        ? { backgroundColor: cardStyle.bg, borderColor: cardStyle.border }
+                        : undefined
+                    }
                     className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
-                        ? 'bg-red-50/95 border-2 border-[#991B1B] text-red-950 shadow-sm cursor-not-allowed'
+                        ? 'shadow-xs cursor-not-allowed'
                         : status === 'Assigned'
-                        ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-sm cursor-not-allowed'
-                        : !isEligible
-                        ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
+                        ? 'shadow-sm cursor-not-allowed'
                         : isSelected
-                        ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 shadow-sm cursor-pointer text-slate-900'
-                        : 'bg-emerald-50/90 border-2 border-[#166534] hover:border-[#166534] hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
+                        ? 'shadow-md cursor-pointer ring-2 ring-[#245A8D]/40'
+                        : !isEligible
+                        ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
+                        : 'hover:shadow-md shadow-xs cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
@@ -5331,7 +5573,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }));
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 mt-0.5 cursor-pointer shrink-0"
+                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${ev.eventName}`}
                           />
                         ) : (
@@ -5344,7 +5586,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0">
-                          <span className="font-bold text-slate-900 text-sm block leading-snug truncate" title={ev.eventName}>
+                          <span className={`font-bold text-sm block leading-snug truncate ${cardStyle.titleColor}`} title={ev.eventName}>
                             {ev.eventName}
                           </span>
                         </div>
@@ -5352,17 +5594,17 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                       <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                         {status === 'Forfeited' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-700 text-white border border-red-800">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <Ban className="w-3 h-3 text-white" />
                             Forfeited
                           </span>
                         ) : status === 'Assigned' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-600 text-white border border-slate-700">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Assigned
                           </span>
                         ) : isSelected ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-600 text-white border border-blue-700 font-mono">
+                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Selected (1d)
                           </span>
@@ -5372,7 +5614,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             Not Eligible
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-700 text-white border border-emerald-800">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Available
                           </span>
@@ -5387,7 +5629,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                 e.stopPropagation();
                                 setActiveMenuToken(activeMenuToken === evId ? null : evId);
                               }}
-                              className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                              className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
                               title="Actions"
                               aria-label="Actions menu"
                             >
@@ -5441,29 +5683,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                     {/* Middle Details Box */}
                     <div
-                      className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors ${
-                        status === 'Forfeited'
-                          ? 'bg-white/80 border-rose-200'
-                          : status === 'Assigned'
-                          ? 'bg-white/80 border-slate-200'
-                          : isSelected
-                          ? 'bg-white border-blue-200 shadow-2xs'
-                          : 'bg-white/90 border-emerald-200'
-                      }`}
+                      className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors ${cardStyle.boxBg}`}
                     >
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Event Date</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-900 shrink-0">
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Event Date</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>
                           {gregDate ? formatDateToDDMonYYYY(gregDate) : 'Not configured'}
                         </span>
                       </div>
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Financial Year</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{fyId}</span>
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Financial Year</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{fyId}</span>
                       </div>
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Min. Service Required</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{gzMinService} Days</span>
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Min. Service Required</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{gzMinService} Days</span>
                       </div>
                     </div>
                   </div>
@@ -5509,7 +5743,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   </div>
 
                   {/* Section B: Current Financial Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
+                  <div ref={step4SectionBRef} className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm scroll-mt-24">
                     <div className="flex items-center justify-between pb-1 border-b border-indigo-200/80">
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-indigo-800" />
@@ -5527,7 +5761,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                        {curEvents.map((ev: any) => renderGazCard(ev, targetFYId))}
+                        {curEvents.map((ev: any) => renderGazCard(ev, targetFYId, true))}
                       </div>
                     )}
                   </div>
@@ -5729,7 +5963,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 return assigned ? 'Assigned' : 'Pending';
               };
 
-              const renderIslCard = (ev: any, hYearLabel: string) => {
+              const renderIslCard = (ev: any, hYearLabel: string, isSectionB: boolean = false) => {
                 const targetOpportunityId = ev.token || ev.eventId;
                 const status = getIslStatus(ev);
                 const lt = ev.leaveType;
@@ -5765,6 +5999,61 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   : 'Date not configured';
                 const hijriDateStr = ev.hijriDateStr || ev.hijriDate || `${hYearLabel} Event`;
 
+                const cardStyle = isSelected
+                  ? {
+                      bg: '#7FB3E6',
+                      border: '#245A8D',
+                      titleColor: 'text-[#0A2540]',
+                      badgeBg: 'bg-[#245A8D] text-white border border-[#1A436B]',
+                      boxBg: 'bg-white/90 border-[#245A8D]/30',
+                      labelColor: 'text-[#1A436B]',
+                      valueColor: 'text-[#0A2540] font-extrabold',
+                      actionColor: 'text-[#245A8D]',
+                    }
+                  : status === 'Forfeited'
+                  ? {
+                      bg: '#E9A3A3',
+                      border: '#8B0000',
+                      titleColor: 'text-[#5c0000]',
+                      badgeBg: 'bg-[#8B0000] text-white border border-[#5c0000]',
+                      boxBg: 'bg-white/90 border-[#8B0000]/30',
+                      labelColor: 'text-[#5c0000]',
+                      valueColor: 'text-[#5c0000] font-extrabold',
+                      actionColor: 'text-[#5c0000]',
+                    }
+                  : status === 'Assigned'
+                  ? {
+                      bg: '#A5DDB2',
+                      border: '#000000',
+                      titleColor: 'text-black',
+                      badgeBg: 'bg-black text-white border border-black',
+                      boxBg: 'bg-white/90 border-black/30',
+                      labelColor: 'text-slate-900',
+                      valueColor: 'text-black font-extrabold',
+                      actionColor: 'text-black',
+                    }
+                  : isEligible
+                  ? {
+                      bg: '#B9E8C5',
+                      border: '#145C2E',
+                      titleColor: 'text-[#0B2D17]',
+                      badgeBg: 'bg-[#145C2E] text-white border border-[#0d3d1e]',
+                      boxBg: 'bg-white/90 border-[#145C2E]/30',
+                      labelColor: 'text-[#145C2E]',
+                      valueColor: 'text-slate-900 font-bold',
+                      actionColor: 'text-[#145C2E]',
+                    }
+                  : {
+                      bg: '',
+                      border: '',
+                      titleColor: 'text-slate-700',
+                      badgeBg: 'bg-rose-100 text-rose-800 border border-rose-300',
+                      boxBg: 'bg-white/90 border-slate-200',
+                      labelColor: 'text-slate-600',
+                      valueColor: 'text-slate-700',
+                      actionColor: 'text-slate-400',
+                    };
+
                 return (
                   <div
                     key={`${hYearLabel}_${targetOpportunityId}`}
@@ -5783,16 +6072,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         }
                       }
                     }}
+                    style={
+                      status === 'Forfeited' || status === 'Assigned' || isSelected || isEligible
+                        ? { backgroundColor: cardStyle.bg, borderColor: cardStyle.border }
+                        : undefined
+                    }
                     className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
-                        ? 'bg-red-50/95 border-2 border-[#991B1B] text-red-950 shadow-sm cursor-not-allowed'
+                        ? 'shadow-xs cursor-not-allowed'
                         : status === 'Assigned'
-                        ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-sm cursor-not-allowed'
-                        : !isEligible
-                        ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
+                        ? 'shadow-sm cursor-not-allowed'
                         : isSelected
-                        ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 shadow-sm cursor-pointer text-slate-900'
-                        : 'bg-emerald-50/90 border-2 border-[#166534] hover:border-[#166534] hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
+                        ? 'shadow-md cursor-pointer ring-2 ring-[#245A8D]/40'
+                        : !isEligible
+                        ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
+                        : 'hover:shadow-md shadow-xs cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
@@ -5817,7 +6111,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 mt-0.5 cursor-pointer shrink-0"
+                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${ev.eventName}`}
                           />
                         ) : (
@@ -5830,7 +6124,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0">
-                          <span className="font-bold text-slate-900 text-sm block leading-snug truncate" title={ev.eventName}>
+                          <span className={`font-bold text-sm block leading-snug truncate ${cardStyle.titleColor}`} title={ev.eventName}>
                             {ev.eventName}
                           </span>
                         </div>
@@ -5839,17 +6133,17 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       {/* Status Badges & 3-Dot Forfeit Menu */}
                       <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                         {status === 'Forfeited' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-700 text-white border border-red-800">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <Ban className="w-3 h-3 text-white" />
                             Forfeited
                           </span>
                         ) : status === 'Assigned' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-600 text-white border border-slate-700 font-semibold">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Assigned
                           </span>
                         ) : isSelected ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-600 text-white border border-blue-700 font-mono">
+                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Selected ({ev.approvedDays}d)
                           </span>
@@ -5859,7 +6153,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             Not Eligible
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-700 text-white border border-emerald-800">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
                             Available
                           </span>
@@ -5874,7 +6168,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                 e.stopPropagation();
                                 setActiveMenuToken(activeMenuToken === targetOpportunityId ? null : targetOpportunityId);
                               }}
-                              className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                              className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
                               title="Actions"
                               aria-label="Actions menu"
                             >
@@ -5935,54 +6229,46 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     )}
 
-                    {/* Middle Details Box - Clean and Ordered: 1. Islamic Holiday Name, 2. Hijri Year, 3. Gregorian Date, 4. Approved Date, 5. Minimum Service Required, 6. Selected Days */}
+                    {/* Middle Details Box - Clean and Ordered */}
                     <div
-                      className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors ${
-                        status === 'Forfeited'
-                          ? 'bg-white/80 border-rose-200'
-                          : status === 'Assigned'
-                          ? 'bg-white/80 border-slate-200'
-                          : isSelected
-                          ? 'bg-white border-purple-200 shadow-2xs'
-                          : 'bg-white/90 border-emerald-200'
-                      }`}
+                      className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors ${cardStyle.boxBg}`}
                     >
                       {/* 1. Islamic Holiday Name */}
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Islamic Holiday Name</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-900 shrink-0">{ev.eventName}</span>
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Islamic Holiday Name</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{ev.eventName}</span>
                       </div>
 
                       {/* 2. Hijri Year */}
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Hijri Year</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-800 shrink-0">{hYearLabel}</span>
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Hijri Year</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{hYearLabel}</span>
                       </div>
 
                       {/* 3. Gregorian Date */}
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Gregorian Date</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-800 shrink-0">{displayGregDate}</span>
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Gregorian Date</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{displayGregDate}</span>
                       </div>
 
                       {/* 4. Approved Date */}
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Approved Date</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-800 shrink-0">
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Approved Date</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>
                           {displayGregDate} ({ev.approvedDays} {ev.approvedDays === 1 ? 'Day' : 'Days'})
                         </span>
                       </div>
 
                       {/* 5. Minimum Service Required */}
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className="text-slate-600 font-medium text-[11px]">Minimum Service Required</span>
-                        <span className="font-mono font-semibold tabular-nums text-xs text-slate-700 shrink-0">{islMinService} Days</span>
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Minimum Service Required</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{islMinService} Days</span>
                       </div>
 
                       {/* 6. Selected Days */}
                       <div className="flex justify-between items-center gap-2 text-slate-600 border-t border-slate-200/60 pt-1.5">
-                        <span className="text-slate-600 font-medium text-[11px]">Selected Days</span>
-                        <span className={`font-mono font-bold shrink-0 ${isSelected ? 'text-emerald-700' : 'text-slate-400'}`}>
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Selected Days</span>
+                        <span className={`font-mono font-bold shrink-0 ${cardStyle.valueColor}`}>
                           {isSelected ? `${allocatedDays[key] ?? ev.approvedDays ?? 1} ${(allocatedDays[key] ?? ev.approvedDays ?? 1) === 1 ? 'Day' : 'Days'}` : 'Not Selected'}
                         </span>
                       </div>
@@ -6030,7 +6316,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   </div>
 
                   {/* Section B: Current Hijri Year */}
-                  <div className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm">
+                  <div ref={step5SectionBRef} className="space-y-3 p-4 rounded-2xl bg-white border-2 border-black shadow-sm scroll-mt-24">
                     <div className="flex items-center justify-between pb-1 border-b" style={{ borderColor: '#11683d' }}>
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-purple-800" />
@@ -6048,7 +6334,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3" style={{ borderColor: '#0d6944' }}>
-                        {curIslEvents.map((ev: any) => renderIslCard(ev, curHijriYear))}
+                        {curIslEvents.map((ev: any) => renderIslCard(ev, curHijriYear, true))}
                       </div>
                     )}
                   </div>
