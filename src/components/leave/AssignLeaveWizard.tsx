@@ -37,6 +37,7 @@ import {
   calculateAuthoritativeLeaveUsage,
   syncAuthoritativeFirestoreLeaveData,
   isQuotaBasedLeaveType,
+  getAuthoritativeLeaveStatus,
 } from '../../utils/leaveCalculations';
 import {
   calculateOverdueDays,
@@ -506,6 +507,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setIsSuggestionsOpen(false);
     setHighlightedIndex(-1);
     setStepError(null);
+    setPendingClosureError(null);
   };
 
   // Handle clearing selected employee & search query
@@ -515,6 +517,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setEmpSearchFilter('');
     setIsSuggestionsOpen(false);
     setHighlightedIndex(-1);
+    setStepError(null);
+    setPendingClosureError(null);
     searchInputRef.current?.focus();
   };
 
@@ -550,6 +554,18 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Validation / Submission state
   const [submitting, setSubmitting] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
+  const [verifyingStep1, setVerifyingStep1] = useState(false);
+  const [pendingClosureError, setPendingClosureError] = useState<{
+    title: string;
+    message: string;
+    records: Array<{
+      leaveId: string;
+      leaveStartDate: string;
+      leaveEndDate?: string;
+      expectedReturnDate: string;
+      status: string;
+    }>;
+  } | null>(null);
 
   // Fetch holiday events on mount
   useEffect(() => {
@@ -602,6 +618,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       });
       setEditingAllocatedDays({});
       setStepError(null);
+      setPendingClosureError(null);
     }
   }, [leaveStartDate]);
 
@@ -637,6 +654,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         setEditingAllocatedDays({});
       }
       setStepError(null);
+      setPendingClosureError(null);
     }
 
     if (!selectedEmpId) {
@@ -2556,10 +2574,79 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   };
 
   // Step Navigation Handlers
-  const handleNext = () => {
+  const handleNext = async () => {
     setStepError(null);
+    setPendingClosureError(null);
+
     if (currentStep === 1) {
       if (!validateStep1()) return;
+
+      if (!selectedEmployee) {
+        setStepError('Please select an employee to assign leave.');
+        return;
+      }
+
+      setVerifyingStep1(true);
+      try {
+        const [recsSnap, closuresSnap] = await Promise.all([
+          getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', selectedEmployee.employeeId))),
+          getDocs(query(collection(db, 'LeaveClosures'), where('employeeId', '==', selectedEmployee.employeeId))),
+        ]);
+
+        const empLeaveRecords = recsSnap.docs.map((d) => d.data() as LeaveRecord);
+        const empClosures = closuresSnap.docs.map((d) => d.data() as LeaveClosure);
+
+        const closedLeaveIds = new Set<string>();
+        empClosures.forEach((c) => {
+          if (c.leaveId) closedLeaveIds.add(c.leaveId);
+        });
+
+        const unresolvedRecords = empLeaveRecords.filter((rec) => {
+          if (rec.employeeId !== selectedEmployee.employeeId) return false;
+          const status = String(rec.status || '').trim();
+          if (status === 'Cancelled' || status === 'Rejected') return false;
+          if (closedLeaveIds.has(rec.leaveId) || status === 'Returned' || status === 'Closed') {
+            return false;
+          }
+          return true;
+        });
+
+        if (unresolvedRecords.length > 0) {
+          const formattedRecords = unresolvedRecords.map((r) => {
+            const liveSt = getAuthoritativeLeaveStatus(r, empClosures);
+            const endDate = r.leaveEndDate || getRecordActualLeaveEndDate(r);
+            return {
+              leaveId: r.leaveId,
+              leaveStartDate: r.leaveStartDate,
+              leaveEndDate: endDate,
+              expectedReturnDate: r.expectedReturnDate,
+              status: liveSt,
+            };
+          });
+
+          const isPlural = unresolvedRecords.length > 1;
+          const title = 'Previous Leave Closure Pending!';
+          const message = isPlural
+            ? 'This employee has existing leave records without completed closures. Please complete all previous leave closures before assigning a new leave.'
+            : 'This employee has an existing leave record without a completed closure. Please complete the previous leave closure before assigning a new leave.';
+
+          setPendingClosureError({
+            title,
+            message,
+            records: formattedRecords,
+          });
+
+          setStepError(message);
+          setVerifyingStep1(false);
+          return;
+        }
+      } catch (err: any) {
+        console.error('Error verifying previous leave closures:', err);
+        setStepError('Failed to verify previous leave closure status. Please check your network connection and try again.');
+        setVerifyingStep1(false);
+        return;
+      }
+      setVerifyingStep1(false);
     } else if (currentStep === 2) {
       if (!validateCategoryStep(cardLeaves)) return;
     } else if (currentStep === 3) {
@@ -4089,10 +4176,66 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       )}
 
       {/* Error Alert Banner */}
-      {stepError && (
+      {stepError && !pendingClosureError && (
         <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-3 text-xs text-rose-700">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="flex-1 font-semibold">{stepError}</div>
+        </div>
+      )}
+
+      {/* Pending Previous Leave Closure Warning Banner */}
+      {pendingClosureError && (
+        <div className="p-5 bg-rose-50 border-2 border-rose-300 rounded-2xl space-y-3 shadow-xs animate-in fade-in">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div className="flex-1">
+              <h4 className="text-sm font-extrabold text-rose-900">
+                {pendingClosureError.title}
+              </h4>
+              <p className="text-xs text-rose-800 mt-1 font-medium leading-relaxed">
+                {pendingClosureError.message}
+              </p>
+            </div>
+          </div>
+
+          {pendingClosureError.records && pendingClosureError.records.length > 0 && (
+            <div className="pt-3 border-t border-rose-200/80 space-y-2">
+              <span className="text-[11px] font-bold text-rose-900 uppercase tracking-wider block">
+                Outstanding Unclosed Leave Record{pendingClosureError.records.length > 1 ? 's' : ''}:
+              </span>
+              <div className="space-y-2">
+                {pendingClosureError.records.map((r) => (
+                  <div
+                    key={r.leaveId}
+                    className="flex flex-wrap items-center justify-between gap-2 p-3 bg-white border border-rose-200 rounded-xl text-xs font-mono shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md border border-blue-200">
+                        {r.leaveId}
+                      </span>
+                      <span className="text-slate-700 font-sans text-xs">
+                        Start Date: <strong className="font-mono text-slate-900">{formatDate(r.leaveStartDate)}</strong>
+                      </span>
+                      <span className="text-slate-700 font-sans text-xs">
+                        End Date / Expected Return: <strong className="font-mono text-slate-900">{formatDate(r.leaveEndDate || r.expectedReturnDate)}</strong>
+                      </span>
+                    </div>
+                    <span
+                      className={`font-sans text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        r.status === 'Overdue'
+                          ? 'bg-rose-100 text-rose-800 border-rose-300'
+                          : r.status === 'Active'
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                          : 'bg-blue-100 text-blue-800 border-blue-300'
+                      }`}
+                    >
+                      {r.status} (Closure Pending)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -6310,10 +6453,20 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             <button
               type="button"
               onClick={handleNext}
-              className="flex items-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer"
+              disabled={verifyingStep1 || submitting}
+              className="flex items-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <span>Next Step</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              {verifyingStep1 ? (
+                <>
+                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0"></span>
+                  <span>Verifying Leave Closures...</span>
+                </>
+              ) : (
+                <>
+                  <span>Next Step</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </>
+              )}
             </button>
           ) : (
             <button
