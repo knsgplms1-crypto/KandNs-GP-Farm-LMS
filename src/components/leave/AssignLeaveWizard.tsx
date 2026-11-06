@@ -554,7 +554,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Validation / Submission state
   const [submitting, setSubmitting] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
-  const [verifyingStep1, setVerifyingStep1] = useState(false);
+  const [verifyingClosures, setVerifyingClosures] = useState(false);
   const [pendingClosureError, setPendingClosureError] = useState<{
     title: string;
     message: string;
@@ -2585,8 +2585,31 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         setStepError('Please select an employee to assign leave.');
         return;
       }
+    } else if (currentStep === 2) {
+      if (!validateCategoryStep(cardLeaves)) return;
+    } else if (currentStep === 3) {
+      if (!validateCategoryStep(monthlyLeaves)) return;
+    } else if (currentStep === 4) {
+      if (!validateCategoryStep(gazettedLeaves)) return;
+    } else if (currentStep === 5) {
+      if (!validateCategoryStep(eidLeaves)) return;
+      if (totalAssignedDays <= 0) {
+        setStepError('Please allocate at least 1 day in at least one category before proceeding to Leave Pass.');
+        return;
+      }
+      // Re-verify all entered leave types across all categories for minimum service days
+      const allCheck = validateLeaveAllocationsServiceEligibility(selectedEmployee, allocatedDays, leaveTypes);
+      if (!allCheck.valid) {
+        setStepError(allCheck.errorMessage || 'Minimum service days validation failed.');
+        return;
+      }
 
-      setVerifyingStep1(true);
+      if (!selectedEmployee) {
+        setStepError('Please select an employee to assign leave.');
+        return;
+      }
+
+      setVerifyingClosures(true);
       try {
         const [recsSnap, closuresSnap] = await Promise.all([
           getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', selectedEmployee.employeeId))),
@@ -2637,34 +2660,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           });
 
           setStepError(message);
-          setVerifyingStep1(false);
+          setVerifyingClosures(false);
           return;
         }
       } catch (err: any) {
         console.error('Error verifying previous leave closures:', err);
         setStepError('Failed to verify previous leave closure status. Please check your network connection and try again.');
-        setVerifyingStep1(false);
+        setVerifyingClosures(false);
         return;
       }
-      setVerifyingStep1(false);
-    } else if (currentStep === 2) {
-      if (!validateCategoryStep(cardLeaves)) return;
-    } else if (currentStep === 3) {
-      if (!validateCategoryStep(monthlyLeaves)) return;
-    } else if (currentStep === 4) {
-      if (!validateCategoryStep(gazettedLeaves)) return;
-    } else if (currentStep === 5) {
-      if (!validateCategoryStep(eidLeaves)) return;
-      if (totalAssignedDays <= 0) {
-        setStepError('Please allocate at least 1 day in at least one category before proceeding to Leave Pass.');
-        return;
-      }
-      // Re-verify all entered leave types across all categories for minimum service days
-      const allCheck = validateLeaveAllocationsServiceEligibility(selectedEmployee, allocatedDays, leaveTypes);
-      if (!allCheck.valid) {
-        setStepError(allCheck.errorMessage || 'Minimum service days validation failed.');
-        return;
-      }
+      setVerifyingClosures(false);
     }
     setCurrentStep((prev) => Math.min(6, prev + 1));
   };
@@ -3515,12 +3520,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }}
         className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
           isForfeited
-            ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-sm cursor-not-allowed'
+            ? 'bg-red-50/95 border-2 border-[#991B1B] text-red-950 shadow-sm cursor-not-allowed'
             : isSelected
             ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 text-slate-900 shadow-sm cursor-pointer'
             : !isEligible
             ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
-            : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
+            : 'bg-emerald-50/90 border-2 border-[#166534] hover:border-[#166534] hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
         } space-y-2.5`}
       >
         {/* Card Header */}
@@ -3912,7 +3917,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }}
         className={`p-4 rounded-2xl border transition relative select-none flex flex-col justify-between ${
           isForfeited
-            ? 'bg-rose-50/60 border-rose-300 text-rose-800 opacity-80 cursor-not-allowed shadow-sm'
+            ? 'bg-rose-50/60 border-2 border-[#991B1B] text-rose-800 opacity-80 cursor-not-allowed shadow-sm'
             : hasEnteredValue && isServiceIneligible
             ? 'bg-rose-50/80 border-rose-400 ring-2 ring-rose-400/40 shadow-sm'
             : isAvailable
@@ -3921,8 +3926,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 ? 'bg-amber-500/10 border-amber-500 ring-2 ring-amber-400/40 shadow-sm cursor-pointer'
                 : 'bg-purple-500/10 border-purple-500 ring-2 ring-purple-400/40 shadow-sm cursor-pointer'
               : isCF
-              ? 'bg-white border-amber-200 hover:border-amber-300 hover:bg-amber-50/30 shadow-sm cursor-pointer'
-              : 'bg-white border-slate-200 hover:border-purple-300 hover:bg-purple-50/30 shadow-sm cursor-pointer'
+              ? 'bg-white border-2 border-[#166534] hover:border-[#166534] hover:bg-amber-50/30 shadow-sm cursor-pointer'
+              : 'bg-white border-2 border-[#166534] hover:border-[#166534] hover:bg-purple-50/30 shadow-sm cursor-pointer'
             : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-75 shadow-sm'
         } space-y-3`}
       >
@@ -4840,14 +4845,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     }}
                     className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
-                        ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-xs cursor-not-allowed'
+                        ? 'bg-red-50/95 border-2 border-[#991B1B] text-red-950 shadow-xs cursor-not-allowed'
                         : status === 'Assigned'
                         ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-xs cursor-not-allowed'
                         : !isEligible
                         ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
                         : isSelected
                         ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 shadow-sm cursor-pointer text-slate-900'
-                        : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-xs text-slate-900 cursor-pointer'
+                        : 'bg-emerald-50/90 border-2 border-[#166534] hover:border-[#166534] hover:bg-emerald-100/90 hover:shadow-md shadow-xs text-slate-900 cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
@@ -5295,14 +5300,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     }}
                     className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
-                        ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-sm cursor-not-allowed'
+                        ? 'bg-red-50/95 border-2 border-[#991B1B] text-red-950 shadow-sm cursor-not-allowed'
                         : status === 'Assigned'
                         ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-sm cursor-not-allowed'
                         : !isEligible
                         ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
                         : isSelected
                         ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 shadow-sm cursor-pointer text-slate-900'
-                        : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
+                        : 'bg-emerald-50/90 border-2 border-[#166534] hover:border-[#166534] hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
@@ -5780,14 +5785,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     }}
                     className={`p-3.5 rounded-2xl border-2 transition-all relative select-none flex flex-col justify-between ${
                       status === 'Forfeited'
-                        ? 'bg-red-50/95 border-2 border-red-700 text-red-950 shadow-sm cursor-not-allowed'
+                        ? 'bg-red-50/95 border-2 border-[#991B1B] text-red-950 shadow-sm cursor-not-allowed'
                         : status === 'Assigned'
                         ? 'bg-slate-200/90 border-2 border-slate-500 text-slate-800 shadow-sm cursor-not-allowed'
                         : !isEligible
                         ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75 shadow-sm'
                         : isSelected
                         ? 'bg-blue-100 border-2 border-blue-600 ring-2 ring-blue-500/40 shadow-sm cursor-pointer text-slate-900'
-                        : 'bg-emerald-50/90 border-2 border-emerald-600 hover:border-emerald-700 hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
+                        : 'bg-emerald-50/90 border-2 border-[#166534] hover:border-[#166534] hover:bg-emerald-100/90 hover:shadow-md shadow-sm text-slate-900 cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
@@ -6058,39 +6063,36 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       {/* STEP 6: LEAVE PASS — FINAL REVIEW & CONFIRMATION */}
       {/* ========================================================================= */}
       {currentStep === 6 && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Main Leave Pass Document Container */}
-          <div className="bg-white border-2 border-slate-300 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6 relative overflow-hidden">
-            {/* Watermark / Pass Badge Accent */}
-            <div className="absolute -top-12 -right-12 w-48 h-48 bg-blue-500/5 rounded-full pointer-events-none blur-2xl" />
-
-            {/* Official Pass Header */}
-            <div className="border-b-2 border-slate-200 pb-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white flex items-center justify-center shadow-sm shrink-0">
-                  <Ticket className="w-6 h-6" />
+          <div className="bg-white border border-slate-300 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
+            {/* Official Pass Header (Slim, Compact & Professional) */}
+            <div className="border-b border-slate-200 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                  <Ticket className="w-5 h-5" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h3 className="text-xl font-extrabold text-slate-900 tracking-tight">LEAVE PASS</h3>
-                    <span className="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-bold uppercase rounded-md tracking-wider border border-blue-200">
+                    <h3 className="text-base font-extrabold text-slate-900 tracking-tight">LEAVE PASS</h3>
+                    <span className="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-bold uppercase rounded border border-blue-200 tracking-wider">
                       Official Pass
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
                     K&N's Poultry Leave Management System • Final Authorization & Assignment Pass
                   </p>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-right">
-                  <span className="text-[10px] text-slate-400 block font-bold uppercase font-mono">Financial Year</span>
-                  <span className="text-xs font-mono font-extrabold text-blue-900">{targetFYId}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="px-3 py-1 bg-slate-50 border border-slate-200 rounded-lg text-right">
+                  <span className="text-[9px] text-slate-400 block font-bold uppercase font-mono leading-none">Financial Year</span>
+                  <span className="text-xs font-mono font-extrabold text-blue-900 leading-tight">{targetFYId}</span>
                 </div>
-                <div className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-right">
-                  <span className="text-[10px] text-emerald-600 block font-bold uppercase font-mono">Total Duration</span>
-                  <span className="text-xs font-mono font-extrabold text-emerald-800">{totalAssignedDays} Days</span>
+                <div className="px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-right">
+                  <span className="text-[9px] text-emerald-600 block font-bold uppercase font-mono leading-none">Total Duration</span>
+                  <span className="text-xs font-mono font-extrabold text-emerald-800 leading-tight">{totalAssignedDays} Days</span>
                 </div>
               </div>
             </div>
@@ -6139,14 +6141,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-blue-700 block tracking-wider">Leave Start Date</span>
-                  <span className="font-mono font-bold text-blue-800 bg-blue-100/70 px-2 py-0.5 rounded-md border border-blue-200 mt-0.5 inline-block">
+                  <span className="text-[10px] uppercase font-extrabold text-blue-800 block tracking-wider">Leave Start Date</span>
+                  <span className="font-mono font-extrabold text-sm text-blue-900 bg-blue-100/90 px-2.5 py-1 rounded-lg border-2 border-blue-300 mt-1 inline-block shadow-2xs">
                     {formatDateToDDMonYYYY(leaveStartDate)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-indigo-700 block tracking-wider">Leave End Date</span>
-                  <span className="font-mono font-bold text-indigo-800 bg-indigo-100/70 px-2 py-0.5 rounded-md border border-indigo-200 mt-0.5 inline-block">
+                  <span className="text-[10px] uppercase font-extrabold text-indigo-800 block tracking-wider">Leave End Date</span>
+                  <span className="font-mono font-extrabold text-sm text-indigo-900 bg-indigo-100/90 px-2.5 py-1 rounded-lg border-2 border-indigo-300 mt-1 inline-block shadow-2xs">
                     {formatDateToDDMonYYYY(leaveEndDate)}
                   </span>
                 </div>
@@ -6397,28 +6399,27 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             {/* 5. FINAL VALIDATION STATUS */}
             <div className="pt-2 border-t border-slate-200">
               {leavePassValidation.valid ? (
-                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-start gap-3 text-xs text-emerald-800">
-                  <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  <div className="space-y-0.5">
-                    <span className="font-bold block text-emerald-900 text-sm">
+                <div className="px-3.5 py-2.5 bg-emerald-50 border border-emerald-300 rounded-xl flex items-center gap-2.5 text-xs text-emerald-900 shadow-2xs">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                    <span className="font-bold text-xs text-emerald-950">
                       Leave Pass Validated & Approved for Assignment
                     </span>
-                    <p className="text-[11px] text-emerald-700">
-                      Authoritative checks confirmed: Employee entitlement exists, available balances are sufficient,
-                      maximum request limits respected, service tenure requirement met, and no conflicting active records found.
-                    </p>
+                    <span className="text-[11px] text-emerald-700">
+                      Entitlement, balance, request limits, tenure, and conflict checks verified.
+                    </span>
                   </div>
                 </div>
               ) : (
-                <div className="p-4 bg-rose-50 border border-rose-300 rounded-2xl flex items-start gap-3 text-xs text-rose-800">
-                  <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                  <div className="space-y-0.5">
-                    <span className="font-bold block text-rose-900 text-sm">
+                <div className="px-3.5 py-2.5 bg-rose-50 border border-rose-300 rounded-xl flex items-center gap-2.5 text-xs text-rose-900 shadow-2xs">
+                  <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+                  <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                    <span className="font-bold text-xs text-rose-950">
                       Validation Block: Cannot Proceed With Assignment
                     </span>
-                    <p className="text-[11px] text-rose-700">
+                    <span className="text-[11px] text-rose-700">
                       {leavePassValidation.error || 'One or more leave validation constraints are not satisfied.'}
-                    </p>
+                    </span>
                   </div>
                 </div>
               )}
@@ -6453,10 +6454,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             <button
               type="button"
               onClick={handleNext}
-              disabled={verifyingStep1 || submitting}
+              disabled={verifyingClosures || submitting}
               className="flex items-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {verifyingStep1 ? (
+              {verifyingClosures ? (
                 <>
                   <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0"></span>
                   <span>Verifying Leave Closures...</span>

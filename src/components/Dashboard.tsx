@@ -316,12 +316,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Leaves without Closure Overview Table */}
+      {/* Overdue Leaves Details Table */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <CalendarCheck className="w-5 h-5 text-blue-600" />
-            Leaves without Closure Overview
+            Overdue Leaves Details
           </h2>
           <button
             onClick={() => onNavigate('Leave Management', 'active_leaves')}
