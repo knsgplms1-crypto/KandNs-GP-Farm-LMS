@@ -433,11 +433,30 @@ aside.bg-slate-900 nav button[class*="bg-blue-600"] {
   border: 1px solid #1d4ed8 !important;
 }
 
-/* 10. Dashboard KPI Cards */
-.card-solid, [class*="bg-white"][class*="border-slate-200"] {
+/* 10. Dashboard KPI Cards & Light Grey Border (#D1D5DB) Enforcements */
+.card-solid {
   background-color: #ffffff !important;
-  border: 1px solid #e2e8f0 !important;
+  border: 1px solid #D1D5DB !important;
 }
+
+.dashboard-card {
+  background-color: #ffffff !important;
+  border: 1px solid #D1D5DB !important;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.20), 0 8px 10px -6px rgba(15, 23, 42, 0.12) !important;
+}
+
+.dashboard-card:hover {
+  border-color: #9CA3AF !important;
+  box-shadow: 0 14px 30px -5px rgba(15, 23, 42, 0.28), 0 10px 12px -5px rgba(15, 23, 42, 0.16) !important;
+}
+
+.dashboard-section-shadow {
+  background-color: #ffffff !important;
+  border: 1px solid #D1D5DB !important;
+  box-shadow: 0 12px 28px -5px rgba(15, 23, 42, 0.20), 0 8px 10px -6px rgba(15, 23, 42, 0.12) !important;
+}
+
+
 
 /* 11. Alerts & Notifications */
 .alert-error, [class*="bg-rose-50"][class*="border-rose-200"] {

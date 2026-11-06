@@ -130,27 +130,27 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const recentClosures = allClosures.slice(0, 5);
 
   return (
-    <div className="space-y-6">
-      {/* Banner / Scope Info */}
-      <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm text-white">
+    <div className="bg-[#85BCE5] min-h-full -m-4 sm:-m-6 md:-m-8 p-4 sm:p-6 md:p-8 space-y-5 font-sans">
+      {/* Banner / Scope Info - Compact & Slim Top Header */}
+      <div className="bg-slate-900 border border-slate-800 px-5 py-3.5 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xl shadow-slate-900/30 text-white">
         <div>
           <span className="text-[11px] font-bold uppercase tracking-wider text-blue-400">
             {isPM ? 'Company-wide Executive Portal' : `Assigned Scope: ${assignedFarm?.farmName || userFarmId}`}
           </span>
-          <h1 className="text-2xl font-extrabold text-white mt-1 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-0.5 tracking-tight">
             K&N's GP Farm Leave Dashboard
           </h1>
-          <p className="text-xs text-slate-300 mt-1 max-w-xl">
+          <p className="text-xs text-slate-300 mt-0.5 max-w-xl leading-snug">
             {isPM
               ? 'Real-time oversight across all Grand Parent poultry breeding farms, staff active duty, leaves, and overdue rosters.'
               : `Operational dashboard for ${assignedFarm?.farmName || userFarmId} with view-only or managerial staff permissions.`}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => onNavigate('Leave Management')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer"
+            className="flex items-center gap-2 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-md transition cursor-pointer"
           >
             <CalendarCheck className="w-4 h-4" />
             <span>Manage Leaves</span>
@@ -159,27 +159,27 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       </div>
 
       {fetchError && (
-        <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 flex items-center gap-2 font-medium">
+        <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 flex items-center gap-2 font-medium dashboard-section-shadow">
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
           <span>{fetchError}</span>
         </div>
       )}
 
-      {/* Top 4 KPI Metrics Cards */}
+      {/* Top 4 KPI Summary Cards — Light Grey Borders (#D1D5DB) & Strong Elevation Shadows */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Employees */}
         <div
           onClick={() => onNavigate('Employee Management')}
-          className="bg-white border border-slate-200 hover:border-slate-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
+          className="dashboard-card bg-white p-5 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 space-y-3"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">Active Staff</span>
-            <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700">
+            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Active Staff</span>
+            <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 border border-slate-200">
               <Users className="w-5 h-5" />
             </div>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-3xl font-black text-slate-900 font-mono">{totalEmployees}</span>
+            <span className="text-3xl font-black text-slate-900 font-mono tracking-tight">{totalEmployees}</span>
             <span className="text-[11px] text-slate-500 font-medium">Active Staff</span>
           </div>
         </div>
@@ -187,7 +187,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         {/* On Duty */}
         <div
           onClick={() => onNavigate('Employee Management', 'Present/Active')}
-          className="bg-white border border-slate-200 hover:border-emerald-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
+          className="dashboard-card bg-white p-5 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 space-y-3"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">On Duty</span>
@@ -196,7 +196,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             </div>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-3xl font-black text-emerald-600 font-mono">{onDutyCount}</span>
+            <span className="text-3xl font-black text-emerald-600 font-mono tracking-tight">{onDutyCount}</span>
             <span className="text-[11px] text-emerald-800 font-bold">Present / Active</span>
           </div>
         </div>
@@ -204,7 +204,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         {/* On Leave */}
         <div
           onClick={() => onNavigate('Leave Management', 'active_leaves')}
-          className="bg-white border border-slate-200 hover:border-amber-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
+          className="dashboard-card bg-white p-5 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 space-y-3"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-amber-800 uppercase tracking-wider">On Leave</span>
@@ -213,7 +213,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             </div>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-3xl font-black text-amber-600 font-mono">{onLeaveCount}</span>
+            <span className="text-3xl font-black text-amber-600 font-mono tracking-tight">{onLeaveCount}</span>
             <span className="text-[11px] text-amber-800 font-bold">Active Leaves</span>
           </div>
         </div>
@@ -221,7 +221,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         {/* Overdue */}
         <div
           onClick={() => onNavigate('Leave Management', 'closure')}
-          className="bg-white border border-slate-200 hover:border-rose-300 hover:shadow-md p-5 rounded-2xl cursor-pointer transition shadow-sm space-y-3"
+          className="dashboard-card bg-white p-5 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 space-y-3"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-rose-800 uppercase tracking-wider">Overdue</span>
@@ -230,14 +230,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             </div>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-3xl font-black text-rose-600 font-mono">{overdueCount}</span>
+            <span className="text-3xl font-black text-rose-600 font-mono tracking-tight">{overdueCount}</span>
             <span className="text-[11px] text-rose-800 font-bold">Requires Closure</span>
           </div>
         </div>
       </div>
 
-      {/* Farm-wise Totals Grid */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+      {/* Farm-wise Totals Grid — Pure White Background, Light Grey Border (#D1D5DB) & Strong Elevation Shadow */}
+      <div className="bg-white border border-[#D1D5DB] rounded-2xl p-6 space-y-4 dashboard-section-shadow">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <Building2 className="w-5 h-5 text-blue-600" />
@@ -265,7 +265,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             return (
               <div
                 key={farm.farmId}
-                className="p-5 bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl shadow-xs space-y-4 transition-all"
+                className="dashboard-card bg-white p-5 rounded-2xl space-y-4 transition-all"
               >
                 <div className="flex items-center justify-between">
                   <span className="font-extrabold text-slate-900 text-sm tracking-tight">{farm.farmName}</span>
@@ -316,12 +316,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Overdue Leaves Details Table */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+      {/* Overdue Leaves List Table */}
+      <div className="bg-white border border-[#D1D5DB] rounded-2xl p-6 space-y-4 dashboard-section-shadow">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <CalendarCheck className="w-5 h-5 text-blue-600" />
-            Overdue Leaves Details
+            Overdue Leaves List
           </h2>
           <button
             onClick={() => onNavigate('Leave Management', 'active_leaves')}
@@ -331,8 +331,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </button>
         </div>
 
-        <div className="overflow-x-auto border border-slate-200 rounded-xl">
-          <table className="w-full text-left text-xs border-collapse">
+        <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
+          <table className="w-full text-left text-xs border-collapse bg-white">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px] font-bold">
                 <th className="px-4 py-3">Employee Name</th>
@@ -345,7 +345,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                 <th className="px-4 py-3 text-center">Leave Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
+            <tbody className="divide-y divide-slate-100 font-medium text-slate-800 bg-white">
               {unclosedOverdueItems.map(({ record: l, overdueDays }) => {
                 const emp = employees.find((e) => e.employeeId === l.employeeId);
                 const empName = l.employeeName || emp?.employeeName || l.employeeId;
@@ -385,12 +385,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Recently Returned Overview Table */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+      {/* Recently Return Employees List Table */}
+      <div className="bg-white border border-[#D1D5DB] rounded-2xl p-6 space-y-4 dashboard-section-shadow">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <RotateCcw className="w-5 h-5 text-emerald-600" />
-            Recently Returned Overview
+            Recently Return Employees List
           </h2>
           <button
             onClick={() => onNavigate('Leave Management', 'closure')}
@@ -400,8 +400,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </button>
         </div>
 
-        <div className="overflow-x-auto border border-slate-200 rounded-xl">
-          <table className="w-full text-left text-xs border-collapse">
+        <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
+          <table className="w-full text-left text-xs border-collapse bg-white">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px] font-bold">
                 <th className="px-4 py-3">Employee Name</th>
@@ -411,7 +411,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                 <th className="px-4 py-3 text-center">Return Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
+            <tbody className="divide-y divide-slate-100 font-medium text-slate-800 bg-white">
               {recentClosures.map((c) => {
                 const emp = employees.find((e) => e.employeeId === c.employeeId);
                 const rec = leaveRecords.find((r) => r.leaveId === c.leaveId);
