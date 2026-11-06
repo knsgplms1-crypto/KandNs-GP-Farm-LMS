@@ -4988,14 +4988,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     }
                   : status === 'Assigned'
                   ? {
-                      bg: '#A5DDB2',
-                      border: '#000000',
-                      titleColor: 'text-black',
-                      badgeBg: 'bg-black text-white border border-black',
-                      boxBg: 'bg-white/90 border-black/30',
-                      labelColor: 'text-slate-900',
-                      valueColor: 'text-black font-extrabold',
-                      actionColor: 'text-black',
+                      bg: '#D1D5DB',
+                      border: '#4B5563',
+                      titleColor: 'text-[#1F2937]',
+                      badgeBg: 'bg-[#4B5563] text-white border border-[#1F2937]',
+                      boxBg: 'bg-white/90 border-[#4B5563]/40',
+                      labelColor: 'text-[#374151]',
+                      valueColor: 'text-[#1F2937] font-extrabold',
+                      actionColor: 'text-[#1F2937]',
                     }
                   : isEligible
                   ? {
@@ -5190,12 +5190,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="flex items-center gap-2">
                         <RotateCcw className="w-4 h-4 text-amber-800" />
                         <h4 className="text-xs font-extrabold text-amber-950 uppercase tracking-wider">
-                          Section A: Previous Financial Year ({prevFYId})
+                          PFY ({prevFYId})
                         </h4>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200 text-amber-900 border border-amber-400">
-                          Assignment History
-                        </span>
                       </div>
+                      <span
+                        style={{ backgroundColor: '#F2C94C', borderColor: '#B8860B', color: '#8B0000' }}
+                        className="px-2.5 py-0.5 rounded-md text-[11px] font-bold border shrink-0"
+                      >
+                        Monthly Off
+                      </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                       {prevMonths.map((token) => renderMonthCard(token, prevFYId, false))}
@@ -5223,12 +5226,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="flex items-center gap-2">
                         <Calendar className="w-4 h-4 text-blue-800" />
                         <h4 className="text-xs font-extrabold text-blue-950 uppercase tracking-wider">
-                          Section B: Current Financial Year ({targetFYId})
+                          CFY ({targetFYId})
                         </h4>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-200 text-blue-900 border border-blue-400">
-                          Current FY
-                        </span>
                       </div>
+                      <span
+                        style={{ backgroundColor: '#F2C94C', borderColor: '#B8860B', color: '#8B0000' }}
+                        className="px-2.5 py-0.5 rounded-md text-[11px] font-bold border shrink-0"
+                      >
+                        Monthly Off
+                      </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                       {curMonths.map((token) => renderMonthCard(token, targetFYId, true))}
@@ -5487,14 +5493,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     }
                   : status === 'Assigned'
                   ? {
-                      bg: '#A5DDB2',
-                      border: '#000000',
-                      titleColor: 'text-black',
-                      badgeBg: 'bg-black text-white border border-black',
-                      boxBg: 'bg-white/90 border-black/30',
-                      labelColor: 'text-slate-900',
-                      valueColor: 'text-black font-extrabold',
-                      actionColor: 'text-black',
+                      bg: '#D1D5DB',
+                      border: '#4B5563',
+                      titleColor: 'text-[#1F2937]',
+                      badgeBg: 'bg-[#4B5563] text-white border border-[#1F2937]',
+                      boxBg: 'bg-white/90 border-[#4B5563]/40',
+                      labelColor: 'text-[#374151]',
+                      valueColor: 'text-[#1F2937] font-extrabold',
+                      actionColor: 'text-[#1F2937]',
                     }
                   : isEligible
                   ? {
@@ -5712,12 +5718,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="flex items-center gap-2">
                         <RotateCcw className="w-4 h-4 text-amber-800" />
                         <h4 className="text-xs font-extrabold text-amber-950 uppercase tracking-wider">
-                          Section A: Previous Financial Year ({prevFYId})
+                          PFY ({prevFYId})
                         </h4>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200 text-amber-900 border border-amber-400">
-                          Assignment History
-                        </span>
                       </div>
+                      <span
+                        style={{ backgroundColor: '#F2C94C', borderColor: '#B8860B', color: '#8B0000' }}
+                        className="px-2.5 py-0.5 rounded-md text-[11px] font-bold border shrink-0"
+                      >
+                        Gazetted Leave
+                      </span>
                     </div>
                     {prevEvents.length === 0 ? (
                       <div className="p-4 bg-white/70 border border-dashed border-amber-200 rounded-xl text-center text-xs text-amber-800/70 italic">
@@ -5748,12 +5757,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-indigo-800" />
                         <h4 className="text-xs font-extrabold text-indigo-950 uppercase tracking-wider">
-                          Section B: Current Financial Year ({targetFYId})
+                          CFY ({targetFYId})
                         </h4>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-200 text-indigo-900 border border-indigo-400">
-                          Current FY
-                        </span>
                       </div>
+                      <span
+                        style={{ backgroundColor: '#F2C94C', borderColor: '#B8860B', color: '#8B0000' }}
+                        className="px-2.5 py-0.5 rounded-md text-[11px] font-bold border shrink-0"
+                      >
+                        Gazetted Leave
+                      </span>
                     </div>
                     {curEvents.length === 0 ? (
                       <div className="p-4 bg-white/70 border border-dashed border-indigo-200 rounded-xl text-center text-xs text-indigo-800/70 italic">
@@ -6023,14 +6035,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     }
                   : status === 'Assigned'
                   ? {
-                      bg: '#A5DDB2',
-                      border: '#000000',
-                      titleColor: 'text-black',
-                      badgeBg: 'bg-black text-white border border-black',
-                      boxBg: 'bg-white/90 border-black/30',
-                      labelColor: 'text-slate-900',
-                      valueColor: 'text-black font-extrabold',
-                      actionColor: 'text-black',
+                      bg: '#D1D5DB',
+                      border: '#4B5563',
+                      titleColor: 'text-[#1F2937]',
+                      badgeBg: 'bg-[#4B5563] text-white border border-[#1F2937]',
+                      boxBg: 'bg-white/90 border-[#4B5563]/40',
+                      labelColor: 'text-[#374151]',
+                      valueColor: 'text-[#1F2937] font-extrabold',
+                      actionColor: 'text-[#1F2937]',
                     }
                   : isEligible
                   ? {
@@ -6285,12 +6297,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="flex items-center gap-2">
                         <RotateCcw className="w-4 h-4 text-amber-800" />
                         <h4 className="text-xs font-extrabold text-amber-950 uppercase tracking-wider">
-                          Section A: Previous Hijri Year ({prevHijriYear})
+                          PHY ({prevHijriYear})
                         </h4>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200 text-amber-900 border border-amber-400">
-                          Assignment History
-                        </span>
                       </div>
+                      <span
+                        style={{ backgroundColor: '#F2C94C', borderColor: '#B8860B', color: '#8B0000' }}
+                        className="px-2.5 py-0.5 rounded-md text-[11px] font-bold border shrink-0"
+                      >
+                        Islamic Holidays
+                      </span>
                     </div>
                     {prevIslEvents.length === 0 ? (
                       <div className="p-4 bg-white/70 border border-dashed border-amber-200 rounded-xl text-center text-xs text-amber-800/70 italic">
@@ -6321,12 +6336,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-purple-800" />
                         <h4 className="text-xs font-extrabold text-purple-950 uppercase tracking-wider">
-                          Section B: Current Hijri Year ({curHijriYear})
+                          CHY ({curHijriYear})
                         </h4>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-200 text-purple-900 border border-purple-400">
-                          Current Hijri Year
-                        </span>
                       </div>
+                      <span
+                        style={{ backgroundColor: '#F2C94C', borderColor: '#B8860B', color: '#8B0000' }}
+                        className="px-2.5 py-0.5 rounded-md text-[11px] font-bold border shrink-0"
+                      >
+                        Islamic Holidays
+                      </span>
                     </div>
                     {curIslEvents.length === 0 ? (
                       <div className="p-4 bg-white/70 border border-dashed border-purple-200 rounded-xl text-center text-xs text-purple-800/70 italic">
