@@ -28,6 +28,11 @@ import {
   getFinancialYearDateRange,
 } from '../../utils/leaveCalculations';
 import {
+  getAuthoritativeDaysOnDuty,
+  getAuthoritativeEmployeeCategory,
+  calculateOverdueDays,
+} from '../../utils/employeeStatusUtils';
+import {
   calculateCalendarDuration,
   calculateTotalService,
   calculateEmployeeServiceDays,
@@ -594,22 +599,18 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   // Helper to compute Days on Duty for an employee
   const getDaysOnDuty = useCallback(
     (emp: Employee): number => {
-      return getAuthoritativeDutyStatusInfo(emp).daysOnDuty;
+      return getAuthoritativeDaysOnDuty(emp, allCombinedLeaveRecords as any, allClosures);
     },
-    [getAuthoritativeDutyStatusInfo]
+    [allCombinedLeaveRecords, allClosures]
   );
 
-  // Helper to check if employee is currently On Leave
+  // Helper to check if employee is currently On Leave or Overdue
   const isEmployeeOnLeave = useCallback(
     (emp: Employee): boolean => {
-      const duty = emp.dutyStatus || (emp.employeeStatus as string);
-      if (duty === 'On Leave' || duty === 'Overdue') {
-        return true;
-      }
-      const info = getAuthoritativeDutyStatusInfo(emp);
-      return info.isOnLeave || info.isOverdue;
+      const cat = getAuthoritativeEmployeeCategory(emp, allCombinedLeaveRecords as any, allClosures);
+      return cat === 'On Leave' || cat === 'Overdue';
     },
-    [getAuthoritativeDutyStatusInfo]
+    [allCombinedLeaveRecords, allClosures]
   );
 
   // Helper to inspect AL, CL, SL quota status for an employee

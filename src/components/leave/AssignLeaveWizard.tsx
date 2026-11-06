@@ -39,6 +39,11 @@ import {
   isQuotaBasedLeaveType,
 } from '../../utils/leaveCalculations';
 import {
+  calculateOverdueDays,
+  getAuthoritativeDaysOnDuty,
+  getAuthoritativeEmployeeCategory,
+} from '../../utils/employeeStatusUtils';
+import {
   calculateEmployeeServiceDays,
   calculateTotalService,
   checkLeaveServiceEligibility,
@@ -1478,14 +1483,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const overdueLeave = overdueLeaves[0];
       const rec = overdueLeave.rawRec;
 
-      const dateForDisplay = rec?.leaveEndDate || rec?.expectedReturnDate || overdueLeave.endDate;
+      const dateForDisplay = rec?.expectedReturnDate || rec?.leaveEndDate || overdueLeave.endDate;
       const expectedReturnDateDisplay = formatDateToDDMonYYYY(dateForDisplay) || formatDate(dateForDisplay) || overdueLeave.endDate;
 
-      // Overdue Days calculation: current date - leave end date
-      const endObj = new Date(overdueLeave.endDate);
-      const todayObj = new Date(todayIso);
-      const diffTime = todayObj.getTime() - endObj.getTime();
-      const overdueDays = Math.max(1, Math.floor(diffTime / (1000 * 3600 * 24)));
+      // Section 4 Overdue Days calculation: Current Date - Expected Return Date (excluding Expected Return Date)
+      const overdueDays = calculateOverdueDays(rec?.expectedReturnDate || overdueLeave.endDate, todayIso);
 
       return {
         isOnLeave: false,
@@ -1522,6 +1524,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       }
     });
 
+    let lastReturnDateDisplay = 'N/A';
     if (closedReturnDates.length > 0) {
       closedReturnDates.sort((a, b) => {
         const isoA = parseDateToISO(a) || a;
@@ -1530,44 +1533,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       });
 
       const lastReturnIso = parseDateToISO(closedReturnDates[0]) || closedReturnDates[0];
-      const lastReturnDateDisplay = formatDateToDDMonYYYY(lastReturnIso) || lastReturnIso;
-
-      // Inclusive calculation: Days on Duty = Current Date - Last Return Date + 1
-      const retObj = new Date(lastReturnIso);
-      const todayObj = new Date(todayIso);
-      const diffTime = todayObj.getTime() - retObj.getTime();
-      const diffDays = Math.floor(diffTime / (1000 * 3600 * 24));
-      const daysOnDuty = Math.max(0, diffDays + 1);
-
-      return {
-        isOnLeave: false,
-        isOverdue: false,
-        lastReturnDateDisplay,
-        daysOnDutyDisplay: `${daysOnDuty} Days`,
-        expectedReturnDateDisplay: 'N/A',
-        remainingLeaveDays: 0,
-        overdueDays: 0,
-      };
+      lastReturnDateDisplay = formatDateToDDMonYYYY(lastReturnIso) || lastReturnIso;
     }
 
-    // Fallback if no previous closed leave
-    let fallbackDaysOnDuty = 'N/A';
-    if (selectedEmployee?.joiningDate) {
-      const joinIso = parseDateToISO(selectedEmployee.joiningDate);
-      if (joinIso && joinIso <= todayIso) {
-        const joinObj = new Date(joinIso);
-        const todayObj = new Date(todayIso);
-        const diffTime = todayObj.getTime() - joinObj.getTime();
-        const diffDays = Math.floor(diffTime / (1000 * 3600 * 24)) + 1;
-        fallbackDaysOnDuty = `${Math.max(0, diffDays)} Days`;
-      }
-    }
+    // Section 1.2: Calculate Days on Duty using Actual Return Date through Current Date inclusive
+    const daysOnDuty = selectedEmployee
+      ? getAuthoritativeDaysOnDuty(selectedEmployee, allLeaveRecords, employeeClosures, todayIso)
+      : 0;
 
     return {
       isOnLeave: false,
       isOverdue: false,
-      lastReturnDateDisplay: 'N/A',
-      daysOnDutyDisplay: fallbackDaysOnDuty,
+      lastReturnDateDisplay,
+      daysOnDutyDisplay: `${daysOnDuty} Days`,
       expectedReturnDateDisplay: 'N/A',
       remainingLeaveDays: 0,
       overdueDays: 0,

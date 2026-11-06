@@ -3,8 +3,13 @@ import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Farm, LeaveRecord, LeaveClosure, MainNavModule } from '../types';
-import { getAuthoritativeLeaveStatus } from '../utils/leaveCalculations';
-import { formatDate, parseDateToISO, getRecordActualLeaveEndDate } from '../utils/dateUtils';
+import { formatDate } from '../utils/dateUtils';
+import {
+  calculateDashboardSummaryCounts,
+  getAuthoritativeEmployeeCategory,
+  getUnclosedOverdueTransactions,
+  isEmployeeActive,
+} from '../utils/employeeStatusUtils';
 import {
   Building2,
   Users,
@@ -13,74 +18,11 @@ import {
   UserCheck,
   Clock,
   RotateCcw,
-  User,
 } from 'lucide-react';
 
 interface DashboardProps {
   onNavigate: (module: MainNavModule, subTab?: string) => void;
 }
-
-/**
- * Determine the authoritative operational status for an active employee.
- * Rules:
- * 1. Only active employees can be classified into On Duty, On Leave, or Overdue.
- * 2. Overdue: Has an open leave record past expected return date without return closure.
- * 3. On Leave: Has an active open leave assignment without return closure.
- * 4. On Duty: No open active/overdue leave records (or return closure completed).
- */
-const getEmployeeOperationalCategory = (
-  emp: Employee,
-  leaveRecords: LeaveRecord[],
-  closures: LeaveClosure[],
-  todayStr: string
-): 'Overdue' | 'On Leave' | 'On Duty' | 'Inactive' => {
-  const isActive =
-    (emp.employeeStatus === 'Active' || emp.employmentStatus === 'Active') &&
-    emp.employeeStatus !== 'Inactive' &&
-    emp.employmentStatus !== 'Inactive';
-
-  if (!isActive) return 'Inactive';
-
-  const empRecords = leaveRecords.filter((r) => r.employeeId === emp.employeeId);
-  const openRecords = empRecords.filter((r) => {
-    const st = (r.status || '').trim();
-    if (st === 'Cancelled' || st === 'Rejected' || st === 'Returned' || st === 'Closed') return false;
-    if (closures.some((c) => c.leaveId === r.leaveId)) return false;
-    return true;
-  });
-
-  const hasOverdue = openRecords.some((r) => getAuthoritativeLeaveStatus(r, closures, todayStr) === 'Overdue');
-  if (hasOverdue) return 'Overdue';
-
-  const hasActive = openRecords.some((r) => getAuthoritativeLeaveStatus(r, closures, todayStr) === 'Active');
-  if (hasActive) return 'On Leave';
-
-  return 'On Duty';
-};
-
-/**
- * Calculates dynamic Leave Status for an unclosed leave record based on current date rules:
- * A. Scheduled: Current date < Leave Start Date
- * B. Active: Current date between Leave Start Date and scheduled Leave End Date (inclusive)
- * C. Overdue: Current date > scheduled Leave End Date
- */
-const calculateUnclosedLeaveStatus = (
-  rec: LeaveRecord,
-  todayIso: string
-): 'Scheduled' | 'Active' | 'Overdue' => {
-  const startIso = parseDateToISO(rec.leaveStartDate);
-  const endIso = getRecordActualLeaveEndDate(rec);
-
-  if (!startIso) return 'Active';
-
-  if (todayIso < startIso) {
-    return 'Scheduled';
-  }
-  if (endIso && todayIso > endIso) {
-    return 'Overdue';
-  }
-  return 'Active';
-};
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const { userProfile, assignedFarm } = useAuth();
@@ -161,66 +103,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   };
 
   // Filter ONLY Active employees for On Duty, On Leave, and Overdue classification
-  const activeEmployees = employees.filter(
-    (e) =>
-      (e.employeeStatus === 'Active' || e.employmentStatus === 'Active') &&
-      e.employeeStatus !== 'Inactive' &&
-      e.employmentStatus !== 'Inactive'
-  );
+  const activeEmployees = employees.filter(isEmployeeActive);
 
-  const activeEmployeeCounts = activeEmployees.reduce(
-    (acc, emp) => {
-      const cat = getEmployeeOperationalCategory(emp, leaveRecords, allClosures, todayStr);
-      if (cat === 'On Duty') acc.onDuty++;
-      else if (cat === 'On Leave') acc.onLeave++;
-      else if (cat === 'Overdue') acc.overdue++;
-      return acc;
-    },
-    { onDuty: 0, onLeave: 0, overdue: 0 }
-  );
+  // Authoritative Summary Counts calculated from complete dataset (Section 6)
+  const summaryCounts = calculateDashboardSummaryCounts(employees, leaveRecords, allClosures, todayStr);
+  const totalEmployees = summaryCounts.activeStaff;
+  const onDutyCount = summaryCounts.onDuty;
+  const onLeaveCount = summaryCounts.onLeave;
+  const overdueCount = summaryCounts.overdue;
 
-  const totalEmployees = activeEmployees.length;
-  const onDutyCount = activeEmployeeCounts.onDuty;
-  const onLeaveCount = activeEmployeeCounts.onLeave;
-  const overdueCount = activeEmployeeCounts.overdue;
+  // Unclosed Overdue Transactions for "Leaves without Closure Overview" section (Section 5)
+  const unclosedOverdueItems = getUnclosedOverdueTransactions(leaveRecords, allClosures, employees, todayStr);
 
-  // Derive Unclosed Leave Records for "Leaves without Closure Overview" section
-  // Includes Scheduled, Active, and Overdue leave transactions that do NOT have a corresponding Leave Closure record.
-  const unclosedLeaveRecords = leaveRecords
-    .filter((r) => {
-      const st = (r.status || '').trim();
-      if (st === 'Cancelled' || st === 'Rejected' || st === 'Returned' || st === 'Closed') return false;
-      // Exclude if a Leave Closure record exists for this leave transaction
-      const hasClosureRecord = allClosures.some(
-        (c) => c.leaveId === r.leaveId || (c as any).recordId === r.leaveId
-      );
-      if (hasClosureRecord) return false;
-
-      const emp = employees.find((e) => e.employeeId === r.employeeId);
-      if (
-        emp &&
-        (emp.employeeStatus === 'Inactive' || emp.employmentStatus === 'Inactive')
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .map((r) => {
-      const liveSt = calculateUnclosedLeaveStatus(r, todayStr);
-      return {
-        record: r,
-        liveStatus: liveSt,
-      };
-    })
-    .sort((a, b) => {
-      const statusOrder: Record<string, number> = { Overdue: 1, Active: 2, Scheduled: 3 };
-      const orderA = statusOrder[a.liveStatus] || 4;
-      const orderB = statusOrder[b.liveStatus] || 4;
-      if (orderA !== orderB) return orderA - orderB;
-      return (b.record.leaveStartDate || '').localeCompare(a.record.leaveStartDate || '');
-    });
-
-  // Calculate Leave End Date for Overview Table (Day before Expected Return or explicit end date)
+  // Calculate Leave End Date for Overview Table
   const getLeaveEndDateDisplay = (rec: LeaveRecord) => {
     if ((rec as any).leaveEndDate) return formatDate((rec as any).leaveEndDate);
     if (rec.expectedReturnDate) {
@@ -358,7 +253,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             const farmActiveEmployees = activeEmployees.filter((e) => e.farm === farm.farmId);
             const farmCounts = farmActiveEmployees.reduce(
               (acc, emp) => {
-                const cat = getEmployeeOperationalCategory(emp, leaveRecords, allClosures, todayStr);
+                const cat = getAuthoritativeEmployeeCategory(emp, leaveRecords, allClosures, todayStr);
                 if (cat === 'On Duty') acc.onDuty++;
                 else if (cat === 'On Leave') acc.onLeave++;
                 else if (cat === 'Overdue') acc.overdue++;
@@ -446,11 +341,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                 <th className="px-4 py-3">Leave Start Date</th>
                 <th className="px-4 py-3">Leave End Date</th>
                 <th className="px-4 py-3 text-center">Total Leave Days</th>
+                <th className="px-4 py-3 text-center text-rose-700 font-extrabold">Overdue Days</th>
                 <th className="px-4 py-3 text-center">Leave Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
-              {unclosedLeaveRecords.map(({ record: l, liveStatus }) => {
+              {unclosedOverdueItems.map(({ record: l, overdueDays }) => {
                 const emp = employees.find((e) => e.employeeId === l.employeeId);
                 const empName = l.employeeName || emp?.employeeName || l.employeeId;
                 const farmName = getFarmDisplayName(l.farmId || emp?.farm);
@@ -466,26 +362,21 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                     <td className="px-4 py-3 font-mono font-bold text-center text-slate-900">
                       {l.totalLeaveDays} Days
                     </td>
+                    <td className="px-4 py-3 font-mono font-extrabold text-center text-rose-600">
+                      {overdueDays} {overdueDays === 1 ? 'Day' : 'Days'}
+                    </td>
                     <td className="px-4 py-3 text-center">
-                      <span
-                        className={`inline-block px-2.5 py-1 rounded-md text-[11px] font-bold border ${
-                          liveStatus === 'Overdue'
-                            ? 'bg-rose-50 text-rose-700 border-rose-200'
-                            : liveStatus === 'Scheduled'
-                            ? 'bg-blue-50 text-blue-700 border-blue-200'
-                            : 'bg-amber-50 text-amber-700 border-amber-200'
-                        }`}
-                      >
-                        {liveStatus}
+                      <span className="inline-block px-2.5 py-1 rounded-md text-[11px] font-bold border bg-rose-50 text-rose-700 border-rose-200">
+                        Overdue
                       </span>
                     </td>
                   </tr>
                 );
               })}
-              {unclosedLeaveRecords.length === 0 && (
+              {unclosedOverdueItems.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-xs text-slate-400 italic">
-                    No leave records without closure found.
+                  <td colSpan={8} className="py-8 text-center text-xs text-slate-400 italic">
+                    No overdue leave records without closure found.
                   </td>
                 </tr>
               )}
