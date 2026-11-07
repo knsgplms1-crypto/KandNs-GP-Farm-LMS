@@ -348,40 +348,6 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
             Joining: <span className="font-mono text-slate-700">{formatDate(employee.joiningDate)}</span>
           </p>
         </div>
-
-        {/* Legend pills showing the exact centralized color system */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          {([
-            { key: 'P', label: 'P (Present)' },
-            { key: 'A', label: 'A (Absent)' },
-            { key: 'OD', label: 'OD (Out Duty)' },
-            { key: 'TRF', label: 'TRF (Transferred)' },
-            { key: 'RES', label: 'RES (Resigned)' },
-            { key: 'LFT', label: 'LFT (Left)' },
-            { key: 'AL', label: 'AL' },
-            { key: 'CL', label: 'CL' },
-            { key: 'SL', label: 'SL' },
-            { key: 'LWP', label: 'LWP' },
-            { key: 'MO', label: 'MO' },
-            { key: 'GL_GAZETTED', label: 'GL (Gazetted)' },
-            { key: 'GL_ISLAMIC', label: 'GL (Islamic)' },
-          ] as const).map((item) => {
-            const conf = effectiveColors[item.key];
-            return (
-              <span
-                key={item.key}
-                style={{
-                  backgroundColor: conf.bgColor,
-                  color: conf.textColor,
-                  borderColor: conf.borderColor,
-                }}
-                className="px-2 py-0.5 rounded-md font-bold border shadow-2xs select-none"
-              >
-                {item.label}
-              </span>
-            );
-          })}
-        </div>
       </div>
 
       {/* Helper instruction notice */}
