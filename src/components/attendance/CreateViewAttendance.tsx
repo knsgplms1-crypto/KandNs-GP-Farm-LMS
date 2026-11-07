@@ -333,100 +333,25 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     return getEffectiveCalendarCardColors(cardColors);
   }, [cardColors]);
 
-  // Modern, card-style Monthly Attendance Summary items (12 items)
+  // Card-style Monthly Attendance Summary items (12 items) in exact sequence with uniform Dark Red styling
   const summaryCardItems = useMemo(() => {
-    const colA = effectiveColors['A'] || DEFAULT_CALENDAR_CARD_COLORS.A;
-    const colP = effectiveColors['P'] || DEFAULT_CALENDAR_CARD_COLORS.P;
-    const colOD = effectiveColors['OD'] || DEFAULT_CALENDAR_CARD_COLORS.OD;
-    const colAL = effectiveColors['AL'] || DEFAULT_CALENDAR_CARD_COLORS.AL;
-    const colCL = effectiveColors['CL'] || DEFAULT_CALENDAR_CARD_COLORS.CL;
-    const colSL = effectiveColors['SL'] || DEFAULT_CALENDAR_CARD_COLORS.SL;
-    const colMO = effectiveColors['MO'] || DEFAULT_CALENDAR_CARD_COLORS.MO;
-    const colGL = effectiveColors['GL_GAZETTED'] || DEFAULT_CALENDAR_CARD_COLORS.GL_GAZETTED;
-    const colLWP = effectiveColors['LWP'] || DEFAULT_CALENDAR_CARD_COLORS.LWP;
+    const DARK_RED = '#8B0000';
 
     return [
-      // ROW 1 — FOUR CARDS: Absent, P, OD, MO
-      {
-        id: 'absent',
-        label: 'Absent',
-        value: summaryValues.absent,
-        textColor: colA.bgColor || '#dc2626',
-      },
-      {
-        id: 'p',
-        label: 'P',
-        value: summaryValues.p,
-        textColor: colP.bgColor || '#065f46',
-      },
-      {
-        id: 'od',
-        label: 'OD',
-        value: summaryValues.od,
-        textColor: colOD.borderColor || '#059669',
-      },
-      {
-        id: 'mo',
-        label: 'MO',
-        value: summaryValues.mo,
-        textColor: colMO.borderColor || '#db2777',
-      },
-
-      // ROW 2 — FOUR CARDS: AL, CL, SL, GL
-      {
-        id: 'al',
-        label: 'AL',
-        value: summaryValues.al,
-        textColor: colAL.borderColor || '#facc15',
-      },
-      {
-        id: 'cl',
-        label: 'CL',
-        value: summaryValues.cl,
-        textColor: colCL.borderColor || '#ea580c',
-      },
-      {
-        id: 'sl',
-        label: 'SL',
-        value: summaryValues.sl,
-        textColor: colSL.borderColor || '#0284c7',
-      },
-      {
-        id: 'gl',
-        label: 'GL',
-        value: summaryValues.gl,
-        textColor: colGL.bgColor || '#78350f',
-      },
-
-      // ROW 3 — FOUR CARDS: LWP, Working Days, Days Worked, Com
-      {
-        id: 'lwp',
-        label: 'LWP',
-        value: summaryValues.lwp,
-        textColor: colLWP.borderColor || '#64748b',
-      },
-      {
-        id: 'workingDays',
-        label: 'Working Days',
-        value: summaryValues.workingDays,
-        textColor: '#1e293b',
-        borderColor: '#1e293b',
-      },
-      {
-        id: 'daysWorked',
-        label: 'Days Worked',
-        value: summaryValues.daysWorked,
-        textColor: '#0f172a',
-      },
-      {
-        id: 'com',
-        label: 'Com',
-        value: summaryValues.com,
-        textColor: '#4f46e5',
-        borderColor: '#1e293b',
-      },
+      { id: 'absent', label: 'Absent', value: summaryValues.absent, color: DARK_RED },
+      { id: 'p', label: 'P', value: summaryValues.p, color: DARK_RED },
+      { id: 'od', label: 'OD', value: summaryValues.od, color: DARK_RED },
+      { id: 'mo', label: 'MO', value: summaryValues.mo, color: DARK_RED },
+      { id: 'al', label: 'AL', value: summaryValues.al, color: DARK_RED },
+      { id: 'cl', label: 'CL', value: summaryValues.cl, color: DARK_RED },
+      { id: 'sl', label: 'SL', value: summaryValues.sl, color: DARK_RED },
+      { id: 'gl', label: 'GL', value: summaryValues.gl, color: DARK_RED },
+      { id: 'lwp', label: 'LWP', value: summaryValues.lwp, color: DARK_RED },
+      { id: 'workingDays', label: 'Working Days', value: summaryValues.workingDays, color: DARK_RED },
+      { id: 'daysWorked', label: 'Days Worked', value: summaryValues.daysWorked, color: DARK_RED },
+      { id: 'com', label: 'Com', value: summaryValues.com, color: DARK_RED },
     ];
-  }, [effectiveColors, summaryValues]);
+  }, [summaryValues]);
 
   // Filtered employees for dropdown search
   const filteredEmployeesForDropdown = useMemo(() => {
@@ -1524,90 +1449,28 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-3 sm:space-y-3.5">
-                  {/* ROW 1 — FOUR CARDS: Absent, P, OD, MO */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
-                    {summaryCardItems.slice(0, 4).map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          backgroundColor: '#FFFFFF',
-                          borderColor: item.borderColor || item.textColor,
-                        }}
-                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
+                <div className="flex flex-wrap items-stretch gap-2.5 sm:gap-3.5 pt-1 pb-1">
+                  {summaryCardItems.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        borderColor: item.color,
+                        color: item.color,
+                      }}
+                      className="rounded-2xl border-2 px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 flex-initial min-w-[75px] sm:min-w-[88px]"
+                    >
+                      <span
+                        className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all text-[#8B0000]"
+                        aria-label={`${item.label}: ${item.value}`}
                       >
-                        <span
-                          className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
-                          style={{ color: item.textColor }}
-                          aria-label={`${item.label}: ${item.value}`}
-                        >
-                          {item.value}
-                        </span>
-                        <span
-                          className="text-xs sm:text-sm font-bold tracking-tight mt-1.5"
-                          style={{ color: item.textColor }}
-                        >
-                          {item.label}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* ROW 2 — FOUR CARDS: AL, CL, SL, GL */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
-                    {summaryCardItems.slice(4, 8).map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          backgroundColor: '#FFFFFF',
-                          borderColor: item.borderColor || item.textColor,
-                        }}
-                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
-                      >
-                        <span
-                          className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
-                          style={{ color: item.textColor }}
-                          aria-label={`${item.label}: ${item.value}`}
-                        >
-                          {item.value}
-                        </span>
-                        <span
-                          className="text-xs sm:text-sm font-bold tracking-tight mt-1.5"
-                          style={{ color: item.textColor }}
-                        >
-                          {item.label}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* ROW 3 — FOUR CARDS: LWP, Working Days, Days Worked, Com */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
-                    {summaryCardItems.slice(8, 12).map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          backgroundColor: '#FFFFFF',
-                          borderColor: item.borderColor || item.textColor,
-                        }}
-                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
-                      >
-                        <span
-                          className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
-                          style={{ color: item.textColor }}
-                          aria-label={`${item.label}: ${item.value}`}
-                        >
-                          {item.value}
-                        </span>
-                        <span
-                          className="text-xs sm:text-sm font-bold tracking-tight mt-1.5"
-                          style={{ color: item.textColor }}
-                        >
-                          {item.label}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                        {item.value}
+                      </span>
+                      <span className="text-xs sm:text-sm font-bold tracking-tight mt-1.5 whitespace-nowrap text-[#8B0000]">
+                        {item.label}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
