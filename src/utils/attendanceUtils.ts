@@ -8,6 +8,7 @@ import {
   IslamicHolidayEvent,
   AttendanceRecord,
   DailyAttendanceStatus,
+  MonthlyAttendanceSummary,
 } from '../types';
 import { formatDate } from './dateUtils';
 import { getMonthlyOffDisplayName } from './monthlyOffUtils';
@@ -905,6 +906,151 @@ export function calculateMonthlyAttendanceSummary(resolvedDays: ResolvedAttendan
     islamicCount,
     beforeJoiningCount,
     unmarkedCount,
+  };
+}
+
+/**
+ * Calculates Excel-style Com value:
+ * =IF((ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
+ */
+export function calculateAttendanceCom(
+  daysWorked: number,
+  absent: number,
+  al: number,
+  cl: number,
+  sl: number
+): number {
+  const dw = Number(daysWorked) || 0;
+  const ab = Number(absent) || 0;
+  const leaves = (Number(al) || 0) + (Number(cl) || 0) + (Number(sl) || 0);
+
+  // In Excel: ROUNDDOWN((DaysWorked+Absent)/7, 0)
+  const part1 = Math.floor((dw + ab) / 7);
+  // In Excel: ROUNDDOWN((AL+CL+SL)/6, 0)
+  const part2 = Math.floor(leaves / 6);
+
+  const rawCom = part1 - part2 - ab;
+  return rawCom <= 0 ? 0 : rawCom;
+}
+
+/**
+ * Calculates authoritative Monthly Attendance Summary (12 values) based on the monthly attendance calendar cards.
+ * Values:
+ * 1. Absent: Total number of calendar cards with Short Code "A"
+ * 2. P: Total number of calendar cards with Short Code "P"
+ * 3. OD: Total number of calendar cards with Short Code "OD"
+ * 4. AL: Total number of calendar cards with Short Code "AL"
+ * 5. CL: Total number of calendar cards with Short Code "CL"
+ * 6. SL: Total number of calendar cards with Short Code "SL"
+ * 7. MO: Total number of calendar cards with Short Code "MO"
+ * 8. GL: Total number of calendar cards with Short Code "GL"
+ * 9. LWP: Total number of calendar cards with Short Code "LWP"
+ * 10. Working Days: Total number of calendar days in the selected month of the selected FY
+ * 11. DaysWorked: P + OD + AL + CL + SL + MO + GL (Excel-style arithmetic, excluding LWP and Absent)
+ * 12. Com: =IF((ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
+ */
+export function calculateAttendanceSummaryFromCalendar(params: {
+  year: number;
+  monthNumber: number;
+  employee: Employee;
+  leaveRecords: LeaveRecord[];
+  combinedTransactions?: CombinedLeaveTransaction[];
+  leaveTypes: LeaveType[];
+  holidayEvents?: GazettedHolidayEvent[];
+  islamicEvents?: IslamicHolidayEvent[];
+  manualAttendance: Record<string, string>;
+}): MonthlyAttendanceSummary {
+  const {
+    year,
+    monthNumber,
+    employee,
+    leaveRecords,
+    combinedTransactions = [],
+    leaveTypes,
+    holidayEvents = [],
+    islamicEvents = [],
+    manualAttendance = {},
+  } = params;
+
+  // 1. Working Days = Total calendar days in the selected month of the selected FY
+  const workingDays = getDaysInMonth(year, monthNumber);
+
+  // 2. Resolve each calendar day exactly once
+  const { days } = getCalendarDaysForMonth(year, monthNumber);
+
+  let absent = 0;
+  let p = 0;
+  let od = 0;
+  let al = 0;
+  let cl = 0;
+  let sl = 0;
+  let mo = 0;
+  let gl = 0;
+  let lwp = 0;
+
+  for (const day of days) {
+    const resolved = resolveDateAttendanceStatus({
+      dateStr: day.dateStr,
+      employee,
+      leaveRecords,
+      combinedTransactions,
+      leaveTypes,
+      holidayEvents,
+      islamicEvents,
+      manualAttendance,
+    });
+
+    switch (resolved.displayCode) {
+      case 'A':
+        absent++;
+        break;
+      case 'P':
+        p++;
+        break;
+      case 'OD':
+        od++;
+        break;
+      case 'AL':
+        al++;
+        break;
+      case 'CL':
+        cl++;
+        break;
+      case 'SL':
+        sl++;
+        break;
+      case 'MO':
+        mo++;
+        break;
+      case 'GL':
+        gl++;
+        break;
+      case 'LWP':
+        lwp++;
+        break;
+    }
+  }
+
+  // 3. DaysWorked = P + OD + AL + CL + SL + MO + GL
+  const daysWorked = p + od + al + cl + sl + mo + gl;
+
+  // 4. Com formula:
+  // =IF((ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
+  const com = calculateAttendanceCom(daysWorked, absent, al, cl, sl);
+
+  return {
+    absent,
+    p,
+    od,
+    al,
+    cl,
+    sl,
+    mo,
+    gl,
+    lwp,
+    workingDays,
+    daysWorked,
+    com,
   };
 }
 

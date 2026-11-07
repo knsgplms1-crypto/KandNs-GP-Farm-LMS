@@ -358,6 +358,7 @@
         "year": { "type": "number" },
         "status": { "type": "string", "enum": ["Pending Finalization", "Finalized"] },
         "manualAttendance": { "type": "object" },
+        "monthlySummary": { "type": "object" },
         "createdDate": { "type": "string" },
         "createdBy": { "type": "string" },
         "lastModified": { "type": "string" },

@@ -11,6 +11,7 @@ import {
   EmployeeQuotaSetup,
   Farm,
   AttendanceCalendarColors,
+  MonthlyAttendanceSummary,
 } from '../../types';
 import {
   FY_MONTHS,
@@ -19,6 +20,7 @@ import {
   resolveDateAttendanceStatus,
   exportAttendanceToExcel,
   calculateMonthlyAttendanceSummary,
+  calculateAttendanceSummaryFromCalendar,
   getCurrentAttendancePeriod,
 } from '../../utils/attendanceUtils';
 import { formatDate } from '../../utils/dateUtils';
@@ -273,6 +275,55 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     };
   }, [activeRecord, selectedMonth, selectedFY]);
 
+  // Calculated Monthly Attendance Summary (12 values)
+  const summaryValues = useMemo<MonthlyAttendanceSummary>(() => {
+    // If historical finalized record already has saved summary, preserve and display it directly
+    if (activeRecord?.status === 'Finalized' && activeRecord.monthlySummary) {
+      return activeRecord.monthlySummary;
+    }
+    if (!selectedEmployeeObj || !activeRecord) {
+      const daysInMo =
+        activeMonthInfo.year && activeMonthInfo.monthNumber
+          ? getDaysInMonth(activeMonthInfo.year, activeMonthInfo.monthNumber)
+          : 0;
+      return {
+        absent: 0,
+        p: 0,
+        od: 0,
+        al: 0,
+        cl: 0,
+        sl: 0,
+        mo: 0,
+        gl: 0,
+        lwp: 0,
+        workingDays: daysInMo,
+        daysWorked: 0,
+        com: 0,
+      };
+    }
+
+    return calculateAttendanceSummaryFromCalendar({
+      year: activeMonthInfo.year,
+      monthNumber: activeMonthInfo.monthNumber,
+      employee: selectedEmployeeObj,
+      leaveRecords,
+      combinedTransactions,
+      leaveTypes,
+      holidayEvents,
+      islamicEvents,
+      manualAttendance: activeRecord.manualAttendance || {},
+    });
+  }, [
+    activeRecord,
+    selectedEmployeeObj,
+    activeMonthInfo,
+    leaveRecords,
+    combinedTransactions,
+    leaveTypes,
+    holidayEvents,
+    islamicEvents,
+  ]);
+
   // Filtered employees for dropdown search
   const filteredEmployeesForDropdown = useMemo(() => {
     const term = employeeSearchTerm.trim().toLowerCase();
@@ -446,7 +497,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // Save attendance record and return to Attendance Records page upon completion
   const handleSaveAndExit = async () => {
-    if (!activeRecord) return;
+    if (!activeRecord || !selectedEmployeeObj) return;
 
     // Final duplicate check immediately before creation / saving
     const existing = checkDuplicateRecord(
@@ -466,7 +517,48 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setSavingStatus(true);
     setSaveError(null);
     try {
-      await onSaveAttendanceRecord(activeRecord);
+      // 1. Recalculate all nine attendance code counts, 2. Working Days, 3. DaysWorked, 4. Com
+      const summaryToSave = calculateAttendanceSummaryFromCalendar({
+        year: activeMonthInfo.year,
+        monthNumber: activeMonthInfo.monthNumber,
+        employee: selectedEmployeeObj,
+        leaveRecords,
+        combinedTransactions,
+        leaveTypes,
+        holidayEvents,
+        islamicEvents,
+        manualAttendance: activeRecord.manualAttendance || {},
+      });
+
+      // 5. Validate all calculated values
+      if (
+        typeof summaryToSave.absent !== 'number' ||
+        typeof summaryToSave.p !== 'number' ||
+        typeof summaryToSave.od !== 'number' ||
+        typeof summaryToSave.al !== 'number' ||
+        typeof summaryToSave.cl !== 'number' ||
+        typeof summaryToSave.sl !== 'number' ||
+        typeof summaryToSave.mo !== 'number' ||
+        typeof summaryToSave.gl !== 'number' ||
+        typeof summaryToSave.lwp !== 'number' ||
+        typeof summaryToSave.workingDays !== 'number' ||
+        typeof summaryToSave.daysWorked !== 'number' ||
+        typeof summaryToSave.com !== 'number' ||
+        isNaN(summaryToSave.com)
+      ) {
+        throw new Error('Validation failed: One or more calculated summary values are invalid.');
+      }
+
+      const nowIso = new Date().toISOString();
+      // 6. Save all 12 values permanently in the existing attendance record in Firestore
+      const recordToSave: AttendanceRecord = {
+        ...activeRecord,
+        monthlySummary: summaryToSave,
+        lastModified: nowIso,
+        lastModifiedBy: userName || 'Authorized Staff',
+      };
+
+      await onSaveAttendanceRecord(recordToSave);
       setWizardOpen(false);
       setActiveRecord(null);
       setDuplicateWarning(null);
@@ -514,9 +606,25 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     }
 
     const nowIso = new Date().toISOString();
+    let updatedSummary = activeRecord.monthlySummary;
+    if (selectedEmployeeObj) {
+      updatedSummary = calculateAttendanceSummaryFromCalendar({
+        year: activeMonthInfo.year,
+        monthNumber: activeMonthInfo.monthNumber,
+        employee: selectedEmployeeObj,
+        leaveRecords,
+        combinedTransactions,
+        leaveTypes,
+        holidayEvents,
+        islamicEvents,
+        manualAttendance: updatedManual,
+      });
+    }
+
     const updatedRecord: AttendanceRecord = {
       ...activeRecord,
       manualAttendance: updatedManual,
+      monthlySummary: updatedSummary,
       lastModified: nowIso,
       lastModifiedBy: userName || 'Authorized Staff',
     };
@@ -596,9 +704,25 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setSavingStatus(true);
 
     const nowIso = new Date().toISOString();
+    let finalizedSummary = activeRecord.monthlySummary;
+    if (selectedEmployeeObj) {
+      finalizedSummary = calculateAttendanceSummaryFromCalendar({
+        year: activeMonthInfo.year,
+        monthNumber: activeMonthInfo.monthNumber,
+        employee: selectedEmployeeObj,
+        leaveRecords,
+        combinedTransactions,
+        leaveTypes,
+        holidayEvents,
+        islamicEvents,
+        manualAttendance: activeRecord.manualAttendance || {},
+      });
+    }
+
     const finalizedRecord: AttendanceRecord = {
       ...activeRecord,
       status: 'Finalized',
+      monthlySummary: finalizedSummary,
       lastModified: nowIso,
       lastModifiedBy: userName || 'Authorized Staff',
       finalizedDate: nowIso,
@@ -1282,6 +1406,189 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 readOnly={!canEdit || activeRecord.status === 'Finalized'}
                 cardColors={cardColors}
               />
+
+              {/* NEW: Monthly Attendance Summary */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+                <div className="border-b border-slate-100 pb-3">
+                  <h3 className="font-bold text-slate-900 text-base">
+                    Monthly Attendance Summary
+                  </h3>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {/* COLUMN 1 */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Absent
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.absent}
+                        aria-label="Absent"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        P
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.p}
+                        aria-label="P"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        OD
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.od}
+                        aria-label="OD"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* COLUMN 2 */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        AL
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.al}
+                        aria-label="AL"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        CL
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.cl}
+                        aria-label="CL"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        SL
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.sl}
+                        aria-label="SL"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* COLUMN 3 */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        MO
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.mo}
+                        aria-label="MO"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        GL
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.gl}
+                        aria-label="GL"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        LWP
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.lwp}
+                        aria-label="LWP"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* COLUMN 4 */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Working Days
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.workingDays}
+                        aria-label="Working Days"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        DaysWorked
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.daysWorked}
+                        aria-label="DaysWorked"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Com
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={summaryValues.com}
+                        aria-label="Com"
+                        tabIndex={-1}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               {/* Step 2 Bottom Controls */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-end gap-3">

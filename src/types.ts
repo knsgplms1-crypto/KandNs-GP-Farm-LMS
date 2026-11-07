@@ -566,6 +566,21 @@ export type DailyAttendanceStatus =
 
 export type AttendanceFinalizeStatus = 'Pending Finalization' | 'Finalized' | 'Unfinalized';
 
+export interface MonthlyAttendanceSummary {
+  absent: number;
+  p: number;
+  od: number;
+  al: number;
+  cl: number;
+  sl: number;
+  mo: number;
+  gl: number;
+  lwp: number;
+  workingDays: number;
+  daysWorked: number;
+  com: number;
+}
+
 export interface AttendanceRecord {
   id: string; // ${employeeId}_${financialYearId}_${month}
   employeeId: string;
@@ -579,6 +594,7 @@ export interface AttendanceRecord {
   status: AttendanceFinalizeStatus;
   // Manual attendance marking for dates (YYYY-MM-DD): 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT'
   manualAttendance: Record<string, ManualAttendanceStatus | string>;
+  monthlySummary?: MonthlyAttendanceSummary;
   createdDate: string;
   createdBy: string;
   lastModified: string;
