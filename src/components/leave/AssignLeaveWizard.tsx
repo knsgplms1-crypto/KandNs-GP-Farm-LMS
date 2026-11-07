@@ -4189,52 +4189,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Wizard Progress Indicator */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-          {stepItems.map((step) => {
-            const isCompleted = currentStep > step.num;
-            const isCurrent = currentStep === step.num;
-
-            return (
-              <button
-                key={step.num}
-                type="button"
-                onClick={() => {
-                  // Only allow jumping back to previous completed steps or validated progression
-                  if (step.num < currentStep) {
-                    setCurrentStep(step.num);
-                  }
-                }}
-                disabled={step.num > currentStep}
-                className={`p-2 rounded-xl text-left transition flex items-center gap-2 ${
-                  isCurrent
-                    ? 'bg-blue-600 text-white shadow-xs font-semibold'
-                    : isCompleted
-                    ? 'bg-blue-50 text-blue-900 border border-blue-200 hover:bg-blue-100 cursor-pointer'
-                    : 'bg-slate-50 text-slate-400 border border-slate-200/60 cursor-not-allowed opacity-60'
-                }`}
-              >
-                <div
-                  className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
-                    isCurrent
-                      ? 'bg-white/20 text-white'
-                      : isCompleted
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-200 text-slate-500'
-                  }`}
-                >
-                  {isCompleted ? <Check className="w-3.5 h-3.5" /> : step.num}
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[11px] truncate block leading-tight">{step.label}</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Success Notification Banner */}
       {stepSuccess && (
         <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-start justify-between gap-3 text-xs text-emerald-800 animate-in fade-in">
