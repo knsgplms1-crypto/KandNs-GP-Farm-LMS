@@ -24,6 +24,10 @@ import {
   getCurrentAttendancePeriod,
 } from '../../utils/attendanceUtils';
 import { formatDate } from '../../utils/dateUtils';
+import {
+  getEffectiveCalendarCardColors,
+  DEFAULT_CALENDAR_CARD_COLORS,
+} from '../../utils/attendanceColorUtils';
 import { AttendanceCalendar } from './AttendanceCalendar';
 import {
   Plus,
@@ -323,6 +327,104 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     holidayEvents,
     islamicEvents,
   ]);
+
+  // Centralized effective calendar card colors for summary cards
+  const effectiveColors = useMemo(() => {
+    return getEffectiveCalendarCardColors(cardColors);
+  }, [cardColors]);
+
+  // Modern, card-style Monthly Attendance Summary items (12 items)
+  const summaryCardItems = useMemo(() => {
+    const colA = effectiveColors['A'] || DEFAULT_CALENDAR_CARD_COLORS.A;
+    const colP = effectiveColors['P'] || DEFAULT_CALENDAR_CARD_COLORS.P;
+    const colOD = effectiveColors['OD'] || DEFAULT_CALENDAR_CARD_COLORS.OD;
+    const colAL = effectiveColors['AL'] || DEFAULT_CALENDAR_CARD_COLORS.AL;
+    const colCL = effectiveColors['CL'] || DEFAULT_CALENDAR_CARD_COLORS.CL;
+    const colSL = effectiveColors['SL'] || DEFAULT_CALENDAR_CARD_COLORS.SL;
+    const colMO = effectiveColors['MO'] || DEFAULT_CALENDAR_CARD_COLORS.MO;
+    const colGL = effectiveColors['GL_GAZETTED'] || DEFAULT_CALENDAR_CARD_COLORS.GL_GAZETTED;
+    const colLWP = effectiveColors['LWP'] || DEFAULT_CALENDAR_CARD_COLORS.LWP;
+
+    return [
+      // ROW 1 — FOUR CARDS: Absent, P, OD, MO
+      {
+        id: 'absent',
+        label: 'Absent',
+        value: summaryValues.absent,
+        textColor: colA.bgColor || '#dc2626',
+      },
+      {
+        id: 'p',
+        label: 'P',
+        value: summaryValues.p,
+        textColor: colP.bgColor || '#065f46',
+      },
+      {
+        id: 'od',
+        label: 'OD',
+        value: summaryValues.od,
+        textColor: colOD.borderColor || '#059669',
+      },
+      {
+        id: 'mo',
+        label: 'MO',
+        value: summaryValues.mo,
+        textColor: colMO.borderColor || '#db2777',
+      },
+
+      // ROW 2 — FOUR CARDS: AL, CL, SL, GL
+      {
+        id: 'al',
+        label: 'AL',
+        value: summaryValues.al,
+        textColor: colAL.borderColor || '#facc15',
+      },
+      {
+        id: 'cl',
+        label: 'CL',
+        value: summaryValues.cl,
+        textColor: colCL.borderColor || '#ea580c',
+      },
+      {
+        id: 'sl',
+        label: 'SL',
+        value: summaryValues.sl,
+        textColor: colSL.borderColor || '#0284c7',
+      },
+      {
+        id: 'gl',
+        label: 'GL',
+        value: summaryValues.gl,
+        textColor: colGL.bgColor || '#78350f',
+      },
+
+      // ROW 3 — FOUR CARDS: LWP, Working Days, Days Worked, Com
+      {
+        id: 'lwp',
+        label: 'LWP',
+        value: summaryValues.lwp,
+        textColor: colLWP.borderColor || '#64748b',
+      },
+      {
+        id: 'workingDays',
+        label: 'Working Days',
+        value: summaryValues.workingDays,
+        textColor: '#1e293b',
+      },
+      {
+        id: 'daysWorked',
+        label: 'Days Worked',
+        value: summaryValues.daysWorked,
+        textColor: '#0f172a',
+      },
+      {
+        id: 'com',
+        label: 'Com',
+        value: summaryValues.com,
+        textColor: '#4f46e5',
+      },
+    ];
+  }, [effectiveColors, summaryValues]);
 
   // Filtered employees for dropdown search
   const filteredEmployeesForDropdown = useMemo(() => {
@@ -1407,185 +1509,102 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 cardColors={cardColors}
               />
 
-              {/* NEW: Monthly Attendance Summary */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-                <div className="border-b border-slate-100 pb-3">
-                  <h3 className="font-bold text-slate-900 text-base">
-                    Monthly Attendance Summary
-                  </h3>
+              {/* Monthly Attendance Summary */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3.5">
+                <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600 block">
+                      Summary
+                    </span>
+                    <h3 className="font-bold text-slate-900 text-base">
+                      Monthly Attendance Summary
+                    </h3>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {/* COLUMN 1 */}
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Absent
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.absent}
-                        aria-label="Absent"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        P
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.p}
-                        aria-label="P"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        OD
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.od}
-                        aria-label="OD"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
+                <div className="space-y-3 sm:space-y-3.5">
+                  {/* ROW 1 — FOUR CARDS: Absent, P, OD, MO */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
+                    {summaryCardItems.slice(0, 4).map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          backgroundColor: '#FFFFFF',
+                          borderColor: item.textColor,
+                        }}
+                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-xs hover:shadow-md transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
+                      >
+                        <span
+                          className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
+                          style={{ color: item.textColor }}
+                          aria-label={`${item.label}: ${item.value}`}
+                        >
+                          {item.value}
+                        </span>
+                        <span
+                          className="text-xs sm:text-sm font-bold tracking-tight mt-1.5"
+                          style={{ color: item.textColor }}
+                        >
+                          {item.label}
+                        </span>
+                      </div>
+                    ))}
                   </div>
 
-                  {/* COLUMN 2 */}
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        AL
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.al}
-                        aria-label="AL"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        CL
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.cl}
-                        aria-label="CL"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        SL
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.sl}
-                        aria-label="SL"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
+                  {/* ROW 2 — FOUR CARDS: AL, CL, SL, GL */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
+                    {summaryCardItems.slice(4, 8).map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          backgroundColor: '#FFFFFF',
+                          borderColor: item.textColor,
+                        }}
+                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-xs hover:shadow-md transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
+                      >
+                        <span
+                          className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
+                          style={{ color: item.textColor }}
+                          aria-label={`${item.label}: ${item.value}`}
+                        >
+                          {item.value}
+                        </span>
+                        <span
+                          className="text-xs sm:text-sm font-bold tracking-tight mt-1.5"
+                          style={{ color: item.textColor }}
+                        >
+                          {item.label}
+                        </span>
+                      </div>
+                    ))}
                   </div>
 
-                  {/* COLUMN 3 */}
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        MO
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.mo}
-                        aria-label="MO"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        GL
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.gl}
-                        aria-label="GL"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        LWP
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.lwp}
-                        aria-label="LWP"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* COLUMN 4 */}
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Working Days
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.workingDays}
-                        aria-label="Working Days"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        DaysWorked
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.daysWorked}
-                        aria-label="DaysWorked"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Com
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={summaryValues.com}
-                        aria-label="Com"
-                        tabIndex={-1}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center select-all cursor-default focus:outline-none"
-                      />
-                    </div>
+                  {/* ROW 3 — FOUR CARDS: LWP, Working Days, Days Worked, Com */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
+                    {summaryCardItems.slice(8, 12).map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          backgroundColor: '#FFFFFF',
+                          borderColor: item.textColor,
+                        }}
+                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-xs hover:shadow-md transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
+                      >
+                        <span
+                          className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
+                          style={{ color: item.textColor }}
+                          aria-label={`${item.label}: ${item.value}`}
+                        >
+                          {item.value}
+                        </span>
+                        <span
+                          className="text-xs sm:text-sm font-bold tracking-tight mt-1.5"
+                          style={{ color: item.textColor }}
+                        >
+                          {item.label}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>
