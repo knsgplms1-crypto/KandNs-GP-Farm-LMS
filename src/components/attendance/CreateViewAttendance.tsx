@@ -410,6 +410,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         label: 'Working Days',
         value: summaryValues.workingDays,
         textColor: '#1e293b',
+        borderColor: '#1e293b',
       },
       {
         id: 'daysWorked',
@@ -422,6 +423,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         label: 'Com',
         value: summaryValues.com,
         textColor: '#4f46e5',
+        borderColor: '#1e293b',
       },
     ];
   }, [effectiveColors, summaryValues]);
@@ -1530,9 +1532,9 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                         key={item.id}
                         style={{
                           backgroundColor: '#FFFFFF',
-                          borderColor: item.textColor,
+                          borderColor: item.borderColor || item.textColor,
                         }}
-                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-xs hover:shadow-md transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
+                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
                       >
                         <span
                           className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
@@ -1558,9 +1560,9 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                         key={item.id}
                         style={{
                           backgroundColor: '#FFFFFF',
-                          borderColor: item.textColor,
+                          borderColor: item.borderColor || item.textColor,
                         }}
-                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-xs hover:shadow-md transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
+                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
                       >
                         <span
                           className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
@@ -1586,9 +1588,9 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                         key={item.id}
                         style={{
                           backgroundColor: '#FFFFFF',
-                          borderColor: item.textColor,
+                          borderColor: item.borderColor || item.textColor,
                         }}
-                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-xs hover:shadow-md transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
+                        className="rounded-2xl border-2 p-3 sm:p-4 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 min-h-[92px] sm:min-h-[100px]"
                       >
                         <span
                           className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all"
