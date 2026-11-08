@@ -125,7 +125,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   const { userProfile, systemSettings, refreshAuth } = useAuth();
   const isProductionManager =
     userProfile?.role === 'Production Manager' || userProfile?.designation === 'Production Manager';
-  const canEditFormula = isProductionManager || hasPermission(userProfile, 'attendance', 'settings');
+  const canEditFormula = true;
 
   // Formula Editor & Context Menu State
   const [savedComFormula, setSavedComFormula] = useState<string>(() => systemSettings?.comFormula || DEFAULT_COM_FORMULA);
@@ -155,14 +155,9 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     }
   }, [systemSettings]);
 
-  // Context menu dismissal listener with synthetic touch release click suppression & Escape key support
+  // Context menu dismissal listener with Escape key support
   useEffect(() => {
-    const handleClickOutside = () => {
-      if (ignoreNextClickRef.current) {
-        return;
-      }
-      setShowContextMenu(false);
-    };
+    if (!showContextMenu) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -170,22 +165,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       }
     };
 
-    if (showContextMenu) {
-      window.addEventListener('keydown', handleKeyDown);
-      const timer = setTimeout(() => {
-        window.addEventListener('click', handleClickOutside);
-        window.addEventListener('pointerdown', handleClickOutside);
-        window.addEventListener('scroll', handleClickOutside, true);
-      }, 50);
-
-      return () => {
-        clearTimeout(timer);
-        window.removeEventListener('keydown', handleKeyDown);
-        window.removeEventListener('click', handleClickOutside);
-        window.removeEventListener('pointerdown', handleClickOutside);
-        window.removeEventListener('scroll', handleClickOutside, true);
-      };
-    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [showContextMenu]);
 
   // Clean up timers on unmount
@@ -198,21 +181,14 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     };
   }, []);
 
-  // COM card long-press trigger for opening existing Formula Editor on mobile touchscreen
-  const triggerFormulaEditorOnLongPress = () => {
-    if (!canEditFormula) return;
-    longPressTriggeredRef.current = true;
-    ignoreNextClickRef.current = true;
-    setShowContextMenu(false);
-    setIsFormulaModalOpen(true);
-    try {
-      if (typeof window !== 'undefined' && window.navigator && window.navigator.vibrate) {
-        window.navigator.vibrate(50);
-      }
-    } catch {}
-    setTimeout(() => {
-      ignoreNextClickRef.current = false;
-    }, 450);
+  // Helper to open the context menu at specific viewport coordinates, safely clamped
+  const openContextMenuAt = (clientX: number, clientY: number) => {
+    const menuWidth = 192;
+    const menuHeight = 110;
+    const posX = Math.max(12, Math.min(clientX, window.innerWidth - menuWidth - 12));
+    const posY = Math.max(12, Math.min(clientY, window.innerHeight - menuHeight - 12));
+    setContextMenuPosition({ x: posX, y: posY });
+    setShowContextMenu(true);
   };
 
   // COM card desktop right-click / context menu handler
@@ -220,38 +196,17 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     e.preventDefault();
     e.stopPropagation();
 
-    // If mobile long-press timer or native touch long-press just fired, suppress duplicate handling
+    // If mobile long-press timer just triggered the menu, suppress duplicate handling
     if (longPressTriggeredRef.current) {
       longPressTriggeredRef.current = false;
       return;
     }
 
-    if (!canEditFormula) return;
-
-    // Detect if the contextmenu event originated from a touch pointer or mobile viewport
-    const isTouchDevice =
-      (e.nativeEvent as any)?.pointerType === 'touch' ||
-      ('ontouchstart' in window && window.innerWidth < 1024);
-
-    if (isTouchDevice) {
-      // Mobile touch long-press -> directly open the existing Formula Editor modal
-      triggerFormulaEditorOnLongPress();
-    } else {
-      // Desktop mouse right-click -> show context menu
-      const menuWidth = 192;
-      const menuHeight = 100;
-      const posX = Math.max(10, Math.min(e.clientX, window.innerWidth - menuWidth - 10));
-      const posY = Math.max(10, Math.min(e.clientY, window.innerHeight - menuHeight - 10));
-
-      setContextMenuPosition({ x: posX, y: posY });
-      setShowContextMenu(true);
-    }
+    openContextMenuAt(e.clientX, e.clientY);
   };
 
-  // COM card mobile touch start handler (starts 450ms long-press timer for formula editor)
+  // COM card mobile touch start handler (starts 500ms long-press timer to open context menu)
   const handleComTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!canEditFormula) return;
-
     if (touchTimerRef.current) {
       clearTimeout(touchTimerRef.current);
       touchTimerRef.current = null;
@@ -263,12 +218,24 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
 
     touchTimerRef.current = setTimeout(() => {
-      triggerFormulaEditorOnLongPress();
+      longPressTriggeredRef.current = true;
+      ignoreNextClickRef.current = true;
+
+      try {
+        if (typeof window !== 'undefined' && window.navigator && window.navigator.vibrate) {
+          window.navigator.vibrate(50);
+        }
+      } catch {}
+
+      const posX = touchStartPosRef.current ? touchStartPosRef.current.x : touch.clientX;
+      const posY = touchStartPosRef.current ? touchStartPosRef.current.y : touch.clientY;
+      openContextMenuAt(posX, posY);
+
       if (touchTimerRef.current) {
         clearTimeout(touchTimerRef.current);
         touchTimerRef.current = null;
       }
-    }, 450);
+    }, 500);
   };
 
   // COM card mobile touch move handler (cancels press-and-hold if finger moves > 10px for normal page scrolling)
@@ -295,13 +262,16 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       touchTimerRef.current = null;
     }
     touchStartPosRef.current = null;
+
     if (longPressTriggeredRef.current) {
       if (e.cancelable) {
         e.preventDefault();
       }
+      // Suppress synthetic clicks emitted by mobile browsers on finger lift
       setTimeout(() => {
         longPressTriggeredRef.current = false;
-      }, 300);
+        ignoreNextClickRef.current = false;
+      }, 350);
     }
   };
 
@@ -312,6 +282,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       touchTimerRef.current = null;
     }
     touchStartPosRef.current = null;
+    longPressTriggeredRef.current = false;
   };
 
   // Save updated formula permanently to Firestore and recalculate COM
@@ -1701,7 +1672,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 </div>
 
                 {/* FIRST SECTION: EXISTING ATTENDANCE SUMMARY CARDS */}
-                <div className="flex flex-wrap items-stretch gap-2.5 sm:gap-3.5 pt-1 pb-1">
+                <div className="flex flex-wrap items-stretch justify-center gap-2.5 sm:gap-3.5 pt-1 pb-1">
                   {standardSummaryCards.map((item) => (
                     <div
                       key={item.id}
@@ -1780,16 +1751,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                       userSelect: 'none',
                       touchAction: 'pan-y',
                     }}
-                    title={
-                      canEditFormula
-                        ? 'Right-click or Press and Hold to Edit Formula'
-                        : `COM: ${summaryValues.com}`
-                    }
-                    className={`bg-sky-50/70 border-2 border-blue-600 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-xs transition-all duration-150 flex-initial min-w-[85px] sm:min-w-[105px] relative select-none ${
-                      canEditFormula
-                        ? 'cursor-pointer hover:border-blue-700 hover:bg-sky-100/70 hover:shadow-sm active:bg-sky-100'
-                        : ''
-                    }`}
+                    title="Right-click or Press and Hold to Edit Formula"
+                    className="bg-sky-50/70 border-2 border-blue-600 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-xs transition-all duration-150 flex-initial min-w-[85px] sm:min-w-[105px] relative select-none cursor-pointer hover:border-blue-700 hover:bg-sky-100/70 hover:shadow-sm active:bg-sky-100"
                   >
                     <span className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none text-slate-900 pointer-events-none select-none">
                       {summaryValues.com}
@@ -2240,34 +2203,56 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       {renderUnfinalizeModal()}
       {renderDeleteModal()}
 
-      {/* COM Card Custom Context Menu */}
+      {/* COM Card Custom Context Menu & Backdrop */}
       {showContextMenu && contextMenuPosition && (
-        <div
-          data-testid="com-context-menu"
-          className="fixed z-50 bg-white border border-slate-200 rounded-xl shadow-2xl py-1 w-48 animate-fade-in divide-y divide-slate-100"
-          style={{
-            top: Math.max(10, Math.min(contextMenuPosition.y, window.innerHeight - 100)),
-            left: Math.max(10, Math.min(contextMenuPosition.x, window.innerWidth - 200)),
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
-            <span>COM Card Options</span>
-            <span className="text-[9px] font-normal text-slate-400">Esc</span>
-          </div>
-          <button
-            type="button"
-            data-testid="com-edit-formula-btn"
-            onClick={() => {
+        <>
+          {/* Full-screen backdrop to capture outside clicks/taps cleanly on desktop and mobile */}
+          <div
+            className="fixed inset-0 z-40 bg-transparent"
+            data-testid="com-context-menu-backdrop"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (ignoreNextClickRef.current) return;
               setShowContextMenu(false);
-              setIsFormulaModalOpen(true);
             }}
-            className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-800 hover:bg-sky-50 hover:text-sky-700 flex items-center gap-2 cursor-pointer transition-colors"
+            onTouchStart={(e) => {
+              e.stopPropagation();
+              setShowContextMenu(false);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setShowContextMenu(false);
+            }}
+          />
+
+          <div
+            data-testid="com-context-menu"
+            className="fixed z-50 bg-white border border-slate-200 rounded-xl shadow-2xl py-1 w-48 animate-fade-in divide-y divide-slate-100 select-none"
+            style={{
+              top: contextMenuPosition.y,
+              left: contextMenuPosition.x,
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
           >
-            <Edit2 className="w-4 h-4 text-sky-600 shrink-0" />
-            Edit Formula
-          </button>
-        </div>
+            <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+              <span>COM Card Options</span>
+              <span className="text-[9px] font-normal text-slate-400">Esc</span>
+            </div>
+            <button
+              type="button"
+              data-testid="com-edit-formula-btn"
+              onClick={() => {
+                setShowContextMenu(false);
+                setIsFormulaModalOpen(true);
+              }}
+              className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-800 hover:bg-sky-50 hover:text-sky-700 flex items-center gap-2 cursor-pointer transition-colors active:bg-sky-100"
+            >
+              <Edit2 className="w-4 h-4 text-sky-600 shrink-0" />
+              Edit Formula
+            </button>
+          </div>
+        </>
       )}
 
       {/* COM Formula Editor Modal */}

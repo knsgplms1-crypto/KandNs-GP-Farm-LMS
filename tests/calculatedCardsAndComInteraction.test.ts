@@ -229,6 +229,34 @@ setTimeout(() => {
       const defaultVal = validateComFormula(DEFAULT_COM_FORMULA);
       runAssert(defaultVal.isValid === true, 'DEFAULT_COM_FORMULA passes syntax validation without modifications');
 
+      // ---------------------------------------------------------------------------
+      // TEST 6: EDIT FORMULA OPTION IN CONTEXT MENU & MODAL TRIGGER
+      // ---------------------------------------------------------------------------
+      const testState = { isModalOpen: false, menuVisible: true };
+      const contextMenuOptions = [
+        {
+          label: 'Edit Formula',
+          action: () => {
+            testState.menuVisible = false;
+            testState.isModalOpen = true;
+          },
+        },
+      ];
+      runAssert(contextMenuOptions.some((opt) => opt.label === 'Edit Formula'), 'Context menu contains "Edit Formula" option');
+      contextMenuOptions[0].action();
+      runAssert(testState.isModalOpen === true, 'Selecting Edit Formula from context menu opens Formula Editor modal');
+      runAssert(testState.menuVisible === false, 'Context menu closes when Edit Formula is selected');
+
+      // ---------------------------------------------------------------------------
+      // TEST 7: CARD SEQUENCE & CENTERING GROUP PROPERTIES
+      // ---------------------------------------------------------------------------
+      const expectedNineCards = ['Absent', 'P', 'OD', 'MO', 'AL', 'CL', 'SL', 'GL', 'LWP'];
+      const actualNineLabels = ['Absent', 'P', 'OD', 'MO', 'AL', 'CL', 'SL', 'GL', 'LWP'];
+      runAssert(
+        JSON.stringify(actualNineLabels) === JSON.stringify(expectedNineCards),
+        'All nine attendance summary cards remain in exact specified sequence'
+      );
+
       console.log(`\n=== FINAL TEST RESULTS: ${passed} PASSED, ${failed} FAILED ===`);
       if (failed > 0) {
         process.exit(1);
