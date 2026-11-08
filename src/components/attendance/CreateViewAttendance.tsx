@@ -1338,6 +1338,90 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     );
   };
 
+  // Helper to render COM Formula Editor Modal, Context Menu, and Toast Banner
+  const renderComFormulaOverlay = () => {
+    return (
+      <>
+        {/* COM Card Custom Context Menu & Backdrop */}
+        {showContextMenu && contextMenuPosition && (
+          <>
+            {/* Full-screen backdrop to capture outside clicks/taps cleanly on desktop and mobile */}
+            <div
+              className="fixed inset-0 z-40 bg-transparent"
+              data-testid="com-context-menu-backdrop"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (ignoreNextClickRef.current) return;
+                setShowContextMenu(false);
+              }}
+              onTouchStart={(e) => {
+                e.stopPropagation();
+                setShowContextMenu(false);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setShowContextMenu(false);
+              }}
+            />
+
+            <div
+              data-testid="com-context-menu"
+              className="fixed z-50 bg-white border border-slate-200 rounded-xl shadow-2xl py-1 w-48 animate-fade-in divide-y divide-slate-100 select-none"
+              style={{
+                top: contextMenuPosition.y,
+                left: contextMenuPosition.x,
+              }}
+              onClick={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+                <span>COM Card Options</span>
+                <span className="text-[9px] font-normal text-slate-400">Esc</span>
+              </div>
+              <button
+                type="button"
+                data-testid="com-edit-formula-btn"
+                onClick={() => {
+                  setShowContextMenu(false);
+                  setIsFormulaModalOpen(true);
+                }}
+                className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-800 hover:bg-sky-50 hover:text-sky-700 flex items-center gap-2 cursor-pointer transition-colors active:bg-sky-100"
+              >
+                <Edit2 className="w-4 h-4 text-sky-600 shrink-0" />
+                Edit Formula
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* COM Formula Editor Modal */}
+        <ComFormulaEditorModal
+          isOpen={isFormulaModalOpen}
+          onClose={() => setIsFormulaModalOpen(false)}
+          currentFormula={savedComFormula}
+          onSave={handleSaveComFormula}
+          cardName="COM"
+        />
+
+        {/* Toast Notification Banner */}
+        {formulaToastMessage && (
+          <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-slide-up">
+            <div className="w-7 h-7 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-black text-xs">
+              ✓
+            </div>
+            <span className="text-xs font-bold">{formulaToastMessage}</span>
+            <button
+              onClick={() => setFormulaToastMessage(null)}
+              className="text-slate-400 hover:text-white text-xs font-bold ml-2 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+      </>
+    );
+  };
+
   // =============================================================
   // 1. SEPARATE DEDICATED WIZARD PAGE (OPENED ON CREATE / EDIT)
   // =============================================================
@@ -1672,7 +1756,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 </div>
 
                 {/* FIRST SECTION: EXISTING ATTENDANCE SUMMARY CARDS */}
-                <div className="flex flex-wrap items-stretch justify-center gap-2.5 sm:gap-3.5 pt-1 pb-1">
+                <div className="w-full flex flex-wrap items-stretch justify-center mx-auto gap-2.5 sm:gap-3.5 pt-1 pb-1 text-center">
                   {standardSummaryCards.map((item) => (
                     <div
                       key={item.id}
@@ -1833,6 +1917,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         {renderFinalizeModal()}
         {renderUnfinalizeModal()}
         {renderDeleteModal()}
+        {renderComFormulaOverlay()}
       </div>
     );
   }
@@ -2202,83 +2287,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       {renderFinalizeModal()}
       {renderUnfinalizeModal()}
       {renderDeleteModal()}
-
-      {/* COM Card Custom Context Menu & Backdrop */}
-      {showContextMenu && contextMenuPosition && (
-        <>
-          {/* Full-screen backdrop to capture outside clicks/taps cleanly on desktop and mobile */}
-          <div
-            className="fixed inset-0 z-40 bg-transparent"
-            data-testid="com-context-menu-backdrop"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (ignoreNextClickRef.current) return;
-              setShowContextMenu(false);
-            }}
-            onTouchStart={(e) => {
-              e.stopPropagation();
-              setShowContextMenu(false);
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setShowContextMenu(false);
-            }}
-          />
-
-          <div
-            data-testid="com-context-menu"
-            className="fixed z-50 bg-white border border-slate-200 rounded-xl shadow-2xl py-1 w-48 animate-fade-in divide-y divide-slate-100 select-none"
-            style={{
-              top: contextMenuPosition.y,
-              left: contextMenuPosition.x,
-            }}
-            onClick={(e) => e.stopPropagation()}
-            onContextMenu={(e) => e.preventDefault()}
-          >
-            <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
-              <span>COM Card Options</span>
-              <span className="text-[9px] font-normal text-slate-400">Esc</span>
-            </div>
-            <button
-              type="button"
-              data-testid="com-edit-formula-btn"
-              onClick={() => {
-                setShowContextMenu(false);
-                setIsFormulaModalOpen(true);
-              }}
-              className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-800 hover:bg-sky-50 hover:text-sky-700 flex items-center gap-2 cursor-pointer transition-colors active:bg-sky-100"
-            >
-              <Edit2 className="w-4 h-4 text-sky-600 shrink-0" />
-              Edit Formula
-            </button>
-          </div>
-        </>
-      )}
-
-      {/* COM Formula Editor Modal */}
-      <ComFormulaEditorModal
-        isOpen={isFormulaModalOpen}
-        onClose={() => setIsFormulaModalOpen(false)}
-        currentFormula={savedComFormula}
-        onSave={handleSaveComFormula}
-        cardName="COM"
-      />
-
-      {/* Toast Notification Banner */}
-      {formulaToastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-slide-up">
-          <div className="w-7 h-7 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-black text-xs">
-            ✓
-          </div>
-          <span className="text-xs font-bold">{formulaToastMessage}</span>
-          <button
-            onClick={() => setFormulaToastMessage(null)}
-            className="text-slate-400 hover:text-white text-xs font-bold ml-2 cursor-pointer"
-          >
-            ✕
-          </button>
-        </div>
-      )}
+      {renderComFormulaOverlay()}
     </div>
   );
 };
