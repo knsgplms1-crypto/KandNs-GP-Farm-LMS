@@ -31,47 +31,49 @@ function runTests() {
   assert(getDaysInMonth(2026, 10) === 31, 'Working Days for October 2026 = 31');
 
   // ----------------------------------------------------
-  // TEST GROUP 2: COM FORMULA EXACT ARITHMETIC
-  // =IF((ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
+  // TEST GROUP 2: COM FORMULA EXACT ARITHMETIC & SYNCHRONIZED "Days Worked" VARIABLE
+  // COM = IF((ROUNDDOWN((Days Worked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((Days Worked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
   // ----------------------------------------------------
   // Case A: All 0 -> 0
-  const comZero = calculateAttendanceCom(0, 0, 0, 0, 0);
+  const comZero = calculateAttendanceCom({ 'Days Worked': 0, Absent: 0, AL: 0, CL: 0, SL: 0 });
   assert(comZero === 0, 'Com is 0 when all inputs are 0');
 
-  // Case B: DaysWorked = 28, Absent = 0, AL=0, CL=0, SL=0
+  // Case B: Days Worked = 28, Absent = 0, AL=0, CL=0, SL=0
   // ROUNDDOWN((28+0)/7, 0) = 4
   // ROUNDDOWN((0)/6, 0) = 0
   // 4 - 0 - 0 = 4 > 0 -> 4
-  const comFullMonth = calculateAttendanceCom(28, 0, 0, 0, 0);
-  assert(comFullMonth === 4, 'Com = 4 for DaysWorked=28, Absent=0, Leaves=0');
+  const comFullMonthObject = calculateAttendanceCom({ 'Days Worked': 28, Absent: 0, AL: 0, CL: 0, SL: 0 });
+  const comFullMonthPositional = calculateAttendanceCom(28, 0, 0, 0, 0);
+  assert(comFullMonthObject === 4, 'Com = 4 for Days Worked=28, Absent=0, Leaves=0 via object mapping');
+  assert(comFullMonthPositional === comFullMonthObject, 'Object variable mapping and positional arguments yield identical COM results');
 
-  // Case C: DaysWorked = 24, Absent = 4, AL=0, CL=0, SL=0
+  // Case C: Days Worked = 24, Absent = 4, AL=0, CL=0, SL=0
   // (24+4)/7 = 28/7 = 4
   // Leaves = 0 -> 0
   // 4 - 0 - 4 = 0 <= 0 -> 0
-  const comAbsentsZeroResult = calculateAttendanceCom(24, 4, 0, 0, 0);
+  const comAbsentsZeroResult = calculateAttendanceCom({ 'Days Worked': 24, Absent: 4, AL: 0, CL: 0, SL: 0 });
   assert(comAbsentsZeroResult === 0, 'Com is 0 when result is zero');
 
-  // Case D: DaysWorked = 20, Absent = 6, AL=0, CL=0, SL=0
+  // Case D: Days Worked = 20, Absent = 6, AL=0, CL=0, SL=0
   // (20+6)/7 = 26/7 = 3.714 -> ROUNDDOWN = 3
   // Leaves = 0
   // 3 - 0 - 6 = -3 <= 0 -> must clamp to 0
-  const comNegativeClamped = calculateAttendanceCom(20, 6, 0, 0, 0);
+  const comNegativeClamped = calculateAttendanceCom({ 'Days Worked': 20, Absent: 6, AL: 0, CL: 0, SL: 0 });
   assert(comNegativeClamped === 0, 'Com is clamped to 0 when raw formula produces negative value (-3 -> 0)');
 
   // Case E: Leaves impact
-  // DaysWorked = 26, Absent = 1, AL=6, CL=0, SL=0
+  // Days Worked = 26, Absent = 1, AL=6, CL=0, SL=0
   // ROUNDDOWN((26+1)/7, 0) = ROUNDDOWN(27/7, 0) = 3
   // ROUNDDOWN((6+0+0)/6, 0) = 1
   // 3 - 1 - 1 = 1 > 0 -> 1
-  const comLeavesDeduction = calculateAttendanceCom(26, 1, 6, 0, 0);
+  const comLeavesDeduction = calculateAttendanceCom({ 'Days Worked': 26, Absent: 1, AL: 6, CL: 0, SL: 0 });
   assert(comLeavesDeduction === 1, 'Com = 1 with leave deduction (part1=3, part2=1, absent=1)');
 
   // Case F: Partial leave rounding (AL=5, CL=0, SL=0)
   // ROUNDDOWN(5/6, 0) = 0
-  // DaysWorked = 26, Absent = 1
+  // Days Worked = 26, Absent = 1
   // part1 = 3, part2 = 0, absent = 1 -> 3 - 0 - 1 = 2
-  const comPartialLeaveRound = calculateAttendanceCom(26, 1, 5, 0, 0);
+  const comPartialLeaveRound = calculateAttendanceCom({ 'Days Worked': 26, Absent: 1, AL: 5, CL: 0, SL: 0 });
   assert(comPartialLeaveRound === 2, 'Com handles partial leave rounding with ROUNDDOWN (5/6 -> 0)');
 
   // ----------------------------------------------------

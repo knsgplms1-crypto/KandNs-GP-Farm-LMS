@@ -546,7 +546,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setSavingStatus(true);
     setSaveError(null);
     try {
-      // 1. Recalculate all nine attendance code counts, 2. Working Days, 3. DaysWorked, 4. Com
+      // 1. Recalculate all nine attendance code counts, 2. Working Days, 3. Days Worked, 4. Com
       const summaryToSave = calculateAttendanceSummaryFromCalendar({
         year: activeMonthInfo.year,
         monthNumber: activeMonthInfo.monthNumber,

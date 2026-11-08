@@ -910,26 +910,82 @@ export function calculateMonthlyAttendanceSummary(resolvedDays: ResolvedAttendan
 }
 
 /**
- * Calculates Excel-style Com value:
- * =IF((ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
+ * Canonical formula variable mapping for Monthly Attendance Summary calculation engine.
+ * Synchronizes display label "Days Worked" with internal calculation reference.
+ */
+export const ATTENDANCE_SUMMARY_VARIABLE_MAP = {
+  'Days Worked': 'daysWorked',
+  'Absent': 'absent',
+  'AL': 'al',
+  'CL': 'cl',
+  'SL': 'sl',
+  'P': 'p',
+  'OD': 'od',
+  'MO': 'mo',
+  'GL': 'gl',
+  'LWP': 'lwp',
+  'Working Days': 'workingDays',
+  'Com': 'com',
+} as const;
+
+/**
+ * Calculates Excel-style COM value using the updated COM formula:
+ * COM = IF((ROUNDDOWN((Days Worked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((Days Worked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
+ *
+ * Internal Variable / Calculation Reference: "Days Worked"
  */
 export function calculateAttendanceCom(
-  daysWorked: number,
-  absent: number,
-  al: number,
-  cl: number,
-  sl: number
+  daysWorkedOrVariables:
+    | number
+    | {
+        'Days Worked'?: number;
+        DaysWorked?: number;
+        daysWorked?: number;
+        Absent?: number;
+        absent?: number;
+        AL?: number;
+        al?: number;
+        CL?: number;
+        cl?: number;
+        SL?: number;
+        sl?: number;
+      },
+  absentInput?: number,
+  alInput?: number,
+  clInput?: number,
+  slInput?: number
 ): number {
-  const dw = Number(daysWorked) || 0;
-  const ab = Number(absent) || 0;
-  const leaves = (Number(al) || 0) + (Number(cl) || 0) + (Number(sl) || 0);
+  let daysWorkedVal = 0;
+  let absentVal = 0;
+  let alVal = 0;
+  let clVal = 0;
+  let slVal = 0;
 
-  // In Excel: ROUNDDOWN((DaysWorked+Absent)/7, 0)
-  const part1 = Math.floor((dw + ab) / 7);
-  // In Excel: ROUNDDOWN((AL+CL+SL)/6, 0)
-  const part2 = Math.floor(leaves / 6);
+  if (typeof daysWorkedOrVariables === 'object' && daysWorkedOrVariables !== null) {
+    const vars = daysWorkedOrVariables;
+    daysWorkedVal = Number(vars['Days Worked'] ?? vars['daysWorked'] ?? vars['DaysWorked']) || 0;
+    absentVal = Number(vars['Absent'] ?? vars['absent']) || 0;
+    alVal = Number(vars['AL'] ?? vars['al']) || 0;
+    clVal = Number(vars['CL'] ?? vars['cl']) || 0;
+    slVal = Number(vars['SL'] ?? vars['sl']) || 0;
+  } else {
+    daysWorkedVal = Number(daysWorkedOrVariables) || 0;
+    absentVal = Number(absentInput) || 0;
+    alVal = Number(alInput) || 0;
+    clVal = Number(clInput) || 0;
+    slVal = Number(slInput) || 0;
+  }
 
-  const rawCom = part1 - part2 - ab;
+  const daysWorkedRef = daysWorkedVal;
+  const absentRef = absentVal;
+  const leavesRef = alVal + clVal + slVal;
+
+  // In Excel / Formula Engine: ROUNDDOWN((Days Worked+Absent)/7, 0)
+  const part1 = Math.floor((daysWorkedRef + absentRef) / 7);
+  // In Excel / Formula Engine: ROUNDDOWN((AL+CL+SL)/6, 0)
+  const part2 = Math.floor(leavesRef / 6);
+
+  const rawCom = part1 - part2 - absentRef;
   return rawCom <= 0 ? 0 : rawCom;
 }
 
@@ -946,8 +1002,8 @@ export function calculateAttendanceCom(
  * 8. GL: Total number of calendar cards with Short Code "GL"
  * 9. LWP: Total number of calendar cards with Short Code "LWP"
  * 10. Working Days: Total number of calendar days in the selected month of the selected FY
- * 11. DaysWorked: P + OD + AL + CL + SL + MO + GL (Excel-style arithmetic, excluding LWP and Absent)
- * 12. Com: =IF((ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
+ * 11. Days Worked: P + OD + AL + CL + SL + MO + GL (Excel-style arithmetic, excluding LWP and Absent)
+ * 12. Com: =IF((ROUNDDOWN((Days Worked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((Days Worked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
  */
 export function calculateAttendanceSummaryFromCalendar(params: {
   year: number;
@@ -1031,12 +1087,18 @@ export function calculateAttendanceSummaryFromCalendar(params: {
     }
   }
 
-  // 3. DaysWorked = P + OD + AL + CL + SL + MO + GL
+  // 3. Days Worked = P + OD + AL + CL + SL + MO + GL
   const daysWorked = p + od + al + cl + sl + mo + gl;
 
   // 4. Com formula:
-  // =IF((ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((DaysWorked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
-  const com = calculateAttendanceCom(daysWorked, absent, al, cl, sl);
+  // COM = IF((ROUNDDOWN((Days Worked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent)<=0,0,(ROUNDDOWN((Days Worked+Absent)/7,0)-ROUNDDOWN((AL+CL+SL)/6,0)-Absent))
+  const com = calculateAttendanceCom({
+    'Days Worked': daysWorked,
+    Absent: absent,
+    AL: al,
+    CL: cl,
+    SL: sl,
+  });
 
   return {
     absent,
