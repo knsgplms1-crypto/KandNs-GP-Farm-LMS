@@ -418,6 +418,7 @@ export interface WebsiteSystemSettings {
   developerEmail?: string;
   lastUpdatedBy?: string;
   lastUpdated?: string;
+  comFormula?: string;
 }
 
 export type FinancialYearStatus = 'Upcoming' | 'Current' | 'Closed';

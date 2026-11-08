@@ -29,6 +29,12 @@ import {
   DEFAULT_CALENDAR_CARD_COLORS,
 } from '../../utils/attendanceColorUtils';
 import { AttendanceCalendar } from './AttendanceCalendar';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db } from '../../firebase';
+import { useAuth } from '../../context/AuthContext';
+import { hasPermission } from '../../utils/permissionUtils';
+import { ComFormulaEditorModal } from './ComFormulaEditorModal';
+import { DEFAULT_COM_FORMULA } from '../../utils/comFormulaEngine';
 import {
   Plus,
   Filter,
@@ -52,6 +58,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  Calculator,
 } from 'lucide-react';
 
 interface CreateViewAttendanceProps {
@@ -113,6 +120,228 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   const defaultCurrentMonth = useMemo(() => {
     return getCurrentAttendancePeriod(new Date(), financialYears).monthName;
   }, [financialYears]);
+
+  // Auth context and formula authorization
+  const { userProfile, systemSettings, refreshAuth } = useAuth();
+  const isProductionManager =
+    userProfile?.role === 'Production Manager' || userProfile?.designation === 'Production Manager';
+  const canEditFormula = isProductionManager || hasPermission(userProfile, 'attendance', 'settings');
+
+  // Formula Editor & Context Menu State
+  const [savedComFormula, setSavedComFormula] = useState<string>(() => systemSettings?.comFormula || DEFAULT_COM_FORMULA);
+  const [isFormulaModalOpen, setIsFormulaModalOpen] = useState(false);
+  const [showContextMenu, setShowContextMenu] = useState(false);
+  const [contextMenuPosition, setContextMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const [formulaToastMessage, setFormulaToastMessage] = useState<string | null>(null);
+
+  // Long-press refs for mobile touch/pointer interaction
+  const touchTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
+  const ignoreNextClickRef = useRef<boolean>(false);
+
+  // Sync saved formula from Firestore / systemSettings
+  useEffect(() => {
+    if (systemSettings?.comFormula) {
+      setSavedComFormula(systemSettings.comFormula);
+    } else {
+      getDoc(doc(db, 'WebsiteSystemSettings', 'main'))
+        .then((snap) => {
+          if (snap.exists() && snap.data().comFormula) {
+            setSavedComFormula(snap.data().comFormula);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [systemSettings]);
+
+  // Context menu dismissal listener with synthetic touch release click suppression & Escape key support
+  useEffect(() => {
+    const handleClickOutside = () => {
+      if (ignoreNextClickRef.current) {
+        return;
+      }
+      setShowContextMenu(false);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowContextMenu(false);
+      }
+    };
+
+    if (showContextMenu) {
+      window.addEventListener('keydown', handleKeyDown);
+      const timer = setTimeout(() => {
+        window.addEventListener('click', handleClickOutside);
+        window.addEventListener('pointerdown', handleClickOutside);
+        window.addEventListener('scroll', handleClickOutside, true);
+      }, 50);
+
+      return () => {
+        clearTimeout(timer);
+        window.removeEventListener('keydown', handleKeyDown);
+        window.removeEventListener('click', handleClickOutside);
+        window.removeEventListener('pointerdown', handleClickOutside);
+        window.removeEventListener('scroll', handleClickOutside, true);
+      };
+    }
+  }, [showContextMenu]);
+
+  // Clean up timers on unmount
+  useEffect(() => {
+    return () => {
+      if (touchTimerRef.current) {
+        clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // COM card long-press trigger for opening existing Formula Editor on mobile touchscreen
+  const triggerFormulaEditorOnLongPress = () => {
+    if (!canEditFormula) return;
+    longPressTriggeredRef.current = true;
+    ignoreNextClickRef.current = true;
+    setShowContextMenu(false);
+    setIsFormulaModalOpen(true);
+    try {
+      if (typeof window !== 'undefined' && window.navigator && window.navigator.vibrate) {
+        window.navigator.vibrate(50);
+      }
+    } catch {}
+    setTimeout(() => {
+      ignoreNextClickRef.current = false;
+    }, 450);
+  };
+
+  // COM card desktop right-click / context menu handler
+  const handleComContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    // If mobile long-press timer or native touch long-press just fired, suppress duplicate handling
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
+
+    if (!canEditFormula) return;
+
+    // Detect if the contextmenu event originated from a touch pointer or mobile viewport
+    const isTouchDevice =
+      (e.nativeEvent as any)?.pointerType === 'touch' ||
+      ('ontouchstart' in window && window.innerWidth < 1024);
+
+    if (isTouchDevice) {
+      // Mobile touch long-press -> directly open the existing Formula Editor modal
+      triggerFormulaEditorOnLongPress();
+    } else {
+      // Desktop mouse right-click -> show context menu
+      const menuWidth = 192;
+      const menuHeight = 100;
+      const posX = Math.max(10, Math.min(e.clientX, window.innerWidth - menuWidth - 10));
+      const posY = Math.max(10, Math.min(e.clientY, window.innerHeight - menuHeight - 10));
+
+      setContextMenuPosition({ x: posX, y: posY });
+      setShowContextMenu(true);
+    }
+  };
+
+  // COM card mobile touch start handler (starts 450ms long-press timer for formula editor)
+  const handleComTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!canEditFormula) return;
+
+    if (touchTimerRef.current) {
+      clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+    }
+    longPressTriggeredRef.current = false;
+
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+
+    touchTimerRef.current = setTimeout(() => {
+      triggerFormulaEditorOnLongPress();
+      if (touchTimerRef.current) {
+        clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = null;
+      }
+    }, 450);
+  };
+
+  // COM card mobile touch move handler (cancels press-and-hold if finger moves > 10px for normal page scrolling)
+  const handleComTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!touchTimerRef.current || !touchStartPosRef.current) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const deltaX = Math.abs(touch.clientX - touchStartPosRef.current.x);
+    const deltaY = Math.abs(touch.clientY - touchStartPosRef.current.y);
+
+    if (deltaX > 10 || deltaY > 10) {
+      if (touchTimerRef.current) {
+        clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = null;
+      }
+      touchStartPosRef.current = null;
+    }
+  };
+
+  // COM card mobile touch end handler
+  const handleComTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (touchTimerRef.current) {
+      clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+    }
+    touchStartPosRef.current = null;
+    if (longPressTriggeredRef.current) {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      setTimeout(() => {
+        longPressTriggeredRef.current = false;
+      }, 300);
+    }
+  };
+
+  // COM card mobile touch cancel handler
+  const handleComTouchCancel = () => {
+    if (touchTimerRef.current) {
+      clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+    }
+    touchStartPosRef.current = null;
+  };
+
+  // Save updated formula permanently to Firestore and recalculate COM
+  const handleSaveComFormula = async (newFormula: string) => {
+    const settingsRef = doc(db, 'WebsiteSystemSettings', 'main');
+    await setDoc(
+      settingsRef,
+      {
+        comFormula: newFormula,
+        lastUpdated: new Date().toISOString(),
+        lastUpdatedBy: userName || userProfile?.fullName || 'Production Manager',
+      },
+      { merge: true }
+    );
+
+    try {
+      const attRef = doc(db, 'WebsiteSystemSettings', 'attendanceSettings');
+      await setDoc(attRef, { comFormula: newFormula, lastUpdated: new Date().toISOString() }, { merge: true });
+    } catch {}
+
+    setSavedComFormula(newFormula);
+    if (refreshAuth) {
+      try {
+        await refreshAuth();
+      } catch {}
+    }
+
+    setFormulaToastMessage('COM Formula saved successfully! COM values recalculated immediately.');
+    setTimeout(() => setFormulaToastMessage(null), 4000);
+  };
 
   // Filters for the Attendance Records table
   const [filterFarm, setFilterFarm] = useState<string>('ALL');
@@ -316,6 +545,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       holidayEvents,
       islamicEvents,
       manualAttendance: activeRecord.manualAttendance || {},
+      customComFormula: savedComFormula,
     });
   }, [
     activeRecord,
@@ -326,6 +556,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     leaveTypes,
     holidayEvents,
     islamicEvents,
+    savedComFormula,
   ]);
 
   // Centralized effective calendar card colors for summary cards
@@ -333,8 +564,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     return getEffectiveCalendarCardColors(cardColors);
   }, [cardColors]);
 
-  // Card-style Monthly Attendance Summary items (12 items) in exact sequence with uniform Dark Red styling
-  const summaryCardItems = useMemo(() => {
+  // Standard Monthly Attendance Summary items (9 items) in exact sequence with uniform Dark Red styling
+  const standardSummaryCards = useMemo(() => {
     const DARK_RED = '#8B0000';
 
     return [
@@ -347,11 +578,28 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       { id: 'sl', label: 'SL', value: summaryValues.sl, color: DARK_RED },
       { id: 'gl', label: 'GL', value: summaryValues.gl, color: DARK_RED },
       { id: 'lwp', label: 'LWP', value: summaryValues.lwp, color: DARK_RED },
-      { id: 'workingDays', label: 'Working Days', value: summaryValues.workingDays, color: DARK_RED },
-      { id: 'daysWorked', label: 'Days Worked', value: summaryValues.daysWorked, color: DARK_RED },
-      { id: 'com', label: 'Com', value: summaryValues.com, color: DARK_RED },
     ];
   }, [summaryValues]);
+
+  // Dedicated Calculated Summary items (3 items: Working Days, Days Worked, COM)
+  const calculatedSummaryCards = useMemo(() => {
+    return [
+      { id: 'workingDays', label: 'Working Days', value: summaryValues.workingDays },
+      { id: 'daysWorked', label: 'Days Worked', value: summaryValues.daysWorked },
+      { id: 'com', label: 'COM', value: summaryValues.com },
+    ];
+  }, [summaryValues]);
+
+  // Combined 12 items preserved for backwards compatibility
+  const summaryCardItems = useMemo(() => {
+    const DARK_RED = '#8B0000';
+    return [
+      ...standardSummaryCards,
+      { id: 'workingDays', label: 'Working Days', value: summaryValues.workingDays, color: DARK_RED },
+      { id: 'daysWorked', label: 'Days Worked', value: summaryValues.daysWorked, color: DARK_RED },
+      { id: 'com', label: 'COM', value: summaryValues.com, color: DARK_RED },
+    ];
+  }, [standardSummaryCards, summaryValues]);
 
   // Filtered employees for dropdown search
   const filteredEmployeesForDropdown = useMemo(() => {
@@ -557,6 +805,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         holidayEvents,
         islamicEvents,
         manualAttendance: activeRecord.manualAttendance || {},
+        customComFormula: savedComFormula,
       });
 
       // 5. Validate all calculated values
@@ -647,6 +896,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         holidayEvents,
         islamicEvents,
         manualAttendance: updatedManual,
+        customComFormula: savedComFormula,
       });
     }
 
@@ -745,6 +995,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         holidayEvents,
         islamicEvents,
         manualAttendance: activeRecord.manualAttendance || {},
+        customComFormula: savedComFormula,
       });
     }
 
@@ -1437,7 +1688,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
               />
 
               {/* Monthly Attendance Summary */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3.5">
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
                 <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between">
                   <div>
                     <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600 block">
@@ -1449,8 +1700,9 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                   </div>
                 </div>
 
+                {/* FIRST SECTION: EXISTING ATTENDANCE SUMMARY CARDS */}
                 <div className="flex flex-wrap items-stretch gap-2.5 sm:gap-3.5 pt-1 pb-1">
-                  {summaryCardItems.map((item) => (
+                  {standardSummaryCards.map((item) => (
                     <div
                       key={item.id}
                       style={{
@@ -1458,10 +1710,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                         borderColor: item.color,
                         color: item.color,
                       }}
-                      className="rounded-2xl border-2 px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 flex-initial min-w-[75px] sm:min-w-[88px]"
+                      title={`${item.label}: ${item.value}`}
+                      className="rounded-2xl border-2 px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-md hover:shadow-lg transition-all duration-150 flex-initial min-w-[75px] sm:min-w-[88px] relative group select-none"
                     >
                       <span
-                        className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none select-all text-[#8B0000]"
+                        className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none text-[#8B0000]"
                         aria-label={`${item.label}: ${item.value}`}
                       >
                         {item.value}
@@ -1471,6 +1724,82 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                       </span>
                     </div>
                   ))}
+                </div>
+
+                {/* HORIZONTAL SEPARATOR */}
+                <div className="pt-2 pb-0.5">
+                  <div className="flex items-center gap-3">
+                    <div className="h-px bg-slate-200 flex-grow" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 shrink-0 select-none">
+                      <Calculator className="w-3.5 h-3.5 text-sky-600" />
+                      Calculated Summary
+                    </span>
+                    <div className="h-px bg-slate-200 flex-grow" />
+                  </div>
+                </div>
+
+                {/* SECOND SECTION: CALCULATED SUMMARY CARDS */}
+                <div className="flex flex-wrap items-stretch justify-center gap-3 sm:gap-4 pb-1">
+                  {/* Card 1: Working Days */}
+                  <div
+                    className="bg-sky-50/70 border-2 border-blue-600 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-xs hover:shadow-sm transition-all duration-150 flex-initial min-w-[85px] sm:min-w-[105px] relative group select-none"
+                    title={`Working Days: ${summaryValues.workingDays} (Calendar days in month)`}
+                  >
+                    <span className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none text-slate-900">
+                      {summaryValues.workingDays}
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold tracking-tight mt-1.5 whitespace-nowrap text-slate-700 flex items-center gap-1">
+                      Working Days
+                    </span>
+                  </div>
+
+                  {/* Card 2: Days Worked */}
+                  <div
+                    className="bg-sky-50/70 border-2 border-blue-600 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-xs hover:shadow-sm transition-all duration-150 flex-initial min-w-[85px] sm:min-w-[105px] relative group select-none"
+                    title={`Days Worked: ${summaryValues.daysWorked} (P + OD + AL + CL + SL + MO + GL)`}
+                  >
+                    <span className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none text-slate-900">
+                      {summaryValues.daysWorked}
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold tracking-tight mt-1.5 whitespace-nowrap text-slate-700 flex items-center gap-1">
+                      Days Worked
+                    </span>
+                  </div>
+
+                  {/* Card 3: COM (Interactive for Desktop Right-Click & Mobile Press-and-Hold) */}
+                  <div
+                    data-testid="com-summary-card"
+                    onContextMenu={handleComContextMenu}
+                    onTouchStart={handleComTouchStart}
+                    onTouchMove={handleComTouchMove}
+                    onTouchEnd={handleComTouchEnd}
+                    onTouchCancel={handleComTouchCancel}
+                    style={{
+                      WebkitTouchCallout: 'none',
+                      WebkitUserSelect: 'none',
+                      userSelect: 'none',
+                      touchAction: 'pan-y',
+                    }}
+                    title={
+                      canEditFormula
+                        ? 'Right-click or Press and Hold to Edit Formula'
+                        : `COM: ${summaryValues.com}`
+                    }
+                    className={`bg-sky-50/70 border-2 border-blue-600 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-xs transition-all duration-150 flex-initial min-w-[85px] sm:min-w-[105px] relative select-none ${
+                      canEditFormula
+                        ? 'cursor-pointer hover:border-blue-700 hover:bg-sky-100/70 hover:shadow-sm active:bg-sky-100'
+                        : ''
+                    }`}
+                  >
+                    <span className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none text-slate-900 pointer-events-none select-none">
+                      {summaryValues.com}
+                    </span>
+                    <div className="flex items-center gap-1.5 mt-1.5 whitespace-nowrap pointer-events-none select-none">
+                      <span className="text-xs sm:text-sm font-bold tracking-tight text-slate-700 pointer-events-none select-none">
+                        COM
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1910,6 +2239,61 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       {renderFinalizeModal()}
       {renderUnfinalizeModal()}
       {renderDeleteModal()}
+
+      {/* COM Card Custom Context Menu */}
+      {showContextMenu && contextMenuPosition && (
+        <div
+          data-testid="com-context-menu"
+          className="fixed z-50 bg-white border border-slate-200 rounded-xl shadow-2xl py-1 w-48 animate-fade-in divide-y divide-slate-100"
+          style={{
+            top: Math.max(10, Math.min(contextMenuPosition.y, window.innerHeight - 100)),
+            left: Math.max(10, Math.min(contextMenuPosition.x, window.innerWidth - 200)),
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+            <span>COM Card Options</span>
+            <span className="text-[9px] font-normal text-slate-400">Esc</span>
+          </div>
+          <button
+            type="button"
+            data-testid="com-edit-formula-btn"
+            onClick={() => {
+              setShowContextMenu(false);
+              setIsFormulaModalOpen(true);
+            }}
+            className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-800 hover:bg-sky-50 hover:text-sky-700 flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Edit2 className="w-4 h-4 text-sky-600 shrink-0" />
+            Edit Formula
+          </button>
+        </div>
+      )}
+
+      {/* COM Formula Editor Modal */}
+      <ComFormulaEditorModal
+        isOpen={isFormulaModalOpen}
+        onClose={() => setIsFormulaModalOpen(false)}
+        currentFormula={savedComFormula}
+        onSave={handleSaveComFormula}
+        cardName="COM"
+      />
+
+      {/* Toast Notification Banner */}
+      {formulaToastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-slide-up">
+          <div className="w-7 h-7 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-black text-xs">
+            ✓
+          </div>
+          <span className="text-xs font-bold">{formulaToastMessage}</span>
+          <button
+            onClick={() => setFormulaToastMessage(null)}
+            className="text-slate-400 hover:text-white text-xs font-bold ml-2 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </div>
   );
 };
