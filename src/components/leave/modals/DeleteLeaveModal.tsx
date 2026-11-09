@@ -336,8 +336,8 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {Object.values(restorationMap).map((item) => (
-                      <tr key={item.leaveTypeId} className="hover:bg-slate-50">
+                    {Object.values(restorationMap).map((item, idx) => (
+                      <tr key={`${item.leaveTypeId}-${idx}`} className="hover:bg-slate-50">
                         <td className="px-3 py-2 font-medium text-slate-900">{item.leaveTypeName}</td>
                         <td className="px-3 py-2 text-right font-mono font-bold text-emerald-700">
                           +{item.totalDays} Days

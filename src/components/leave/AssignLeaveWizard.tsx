@@ -2156,15 +2156,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setStepError(comprehensiveOverlap.errorMessage);
       return false;
     }
-    const isQuotaConfigured =
-      employeeQuotaSetup !== null &&
-      (employeeQuotaSetup.isCompleted || employeeQuotaSetup.status === 'Completed');
-    if (!isQuotaConfigured) {
-      setStepError(
-        "Leave Quota Not Configured: Leave Assignment cannot proceed because the selected employee's quota has not been configured. Please complete the employee's quota configuration in Quota Management before assigning leave."
-      );
-      return false;
-    }
     setStepError(null);
     return true;
   };
@@ -3406,7 +3397,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   };
 
   // Helper to render Leave Type Card
-  const renderLeaveTypeCard = (lt: LeaveType) => {
+  const renderLeaveTypeCard = (lt: LeaveType, idx?: number) => {
     const isUnlimited = lt.quotaType === 'Unlimited';
     const quotaDoc = employeeFYQuotas[lt.leaveTypeId];
     const setupQuota = employeeQuotaSetup?.basicQuotas?.[lt.leaveTypeId];
@@ -3604,7 +3595,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     return (
       <div
-        key={lt.leaveTypeId}
+        key={`${lt.leaveTypeId}-${idx ?? 0}`}
         onClick={() => {
           if (isAvailable || isSelected) toggleCardLeave(lt);
         }}
@@ -4597,14 +4588,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       if (quotaSetupChecked) {
                         return (
                           <div className="col-span-2 pt-2 border-t border-blue-200/40">
-                            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl space-y-1">
-                              <div className="flex items-center gap-1.5 text-rose-800 font-bold text-xs">
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                                <span>Leave Quota Not Configured</span>
-                              </div>
-                              <p className="text-[11px] text-rose-700 leading-tight">
-                                Leave Assignment cannot proceed because the selected employee's quota has not been configured. Please complete the employee's quota configuration in Quota Management before assigning leave.
-                              </p>
+                            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl flex items-center gap-2 text-rose-800 font-semibold text-xs">
+                              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                              <span>Cards Leave quota for Selected financial year of this employee is not configured</span>
                             </div>
                           </div>
                         );
@@ -6456,8 +6442,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-sans">
-                      {leavePassAllocations.map((item) => (
-                        <tr key={item.ltId} className="hover:bg-slate-50/80 transition">
+                      {leavePassAllocations.map((item, idx) => (
+                        <tr key={`${item.ltId}-${idx}`} className="hover:bg-slate-50/80 transition">
                           <td className="px-4 py-3 font-bold text-slate-900">
                             <div>{item.leaveTypeName}</div>
                             <span className="text-[10px] text-slate-400 font-mono font-normal">{item.leaveCode}</span>
@@ -6537,9 +6523,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {cardLeaves
                         .filter((lt) => (allocatedDays[lt.leaveTypeId] || 0) > 0)
-                        .map((lt) => (
+                        .map((lt, idx) => (
                           <span
-                            key={lt.leaveTypeId}
+                            key={`${lt.leaveTypeId}-${idx}`}
                             className="px-2 py-0.5 bg-white border border-blue-300 rounded-md text-[11px] font-semibold text-blue-900"
                           >
                             {lt.leaveTypeName}: +{allocatedDays[lt.leaveTypeId]}d
@@ -6626,7 +6612,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {leavePassAllocations
                         .filter((alloc) => alloc.category === 'Islamic Holidays' || alloc.category === 'Eid Leaves' || alloc.ltId.includes('ISL') || alloc.ltId.includes('EID'))
-                        .map((alloc) => {
+                        .map((alloc, idx) => {
                           const isCF = alloc.isCarriedForward;
                           const ev = !isCF ? (islamicHolidayEvents || []).find(
                             (e) =>
@@ -6637,7 +6623,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           ) : null;
                           return (
                             <span
-                              key={alloc.ltId}
+                              key={`${alloc.ltId}-${idx}`}
                               className={`px-2 py-0.5 bg-white border rounded-md text-[11px] font-medium ${
                                 isCF
                                   ? 'border-amber-300 text-amber-800'

@@ -815,7 +815,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {cardLeaves.map((lt) => {
+                    {cardLeaves.map((lt, idx) => {
                       const fields = getCardLeaveFields(lt);
                       const isSelected = fields.currentlyAssigned > 0;
                       const currentVal =
@@ -827,7 +827,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
 
                       return (
                         <div
-                          key={lt.leaveTypeId}
+                          key={`${lt.leaveTypeId}-${idx}`}
                           className={`rounded-2xl border p-4 transition space-y-3 ${
                             isSelected
                               ? 'bg-indigo-50/40 border-indigo-400 shadow-xs'
@@ -1132,7 +1132,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {islamicHolidays.map((lt) => {
+                    {islamicHolidays.map((lt, idx) => {
                       const fields = getCardLeaveFields(lt);
                       const isSelected = fields.currentlyAssigned > 0;
                       const currentVal =
@@ -1144,7 +1144,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
 
                       return (
                         <div
-                          key={lt.leaveTypeId}
+                          key={`${lt.leaveTypeId}-${idx}`}
                           className={`rounded-2xl border p-4 transition space-y-3 ${
                             isSelected
                               ? 'bg-indigo-50/40 border-indigo-400 shadow-xs'

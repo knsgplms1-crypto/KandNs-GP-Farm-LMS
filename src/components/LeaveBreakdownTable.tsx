@@ -156,8 +156,8 @@ export const LeaveBreakdownTable: React.FC<LeaveBreakdownTableProps> = ({
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 font-sans">
-          {rows.map((row) => (
-            <tr key={row.leaveTypeId} className="hover:bg-slate-50/80 transition">
+          {rows.map((row, idx) => (
+            <tr key={`${row.leaveTypeId}-${idx}`} className="hover:bg-slate-50/80 transition">
               <td className="px-3.5 py-2.5">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="font-semibold text-slate-900">{row.leaveTypeName}</span>

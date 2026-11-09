@@ -544,8 +544,8 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
               className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
             >
               <option value="ALL">All Leave Types</option>
-              {leaveTypes.map((lt) => (
-                <option key={lt.leaveTypeId} value={lt.leaveTypeId}>
+              {leaveTypes.map((lt, idx) => (
+                <option key={`${lt.leaveTypeId}-${idx}`} value={lt.leaveTypeId}>
                   {lt.leaveTypeName} ({lt.category})
                 </option>
               ))}

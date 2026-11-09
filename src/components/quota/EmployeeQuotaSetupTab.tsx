@@ -1301,7 +1301,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {cardLeaveTypes.map((lt) => {
+                {cardLeaveTypes.map((lt, idx) => {
                   const currentVal =
                     editingBasicQuotas[lt.leaveTypeId] !== undefined
                       ? editingBasicQuotas[lt.leaveTypeId]
@@ -1324,7 +1324,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
                   return (
                     <div
-                      key={lt.leaveTypeId}
+                      key={`${lt.leaveTypeId}-${idx}`}
                       className="bg-blue-50/75 border border-blue-200/90 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col justify-between hover:border-blue-300 transition"
                     >
                       <div className="space-y-4">
