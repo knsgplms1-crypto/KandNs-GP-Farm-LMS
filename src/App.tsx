@@ -31,7 +31,7 @@ import { IslamicHolidayEvent, LeaveType } from './types';
 const MainApp: React.FC = () => {
   const { currentUser, userProfile, loading } = useAuth();
   const [currentModule, setCurrentModule] = useState<MainNavModule>('Dashboard');
-  const [leaveInitialTab, setLeaveInitialTab] = useState<'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'>('assign');
+  const [leaveInitialTab, setLeaveInitialTab] = useState<'duty_status' | 'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'>('duty_status');
   const [employeeInitialStatus, setEmployeeInitialStatus] = useState<string>('ALL');
 
   // Safe background application startup verification:
@@ -65,7 +65,7 @@ const MainApp: React.FC = () => {
   const handleNavigate = (mod: MainNavModule, param?: string) => {
     setCurrentModule(mod);
     if (mod === 'Leave Management') {
-      setLeaveInitialTab((param as any) || 'assign');
+      setLeaveInitialTab((param as any) || 'duty_status');
     } else if (mod === 'Employee Management') {
       setEmployeeInitialStatus(param || 'ALL');
     }

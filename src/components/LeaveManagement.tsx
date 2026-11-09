@@ -20,6 +20,7 @@ import { LeavesTransactionsTable } from './leave/LeavesTransactionsTable';
 import { LeaveBalancesModule } from './leave/LeaveBalancesModule';
 import { LeaveReturnClosureSubmodule } from './leave/LeaveReturnClosureSubmodule';
 import { IslamicHolidayEventsSubmodule } from './leave/IslamicHolidayEventsSubmodule';
+import { DutyStatusSubmodule } from './leave/DutyStatusSubmodule';
 import { ViewLeaveModal } from './leave/modals/ViewLeaveModal';
 import { EditLeaveModal } from './leave/modals/EditLeaveModal';
 import { DeleteLeaveModal } from './leave/modals/DeleteLeaveModal';
@@ -34,20 +35,21 @@ import {
   AlertCircle,
   CheckCircle2,
   Moon,
+  UserCheck,
 } from 'lucide-react';
 
 interface LeaveManagementProps {
-  initialTab?: 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events';
+  initialTab?: 'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events';
 }
 
-export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'assign' }) => {
+export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'duty_status' }) => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;
   const userFarmId = userProfile?.assignedFarmId || '';
 
   const [activeTab, setActiveTab] = useState<
-    'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events'
+    'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events'
   >(initialTab);
 
   const [assignPreselectEmpId, setAssignPreselectEmpId] = useState<string | undefined>(undefined);
@@ -187,6 +189,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
   // Submodule definitions in exact specified order
   const SUBMODULES = [
+    { id: 'duty_status' as const, label: 'Duty Status', icon: UserCheck },
     { id: 'assign' as const, label: 'Assign Leave', icon: PlusCircle },
     { id: 'balance' as const, label: 'Leave Balances', icon: Scale },
     { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock },
@@ -249,7 +252,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
       {/* Sub-Modules Navigation Tabs */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
           {SUBMODULES.map((sub) => {
             const Icon = sub.icon;
             const isActive = activeTab === sub.id;
@@ -276,6 +279,23 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           })}
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* 0. SUBMODULE 0: DUTY STATUS */}
+      {/* ========================================================================= */}
+      {activeTab === 'duty_status' && (
+        <DutyStatusSubmodule
+          employees={employees}
+          farms={farms}
+          leaveRecords={leaveRecords}
+          allClosures={allClosures}
+          allExtensions={allExtensions}
+          leaveTypes={leaveTypes}
+          isPM={isPM}
+          isGuest={isGuest}
+          userFarmId={userFarmId}
+        />
+      )}
 
       {/* ========================================================================= */}
       {/* 1. SUBMODULE 1: LEAVE BALANCES */}
