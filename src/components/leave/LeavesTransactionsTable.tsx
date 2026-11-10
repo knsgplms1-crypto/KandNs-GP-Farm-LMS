@@ -6,6 +6,7 @@ import {
   formatMonthYearDisplay,
   isLeaveOverlappingMonthRange,
   calculateLeaveEndDate,
+  getPreviousMonthYearToken,
 } from '../../utils/dateUtils';
 import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
 import { MonthYearPicker } from '../common/MonthYearPicker';
@@ -50,12 +51,9 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   onReturn,
   onDelete,
 }) => {
-  // Calculate dynamic Month From (Current Calendar Month & Year dynamically)
+  // Calculate dynamic Month From (Immediately Preceding Calendar Month & Year dynamically)
   const defaultMonthFrom = useMemo(() => {
-    const d = new Date();
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    return `${year}-${month}`;
+    return getPreviousMonthYearToken();
   }, []);
 
   // Search and filter states

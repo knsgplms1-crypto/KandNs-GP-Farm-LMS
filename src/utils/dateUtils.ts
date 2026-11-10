@@ -185,6 +185,20 @@ export function getCurrentMonthYearToken(): string {
 }
 
 /**
+ * Returns immediately preceding calendar month and year token in 'YYYY-MM' format (e.g. '2026-10').
+ * Handles year transitions dynamically (e.g. Nov 2026 -> Oct 2026, Jan 2027 -> Dec 2026).
+ */
+export function getPreviousMonthYearToken(): string {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = d.getMonth();
+  const prevDate = new Date(year, month - 1, 1);
+  const prevYear = prevDate.getFullYear();
+  const prevMonth = String(prevDate.getMonth() + 1).padStart(2, '0');
+  return `${prevYear}-${prevMonth}`;
+}
+
+/**
  * Parses any month-year string ('YYYY-MM', 'MMM YYYY', 'Month YYYY', 'MM/YYYY')
  * into standard 'YYYY-MM' token.
  */

@@ -5,6 +5,7 @@ import {
   formatDate,
   formatMonthYearDisplay,
   getCurrentMonthYearToken,
+  getPreviousMonthYearToken,
   isLeaveOverlappingMonthRange,
 } from '../utils/dateUtils';
 import { MonthYearPicker } from './common/MonthYearPicker';
@@ -54,8 +55,9 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   onRefresh,
   loading = false,
 }) => {
-  // Default both filters to current calendar month and year (e.g. "2026-10" / "Oct 2026")
+  // Default Month From to preceding calendar month and Month To to current calendar month
   const defaultCurrentMonth = useMemo(() => getCurrentMonthYearToken(), []);
+  const defaultPreviousMonth = useMemo(() => getPreviousMonthYearToken(), []);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -64,7 +66,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   const [filterStatus, setFilterStatus] = useState('All');
   const [filterSanctioned, setFilterSanctioned] = useState('ALL');
   const [filterRelief, setFilterRelief] = useState('ALL');
-  const [monthFrom, setMonthFrom] = useState<string>(defaultCurrentMonth);
+  const [monthFrom, setMonthFrom] = useState<string>(defaultPreviousMonth);
   const [monthTo, setMonthTo] = useState<string>(defaultCurrentMonth);
 
   // Month range validity
@@ -226,7 +228,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
     setFilterStatus('All');
     setFilterSanctioned('ALL');
     setFilterRelief('ALL');
-    setMonthFrom(defaultCurrentMonth);
+    setMonthFrom(defaultPreviousMonth);
     setMonthTo(defaultCurrentMonth);
     setCurrentPage(1);
     setSortField('leaveId');
@@ -666,7 +668,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
             filterStatus !== 'All' ||
             filterSanctioned !== 'ALL' ||
             filterRelief !== 'ALL' ||
-            monthFrom !== defaultCurrentMonth ||
+            monthFrom !== defaultPreviousMonth ||
             monthTo !== defaultCurrentMonth) && (
             <button
               type="button"

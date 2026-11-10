@@ -5,7 +5,6 @@ import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
 import {
   Clock,
   Eye,
-  Trash2,
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
@@ -470,7 +469,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                           </span>
                         </td>
 
-                        {/* 8. Row Actions - Exactly 3 buttons with identical dimensions */}
+                        {/* 8. Row Actions */}
                         <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
                             {/* Button 1: Preview (Blue, Text Only, Natural Width) */}
@@ -492,18 +491,6 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                                 title="Return Closure"
                               >
                                 <span>Return Closure</span>
-                              </button>
-                            )}
-
-                            {/* Button 3: Delete (Red, Text Only, Natural Width) */}
-                            {!isGuest && (
-                              <button
-                                type="button"
-                                onClick={() => onDelete(rec)}
-                                className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer inline-flex items-center justify-center text-[11px] font-semibold shrink-0"
-                                title="Delete"
-                              >
-                                <span>Delete</span>
                               </button>
                             )}
                           </div>
