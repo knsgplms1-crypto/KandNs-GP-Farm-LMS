@@ -43,6 +43,7 @@ import {
   X,
   FileCheck,
   ArrowLeft,
+  Loader2,
 } from 'lucide-react';
 
 interface LeaveReturnClosureSubmoduleProps {
@@ -277,17 +278,45 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
 
   // Confirm and commit closure
   const handleConfirmClosure = async () => {
-    if (!targetRecord || !actualReturnDate) return;
+    if (!targetRecord || !actualReturnDate || submitting) return;
     setError(null);
     setSubmitting(true);
 
     try {
       const now = new Date().toISOString();
       const returnId = `RET-${Date.now()}`;
+      const targetFYId = getFinancialYearFromDate(targetRecord.leaveStartDate);
+
+      // PERFORMANCE OPTIMIZATION:
+      // Execute all authoritative database queries and dependency lookups in PARALLEL via Promise.all.
+      // Replaces sequential network roundtrips with a single concurrent query batch.
+      const [
+        checkDoc,
+        empRecordsSnap,
+        empExtensionsSnap,
+        empClosuresSnap,
+        ltSnap,
+        qSnap,
+        balSnap,
+        holidaySnap,
+      ] = await Promise.all([
+        getDoc(doc(db, 'LeaveRecords', targetRecord.leaveId)),
+        getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', targetRecord.employeeId))),
+        getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', targetRecord.employeeId))),
+        getDocs(query(collection(db, 'LeaveClosures'), where('employeeId', '==', targetRecord.employeeId))),
+        getDocs(collection(db, 'LeaveTypes')),
+        getDocs(
+          query(
+            collection(db, 'EmployeeQuotas'),
+            where('employeeId', '==', targetRecord.employeeId),
+            where('financialYearId', '==', targetFYId)
+          )
+        ),
+        getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', targetRecord.employeeId))),
+        getDocs(collection(db, 'GazettedHolidayEvents')),
+      ]);
 
       // MANDATORY BACKEND AUTHORITATIVE VALIDATION BEFORE ANY WRITE
-      // 1. Fetch authoritative leave record from Firestore
-      const checkDoc = await getDoc(doc(db, 'LeaveRecords', targetRecord.leaveId));
       if (!checkDoc.exists()) {
         throw new Error(`Authoritative leave record "${targetRecord.leaveId}" was not found in database.`);
       }
@@ -298,14 +327,10 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         throw new Error('This leave record has already been closed.');
       }
 
-      const targetFYId = getFinancialYearFromDate(targetRecord.leaveStartDate);
-
-      // 2. Fetch authoritative extensions for this record sorted latest first
-      const extSnap = await getDocs(
-        query(collection(db, 'LeaveExtensions'), where('leaveId', '==', targetRecord.leaveId))
-      );
-      const extList = extSnap.docs
-        .map((d) => d.data() as LeaveExtension)
+      // Filter authoritative extensions for this record sorted latest first
+      const empExtensions = empExtensionsSnap.docs.map((d) => d.data() as LeaveExtension);
+      const extList = empExtensions
+        .filter((e) => e.leaveId === targetRecord.leaveId)
         .sort((a, b) => (b.newExpectedReturnDate || b.createdDate || '').localeCompare(a.newExpectedReturnDate || a.createdDate || ''));
 
       let authExpectedReturn = authRecord.expectedReturnDate;
@@ -313,7 +338,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         authExpectedReturn = extList[0].newExpectedReturnDate;
       }
 
-      // 3. MANDATORY BACKEND EARLY RETURN REJECTION
+      // MANDATORY BACKEND EARLY RETURN REJECTION
       if (actualReturnDate < authExpectedReturn) {
         throw new Error(
           "EARLY RETURN NOT ALLOWED\n\nThe selected Actual Return to Duty Date is earlier than the Expected Return Date.\n\nEarly Return Closure is not permitted because it may cause incorrect Leave Balance calculations.\n\nPlease delete this existing leave transaction and recreate it with the correct dates to ensure accurate leave balance calculations."
@@ -398,20 +423,9 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
       );
 
       // 4. Fetch dependencies and synchronize authoritative leave balance & quota ledgers
-      const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
       const activeLeaveTypes = ltSnap.docs
         .map((d) => d.data() as LeaveType)
         .filter((lt) => lt.status === 'Active');
-
-      const empRecordsSnap = await getDocs(
-        query(collection(db, 'LeaveRecords'), where('employeeId', '==', targetRecord.employeeId))
-      );
-      const empExtensionsSnap = await getDocs(
-        query(collection(db, 'LeaveExtensions'), where('employeeId', '==', targetRecord.employeeId))
-      );
-      const empClosuresSnap = await getDocs(
-        query(collection(db, 'LeaveClosures'), where('employeeId', '==', targetRecord.employeeId))
-      );
 
       const updatedRecord: LeaveRecord = {
         ...targetRecord,
@@ -451,21 +465,8 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         })
       );
 
-      const qSnap = await getDocs(
-        query(
-          collection(db, 'EmployeeQuotas'),
-          where('employeeId', '==', targetRecord.employeeId),
-          where('financialYearId', '==', targetFYId)
-        )
-      );
       const employeeQuotasList = qSnap.docs.map((d) => d.data() as any);
-
-      const balSnap = await getDocs(
-        query(collection(db, 'LeaveBalances'), where('employeeId', '==', targetRecord.employeeId))
-      );
       const employeeBalancesSnap = balSnap.docs.map((d) => d.data() as any);
-
-      const holidaySnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
       const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
 
       syncAuthoritativeFirestoreLeaveData({
@@ -474,7 +475,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         employeeId: targetRecord.employeeId,
         financialYearId: targetFYId,
         leaveRecords: freshRecords,
-        extensions: empExtensionsSnap.docs.map((d) => d.data() as LeaveExtension),
+        extensions: empExtensions,
         closures: freshClosures,
         leaveTypes: activeLeaveTypes,
         holidayEvents,
@@ -622,12 +623,26 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                   setTargetRecord(null);
                   if (onCancel) onCancel();
                 }}
-                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                disabled={submitting}
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Cancel selection"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {/* Submitting Progress Indicator Banner */}
+            {submitting && (
+              <div className="p-4 bg-blue-50 border-2 border-blue-300 rounded-2xl flex items-center gap-3 text-xs text-blue-900 font-bold shadow-xs">
+                <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
+                <div>
+                  <p className="text-sm font-extrabold text-blue-950">Processing Return Closure...</p>
+                  <p className="text-xs font-normal text-blue-700 mt-0.5">
+                    Synchronizing authoritative leave records, duty status, and employee quotas...
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Leave Details Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white/90 border border-blue-200/80 rounded-2xl p-4 text-xs font-mono">
@@ -661,7 +676,8 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                   required
                   value={actualReturnDate}
                   onChange={(e) => setActualReturnDate(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  disabled={submitting}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
                 />
 
                 <div>
@@ -672,8 +688,9 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                     rows={2}
                     value={closureRemarks}
                     onChange={(e) => setClosureRemarks(e.target.value)}
+                    disabled={submitting}
                     placeholder="Duty resumed on time, transport delay, medical clearance..."
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 resize-none"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 resize-none disabled:bg-slate-100 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -754,7 +771,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                       if (onCancel) onCancel();
                     }}
                     disabled={submitting}
-                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition cursor-pointer"
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     Cancel
                   </button>
@@ -765,8 +782,17 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                     disabled={submitting || !actualReturnDate || returnAnalysis.status === 'Early'}
                     className="flex items-center gap-2 px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>{submitting ? 'Closing Leave...' : 'Confirm & Complete Return Closure'}</span>
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Processing Return Closure...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Confirm & Complete Return Closure</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
