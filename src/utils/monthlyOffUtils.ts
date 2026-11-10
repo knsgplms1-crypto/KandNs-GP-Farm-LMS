@@ -676,8 +676,10 @@ export interface CalculateMonthlyOffTokensParams {
     employeeName?: string;
     monthlyOffEligible?: boolean;
     monthlyOffEffectiveDate?: string;
+    payrollStatus?: string;
   } | null;
   financialYearId?: string;
+  targetFinancialYearId?: string;
   monthlyLeaveTypes?: LeaveType[]; // Master active Monthly Off Leave Types
   leaveRecords: LeaveRecord[];
   extensions?: LeaveExtension[];
@@ -693,6 +695,7 @@ export interface CalculateMonthlyOffTokensParams {
 export const calculateEmployeeMonthlyOffTokens = ({
   employee,
   financialYearId = 'FY-2026-27',
+  targetFinancialYearId,
   monthlyLeaveTypes,
   leaveRecords = [],
   extensions = [],
@@ -792,6 +795,9 @@ export const calculateEmployeeMonthlyOffTokens = ({
       isServiceEligible = false;
     } else if (employee?.joiningDate) {
       const monthEndDate = getMonthTokenEndDate(token);
+      const isCasual = (employee as any)?.payrollStatus === 'Casual';
+      const isSelectedFY = !targetFinancialYearId || financialYearId === targetFinancialYearId;
+      const isCasualExceptionApplies = isCasual && isSelectedFY;
       // 1. Overall service requirement:
       // If employee's overall service is less than configured Minimum Service Required,
       // do not allow ANY Monthly Off assignment for past, current, or future entitlement months.
@@ -801,12 +807,13 @@ export const calculateEmployeeMonthlyOffTokens = ({
       }
       // 2. Joining-date restriction:
       // Never allow a Monthly Off for an entitlement month that falls before the employee's joining date.
-      else if (monthEndDate < employee.joiningDate) {
+      // Exception: Employees with Payroll Status "Casual" are allowed Monthly Off entitlement assignment for months in the Selected FY only.
+      else if (!isCasualExceptionApplies && monthEndDate < employee.joiningDate) {
         isServiceEligible = false;
         lockReason = 'This entitlement month is before the employee\'s joining date.';
       }
       // 3. For months that overlap the joining date, follow existing policy:
-      else {
+      else if (!isCasualExceptionApplies) {
         const effectiveStart = (employee as any)?.monthlyOffEffectiveDate || employee?.joiningDate;
         const serviceDays = calculateEmployeeServiceDays(effectiveStart, monthEndDate);
         if (serviceDays < itemMinRequired) {
@@ -1106,10 +1113,12 @@ export const getMultiFYMonthlyOffSchedule = ({
   carryForwardRecords,
   employeeQuotas,
 }: CalculateMonthlyOffTokensParams & { financialYearIds: string[] }): MonthlyOffScheduleResult => {
+  const targetFY = financialYearIds.length > 0 ? financialYearIds[financialYearIds.length - 1] : undefined;
   const schedules = financialYearIds.map((fyId) =>
     calculateEmployeeMonthlyOffTokens({
       employee,
       financialYearId: fyId,
+      targetFinancialYearId: targetFY,
       monthlyLeaveTypes,
       leaveRecords,
       extensions,

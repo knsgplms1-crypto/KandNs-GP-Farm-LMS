@@ -2362,7 +2362,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             };
           }
           const mEnd = getMonthTokenEndDate(tok);
-          if (selectedEmployee.joiningDate && mEnd < selectedEmployee.joiningDate) {
+          const tokFY = tok.startsWith('CF_') ? (tok.split('_')[2] || prevFYId) : getFinancialYearFromToken(tok);
+          const isCasual = (selectedEmployee as any)?.payrollStatus === 'Casual';
+          const isCasualExceptionApplies = isCasual && tokFY === targetFYId;
+          if (!isCasualExceptionApplies && selectedEmployee.joiningDate && mEnd < selectedEmployee.joiningDate) {
             return {
               ok: false,
               message: `Cannot assign Monthly Off for entitlement month ${tok}: this month precedes the employee's joining date.`,
@@ -2403,7 +2406,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         if (!ent.eventDate) {
           return { ok: false, message: `Gazetted holiday "${ent.leaveTypeName}" does not have a configured event date.` };
         }
-        if (selectedEmployee.joiningDate && selectedEmployee.joiningDate > ent.eventDate) {
+        const isCasual = (selectedEmployee.payrollStatus || 'Permanent') === 'Casual';
+        const entFY = ent.financialYearId || targetFYId;
+        const isCasualExceptionApplies = isCasual && entFY === targetFYId;
+        if (!isCasualExceptionApplies && selectedEmployee.joiningDate && selectedEmployee.joiningDate > ent.eventDate) {
           return { ok: false, message: `Employee joined on ${selectedEmployee.joiningDate}, after Gazetted holiday event date (${ent.eventDate}).` };
         }
         const lt = gazettedLeaves.find((l) => l.leaveTypeId === ent.leaveTypeId);
@@ -2416,7 +2422,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             message: `Employee does not meet Minimum Service Days requirement for "${ent.leaveTypeName}" (${minReq} days required, employee currently has ${totalServiceAtRef} days).`,
           };
         }
-        if (totalServiceAtEvent < minReq) {
+        if (!isCasualExceptionApplies && totalServiceAtEvent < minReq) {
           return {
             ok: false,
             message: `Employee does not meet Minimum Service Days requirement for "${ent.leaveTypeName}" (${minReq} days required, employee had ${totalServiceAtEvent} days on event date).`,
@@ -4878,12 +4884,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   ineligibleReason = `Minimum service required: ${moMinService} days. Employee service: ${totalServiceDays} day${totalServiceDays === 1 ? '' : 's'}.`;
                 } else if (selectedEmployee.joiningDate) {
                   const monthEndDate = getMonthTokenEndDate(token);
-                  // 2. Joining date rule: never allow entitlement month before joining date
-                  if (monthEndDate < selectedEmployee.joiningDate) {
+                  const isCasual = (selectedEmployee as any)?.payrollStatus === 'Casual';
+                  const isSelectedFY = fyId === targetFYId;
+                  const isCasualExceptionApplies = isCasual && isSelectedFY;
+                  // 2. Joining date rule: never allow entitlement month before joining date for non-Casual employees (or Casual employees in previous FY)
+                  if (!isCasualExceptionApplies && monthEndDate < selectedEmployee.joiningDate) {
                     isEligible = false;
                     ineligibleReason = "This entitlement month is before the employee's joining date.";
-                  } else {
-                    // 3. Overlapping month service check
+                  } else if (!isCasualExceptionApplies) {
+                    // 3. Overlapping month service check for non-Casual employees (or Casual employees in previous FY)
                     const effectiveStart = (selectedEmployee as any)?.monthlyOffEffectiveDate || selectedEmployee.joiningDate;
                     const tenureInMonth = calculateEmployeeServiceDays(effectiveStart, monthEndDate);
                     if (tenureInMonth < moMinService) {
@@ -5375,10 +5384,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   ? calculateEmployeeServiceDays(cleanJoiningIso, cleanRefIso)
                   : 0;
 
-                const isServiceMetAtEvent = serviceAtEvent >= gzMinService;
+                const isCasual = (selectedEmployee?.payrollStatus || 'Permanent') === 'Casual';
+                const isSelectedFY = fyId === targetFYId;
+                const isCasualExceptionApplies = isCasual && isSelectedFY;
+                const isServiceMetAtEvent = isCasualExceptionApplies ? true : serviceAtEvent >= gzMinService;
                 const isServiceMetAtRef = serviceAtRef >= gzMinService;
                 const isServiceMet = isServiceMetAtEvent && isServiceMetAtRef;
-                const isAfterJoining = Boolean(cleanJoiningIso && cleanEventIso && cleanJoiningIso <= cleanEventIso);
+                const isAfterJoining = isCasualExceptionApplies ? true : Boolean(cleanJoiningIso && cleanEventIso && cleanJoiningIso <= cleanEventIso);
 
                 let isEligible = true;
                 let ineligibleReason: string | null = null;

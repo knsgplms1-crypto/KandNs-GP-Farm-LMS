@@ -461,6 +461,7 @@ export const extractConsumedGazettedTokens = ({
 export const calculateEmployeeGazettedEntitlements = ({
   employee,
   financialYearId = 'FY-2026-27',
+  targetFinancialYearId,
   gazettedLeaveTypes = [],
   leaveTypes = [],
   holidayEvents = [],
@@ -480,8 +481,10 @@ export const calculateEmployeeGazettedEntitlements = ({
     joiningDate?: string;
     employeeName?: string;
     gazettedEligible?: boolean;
+    payrollStatus?: string;
   } | null;
   financialYearId?: string;
+  targetFinancialYearId?: string;
   gazettedLeaveTypes?: LeaveType[];
   leaveTypes?: LeaveType[];
   holidayEvents?: GazettedHolidayEvent[];
@@ -562,13 +565,16 @@ export const calculateEmployeeGazettedEntitlements = ({
     } else if (employee?.joiningDate) {
       const cleanJoining = parseDateToISO(employee.joiningDate) || employee.joiningDate.trim();
       const cleanEventDate = parseDateToISO(eventDate) || eventDate.trim();
-      if (cleanJoining > cleanEventDate) {
+      const isCasual = (employee as any)?.payrollStatus === 'Casual';
+      const isSelectedFY = !targetFinancialYearId || financialYearId === targetFinancialYearId;
+      const isCasualExceptionApplies = isCasual && isSelectedFY;
+      if (!isCasualExceptionApplies && cleanJoining > cleanEventDate) {
         lockReason = `Employee joined on ${formatDateToDDMonYYYY(cleanJoining)}, after holiday event date (${formatDateToDDMonYYYY(cleanEventDate)})`;
         isServiceEligible = false;
       } else {
         const serviceDaysOnEvent = calculateEmployeeServiceDays(cleanJoining, cleanEventDate);
         const serviceDaysAsOfRef = calculateEmployeeServiceDays(cleanJoining, refDateStr);
-        if (serviceDaysOnEvent < minRequiredDays) {
+        if (!isCasualExceptionApplies && serviceDaysOnEvent < minRequiredDays) {
           isServiceEligible = false;
           lockReason = `Service tenure requirement not met (requires ${minRequiredDays}d service, employee had ${serviceDaysOnEvent}d on ${formatDateToDDMonYYYY(cleanEventDate)})`;
         } else if (serviceDaysAsOfRef < minRequiredDays) {
@@ -823,10 +829,12 @@ export const getMultiFYGazettedSchedule = ({
   carryForwardRecords,
   employeeQuotas,
 }: Parameters<typeof calculateEmployeeGazettedEntitlements>[0] & { financialYearIds: string[] }): GazettedScheduleResult => {
+  const targetFY = financialYearIds.length > 0 ? financialYearIds[financialYearIds.length - 1] : undefined;
   const schedules = financialYearIds.map((fyId) =>
     calculateEmployeeGazettedEntitlements({
       employee,
       financialYearId: fyId,
+      targetFinancialYearId: targetFY,
       gazettedLeaveTypes,
       leaveTypes,
       holidayEvents,
