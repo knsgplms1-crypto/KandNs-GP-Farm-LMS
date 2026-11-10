@@ -124,6 +124,8 @@ export interface LeaveType {
   lastUpdatedBy?: string;
 }
 
+export type PayrollStatus = 'Permanent' | 'Casual' | 'Daily Wager';
+
 export interface Employee {
   employeeId: string; // Required, immutable, unique
   employeeName: string;
@@ -133,6 +135,7 @@ export interface Employee {
   joiningDate: string; // YYYY-MM-DD
   dateOfBirth?: string; // Optional YYYY-MM-DD
   dailyWagesHireDate?: string; // Optional YYYY-MM-DD
+  payrollStatus?: PayrollStatus; // Authoritative Payroll Status: Permanent | Casual | Daily Wager
   transferDate?: string; // Optional YYYY-MM-DD (Preserved for backward compatibility)
   lastTransferDate?: string; // Optional YYYY-MM-DD
   cnicNumber?: string; // Optional CNIC Number (Field 9)

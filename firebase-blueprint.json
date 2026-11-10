@@ -19,6 +19,7 @@
         "provinceRegion": { "type": "string" },
         "district": { "type": "string" },
         "cityArea": { "type": "string" },
+        "payrollStatus": { "type": "string", "enum": ["Permanent", "Casual", "Daily Wager"] },
         "employmentStatus": { "type": "string", "enum": ["Active", "Inactive"] },
         "employeeStatus": { "type": "string", "enum": ["Present/Active", "On Leave", "Overdue", "Inactive"] },
         "createdDate": { "type": "string" },

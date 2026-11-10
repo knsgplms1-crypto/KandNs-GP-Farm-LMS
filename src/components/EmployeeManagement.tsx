@@ -19,6 +19,7 @@ import {
   LeaveClosure,
   CarryForwardRecord,
   LeaveEncashmentRecord,
+  PayrollStatus,
 } from '../types';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
 import { EmployeeTransferModule } from './EmployeeTransferModule';
@@ -260,8 +261,34 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     return found ? found.farmName : farmIdOrName;
   };
 
+  const getPayrollStatusChangeInstruction = (
+    previousStatus: PayrollStatus,
+    newStatus: PayrollStatus
+  ): string => {
+    if (previousStatus === 'Daily Wager' && newStatus === 'Permanent') {
+      return "Payroll Status Changed to Permanent\n\nThe employee was previously working as a Daily Wager. Please select or confirm the appropriate Joining Date according to the employee's new Permanent employment status. Make sure the date accurately reflects the employee's Permanent employment status.";
+    }
+    if (previousStatus === 'Casual' && newStatus === 'Permanent') {
+      return "Payroll Status Changed to Permanent\n\nThe employee was previously working as a Casual employee. Please select or confirm the appropriate Joining Date according to the employee's new Permanent employment status.";
+    }
+    if (previousStatus === 'Permanent' && newStatus === 'Casual') {
+      return "Payroll Status Changed to Casual\n\nThe employee was previously working as a Permanent employee. Please select or confirm the appropriate Joining Date according to the employee's new Casual employment status.";
+    }
+    if (previousStatus === 'Daily Wager' && newStatus === 'Casual') {
+      return "Payroll Status Changed to Casual\n\nThe employee was previously working as a Daily Wager. Please select or confirm the appropriate Joining Date according to the employee's new Casual employment status.";
+    }
+    if (previousStatus === 'Permanent' && newStatus === 'Daily Wager') {
+      return "Payroll Status Changed to Daily Wager\n\nThe employee was previously working as a Permanent employee. Please select or confirm the appropriate Joining Date according to the employee's new Daily Wager employment status.";
+    }
+    if (previousStatus === 'Casual' && newStatus === 'Daily Wager') {
+      return "Payroll Status Changed to Daily Wager\n\nThe employee was previously working as a Casual employee. Please select or confirm the appropriate Joining Date according to the employee's new Daily Wager employment status.";
+    }
+    return `Payroll Status Changed to ${newStatus}\n\nPlease select or confirm the appropriate Joining Date according to the employee's new ${newStatus} employment status.`;
+  };
+
   // Add Employee Form State
   const [addForm, setAddForm] = useState<{
+    payrollStatus: PayrollStatus;
     employeeId: string;
     employeeName: string;
     fatherName: string;
@@ -275,6 +302,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     location: string;
     mobileNumber: string;
   }>({
+    payrollStatus: 'Permanent',
     employeeId: '',
     employeeName: '',
     fatherName: '',
@@ -292,9 +320,15 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const [isAddingEmployee, setIsAddingEmployee] = useState(false);
   const isAddingEmployeeRef = useRef(false);
 
-  // Edit Employee Profile State
+  // Edit Employee Profile & Payroll Status Change Modal State
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [isPayrollModalOpen, setIsPayrollModalOpen] = useState<boolean>(false);
+  const [pendingPayrollStatus, setPendingPayrollStatus] = useState<PayrollStatus>('Permanent');
+  const [modalJoiningDate, setModalJoiningDate] = useState<string>('');
+  const [modalError, setModalError] = useState<string | null>(null);
+
   const [editForm, setEditForm] = useState<{
+    payrollStatus: PayrollStatus;
     employeeName: string;
     fatherName: string;
     designation: string;
@@ -308,6 +342,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     employeeStatus: 'Active' | 'Inactive';
     employmentStatus: 'Active' | 'Inactive';
   }>({
+    payrollStatus: 'Permanent',
     employeeName: '',
     fatherName: '',
     designation: '',
@@ -322,6 +357,34 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     employmentStatus: 'Active',
   });
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  const handleCancelPayrollModal = () => {
+    setIsPayrollModalOpen(false);
+    setModalError(null);
+  };
+
+  const handleConfirmPayrollModal = () => {
+    if (!modalJoiningDate || !modalJoiningDate.trim()) {
+      setModalError('Joining Date is required. Please select or confirm a valid date.');
+      return;
+    }
+
+    const parsed = parseFlexibleDate(modalJoiningDate.trim());
+    if (!parsed.valid || !parsed.isoDate) {
+      setModalError(`Invalid Joining Date "${modalJoiningDate}". Expected format: DD/MM/YYYY or YYYY-MM-DD.`);
+      return;
+    }
+
+    // Transfer confirmed Payroll Status and Joining Date into pending Edit Employee Profile form state
+    setEditForm((prev) => ({
+      ...prev,
+      payrollStatus: pendingPayrollStatus,
+      joiningDate: parsed.isoDate,
+    }));
+
+    setIsPayrollModalOpen(false);
+    setModalError(null);
+  };
 
   // Delete Confirmation Modal
   const [employeeToDelete, setEmployeeToDelete] = useState<Employee | null>(null);
@@ -354,27 +417,50 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
       setLeaveTypes(ltList.filter((lt) => lt.status === 'Active'));
 
-      // 4. Employees & cleanup obsolete registrationType property
+      // 4. Employees & data migration (obsolete registrationType removal & missing payrollStatus backfill)
       let empQuery = collection(db, 'Employees');
       const empSnap = await getDocs(empQuery);
       let cleanupCount = 0;
+      let payrollMigratedCount = 0;
       let empList = await Promise.all(
         empSnap.docs.map(async (d) => {
           const data = d.data() as any;
+          const updatePayload: any = {};
+          let needsUpdate = false;
+
           if (data.registrationType !== undefined) {
+            updatePayload.registrationType = deleteField();
+            needsUpdate = true;
+            cleanupCount++;
+          }
+
+          const existingPs = data.payrollStatus ? String(data.payrollStatus).trim() : '';
+          const validPs = ['Permanent', 'Casual', 'Daily Wager'];
+          let finalPs: PayrollStatus = 'Permanent';
+
+          if (existingPs && validPs.includes(existingPs)) {
+            finalPs = existingPs as PayrollStatus;
+          } else {
+            updatePayload.payrollStatus = 'Permanent';
+            needsUpdate = true;
+            payrollMigratedCount++;
+          }
+
+          if (needsUpdate) {
             try {
-              await updateDoc(doc(db, 'Employees', d.id), { registrationType: deleteField() });
-              cleanupCount++;
+              await updateDoc(doc(db, 'Employees', d.id), updatePayload);
             } catch (cleanErr) {
-              console.warn(`[EMPLOYEE CLEANUP] Failed to remove registrationType from ${d.id}:`, cleanErr);
+              console.warn(`[EMPLOYEE MIGRATION] Failed to update document ${d.id}:`, cleanErr);
             }
           }
+
           const tfDate = data.lastTransferDate || data.transferDate || '';
           const prov = data.province || data.provinceRegion || '';
           const cleanedData = { ...data };
           delete cleanedData.registrationType;
           return {
             ...cleanedData,
+            payrollStatus: finalPs,
             lastTransferDate: tfDate,
             transferDate: tfDate,
             province: prov,
@@ -383,8 +469,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         })
       );
 
-      if (cleanupCount > 0) {
-        console.log(`[EMPLOYEE CLEANUP] Successfully removed obsolete registrationType property from ${cleanupCount} employee records.`);
+      if (cleanupCount > 0 || payrollMigratedCount > 0) {
+        console.log(`[EMPLOYEE MIGRATION] Processed employee records: removed registrationType from ${cleanupCount}, backfilled Permanent payrollStatus for ${payrollMigratedCount}.`);
       }
 
       // Enforce farm-based access strictly
@@ -488,6 +574,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         farm: addForm.farm,
         designation: addForm.designation,
         joiningDate: addForm.joiningDate,
+        payrollStatus: addForm.payrollStatus || 'Permanent',
         dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
         lastTransferDate: lastTf,
         transferDate: lastTf,
@@ -524,6 +611,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
       setNotification({ type: 'success', text: 'Employee added successfully.' });
       setAddForm({
+        payrollStatus: 'Permanent',
         employeeId: '',
         employeeName: '',
         fatherName: '',
@@ -561,10 +649,20 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       setNotification({ type: 'error', text: 'Designation is required.' });
       return;
     }
-    if (!editForm.joiningDate.trim()) {
+
+    if (!editForm.joiningDate || !editForm.joiningDate.trim()) {
       setNotification({ type: 'error', text: 'Joining Date is required.' });
       return;
     }
+    const parsedJoin = parseFlexibleDate(editForm.joiningDate.trim());
+    if (!parsedJoin.valid || !parsedJoin.isoDate) {
+      setNotification({
+        type: 'error',
+        text: `Invalid Joining Date "${editForm.joiningDate}". Expected format: DD/MM/YYYY or YYYY-MM-DD.`,
+      });
+      return;
+    }
+    const finalJoiningDate = parsedJoin.isoDate;
 
     setIsSavingEdit(true);
     setNotification(null);
@@ -575,10 +673,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
       const empRef = doc(db, 'Employees', editingEmployee.employeeId);
       await updateDoc(empRef, {
+        payrollStatus: editForm.payrollStatus,
         employeeName: editForm.employeeName.trim(),
         fatherName: editForm.fatherName ? editForm.fatherName.trim() : '',
         designation: editForm.designation,
-        joiningDate: editForm.joiningDate,
+        joiningDate: finalJoiningDate,
         dateOfBirth: editForm.dateOfBirth ? editForm.dateOfBirth.trim() : '',
         transferDate: editForm.transferDate ? editForm.transferDate.trim() : '',
         cnicNumber: editForm.cnicNumber ? editForm.cnicNumber.trim() : '',
@@ -589,7 +688,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         employmentStatus: editForm.employeeStatus || editForm.employmentStatus || 'Active',
         lastUpdated: new Date().toISOString(),
       });
-      setNotification({ type: 'success', text: 'Success: Employee profile and employment status updated successfully.' });
+      setNotification({ type: 'success', text: 'Success: Employee profile and payroll status updated successfully.' });
       setEditingEmployee(null);
       await loadAllData();
     } catch (err: any) {
@@ -1166,6 +1265,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         const locationRaw = String(rowObj['Location'] || rowObj['Location (Optional)'] || '').trim();
         const mobileNumRaw = String(rowObj['Mobile Number'] || rowObj['Mobile Number (Optional)'] || '').trim();
 
+        const psRaw = String(rowObj['Payroll Status'] || rowObj['Payroll'] || '').trim();
+        const validPsList = ['Permanent', 'Casual', 'Daily Wager'];
+        const payrollStatus: PayrollStatus = validPsList.includes(psRaw) ? (psRaw as PayrollStatus) : 'Permanent';
+
         const newEmp: Employee = {
           employeeId: empId,
           employeeName: empName,
@@ -1173,6 +1276,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           designation: designationName,
           farm: farmId,
           joiningDate: joiningDate,
+          payrollStatus: payrollStatus,
           dateOfBirth: dobFormatted,
           lastTransferDate: tfFormatted,
           transferDate: tfFormatted,
@@ -1422,6 +1526,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const filename = `All_Employees_Export_${dateStr}.xlsx`;
 
       const headers = [
+        'Payroll Status',
         'Employee Status',
         'Duty Status',
         'Employee ID',
@@ -1672,7 +1777,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           slVal = Math.max(0, slQuota + slCarryForward - slUsage.netUsedDays);
         }
 
+        const payrollStatus = cleanVal(emp.payrollStatus) || 'Permanent';
+
         return [
+          payrollStatus,
           empStatus,
           dutyStatus,
           empId,
@@ -2300,8 +2408,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     <button
                       type="button"
                       onClick={() => {
+                        const savedPs = (selectedEmployee.payrollStatus || 'Permanent') as PayrollStatus;
                         setEditingEmployee(selectedEmployee);
                         setEditForm({
+                          payrollStatus: savedPs,
                           employeeName: selectedEmployee.employeeName || '',
                           fatherName: selectedEmployee.fatherName || '',
                           designation: selectedEmployee.designation || '',
@@ -2386,6 +2496,22 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     Personal & Identification Information
                   </h4>
                   <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">Payroll Status</dt>
+                      <dd className="font-semibold text-slate-900 mt-0.5">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                            selectedEmployee.payrollStatus === 'Casual'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : selectedEmployee.payrollStatus === 'Daily Wager'
+                              ? 'bg-purple-50 text-purple-800 border-purple-200'
+                              : 'bg-blue-50 text-blue-800 border-blue-200'
+                          }`}
+                        >
+                          {selectedEmployee.payrollStatus || 'Permanent'}
+                        </span>
+                      </dd>
+                    </div>
                     <div>
                       <dt className="text-slate-400 font-medium text-[11px]">Employee ID</dt>
                       <dd className="font-mono font-bold text-blue-600 mt-0.5">{selectedEmployee.employeeId}</dd>
@@ -2683,6 +2809,155 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
+            {/* Payroll Status Section - Positioned at the very top of Edit Employee Profile */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+              <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
+                Payroll Status <span className="text-rose-500">*</span>
+              </label>
+              <div className="flex flex-row flex-wrap items-center gap-4 sm:gap-6 pt-1">
+                {(['Permanent', 'Casual', 'Daily Wager'] as PayrollStatus[]).map((statusOption) => {
+                  const isSelected = editForm.payrollStatus === statusOption;
+                  return (
+                    <label
+                      key={statusOption}
+                      onClick={() => {
+                        if (statusOption === editForm.payrollStatus) return;
+                        setPendingPayrollStatus(statusOption);
+                        setModalJoiningDate(editForm.joiningDate || editingEmployee.joiningDate || '');
+                        setModalError(null);
+                        setIsPayrollModalOpen(true);
+                      }}
+                      className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition select-none ${
+                        isSelected
+                          ? 'bg-blue-50 border-blue-600 text-blue-900 shadow-2xs'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50 hover:border-slate-400'
+                      }`}
+                    >
+                      <div
+                        className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                          isSelected ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-400 bg-white'
+                        }`}
+                      >
+                        {isSelected && (
+                          <svg className="w-3 h-3 stroke-current" viewBox="0 0 12 12" fill="none">
+                            <path d="M2.5 6L5 8.5L9.5 3.5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        )}
+                      </div>
+                      <span>{statusOption}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Separate Centered Modal Dialog for Payroll Status Change */}
+            {isPayrollModalOpen && editingEmployee && (
+              <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl max-w-lg w-full space-y-5 animate-in fade-in zoom-in-95 duration-150">
+                  {/* Modal Header */}
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                        <AlertTriangle className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">Change Payroll Status</h3>
+                        <p className="text-[11px] text-slate-500">Confirm employment status change and joining date</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCancelPayrollModal}
+                      className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100 transition cursor-pointer text-xs font-bold"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  {/* Modal Error Banner */}
+                  {modalError && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-medium flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{modalError}</span>
+                    </div>
+                  )}
+
+                  {/* Current vs Newly Selected Status */}
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                        Current Payroll Status
+                      </span>
+                      <span className="inline-block px-2.5 py-1 rounded-md text-xs font-bold bg-slate-200 text-slate-800">
+                        {editForm.payrollStatus}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 block mb-0.5">
+                        Newly Selected Status
+                      </span>
+                      <span className="inline-block px-2.5 py-1 rounded-md text-xs font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                        {pendingPayrollStatus}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Dynamic Status-Specific Instruction */}
+                  <div className="p-3.5 bg-amber-50/90 border border-amber-300 rounded-xl text-xs text-amber-950 whitespace-pre-line leading-relaxed font-medium">
+                    {getPayrollStatusChangeInstruction(
+                      editForm.payrollStatus,
+                      pendingPayrollStatus
+                    )}
+                  </div>
+
+                  {/* Joining Date Field & Reference */}
+                  <div className="space-y-2 pt-1">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Joining Date <span className="text-rose-500">*</span>
+                    </label>
+                    <DateInput
+                      required
+                      value={modalJoiningDate}
+                      onChange={(e) => {
+                        setModalJoiningDate(e.target.value);
+                        if (modalError) setModalError(null);
+                      }}
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono font-semibold"
+                    />
+                    <div className="flex flex-col gap-1 pt-0.5 text-[11px] text-slate-500 font-mono">
+                      <span>
+                        Previously saved Joining Date:{' '}
+                        <strong className="text-slate-800">{formatDate(editingEmployee.joiningDate)}</strong>
+                      </span>
+                      <span className="text-[10px] text-slate-400 italic font-sans font-normal">
+                        Note: You may confirm the existing date or select a new valid date for the employee&apos;s new status.
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Modal Action Buttons */}
+                  <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={handleCancelPayrollModal}
+                      className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmPayrollModal}
+                      className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-sm transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Confirm</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-1">
@@ -2929,6 +3204,42 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
           {addStep === 'info' && (
             <div className="space-y-4">
+              {/* Payroll Status Section - Positioned at the very top, ABOVE all existing 12 fields */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+                <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  Payroll Status <span className="text-rose-500">*</span>
+                </label>
+                <div className="flex flex-row flex-wrap items-center gap-4 sm:gap-6 pt-1">
+                  {(['Permanent', 'Casual', 'Daily Wager'] as PayrollStatus[]).map((statusOption) => {
+                    const isSelected = addForm.payrollStatus === statusOption;
+                    return (
+                      <label
+                        key={statusOption}
+                        onClick={() => setAddForm({ ...addForm, payrollStatus: statusOption })}
+                        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition select-none ${
+                          isSelected
+                            ? 'bg-blue-50 border-blue-600 text-blue-900 shadow-2xs'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50 hover:border-slate-400'
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                            isSelected ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-400 bg-white'
+                          }`}
+                        >
+                          {isSelected && (
+                            <svg className="w-3 h-3 stroke-current" viewBox="0 0 12 12" fill="none">
+                              <path d="M2.5 6L5 8.5L9.5 3.5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          )}
+                        </div>
+                        <span>{statusOption}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               <p className="text-xs text-slate-500 leading-relaxed">
                 Step 1: Enter employee information. Fields 1 to 5 are required; Date of Birth, Last Transfer Date, CNIC, Location, and Mobile are optional.
               </p>
@@ -3141,6 +3452,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   Employee Information Summary
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <span className="text-slate-500">Payroll Status:</span>
+                    <p className="font-semibold text-blue-700">{addForm.payrollStatus || 'Permanent'}</p>
+                  </div>
                   <div>
                     <span className="text-slate-500">1. Employee ID:</span>
                     <p className="font-mono font-bold text-slate-900">{addForm.employeeId || '—'}</p>

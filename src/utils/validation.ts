@@ -314,6 +314,7 @@ export interface EmployeeInputData {
   district?: string;
   cityArea?: string;
   registrationType?: string;
+  payrollStatus?: 'Permanent' | 'Casual' | 'Daily Wager';
 }
 
 export interface EmployeeValidationResult {
@@ -329,6 +330,14 @@ export const validateEmployeeData = (
   validFarms: { farmId: string; farmName?: string }[]
 ): EmployeeValidationResult => {
   const errors: string[] = [];
+
+  // Payroll Status (Optional check; if provided must be Permanent, Casual, or Daily Wager)
+  if (data.payrollStatus) {
+    const ps = String(data.payrollStatus).trim();
+    if (!['Permanent', 'Casual', 'Daily Wager'].includes(ps)) {
+      errors.push('Invalid Payroll Status. Allowed values are Permanent, Casual, or Daily Wager.');
+    }
+  }
 
   // 1. Employee ID (Required, unique)
   const empId = (data.employeeId || '').trim();
