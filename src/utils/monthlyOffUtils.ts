@@ -504,7 +504,9 @@ export const extractConsumedMonthlyOffTokens = ({
     if (recEmpId !== normEmpId) return false;
     if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
     const st = String(rec.status || '').trim().toLowerCase();
-    if (st === 'cancelled' || st === 'rejected' || st === 'voided' || st === 'reversed') return false;
+    if (st === 'cancelled' || st === 'rejected' || st === 'voided' || st === 'reversed' || st === 'deleted') return false;
+    const sanc = String((rec as any).sanctioned || '').trim().toLowerCase();
+    if (sanc === 'cancelled' || sanc === 'deleted') return false;
     return true;
   });
 
@@ -704,14 +706,10 @@ export const calculateEmployeeMonthlyOffTokens = ({
 }: CalculateMonthlyOffTokensParams): MonthlyOffScheduleResult => {
   const currentMonthToken = getCurrentEntitlementMonth(referenceDate);
 
-  // If active monthlyLeaveTypes are provided from Leave Type Master, derive tokens dynamically from them.
-  // Otherwise fall back to canonical month mappings.
-  const activeSortedTypes = monthlyLeaveTypes && monthlyLeaveTypes.length > 0
-    ? sortMonthlyOffLeaveTypes(
-        monthlyLeaveTypes.filter((lt) => lt.status === 'Active' && lt.leaveTypeId !== MONTHLY_OFF_LEAVE_TYPE_ID)
-      )
-    : null;
-
+  // Canonical 12-month July-to-June sequence is ALWAYS preserved for every Financial Year.
+  // When active monthlyLeaveTypes from the Leave Type Master are present, we enrich each canonical month
+  // with master metadata (custom minimumServiceDays, custom names, or specific leaveTypeId),
+  // ensuring no month (e.g. July or August) is ever omitted.
   interface MonthItem {
     token: string;
     monthName: string;
@@ -720,33 +718,27 @@ export const calculateEmployeeMonthlyOffTokens = ({
     leaveTypeName?: string;
   }
 
-  let monthItems: MonthItem[] = [];
+  const monthItems: MonthItem[] = CANONICAL_MONTH_MAPPINGS.map((meta) => {
+    const token = getFinancialYearMonthToken(meta, financialYearId);
+    const matchingLt = (monthlyLeaveTypes || []).find((lt) => {
+      if (lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID) return false;
+      const ltMeta = resolveMonthlyOffMetadata(lt);
+      return (
+        ltMeta?.canonicalId === meta.canonicalId ||
+        ltMeta?.monthNumber === meta.monthNumber ||
+        lt.leaveTypeId === meta.canonicalId ||
+        lt.leaveCode === meta.canonicalCode
+      );
+    });
 
-  if (activeSortedTypes && activeSortedTypes.length > 0) {
-    monthItems = activeSortedTypes.map((lt, idx) => {
-      const meta = resolveMonthlyOffMetadata(lt);
-      const token = meta ? getFinancialYearMonthToken(meta, financialYearId) : getFinancialYearMonths(financialYearId)[idx] || `${financialYearId.slice(3, 7)}-${String(idx + 1).padStart(2, '0')}`;
-      const mName = meta ? `${meta.monthName} ${token.split('-')[0]}` : getMonthTokenDisplayName(token);
-      return {
-        token,
-        monthName: mName,
-        orderInFY: meta ? meta.fyMonthOrder : idx + 1,
-        leaveTypeId: lt.leaveTypeId,
-        leaveTypeName: lt.leaveTypeName,
-      };
-    });
-  } else {
-    monthItems = CANONICAL_MONTH_MAPPINGS.map((meta) => {
-      const token = getFinancialYearMonthToken(meta, financialYearId);
-      return {
-        token,
-        monthName: `${meta.monthName} ${token.split('-')[0]}`,
-        orderInFY: meta.fyMonthOrder,
-        leaveTypeId: meta.canonicalId,
-        leaveTypeName: meta.leaveTypeName,
-      };
-    });
-  }
+    return {
+      token,
+      monthName: `${meta.monthName} ${token.split('-')[0]}`,
+      orderInFY: meta.fyMonthOrder,
+      leaveTypeId: matchingLt?.leaveTypeId || meta.canonicalId,
+      leaveTypeName: matchingLt?.leaveTypeName || `${meta.monthName} Off`,
+    };
+  });
 
   const consumedMap = employee?.employeeId
     ? extractConsumedMonthlyOffTokens({
@@ -853,6 +845,7 @@ export const calculateEmployeeMonthlyOffTokens = ({
       consumedInLeaveId,
       lockReason,
       isCarriedForward: false,
+      financialYearId: financialYearId,
       sourceFinancialYearId: financialYearId,
       targetFinancialYearId: financialYearId,
       sourceLabel: `Current FY (${financialYearId})`,
@@ -950,6 +943,7 @@ export const calculateEmployeeMonthlyOffTokens = ({
           leaveTypeName: cfItem.leaveTypeName,
           consumedInLeaveId: cfConsumedInLeaveId,
           isCarriedForward: true,
+          financialYearId: financialYearId,
           sourceFinancialYearId: cfItem.sourceFYId,
           targetFinancialYearId: financialYearId,
           sourceLabel: `Carried Forward from ${cfItem.sourceFYId}`,
@@ -967,7 +961,9 @@ export const calculateEmployeeMonthlyOffTokens = ({
     if (recEmpId !== normEmpId) return false;
     if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
     const st = String(rec.status || '').trim().toLowerCase();
-    if (st === 'cancelled' || st === 'rejected' || st === 'voided' || st === 'reversed') return false;
+    if (st === 'cancelled' || st === 'rejected' || st === 'voided' || st === 'reversed' || st === 'deleted') return false;
+    const sanc = String((rec as any).sanctioned || '').trim().toLowerCase();
+    if (sanc === 'cancelled' || sanc === 'deleted') return false;
 
     // Strict FY filter: ensure record belongs to this financial year
     const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
@@ -1144,7 +1140,7 @@ export const getMultiFYMonthlyOffSchedule = ({
   const primarySchedule = schedules[schedules.length - 1];
 
   return {
-    financialYearId: financialYearIds.join(' & '),
+    financialYearId: primarySchedule?.financialYearId || financialYearIds[financialYearIds.length - 1] || 'FY-2026-27',
     currentEntitlementMonth: primarySchedule?.currentEntitlementMonth || getCurrentEntitlementMonth(referenceDate),
     tokens: combinedTokens,
     earnedTokens: Array.from(combinedEarnedSet),
@@ -1195,10 +1191,14 @@ export const validateMonthlyOffTokensSelection = ({
 
   for (const token of requestedTokens) {
     const tokenInfo = schedule.tokens.find((t) => t.token === token);
+    const tokenFY = token.startsWith('CF_')
+      ? (token.split('_')[2] || token.split('_')[1])
+      : getFinancialYearFromToken(token);
+
     if (!tokenInfo) {
       return {
         valid: false,
-        errorMessage: `Entitlement month "${token}" is not part of Financial Year ${schedule.financialYearId}.`,
+        errorMessage: `Entitlement month "${token}" is not part of Financial Year ${tokenFY || schedule.financialYearId}.`,
       };
     }
 

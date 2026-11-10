@@ -87,14 +87,21 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   const loadData = async () => {
     setLoading(true);
     try {
+      // Execute all 6 collection queries in parallel for instant refresh and loading
+      const [fSnap, ltSnap, empSnap, recSnap, extSnap, clsSnap] = await Promise.all([
+        getDocs(collection(db, 'Farms')),
+        getDocs(collection(db, 'LeaveTypes')),
+        getDocs(collection(db, 'Employees')),
+        getDocs(collection(db, 'LeaveRecords')),
+        getDocs(collection(db, 'LeaveExtensions')),
+        getDocs(collection(db, 'LeaveClosures')),
+      ]);
+
       // 1. Farms
-      const fSnap = await getDocs(collection(db, 'Farms'));
       setFarms(fSnap.docs.map((d) => d.data() as Farm));
 
       // 2. Leave Types with guaranteed minimumServiceDays backfill
-      const ltSnap = await getDocs(collection(db, 'LeaveTypes'));
       const ltList: LeaveType[] = [];
-
       for (const d of ltSnap.docs) {
         const lt = d.data() as LeaveType;
         const needsMinBackfill =
@@ -131,7 +138,6 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       setLeaveTypes(uniqueLtList.filter((lt) => lt.status === 'Active'));
 
       // 3. Employees
-      const empSnap = await getDocs(collection(db, 'Employees'));
       let empList = empSnap.docs.map((d) => d.data() as Employee);
       if (!isPM) {
         empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
@@ -139,7 +145,6 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       setEmployees(empList);
 
       // 4. Leave Records
-      const recSnap = await getDocs(collection(db, 'LeaveRecords'));
       let recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
       if (!isPM) {
         recList = recList.filter((r) => canAccessFarm(userProfile, r.farmId));
@@ -148,10 +153,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       setLeaveRecords(recList);
 
       // 5. Extensions & Closures
-      const extSnap = await getDocs(collection(db, 'LeaveExtensions'));
       setAllExtensions(extSnap.docs.map((d) => d.data() as LeaveExtension));
-
-      const clsSnap = await getDocs(collection(db, 'LeaveClosures'));
       setAllClosures(clsSnap.docs.map((d) => d.data() as LeaveClosure));
     } catch (err: any) {
       console.error('Error loading leave operations data:', err);

@@ -4824,7 +4824,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 const assigned = allLeaveRecords.some((rec) => {
                   if (!rec || rec.employeeId !== selectedEmployee.employeeId) return false;
                   const st = String(rec.status || '').toLowerCase();
-                  if (st === 'cancelled' || st === 'rejected') return false;
+                  if (st === 'cancelled' || st === 'rejected' || st === 'deleted' || st === 'voided' || st === 'reversed') return false;
+                  const sanc = String((rec as any).sanctioned || '').toLowerCase();
+                  if (sanc === 'cancelled' || sanc === 'deleted') return false;
 
                   const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
                   const recMatchesFY = !recFY || recFY === fyId || (rec.leaveStartDate && rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd);

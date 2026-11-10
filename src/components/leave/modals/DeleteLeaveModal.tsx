@@ -91,43 +91,53 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
   const totalRestoredDays = Object.values(restorationMap).reduce((acc, v) => acc + v.totalDays, 0);
 
   const handleConfirmDelete = async () => {
+    if (loading) return;
     setLoading(true);
     setError(null);
     try {
       const cleanLeaveId = record.leaveId;
+      const fyId = getFinancialYearFromDate(record.leaveStartDate);
+      const recRef = doc(db, 'LeaveRecords', cleanLeaveId);
+
+      // Execute all required read queries concurrently via Promise.all to eliminate sequential waterfall
+      const [
+        recCheck,
+        extSnap,
+        clsSnap,
+        forfeitureSnap,
+        empRecordsSnap,
+        empExtensionsSnap,
+        empClosuresSnap,
+        qSnap,
+        balSnap,
+        cfSnap,
+        setupSnap,
+        empSnap,
+        holidaySnap,
+      ] = await Promise.all([
+        getDoc(recRef),
+        getDocs(query(collection(db, 'LeaveExtensions'), where('leaveId', '==', cleanLeaveId))),
+        getDocs(query(collection(db, 'LeaveClosures'), where('leaveId', '==', cleanLeaveId))),
+        getDocs(query(collection(db, 'LeaveForfeitures'), where('employeeId', '==', record.employeeId))),
+        getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))),
+        getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))),
+        getDocs(query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))),
+        getDocs(query(collection(db, 'EmployeeQuotas'), where('employeeId', '==', record.employeeId), where('financialYearId', '==', fyId))),
+        getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))),
+        getDocs(query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', record.employeeId))),
+        getDoc(doc(db, 'EmployeeQuotaSetups', `${record.employeeId}_${fyId}`)),
+        getDoc(doc(db, 'Employees', record.employeeId)),
+        getDocs(collection(db, 'GazettedHolidayEvents')),
+      ]);
 
       // 1. Idempotency Check
-      const recRef = doc(db, 'LeaveRecords', cleanLeaveId);
-      const recCheck = await getDoc(recRef);
       if (!recCheck.exists()) {
         onSuccess(`Leave record ${cleanLeaveId} was already removed or does not exist.`);
         onClose();
         return;
       }
 
-      // 2. Fetch extensions & closures docs
-      const extSnap = await getDocs(
-        query(collection(db, 'LeaveExtensions'), where('leaveId', '==', cleanLeaveId))
-      );
-      const clsSnap = await getDocs(
-        query(collection(db, 'LeaveClosures'), where('leaveId', '==', cleanLeaveId))
-      );
-
       const batch = writeBatch(db);
-
-      // 3. Central authoritative balance and quota dynamic sync
-      const fyId = getFinancialYearFromDate(record.leaveStartDate);
-
-      // Fetch employee's complete records to accurately calculate the remaining authoritative balance
-      const empRecordsSnap = await getDocs(
-        query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))
-      );
-      const empExtensionsSnap = await getDocs(
-        query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))
-      );
-      const empClosuresSnap = await getDocs(
-        query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))
-      );
 
       const remainingRecords = empRecordsSnap.docs
         .map((d) => d.data() as LeaveRecord)
@@ -141,34 +151,14 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         .map((d) => d.data() as LeaveClosure)
         .filter((c) => c.leaveId !== cleanLeaveId);
 
-      const qSnap = await getDocs(
-        query(
-          collection(db, 'EmployeeQuotas'),
-          where('employeeId', '==', record.employeeId),
-          where('financialYearId', '==', fyId)
-        )
-      );
       const employeeQuotas = qSnap.docs.map((d) => d.data() as EmployeeQuota);
-
-      const balSnap = await getDocs(
-        query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))
-      );
       const employeeBalances = balSnap.docs.map((d) => d.data() as LeaveBalance);
-
-      const holidaySnap = await getDocs(collection(db, 'GazettedHolidayEvents'));
       const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
-
-      const cfSnap = await getDocs(
-        query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', record.employeeId))
-      );
       const employeeCFRecords = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
-
-      const setupSnap = await getDoc(doc(db, 'EmployeeQuotaSetups', `${record.employeeId}_${fyId}`));
       const employeeQuotaSetup = setupSnap.exists() ? (setupSnap.data() as EmployeeQuotaSetup) : null;
-
-      const empSnap = await getDoc(doc(db, 'Employees', record.employeeId));
       const empData = empSnap.exists() ? (empSnap.data() as Employee) : undefined;
 
+      // 2. Central authoritative balance and quota dynamic sync
       syncAuthoritativeFirestoreLeaveData({
         batch,
         db,
@@ -187,14 +177,22 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         carryForwardRecords: employeeCFRecords,
       });
 
-      // 4. Delete linked LeaveExtensions
+      // 3. Delete linked LeaveExtensions
       for (const extDoc of extSnap.docs) {
         batch.delete(extDoc.ref);
       }
 
-      // 5. Delete linked LeaveClosures
+      // 4. Delete linked LeaveClosures
       for (const clsDoc of clsSnap.docs) {
         batch.delete(clsDoc.ref);
+      }
+
+      // 5. Clean up any orphaned LeaveForfeitures explicitly referencing this transaction
+      for (const fDoc of forfeitureSnap.docs) {
+        const fData = fDoc.data();
+        if (fData.leaveId === cleanLeaveId || fData.transactionId === cleanLeaveId) {
+          batch.delete(fDoc.ref);
+        }
       }
 
       // 6. Restore Employee status if necessary
@@ -217,17 +215,19 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
 
       // 8. Update LeavesTransactions to Cancelled
       const txnRef = doc(db, 'LeavesTransactions', cleanLeaveId);
-      batch.set(
-        txnRef,
-        {
-          status: 'Cancelled',
-          sanctioned: 'Cancelled',
-          remarks: `Cancelled & Quota Restored (${totalRestoredDays}d) by ${
-            userProfile?.fullName || 'Staff'
-          } on ${new Date().toISOString().split('T')[0]}`,
-        },
-        { merge: true }
-      );
+      const cancellationData = {
+        status: 'Cancelled',
+        sanctioned: 'Cancelled',
+        lastUpdated: new Date().toISOString(),
+        remarks: `Cancelled & Quota Restored (${totalRestoredDays}d) by ${
+          userProfile?.fullName || 'Staff'
+        } on ${new Date().toISOString().split('T')[0]}`,
+      };
+      batch.set(txnRef, cancellationData, { merge: true });
+
+      // Also ensure singular LeaveTransactions is cancelled if exists
+      const altTxnRef = doc(db, 'LeaveTransactions', cleanLeaveId);
+      batch.set(altTxnRef, cancellationData, { merge: true });
 
       await withExponentialBackoff(() => batch.commit());
       onSuccess(
