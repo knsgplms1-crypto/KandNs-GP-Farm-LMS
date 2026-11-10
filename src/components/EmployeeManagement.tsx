@@ -192,11 +192,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const [filterEmployeeStatus, setFilterEmployeeStatus] = useState<string>(
     initialStatusFilter === 'Active' || initialStatusFilter === 'Inactive' ? initialStatusFilter : 'ALL'
   );
-  const [filterDutyStatus, setFilterDutyStatus] = useState<string>(
-    initialStatusFilter === 'Present on Duty' || initialStatusFilter === 'Present / On Duty' || initialStatusFilter === 'On Leave'
-      ? (initialStatusFilter === 'Present / On Duty' ? 'Present on Duty' : initialStatusFilter)
-      : initialStatusFilter === 'Present/Active'
-      ? 'Present on Duty'
+  const [filterPayrollStatus, setFilterPayrollStatus] = useState<string>(
+    initialStatusFilter === 'Permanent' || initialStatusFilter === 'Casual' || initialStatusFilter === 'Daily Wager'
+      ? initialStatusFilter
       : 'ALL'
   );
 
@@ -205,29 +203,21 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       if (initialStatusFilter === 'Active' || initialStatusFilter === 'Inactive') {
         setFilterEmployeeStatus(initialStatusFilter);
       } else if (
-        initialStatusFilter === 'Present on Duty' ||
-        initialStatusFilter === 'Present / On Duty' ||
-        initialStatusFilter === 'On Leave'
+        initialStatusFilter === 'Permanent' ||
+        initialStatusFilter === 'Casual' ||
+        initialStatusFilter === 'Daily Wager'
       ) {
-        setFilterDutyStatus(
-          initialStatusFilter === 'Present / On Duty' ? 'Present on Duty' : initialStatusFilter
-        );
-      } else if (initialStatusFilter === 'Present/Active') {
-        setFilterDutyStatus('Present on Duty');
+        setFilterPayrollStatus(initialStatusFilter);
       } else if (initialStatusFilter === 'ALL') {
         setFilterEmployeeStatus('ALL');
-        setFilterDutyStatus('ALL');
+        setFilterPayrollStatus('ALL');
       }
     }
   }, [initialStatusFilter]);
 
-  // Date Range Filters
-  const [dobFrom, setDobFrom] = useState('');
-  const [dobTo, setDobTo] = useState('');
-  const [transferFrom, setTransferFrom] = useState('');
-  const [transferTo, setTransferTo] = useState('');
-  const [joiningDateFrom, setJoiningDateFrom] = useState('');
-  const [joiningDateTo, setJoiningDateTo] = useState('');
+  // Date Filters (Inclusive maximum boundary)
+  const [dobMin, setDobMin] = useState('');
+  const [joiningDateMin, setJoiningDateMin] = useState('');
 
   // Table Column Sorting State (Default: Employee ID ascending)
   const [sortColumn, setSortColumn] = useState<SortColumn>('employeeId');
@@ -522,11 +512,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     setFilterFarm(isPM ? 'ALL' : userFarmId);
     setFilterDesignation('ALL');
     setFilterEmployeeStatus('ALL');
-    setFilterDutyStatus('ALL');
-    setDobFrom('');
-    setDobTo('');
-    setJoiningDateFrom('');
-    setJoiningDateTo('');
+    setFilterPayrollStatus('ALL');
+    setDobMin('');
+    setJoiningDateMin('');
   };
 
   useEffect(() => {
@@ -1414,9 +1402,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     }
   };
 
-  const dobValidationError = Boolean(dobFrom && dobTo && dobFrom > dobTo);
-  const joiningValidationError = Boolean(joiningDateFrom && joiningDateTo && joiningDateFrom > joiningDateTo);
-
   const filteredEmployees = employees.filter((emp) => {
     const matchesSearch =
       !searchQuery.trim() ||
@@ -1430,52 +1415,39 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       filterEmployeeStatus === 'ALL' ||
       (emp.employeeStatus || emp.employmentStatus || 'Active') === filterEmployeeStatus;
 
-    const currentDuty = emp.dutyStatus || (emp.employeeStatus as string) || 'Present on Duty';
-    const isPresentDuty =
-      currentDuty === 'Present on Duty' ||
-      currentDuty === 'Present / On Duty' ||
-      currentDuty === 'Present' ||
-      currentDuty === 'Present/Active' ||
-      currentDuty === 'Active';
-
-    const isLeaveDuty = currentDuty === 'On Leave';
-
-    const matchesDutyStatus =
-      filterDutyStatus === 'ALL' ||
-      (filterDutyStatus === 'Present on Duty' && isPresentDuty) ||
-      (filterDutyStatus === 'On Leave' && isLeaveDuty);
+    const empPs = emp.payrollStatus ? String(emp.payrollStatus).trim() : 'Permanent';
+    const matchesPayrollStatus =
+      filterPayrollStatus === 'ALL' || empPs === filterPayrollStatus;
 
     let matchesDob = true;
-    if (dobFrom || dobTo) {
-      if (dobValidationError) {
+    if (dobMin) {
+      const empDob = emp.dateOfBirth ? String(emp.dateOfBirth).trim().split('T')[0] : '';
+      if (!empDob) {
         matchesDob = false;
       } else {
-        const empDob = emp.dateOfBirth ? String(emp.dateOfBirth).trim().split('T')[0] : '';
-        if (!empDob) {
-          matchesDob = false;
-        } else {
-          if (dobFrom && empDob < dobFrom) matchesDob = false;
-          if (dobTo && empDob > dobTo) matchesDob = false;
-        }
+        if (empDob > dobMin) matchesDob = false;
       }
     }
 
     let matchesJoining = true;
-    if (joiningDateFrom || joiningDateTo) {
-      if (joiningValidationError) {
+    if (joiningDateMin) {
+      const empJoin = emp.joiningDate ? String(emp.joiningDate).trim().split('T')[0] : '';
+      if (!empJoin) {
         matchesJoining = false;
       } else {
-        const empJoin = emp.joiningDate ? String(emp.joiningDate).trim().split('T')[0] : '';
-        if (!empJoin) {
-          matchesJoining = false;
-        } else {
-          if (joiningDateFrom && empJoin < joiningDateFrom) matchesJoining = false;
-          if (joiningDateTo && empJoin > joiningDateTo) matchesJoining = false;
-        }
+        if (empJoin > joiningDateMin) matchesJoining = false;
       }
     }
 
-    return matchesSearch && matchesFarm && matchesDesig && matchesEmpStatus && matchesDutyStatus && matchesDob && matchesJoining;
+    return (
+      matchesSearch &&
+      matchesFarm &&
+      matchesDesig &&
+      matchesEmpStatus &&
+      matchesPayrollStatus &&
+      matchesDob &&
+      matchesJoining
+    );
   });
 
   const compareEmployeeIds = (idA: string, idB: string) => {
@@ -2143,71 +2115,44 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               </div>
 
               <div>
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Duty Status</label>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Payroll Status</label>
                 <select
-                  value={filterDutyStatus}
-                  onChange={(e) => setFilterDutyStatus(e.target.value)}
+                  value={filterPayrollStatus}
+                  onChange={(e) => setFilterPayrollStatus(e.target.value)}
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
                 >
-                  <option value="ALL">All Status</option>
-                  <option value="Present on Duty">Present on Duty</option>
-                  <option value="On Leave">On Leave</option>
+                  <option value="ALL">All Statuses</option>
+                  <option value="Permanent">Permanent</option>
+                  <option value="Casual">Casual</option>
+                  <option value="Daily Wager">Daily Wager</option>
                 </select>
               </div>
             </div>
 
-            {/* Row 2: Date Range Filters */}
+            {/* Row 2: Single Date Filters */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                  Date of Birth Range
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">From</label>
-                    <DateInput
-                      value={dobFrom}
-                      onChange={(e) => setDobFrom(e.target.value)}
-                      title="Date of Birth From"
-                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-[11px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">To</label>
-                    <DateInput
-                      value={dobTo}
-                      onChange={(e) => setDobTo(e.target.value)}
-                      title="Date of Birth To"
-                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-[11px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                </div>
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                  Date of Birth (MIN)
+                </label>
+                <DateInput
+                  value={dobMin}
+                  onChange={(e) => setDobMin(e.target.value)}
+                  title="Date of Birth (MIN)"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
+                />
               </div>
 
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                  Joining Date Range
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">From</label>
-                    <DateInput
-                      value={joiningDateFrom}
-                      onChange={(e) => setJoiningDateFrom(e.target.value)}
-                      title="Joining Date From"
-                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-[11px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">To</label>
-                    <DateInput
-                      value={joiningDateTo}
-                      onChange={(e) => setJoiningDateTo(e.target.value)}
-                      title="Joining Date To"
-                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-[11px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                </div>
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                  Joining Date (MIN)
+                </label>
+                <DateInput
+                  value={joiningDateMin}
+                  onChange={(e) => setJoiningDateMin(e.target.value)}
+                  title="Joining Date (MIN)"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
+                />
               </div>
             </div>
           </div>
@@ -2329,8 +2274,35 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           <td className="px-4 py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
                             {emp.employeeId}
                           </td>
-                          <td className="px-4 py-3 font-medium text-slate-900">
-                            {emp.employeeName}
+                          <td className="px-4 py-2.5 font-medium text-slate-900">
+                            <div className="flex flex-col items-start gap-0.5">
+                              <span className="font-semibold text-slate-900 text-xs">{emp.employeeName}</span>
+                              <span
+                                className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold border tracking-tight"
+                                style={{
+                                  color:
+                                    (emp.payrollStatus || 'Permanent') === 'Casual'
+                                      ? '#1D4ED8'
+                                      : (emp.payrollStatus || 'Permanent') === 'Daily Wager'
+                                      ? '#DC2626'
+                                      : '#166534',
+                                  backgroundColor:
+                                    (emp.payrollStatus || 'Permanent') === 'Casual'
+                                      ? 'rgba(29, 78, 216, 0.08)'
+                                      : (emp.payrollStatus || 'Permanent') === 'Daily Wager'
+                                      ? 'rgba(220, 38, 38, 0.08)'
+                                      : 'rgba(22, 101, 52, 0.08)',
+                                  borderColor:
+                                    (emp.payrollStatus || 'Permanent') === 'Casual'
+                                      ? 'rgba(29, 78, 216, 0.25)'
+                                      : (emp.payrollStatus || 'Permanent') === 'Daily Wager'
+                                      ? 'rgba(220, 38, 38, 0.25)'
+                                      : 'rgba(22, 101, 52, 0.25)',
+                                }}
+                              >
+                                {emp.payrollStatus || 'Permanent'}
+                              </span>
+                            </div>
                           </td>
                           <td className="px-4 py-3">
                             <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] text-slate-700 font-medium">
