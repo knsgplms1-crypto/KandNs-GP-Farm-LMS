@@ -4188,75 +4188,70 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </div>
           </div>
 
-          {/* 3-Dot Menu & Badges */}
-          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-            {isSelected && !isForfeited && (
-              <span
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded border flex items-center gap-0.5 ${
-                  isCF
-                    ? 'bg-amber-100 text-amber-800 border-amber-300'
-                    : 'bg-purple-100 text-purple-800 border-purple-300'
-                }`}
+          {/* 3-Dot Menu Button ONLY */}
+          {!isForfeited && (
+            <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveMenuToken(activeMenuToken === key ? null : key);
+                }}
+                className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                title="Actions"
+                aria-label="Actions menu"
               >
-                <CheckCircle2 className={`w-3 h-3 ${isCF ? 'text-amber-600' : 'text-purple-600'}`} />
-                {assignedNumber}d
-              </span>
-            )}
-
-            {!isForfeited && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveMenuToken(activeMenuToken === key ? null : key);
-                  }}
-                  className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-                  title="Actions"
-                  aria-label="Actions menu"
-                >
-                  <MoreVertical className="w-3.5 h-3.5" />
-                </button>
-                {activeMenuToken === key && (
-                  <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveMenuToken(null);
-                        setForfeitTarget({
-                          category: 'Islamic Holidays',
-                          opportunityId: key,
-                          leaveTypeName: lt.leaveTypeName,
-                          leaveTypeId: lt.leaveTypeId,
-                          financialYearId: isCF ? (ent?.sourceFinancialYearId || prevFYId) : targetFYId,
-                          eventDateOrMonth: gregorianDateDisplay || hijriDateDisplay || '',
-                        });
-                      }}
-                      className="w-full text-left px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Ban className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                      <span>Forfeit</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+                <MoreVertical className="w-3.5 h-3.5" />
+              </button>
+              {activeMenuToken === key && (
+                <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveMenuToken(null);
+                      setForfeitTarget({
+                        category: 'Islamic Holidays',
+                        opportunityId: key,
+                        leaveTypeName: lt.leaveTypeName,
+                        leaveTypeId: lt.leaveTypeId,
+                        financialYearId: isCF ? (ent?.sourceFinancialYearId || prevFYId) : targetFYId,
+                        eventDateOrMonth: gregorianDateDisplay || hijriDateDisplay || '',
+                      });
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Ban className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    <span>Forfeit</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Hijri & Gregorian Dates Information */}
+        {/* Section 2: Status Section (Centered horizontally across full card width) */}
+        {isSelected && !isForfeited && (
+          <div className="w-full flex justify-center items-center py-0.5" onClick={(e) => e.stopPropagation()}>
+            <span
+              className={`text-[10px] font-bold px-1.5 py-0.5 rounded border flex items-center gap-0.5 ${
+                isCF
+                  ? 'bg-amber-100 text-amber-800 border-amber-300'
+                  : 'bg-purple-100 text-purple-800 border-purple-300'
+              }`}
+            >
+              <CheckCircle2 className={`w-3 h-3 ${isCF ? 'text-amber-600' : 'text-purple-600'}`} />
+              {assignedNumber}d
+            </span>
+          </div>
+        )}
+
+        {/* Hijri Dates Information */}
         <div className="p-2 rounded-xl text-[10px] space-y-1 bg-slate-50/90 border border-slate-200/80">
           <div className="flex items-center justify-between text-slate-600">
             <span className="font-semibold text-slate-500 uppercase text-[9px]">Hijri Date:</span>
             <span className="font-bold text-slate-800">{hijriDateDisplay}</span>
           </div>
-          {gregorianDateDisplay && (
-            <div className="flex items-center justify-between text-purple-900 border-t border-slate-200/50 pt-1">
-              <span className="font-semibold text-purple-700 uppercase text-[9px]">Gregorian Date:</span>
-              <span className="font-mono font-bold">{gregorianDateDisplay}</span>
-            </div>
-          )}
         </div>
 
         {/* Service Warning Feedback */}
@@ -4289,12 +4284,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             <span className="font-mono font-bold text-slate-800">{hijriYear}</span>
           </div>
           <div className="flex justify-between items-center text-slate-600 text-[11px]">
-            <span className="font-semibold text-slate-500">Approved Duration:</span>
-            <strong className="font-mono text-purple-900">{approvedDays} Day(s)</strong>
+            <span className="font-semibold text-slate-500">Approved Date:</span>
+            <span className="font-mono font-bold text-slate-800">{gregorianDateDisplay || 'Date not configured'}</span>
           </div>
           <div className="flex justify-between items-center text-slate-600 text-[11px]">
-            <span className="font-semibold text-slate-500">Min Service Required:</span>
-            <span className="font-mono text-slate-800">{serviceEligibility.requiredDays} Day(s)</span>
+            <span className="font-semibold text-slate-500">Approved Days:</span>
+            <strong className="font-mono text-purple-900">{approvedDays} {approvedDays === 1 ? 'Day' : 'Days'}</strong>
           </div>
           <div className="flex justify-between items-center text-slate-600 text-[11px] border-t border-slate-200/60 pt-1.5">
             <span className="font-semibold text-slate-500">Selected Days:</span>
@@ -5205,9 +5200,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         : 'hover:shadow-md shadow-xs cursor-pointer'
                     } space-y-3`}
                   >
-                    {/* Upper Section: Header, Month Title, Badge & Context Menu */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2 min-w-0 flex-1">
+                    {/* Upper Section: Header (Left: Checkbox + Title, Right: Three-Dot Menu) */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
                         {isSelectable ? (
                           <input
                             type="checkbox"
@@ -5221,7 +5216,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
+                            className={`w-4 h-4 rounded cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${monthName}`}
                           />
                         ) : (
@@ -5229,7 +5224,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             type="checkbox"
                             disabled
                             checked={status === 'Assigned'}
-                            className="w-4 h-4 rounded text-slate-300 border-slate-300 mt-0.5 cursor-not-allowed shrink-0 opacity-50"
+                            className="w-4 h-4 rounded text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
                             aria-label={`${monthName} (${status})`}
                           />
                         )}
@@ -5240,79 +5235,80 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        {status === 'Forfeited' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <Ban className="w-3 h-3 text-white" />
-                            Forfeited
-                          </span>
-                        ) : status === 'Assigned' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Assigned
-                          </span>
-                        ) : isSelected ? (
-                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Selected ({selectedQty}d)
-                          </span>
-                        ) : !isEligible ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
-                            <AlertTriangle className="w-3 h-3 text-rose-600" />
-                            Not Eligible
-                          </span>
-                        ) : (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Available
-                          </span>
-                        )}
+                      {/* Right Top Corner: Three-Dot Menu Button ONLY */}
+                      {status !== 'Assigned' && (
+                        <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveMenuToken(activeMenuToken === token ? null : token);
+                            }}
+                            className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
+                            title="Actions"
+                            aria-label="Actions menu"
+                          >
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </button>
+                          {activeMenuToken === token && (
+                            <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
+                              <button
+                                type="button"
+                                disabled={unforfeiting || forfeiting}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveMenuToken(null);
+                                  if (status === 'Forfeited') {
+                                    handleUnforfeit(token, 'Monthly Off Leaves', monthName, fyId);
+                                  } else {
+                                    setForfeitTarget({
+                                      category: 'Monthly Off Leaves',
+                                      opportunityId: token,
+                                      leaveTypeName: monthName,
+                                      financialYearId: fyId,
+                                      eventDateOrMonth: monthName,
+                                    });
+                                  }
+                                }}
+                                className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+                              >
+                                <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
+                                <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
-                        {/* 3-Dot Forfeit / Unforfeit Context Menu */}
-                        {status !== 'Assigned' && (
-                          <div className="relative">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveMenuToken(activeMenuToken === token ? null : token);
-                              }}
-                              className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
-                              title="Actions"
-                              aria-label="Actions menu"
-                            >
-                              <MoreVertical className="w-3.5 h-3.5" />
-                            </button>
-                            {activeMenuToken === token && (
-                              <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
-                                <button
-                                  type="button"
-                                  disabled={unforfeiting || forfeiting}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setActiveMenuToken(null);
-                                    if (status === 'Forfeited') {
-                                      handleUnforfeit(token, 'Monthly Off Leaves', monthName, fyId);
-                                    } else {
-                                      setForfeitTarget({
-                                        category: 'Monthly Off Leaves',
-                                        opportunityId: token,
-                                        leaveTypeName: monthName,
-                                        financialYearId: fyId,
-                                        eventDateOrMonth: monthName,
-                                      });
-                                    }
-                                  }}
-                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
-                                >
-                                  <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
-                                  <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                    {/* Section 2: Status Section (Centered horizontally across full card width) */}
+                    <div className="w-full flex justify-center items-center py-0.5" onClick={(e) => e.stopPropagation()}>
+                      {status === 'Forfeited' ? (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <Ban className="w-3 h-3 text-white" />
+                          Forfeited
+                        </span>
+                      ) : status === 'Assigned' ? (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Assigned
+                        </span>
+                      ) : isSelected ? (
+                        <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Selected ({selectedQty}d)
+                        </span>
+                      ) : !isEligible ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                          <AlertTriangle className="w-3 h-3 text-rose-600" />
+                          Not Eligible
+                        </span>
+                      ) : (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Available
+                        </span>
+                      )}
                     </div>
 
                     {/* In-Card Not Eligible Reason Banner */}
@@ -5770,9 +5766,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         : 'hover:shadow-md shadow-xs cursor-pointer'
                     } space-y-2`}
                   >
-                    {/* Card Header */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    {/* Card Header (Left: Checkbox + Title, Right: Three-Dot Menu) */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         {isSelectable ? (
                           <input
                             type="checkbox"
@@ -5791,7 +5787,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }));
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
+                            className={`w-4 h-4 rounded cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${ev.eventName}`}
                           />
                         ) : (
@@ -5799,7 +5795,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             type="checkbox"
                             disabled
                             checked={status === 'Assigned'}
-                            className="w-4 h-4 rounded text-slate-300 border-slate-300 mt-0.5 cursor-not-allowed shrink-0 opacity-50"
+                            className="w-4 h-4 rounded text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
                             aria-label={`${ev.eventName} (${status})`}
                           />
                         )}
@@ -5810,80 +5806,81 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        {status === 'Forfeited' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <Ban className="w-3 h-3 text-white" />
-                            Forfeited
-                          </span>
-                        ) : status === 'Assigned' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Assigned
-                          </span>
-                        ) : isSelected ? (
-                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Selected (1d)
-                          </span>
-                        ) : !isEligible ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
-                            <AlertTriangle className="w-3 h-3 text-rose-600" />
-                            Not Eligible
-                          </span>
-                        ) : (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Available
-                          </span>
-                        )}
+                      {/* Right Top Corner: Three-Dot Menu Button ONLY */}
+                      {status !== 'Assigned' && (
+                        <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveMenuToken(activeMenuToken === evId ? null : evId);
+                            }}
+                            className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
+                            title="Actions"
+                            aria-label="Actions menu"
+                          >
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </button>
+                          {activeMenuToken === evId && (
+                            <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
+                              <button
+                                type="button"
+                                disabled={unforfeiting || forfeiting}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveMenuToken(null);
+                                  if (status === 'Forfeited') {
+                                     handleUnforfeit(evId, 'Gazetted Leaves', ev.eventName, fyId, lt?.leaveTypeId);
+                                  } else {
+                                     setForfeitTarget({
+                                       category: 'Gazetted Leaves',
+                                       opportunityId: evId,
+                                       leaveTypeName: ev.eventName,
+                                       leaveTypeId: lt?.leaveTypeId,
+                                       financialYearId: fyId,
+                                       eventDateOrMonth: gregDate,
+                                     });
+                                  }
+                                }}
+                                className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+                              >
+                                <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
+                                <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
-                        {/* 3-Dot Forfeit Menu */}
-                        {status !== 'Assigned' && (
-                          <div className="relative">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveMenuToken(activeMenuToken === evId ? null : evId);
-                              }}
-                              className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
-                              title="Actions"
-                              aria-label="Actions menu"
-                            >
-                              <MoreVertical className="w-3.5 h-3.5" />
-                            </button>
-                            {activeMenuToken === evId && (
-                              <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
-                                <button
-                                  type="button"
-                                  disabled={unforfeiting || forfeiting}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setActiveMenuToken(null);
-                                    if (status === 'Forfeited') {
-                                       handleUnforfeit(evId, 'Gazetted Leaves', ev.eventName, fyId, lt?.leaveTypeId);
-                                    } else {
-                                       setForfeitTarget({
-                                         category: 'Gazetted Leaves',
-                                         opportunityId: evId,
-                                         leaveTypeName: ev.eventName,
-                                         leaveTypeId: lt?.leaveTypeId,
-                                         financialYearId: fyId,
-                                         eventDateOrMonth: gregDate,
-                                       });
-                                    }
-                                  }}
-                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
-                                >
-                                  <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
-                                  <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                    {/* Section 2: Status Section (Centered horizontally across full card width) */}
+                    <div className="w-full flex justify-center items-center py-0.5" onClick={(e) => e.stopPropagation()}>
+                      {status === 'Forfeited' ? (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <Ban className="w-3 h-3 text-white" />
+                          Forfeited
+                        </span>
+                      ) : status === 'Assigned' ? (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Assigned
+                        </span>
+                      ) : isSelected ? (
+                        <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Selected (1d)
+                        </span>
+                      ) : !isEligible ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                          <AlertTriangle className="w-3 h-3 text-rose-600" />
+                          Not Eligible
+                        </span>
+                      ) : (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Available
+                        </span>
+                      )}
                     </div>
 
                     {/* In-Card Ineligibility Reason Banner */}
@@ -5912,10 +5909,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       <div className="flex justify-between items-center gap-2 text-slate-600">
                         <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Financial Year</span>
                         <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{fyId}</span>
-                      </div>
-                      <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Min. Service Required</span>
-                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{gzMinService} Days</span>
                       </div>
                     </div>
                   </div>
@@ -6313,9 +6306,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         : 'hover:shadow-md shadow-xs cursor-pointer'
                     } space-y-2`}
                   >
-                    {/* Card Header */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    {/* Card Header (Left: Checkbox + Title, Right: Three-Dot Menu) */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         {status === 'Pending' && isEligible ? (
                           <input
                             type="checkbox"
@@ -6335,7 +6328,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
+                            className={`w-4 h-4 rounded cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${ev.eventName}`}
                           />
                         ) : (
@@ -6343,7 +6336,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             type="checkbox"
                             disabled
                             checked={status === 'Assigned'}
-                            className="w-4 h-4 rounded text-slate-300 border-slate-300 mt-0.5 cursor-not-allowed shrink-0 opacity-50"
+                            className="w-4 h-4 rounded text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
                             aria-label={`${ev.eventName} (${status})`}
                           />
                         )}
@@ -6354,90 +6347,90 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         </div>
                       </div>
 
-                      {/* Status Badges & 3-Dot Forfeit Menu */}
-                      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        {status === 'Forfeited' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <Ban className="w-3 h-3 text-white" />
-                            Forfeited
-                          </span>
-                        ) : status === 'Assigned' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Assigned
-                          </span>
-                        ) : isSelected ? (
-                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Selected ({ev.approvedDays}d)
-                          </span>
-                        ) : !isEligible ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
-                            <AlertTriangle className="w-3 h-3 text-rose-600" />
-                            Not Eligible
-                          </span>
-                        ) : (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            Available
-                          </span>
-                        )}
+                      {/* Right Top Corner: Three-Dot Menu Button ONLY */}
+                      {status !== 'Assigned' && (
+                        <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveMenuToken(activeMenuToken === targetOpportunityId ? null : targetOpportunityId);
+                            }}
+                            className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
+                            title="Actions"
+                            aria-label="Actions menu"
+                          >
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </button>
+                          {activeMenuToken === targetOpportunityId && (
+                            <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
+                              <button
+                                type="button"
+                                disabled={unforfeiting || forfeiting}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveMenuToken(null);
+                                  if (status === 'Forfeited') {
+                                     setUnforfeitTarget({
+                                       opportunityId: targetOpportunityId,
+                                       category: 'Islamic Holidays',
+                                       leaveTypeName: `${ev.eventName} (${hYearLabel})`,
+                                       financialYearId: hYearLabel,
+                                       leaveTypeId: lt?.leaveTypeId || ev.eventId,
+                                       extraEventId: ev.eventId,
+                                       holidayKey: ev.holidayKey,
+                                       hNum: ev.hNum,
+                                     });
+                                  } else {
+                                     setForfeitTarget({
+                                       category: 'Islamic Holidays',
+                                       opportunityId: targetOpportunityId,
+                                       leaveTypeName: `${ev.eventName} (${hYearLabel})`,
+                                       leaveTypeId: lt?.leaveTypeId || ev.eventId,
+                                       financialYearId: hYearLabel,
+                                       eventDateOrMonth: gregDate,
+                                     });
+                                  }
+                                }}
+                                className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+                              >
+                                <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
+                                <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
-                        {/* 3-Dot Forfeit Menu */}
-                        {status !== 'Assigned' && (
-                          <div className="relative">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveMenuToken(activeMenuToken === targetOpportunityId ? null : targetOpportunityId);
-                              }}
-                              className={`p-1 rounded-md transition cursor-pointer ${cardStyle.actionColor}`}
-                              title="Actions"
-                              aria-label="Actions menu"
-                            >
-                              <MoreVertical className="w-3.5 h-3.5" />
-                            </button>
-                            {activeMenuToken === targetOpportunityId && (
-                              <div className="absolute right-0 top-full mt-1 w-28 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-30 animate-in fade-in zoom-in-95">
-                                <button
-                                  type="button"
-                                  disabled={unforfeiting || forfeiting}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setActiveMenuToken(null);
-                                    if (status === 'Forfeited') {
-                                       setUnforfeitTarget({
-                                         opportunityId: targetOpportunityId,
-                                         category: 'Islamic Holidays',
-                                         leaveTypeName: `${ev.eventName} (${hYearLabel})`,
-                                         financialYearId: hYearLabel,
-                                         leaveTypeId: lt?.leaveTypeId || ev.eventId,
-                                         extraEventId: ev.eventId,
-                                         holidayKey: ev.holidayKey,
-                                         hNum: ev.hNum,
-                                       });
-                                    } else {
-                                       setForfeitTarget({
-                                         category: 'Islamic Holidays',
-                                         opportunityId: targetOpportunityId,
-                                         leaveTypeName: `${ev.eventName} (${hYearLabel})`,
-                                         leaveTypeId: lt?.leaveTypeId || ev.eventId,
-                                         financialYearId: hYearLabel,
-                                         eventDateOrMonth: gregDate,
-                                       });
-                                    }
-                                  }}
-                                  className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
-                                >
-                                  <Ban className={`w-3.5 h-3.5 ${status === 'Forfeited' ? 'text-emerald-600' : 'text-rose-600'} shrink-0`} />
-                                  <span>{status === 'Forfeited' ? (unforfeiting ? 'Restoring...' : 'Unforfeit') : 'Forfeit'}</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                    {/* Section 2: Status Section (Centered horizontally across full card width) */}
+                    <div className="w-full flex justify-center items-center py-0.5" onClick={(e) => e.stopPropagation()}>
+                      {status === 'Forfeited' ? (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <Ban className="w-3 h-3 text-white" />
+                          Forfeited
+                        </span>
+                      ) : status === 'Assigned' ? (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Assigned
+                        </span>
+                      ) : isSelected ? (
+                        <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Selected ({ev.approvedDays}d)
+                        </span>
+                      ) : !isEligible ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
+                          <AlertTriangle className="w-3 h-3 text-rose-600" />
+                          Not Eligible
+                        </span>
+                      ) : (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                          <CheckCircle2 className="w-3 h-3 text-white" />
+                          Available
+                        </span>
+                      )}
                     </div>
 
                     {/* In-Card Ineligibility Reason Banner */}
@@ -6469,27 +6462,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{hYearLabel}</span>
                       </div>
 
-                      {/* 3. Gregorian Date */}
-                      <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Gregorian Date</span>
-                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{displayGregDate}</span>
-                      </div>
-
-                      {/* 4. Approved Date */}
+                      {/* 3. Approved Date */}
                       <div className="flex justify-between items-center gap-2 text-slate-600">
                         <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Approved Date</span>
                         <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>
-                          {displayGregDate} ({ev.approvedDays} {ev.approvedDays === 1 ? 'Day' : 'Days'})
+                          {displayGregDate}
                         </span>
                       </div>
 
-                      {/* 5. Minimum Service Required */}
+                      {/* 4. Approved Days */}
                       <div className="flex justify-between items-center gap-2 text-slate-600">
-                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Minimum Service Required</span>
-                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>{islMinService} Days</span>
+                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Approved Days</span>
+                        <span className={`font-mono font-semibold tabular-nums text-xs ${cardStyle.valueColor} shrink-0`}>
+                          {ev.approvedDays} {ev.approvedDays === 1 ? 'Day' : 'Days'}
+                        </span>
                       </div>
 
-                      {/* 6. Selected Days */}
+                      {/* 5. Selected Days */}
                       <div className="flex justify-between items-center gap-2 text-slate-600 border-t border-slate-200/60 pt-1.5">
                         <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Selected Days</span>
                         <span className={`font-mono font-bold shrink-0 ${cardStyle.valueColor}`}>
