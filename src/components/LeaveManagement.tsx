@@ -20,6 +20,7 @@ import { LeavesTransactionsTable } from './leave/LeavesTransactionsTable';
 import { LeaveBalancesModule } from './leave/LeaveBalancesModule';
 import { LeaveReturnClosureSubmodule } from './leave/LeaveReturnClosureSubmodule';
 import { IslamicHolidayEventsSubmodule } from './leave/IslamicHolidayEventsSubmodule';
+import { MonthlyOffConfigurationSubmodule } from './leave/MonthlyOffConfigurationSubmodule';
 import { DutyStatusSubmodule } from './leave/DutyStatusSubmodule';
 import { ViewLeaveModal } from './leave/modals/ViewLeaveModal';
 import { EditLeaveModal } from './leave/modals/EditLeaveModal';
@@ -36,10 +37,11 @@ import {
   CheckCircle2,
   Moon,
   UserCheck,
+  Sliders,
 } from 'lucide-react';
 
 interface LeaveManagementProps {
-  initialTab?: 'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events';
+  initialTab?: 'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events' | 'monthly_off_config';
 }
 
 export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'duty_status' }) => {
@@ -49,7 +51,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   const userFarmId = userProfile?.assignedFarmId || '';
 
   const [activeTab, setActiveTab] = useState<
-    'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events'
+    'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events' | 'monthly_off_config'
   >(initialTab);
 
   const [assignPreselectEmpId, setAssignPreselectEmpId] = useState<string | undefined>(undefined);
@@ -197,6 +199,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock },
     { id: 'transactions' as const, label: 'Leave Transactions', icon: History },
     { id: 'islamic_events' as const, label: 'Islamic Holiday Events', icon: Moon },
+    { id: 'monthly_off_config' as const, label: 'Monthly Off Configuration', icon: Sliders },
   ];
 
   return (
@@ -254,7 +257,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
       {/* Sub-Modules Navigation Tabs */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-1.5">
           {SUBMODULES.map((sub) => {
             const Icon = sub.icon;
             const isActive = activeTab === sub.id;
@@ -414,6 +417,13 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {activeTab === 'islamic_events' && (
         <IslamicHolidayEventsSubmodule />
+      )}
+
+      {/* ========================================================================= */}
+      {/* 7. SUBMODULE 7: MONTHLY OFF CONFIGURATION */}
+      {/* ========================================================================= */}
+      {activeTab === 'monthly_off_config' && (
+        <MonthlyOffConfigurationSubmodule />
       )}
 
       {/* ========================================================================= */}

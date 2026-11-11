@@ -413,6 +413,22 @@
         "updatedByEmail": { "type": "string" }
       },
       "required": ["id", "calendarCardColors"]
+    },
+    "DesignationMonthlyOffConfigs": {
+      "title": "DesignationMonthlyOffConfig",
+      "description": "Designation-based maximum monthly off allowance configurations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "designationId": { "type": "string" },
+        "designationName": { "type": "string" },
+        "maxMonthlyOffPerMonth": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "designationId", "designationName", "maxMonthlyOffPerMonth", "status", "createdAt", "updatedAt"]
     }
   }
 }

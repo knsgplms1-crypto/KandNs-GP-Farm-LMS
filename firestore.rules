@@ -286,6 +286,12 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create, update, delete: if isProductionManager() || (isActiveUser() && (getUserData().role == 'Farm Manager' || getUserData().role == 'Office Clerk'));
     }
+
+    // 23. DesignationMonthlyOffConfigs Collection
+    match /DesignationMonthlyOffConfigs/{configId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isProductionManager();
+    }
   }
 }
 

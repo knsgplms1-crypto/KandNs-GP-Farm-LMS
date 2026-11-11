@@ -90,6 +90,18 @@ export interface Designation {
   lastUpdated?: string;
 }
 
+export interface DesignationMonthlyOffConfig {
+  id: string; // Document ID: matches designationId
+  designationId: string;
+  designationName: string;
+  maxMonthlyOffPerMonth: number;
+  status: 'Active' | 'Inactive';
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+
 export type LeaveCategory = 'Card Leaves' | 'Monthly Off Leaves' | 'Gazetted Leaves' | 'Islamic Holidays' | 'Eid Leaves' | 'Custom';
 
 export type QuotaType = 'Fixed Quota' | 'Unlimited' | 'Periodic Quota' | 'Event-Based' | 'Standard';

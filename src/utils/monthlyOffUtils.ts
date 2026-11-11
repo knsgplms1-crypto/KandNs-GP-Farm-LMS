@@ -1,4 +1,4 @@
-import { Employee, LeaveRecord, LeaveExtension, LeaveClosure, LeaveType, CarryForwardRecord, EmployeeQuota } from '../types';
+import { Employee, LeaveRecord, LeaveExtension, LeaveClosure, LeaveType, CarryForwardRecord, EmployeeQuota, DesignationMonthlyOffConfig, LeaveForfeitureRecord } from '../types';
 import { MONTHLY_OFF_LEAVE_TYPE_ID } from '../constants';
 import { calculateEmployeeServiceDays } from './serviceCalculator';
 import { getFinancialYearDateRange, getFinancialYearFromDate } from './leaveCalculations';
@@ -406,6 +406,7 @@ export interface MonthlyOffTokenInfo {
   consumedInLeaveId?: string;
   lockReason?: string;
   isCarriedForward?: boolean;
+  isForfeited?: boolean;
   sourceFinancialYearId?: string;
   targetFinancialYearId?: string;
   financialYearId?: string;
@@ -420,6 +421,7 @@ export interface MonthlyOffScheduleResult {
   availableTokens: string[]; // Tokens currently available to be consumed
   consumedTokens: string[]; // Tokens already consumed in valid records
   lockedTokens: string[]; // Tokens locked (future or pre-joining service ineligible)
+  forfeitedTokens?: string[]; // Tokens permanently forfeited
   totalEarned: number;
   totalAvailable: number;
   totalConsumed: number;
@@ -451,10 +453,56 @@ const MONTH_NAMES = [
 ];
 
 /**
- * Human-readable month label: "2026-07" -> "July 2026"
+ * Resolves the authoritative maximum Monthly Off allowance per month for an employee designation.
+ * Defaults strictly to 1 if not configured, inactive, or invalid (per backward-compatibility mandate).
+ */
+export const getDesignationMonthlyOffAllowance = (
+  designation?: string | null,
+  configs?: DesignationMonthlyOffConfig[] | null
+): number => {
+  if (!designation || !configs || configs.length === 0) return 1;
+  const clean = designation.trim().toLowerCase();
+  const match = configs.find(
+    (c) =>
+      c.status === 'Active' &&
+      ((c.designationId && c.designationId.trim().toLowerCase() === clean) ||
+       (c.designationName && c.designationName.trim().toLowerCase() === clean))
+  );
+  if (match && typeof match.maxMonthlyOffPerMonth === 'number' && match.maxMonthlyOffPerMonth > 0) {
+    return Math.floor(match.maxMonthlyOffPerMonth);
+  }
+  return 1;
+};
+
+/**
+ * Returns the array of token strings for a given month and quantity, avoiding already consumed tokens.
+ * e.g. for base '2026-07' and quantity 3: ['2026-07', '2026-07_2', '2026-07_3']
+ */
+export const getMonthlyOffTokensForQuantity = (
+  baseMonthToken: string,
+  quantity: number,
+  alreadyConsumedTokens: string[] = []
+): string[] => {
+  if (quantity <= 0) return [];
+  const consumedSet = new Set(alreadyConsumedTokens);
+  const result: string[] = [];
+  let index = 1;
+  while (result.length < quantity && index <= 100) {
+    const tok = index === 1 ? baseMonthToken : `${baseMonthToken}_${index}`;
+    if (!consumedSet.has(tok)) {
+      result.push(tok);
+    }
+    index++;
+  }
+  return result;
+};
+
+/**
+ * Human-readable month label: "2026-07" or "2026-07_2" -> "July 2026"
  */
 export const getMonthTokenDisplayName = (token: string): string => {
-  const parts = token.split('-');
+  const base = token.split('_')[0];
+  const parts = base.split('-');
   if (parts.length !== 2) return token;
   const year = parts[0];
   const monthIdx = parseInt(parts[1], 10) - 1;
@@ -578,7 +626,8 @@ export const extractConsumedMonthlyOffTokens = ({
           }
           const tokFY = getFinancialYearFromToken(tok);
           if (sltFY && sltFY !== financialYearId) return false;
-          return tokFY === financialYearId || (fyMonthsSet.has(tok) && (!sltFY || sltFY === financialYearId));
+          const baseTok = tok.split('_')[0];
+          return tokFY === financialYearId || (fyMonthsSet.has(baseTok) && (!sltFY || sltFY === financialYearId));
         });
 
         if (closure && closure.unusedDaysRestored > 0) {
@@ -674,6 +723,7 @@ export interface CalculateMonthlyOffTokensParams {
     employeeId: string;
     joiningDate?: string;
     employeeName?: string;
+    designation?: string;
     monthlyOffEligible?: boolean;
     monthlyOffEffectiveDate?: string;
     payrollStatus?: string;
@@ -690,6 +740,9 @@ export interface CalculateMonthlyOffTokensParams {
   configuredMonths?: string[]; // Authoritative months selected in EmployeeQuotaSetup (YYYY-MM)
   carryForwardRecords?: CarryForwardRecord[];
   employeeQuotas?: EmployeeQuota[] | Record<string, EmployeeQuota>;
+  designationMonthlyOffConfigs?: DesignationMonthlyOffConfig[];
+  forfeitureRecords?: LeaveForfeitureRecord[];
+  maxMonthlyOffPerMonth?: number;
 }
 
 export const calculateEmployeeMonthlyOffTokens = ({
@@ -706,8 +759,16 @@ export const calculateEmployeeMonthlyOffTokens = ({
   configuredMonths,
   carryForwardRecords,
   employeeQuotas,
+  designationMonthlyOffConfigs,
+  forfeitureRecords,
+  maxMonthlyOffPerMonth,
 }: CalculateMonthlyOffTokensParams): MonthlyOffScheduleResult => {
   const currentMonthToken = getCurrentEntitlementMonth(referenceDate);
+
+  const allowancePerMonth = maxMonthlyOffPerMonth ?? getDesignationMonthlyOffAllowance(
+    (employee as any)?.designation,
+    designationMonthlyOffConfigs
+  );
 
   // Canonical 12-month July-to-June sequence is ALWAYS preserved for every Financial Year.
   // When active monthlyLeaveTypes from the Leave Type Master are present, we enrich each canonical month
@@ -759,6 +820,7 @@ export const calculateEmployeeMonthlyOffTokens = ({
   const availableTokens: string[] = [];
   const consumedTokens: string[] = [];
   const lockedTokens: string[] = [];
+  const forfeitedTokens: string[] = [];
 
   const resolvedDefaultMin = minimumServiceDays !== undefined
     ? Math.max(0, minimumServiceDays)
@@ -823,40 +885,68 @@ export const calculateEmployeeMonthlyOffTokens = ({
       }
     }
 
-    let state: MonthlyOffTokenState;
-    let consumedInLeaveId: string | undefined;
-
-    if (consumedMap.has(token)) {
-      state = 'CONSUMED';
-      consumedInLeaveId = consumedMap.get(token);
-      consumedTokens.push(token);
-      earnedTokens.push(token);
-    } else if (!isServiceEligible) {
-      state = 'LOCKED';
-      lockedTokens.push(token);
-    } else {
-      state = 'EARNED_AVAILABLE';
-      availableTokens.push(token);
-      earnedTokens.push(token);
-    }
-
-    tokens.push({
-      token,
-      monthName,
-      orderInFY,
-      state,
-      isFuture: false, // Financial Year boundary controls entitlement
-      isServiceEligible,
-      leaveTypeId,
-      leaveTypeName,
-      consumedInLeaveId,
-      lockReason,
-      isCarriedForward: false,
-      financialYearId: financialYearId,
-      sourceFinancialYearId: financialYearId,
-      targetFinancialYearId: financialYearId,
-      sourceLabel: `Current FY (${financialYearId})`,
+    // Check if this entire month is forfeited for this employee
+    const isMonthForfeited = (forfeitureRecords || []).some((f) => {
+      if (!employee?.employeeId) return false;
+      const fEmpId = (f.employeeId || '').trim().toLowerCase();
+      if (fEmpId !== employee.employeeId.trim().toLowerCase()) return false;
+      if (f.status && f.status !== 'Forfeited') return false;
+      const fCat = String(f.category || '').toLowerCase();
+      if (fCat && !fCat.includes('monthly') && !fCat.includes('mo')) return false;
+      const fFY = f.financialYearId || '';
+      if (fFY && fFY !== financialYearId) return false;
+      const opp = String(f.opportunityId || f.leaveTypeId || (f as any).token || '').trim();
+      return (
+        opp === token ||
+        opp === `${employee.employeeId}_${token}` ||
+        opp === `${employee.employeeId}_${financialYearId}_${token}` ||
+        opp === `${financialYearId}_${token}`
+      );
     });
+
+    for (let k = 1; k <= allowancePerMonth; k++) {
+      const subToken = k === 1 ? token : `${token}_${k}`;
+      let state: MonthlyOffTokenState;
+      let consumedInLeaveId: string | undefined;
+
+      if (consumedMap.has(subToken)) {
+        state = 'CONSUMED';
+        consumedInLeaveId = consumedMap.get(subToken);
+        consumedTokens.push(subToken);
+        earnedTokens.push(subToken);
+      } else if (isMonthForfeited) {
+        state = 'LOCKED';
+        lockReason = 'Monthly Off entitlement for this calendar month has been forfeited';
+        lockedTokens.push(subToken);
+        forfeitedTokens.push(subToken);
+      } else if (!isServiceEligible) {
+        state = 'LOCKED';
+        lockedTokens.push(subToken);
+      } else {
+        state = 'EARNED_AVAILABLE';
+        availableTokens.push(subToken);
+        earnedTokens.push(subToken);
+      }
+
+      tokens.push({
+        token: subToken,
+        monthName: allowancePerMonth > 1 ? `${monthName} (Day ${k})` : monthName,
+        orderInFY,
+        state,
+        isFuture: false, // Financial Year boundary controls entitlement
+        isServiceEligible: isServiceEligible && !isMonthForfeited,
+        isForfeited: isMonthForfeited,
+        leaveTypeId,
+        leaveTypeName: allowancePerMonth > 1 ? `${leaveTypeName} (${k})` : leaveTypeName,
+        consumedInLeaveId,
+        lockReason: isMonthForfeited ? 'Monthly Off entitlement for this calendar month has been forfeited' : lockReason,
+        isCarriedForward: false,
+        financialYearId: financialYearId,
+        sourceFinancialYearId: financialYearId,
+        targetFinancialYearId: financialYearId,
+        sourceLabel: `Current FY (${financialYearId})`,
+      });
+    }
   });
 
   // 2. Carried-Forward Monthly Off Entitlements (strictly separated from previous FY)
@@ -1088,6 +1178,7 @@ export const calculateEmployeeMonthlyOffTokens = ({
     availableTokens,
     consumedTokens,
     lockedTokens,
+    forfeitedTokens,
     totalEarned: finalTotalEarned,
     totalAvailable: finalTotalAvailable,
     totalConsumed: finalTotalConsumed,
@@ -1112,6 +1203,9 @@ export const getMultiFYMonthlyOffSchedule = ({
   configuredMonths,
   carryForwardRecords,
   employeeQuotas,
+  designationMonthlyOffConfigs,
+  forfeitureRecords,
+  maxMonthlyOffPerMonth,
 }: CalculateMonthlyOffTokensParams & { financialYearIds: string[] }): MonthlyOffScheduleResult => {
   const targetFY = financialYearIds.length > 0 ? financialYearIds[financialYearIds.length - 1] : undefined;
   const schedules = financialYearIds.map((fyId) =>
@@ -1129,6 +1223,9 @@ export const getMultiFYMonthlyOffSchedule = ({
       configuredMonths,
       carryForwardRecords,
       employeeQuotas,
+      designationMonthlyOffConfigs,
+      forfeitureRecords,
+      maxMonthlyOffPerMonth,
     })
   );
 
@@ -1137,6 +1234,7 @@ export const getMultiFYMonthlyOffSchedule = ({
   const combinedAvailableSet = new Set<string>();
   const combinedConsumedSet = new Set<string>();
   const combinedLockedSet = new Set<string>();
+  const combinedForfeitedSet = new Set<string>();
 
   schedules.forEach((s) => {
     combinedTokens.push(...s.tokens);
@@ -1144,6 +1242,7 @@ export const getMultiFYMonthlyOffSchedule = ({
     s.availableTokens.forEach((t) => combinedAvailableSet.add(t));
     s.consumedTokens.forEach((t) => combinedConsumedSet.add(t));
     s.lockedTokens.forEach((t) => combinedLockedSet.add(t));
+    (s.forfeitedTokens || []).forEach((t) => combinedForfeitedSet.add(t));
   });
 
   const primarySchedule = schedules[schedules.length - 1];
@@ -1156,6 +1255,7 @@ export const getMultiFYMonthlyOffSchedule = ({
     availableTokens: Array.from(combinedAvailableSet),
     consumedTokens: Array.from(combinedConsumedSet),
     lockedTokens: Array.from(combinedLockedSet),
+    forfeitedTokens: Array.from(combinedForfeitedSet),
     totalEarned: combinedEarnedSet.size,
     totalAvailable: combinedAvailableSet.size,
     totalConsumed: combinedConsumedSet.size,

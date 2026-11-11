@@ -21,6 +21,7 @@ import {
   LeaveForfeitureRecord,
   LeaveEncashmentRecord,
   IslamicHolidayKey,
+  DesignationMonthlyOffConfig,
 } from '../../types';
 import {
   calculateAuthoritativeLeaveUsage,
@@ -48,6 +49,7 @@ import {
   getMonthlyOffMinimumServiceDays,
   isMonthlyOffLeaveType,
   isMonthlyOffCategory,
+  getDesignationMonthlyOffAllowance,
 } from '../../utils/monthlyOffUtils';
 import {
   calculateEmployeeGazettedEntitlements,
@@ -183,6 +185,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   const [forfeitureRecords, setForfeitureRecords] = useState<LeaveForfeitureRecord[]>([]);
   const [encashmentRecords, setEncashmentRecords] = useState<LeaveEncashmentRecord[]>([]);
   const [leavesTransactions, setLeavesTransactions] = useState<any[]>([]);
+  const [designationConfigs, setDesignationConfigs] = useState<DesignationMonthlyOffConfig[]>([]);
 
   // Selected employee for Balance Details page view (null = Main Table View)
   const [selectedEmployeeDetail, setSelectedEmployeeDetail] = useState<Employee | null>(null);
@@ -325,6 +328,16 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         }
       } catch (e) {
         console.warn('Error fetching LeavesTransactions:', e);
+      }
+
+      // 9. DesignationMonthlyOffConfigs
+      try {
+        const dSnap = await getDocs(collection(db, 'DesignationMonthlyOffConfigs'));
+        setDesignationConfigs(
+          dSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DesignationMonthlyOffConfig))
+        );
+      } catch (e) {
+        console.warn('Error fetching DesignationMonthlyOffConfigs:', e);
       }
     } finally {
       setLoading(false);
@@ -1504,6 +1517,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     const canonicalCode = meta.canonicalCode; // e.g. "JUL-OFF"
     const fyToken = `${targetFY}_${rawToken}`; // e.g. "FY-2026-27_07"
     const fyCanonical = `${targetFY}_${canonicalId}`; // e.g. "FY-2026-27_LT-MO-JUL"
+    const empAllowance = getDesignationMonthlyOffAllowance(emp.designation, designationConfigs);
 
     // 1. Check Forfeitures FIRST
     const isForfeited = forfeitureRecords.some((f) => {
@@ -1541,7 +1555,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           ((f as any).monthNumber !== undefined && (f as any).monthNumber === meta.monthNumber)
         );
       });
-      const days = (fRec as any)?.days || (fRec as any)?.forfeitedDays || 1;
+      const days = (fRec as any)?.days || (fRec as any)?.forfeitedDays || empAllowance;
       return formatStatusWithDays('Forfeited', days);
     }
 
@@ -1653,7 +1667,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
       }
     }
 
-    return formatStatusWithDays('Available', 1);
+    return formatStatusWithDays('Available', empAllowance);
   };
 
   // =========================================================================

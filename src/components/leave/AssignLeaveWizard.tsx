@@ -30,6 +30,7 @@ import {
   LeaveForfeitureRecord,
   LeaveEncashmentRecord,
   IslamicHolidayKey,
+  DesignationMonthlyOffConfig,
 } from '../../types';
 import {
   getFinancialYearFromDate,
@@ -64,6 +65,8 @@ import {
   isMonthlyOffCategory,
   getMonthlyOffMinimumServiceDays,
   getMonthTokenEndDate,
+  getDesignationMonthlyOffAllowance,
+  getMonthlyOffTokensForQuantity,
 } from '../../utils/monthlyOffUtils';
 import {
   calculateEmployeeIslamicSchedule,
@@ -266,6 +269,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Authoritative Annual Leave Encashment state
   const [employeeEncashments, setEmployeeEncashments] = useState<Record<string, LeaveEncashmentRecord>>({});
 
+  // Designation-Based Monthly Off Configuration
+  const [designationMonthlyOffConfigs, setDesignationMonthlyOffConfigs] = useState<DesignationMonthlyOffConfig[]>([]);
 
   // Independent Islamic Holiday requested day-count state per opportunity
   const [islamicDayCounts, setIslamicDayCounts] = useState<Record<string, number>>({});
@@ -311,10 +316,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         [docId]: rec,
       }));
 
-      // Deselect immediately if currently selected
+      // Deselect immediately if currently selected (all tokens for the forfeited month)
       if (forfeitTarget.category === 'Monthly Off Leaves') {
         setSelectedMonthlyOffTokens((prev) => {
-          const next = prev.filter((t) => t !== forfeitTarget.opportunityId);
+          const baseMonth = forfeitTarget.opportunityId.replace(/^CF_/, '').split('_')[0];
+          const next = prev.filter(
+            (t) => t !== forfeitTarget.opportunityId && !t.replace(/^CF_/, '').startsWith(`${baseMonth}_`)
+          );
           setAllocatedDays((ad) => ({ ...ad, [MONTHLY_OFF_LEAVE_TYPE_ID]: next.length }));
           return next;
         });
@@ -593,7 +601,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }>;
   } | null>(null);
 
-  // Fetch holiday events on mount
+  // Fetch holiday events and designation monthly off configs on mount
   useEffect(() => {
     getDocs(collection(db, 'GazettedHolidayEvents'))
       .then((snap) => setHolidayEvents(snap.docs.map((d) => d.data())))
@@ -602,6 +610,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     getDocs(collection(db, 'IslamicHolidayEvents'))
       .then((snap) => setIslamicHolidayEvents(snap.docs.map((d) => d.data() as IslamicHolidayEvent)))
       .catch((err) => console.warn('Could not load islamic holiday events:', err));
+
+    getDocs(collection(db, 'DesignationMonthlyOffConfigs'))
+      .then((snap) =>
+        setDesignationMonthlyOffConfigs(
+          snap.docs.map((d) => ({ id: d.id, ...d.data() } as DesignationMonthlyOffConfig))
+        )
+      )
+      .catch((err) => console.warn('Could not load designation monthly off configs:', err));
   }, []);
 
   // Quota Setup & FY Quotas for selected employee
@@ -885,6 +901,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       referenceDate: leaveStartDate,
       carryForwardRecords: employeeCarryForwardRecords,
       employeeQuotas: Object.values(employeeFYQuotas),
+      designationMonthlyOffConfigs,
+      forfeitureRecords: Object.values(employeeForfeitures),
     });
   }, [
     selectedEmployee,
@@ -897,6 +915,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     leaveTypes,
     employeeCarryForwardRecords,
     employeeFYQuotas,
+    designationMonthlyOffConfigs,
+    employeeForfeitures,
   ]);
 
   // Authoritative dynamic Gazetted Holidays schedule for selected employee across Previous FY and Current FY
@@ -2012,7 +2032,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     allLeaveRecords,
   ]);
 
-  // Toggle Monthly Off token selection and sync allocatedDays
+  // Toggle Monthly Off token selection and sync allocatedDays (for allowance = 1)
   const toggleMonthlyOffToken = (token: string) => {
     const current = new Set(selectedMonthlyOffTokens);
     if (current.has(token)) {
@@ -2021,6 +2041,26 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       current.add(token);
     }
     const nextList = Array.from(current).sort();
+    setSelectedMonthlyOffTokens(nextList);
+    setAllocatedDays((prev) => ({
+      ...prev,
+      [MONTHLY_OFF_LEAVE_TYPE_ID]: nextList.length,
+    }));
+  };
+
+  // Set quantity of Monthly Off days for a specific month (for allowance > 1)
+  const setMonthlyOffQuantityForMonth = (
+    baseToken: string,
+    targetQty: number,
+    availableTokens: string[]
+  ) => {
+    const clampedQty = Math.max(0, Math.min(targetQty, availableTokens.length));
+    const baseMonth = baseToken.replace(/^CF_/, '').split('_')[0];
+    const otherTokens = selectedMonthlyOffTokens.filter(
+      (t) => t !== baseToken && !t.replace(/^CF_/, '').startsWith(`${baseMonth}_`)
+    );
+    const newTokens = availableTokens.slice(0, clampedQty);
+    const nextList = [...otherTokens, ...newTokens].sort();
     setSelectedMonthlyOffTokens(nextList);
     setAllocatedDays((prev) => ({
       ...prev,
@@ -2784,6 +2824,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           referenceDate: leaveStartDate,
           carryForwardRecords: employeeCarryForwardRecords,
           employeeQuotas: Object.values(employeeFYQuotas),
+          designationMonthlyOffConfigs,
+          forfeitureRecords: Object.values(employeeForfeitures),
         });
 
         const freshMoVal = validateMonthlyOffTokensSelection({
@@ -2926,7 +2968,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
       // 3. Explicit Authoritative Forfeiture Checks
       for (const tok of selectedMonthlyOffTokens) {
-        if (employeeForfeitures[tok] || employeeForfeitures[`${selectedEmployee.employeeId}_${tok}`]) {
+        const baseMonth = tok.replace(/^CF_/, '').split('_')[0];
+        if (
+          employeeForfeitures[tok] ||
+          employeeForfeitures[`${selectedEmployee.employeeId}_${tok}`] ||
+          employeeForfeitures[baseMonth] ||
+          employeeForfeitures[`${selectedEmployee.employeeId}_${baseMonth}`]
+        ) {
           setStepError(`Cannot assign leave: Monthly Off entitlement (${tok}) has been permanently forfeited.`);
           setSubmitting(false);
           return;
@@ -4860,15 +4908,18 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               };
 
               const renderMonthCard = (token: string, fyId: string, isSectionB: boolean = false) => {
-                const status = getStatus(token, fyId);
-                const isSelected = selectedMonthlyOffTokens.includes(token);
+                const employeeMoAllowance = getDesignationMonthlyOffAllowance(
+                  selectedEmployee?.designation,
+                  designationMonthlyOffConfigs
+                );
+                const isMultiAllowance = employeeMoAllowance > 1;
                 const monthName = getMonthTokenDisplayName(token);
                 const moMinService = getMonthlyOffMinimumServiceDays(leaveTypes, token);
                 const totalServiceDays = selectedEmployee?.joiningDate
                   ? calculateEmployeeServiceDays(selectedEmployee.joiningDate, leaveStartDate)
                   : 0;
 
-                // Authoritative dynamic eligibility checks:
+                // 1. Authoritative dynamic eligibility checks:
                 let isEligible = true;
                 let ineligibleReason: string | null = null;
 
@@ -4879,7 +4930,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   isEligible = false;
                   ineligibleReason = 'Employee is configured as Not Eligible for Monthly Off in Employee Leave Setup.';
                 } else if (totalServiceDays < moMinService) {
-                  // 1. Overall service requirement: If overall service < min required, all tokens (past/present/future) are ineligible
                   isEligible = false;
                   ineligibleReason = `Minimum service required: ${moMinService} days. Employee service: ${totalServiceDays} day${totalServiceDays === 1 ? '' : 's'}.`;
                 } else if (selectedEmployee.joiningDate) {
@@ -4887,12 +4937,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   const isCasual = (selectedEmployee as any)?.payrollStatus === 'Casual';
                   const isSelectedFY = fyId === targetFYId;
                   const isCasualExceptionApplies = isCasual && isSelectedFY;
-                  // 2. Joining date rule: never allow entitlement month before joining date for non-Casual employees (or Casual employees in previous FY)
                   if (!isCasualExceptionApplies && monthEndDate < selectedEmployee.joiningDate) {
                     isEligible = false;
                     ineligibleReason = "This entitlement month is before the employee's joining date.";
                   } else if (!isCasualExceptionApplies) {
-                    // 3. Overlapping month service check for non-Casual employees (or Casual employees in previous FY)
                     const effectiveStart = (selectedEmployee as any)?.monthlyOffEffectiveDate || selectedEmployee.joiningDate;
                     const tenureInMonth = calculateEmployeeServiceDays(effectiveStart, monthEndDate);
                     if (tenureInMonth < moMinService) {
@@ -4902,18 +4950,86 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   }
                 }
 
-                // Also consult monthlyOffSchedule tokens if present
-                const scheduledToken = monthlyOffSchedule?.tokens.find(
-                  (t) => t.token === token && (t.financialYearId === fyId || !t.financialYearId)
-                ) || monthlyOffSchedule?.tokens.find((t) => t.token === token);
-                if (scheduledToken && scheduledToken.state === 'LOCKED') {
-                  isEligible = false;
-                  if (!ineligibleReason && scheduledToken.lockReason) {
-                    ineligibleReason = scheduledToken.lockReason;
-                  }
-                }
+                // 2. Tokens in schedule belonging to this month:
+                const tokensInSchedule = monthlyOffSchedule?.tokens.filter(
+                  (t) => (t.token === token || t.token.startsWith(`${token}_`)) && (t.financialYearId === fyId || !t.financialYearId)
+                ) || [];
 
-                const isSelectable = status === 'Pending' && isEligible;
+                // 3. Forfeiture check (forfeiting the month forfeits ALL tokens for the month)
+                const fKey1 = token;
+                const fKey2 = `${selectedEmployee.employeeId}_${token}`;
+                const fKey3 = `${selectedEmployee.employeeId}_${fyId}_${token}`;
+                const isForfeited = Boolean(
+                  employeeForfeitures[fKey1] ||
+                  employeeForfeitures[fKey2] ||
+                  employeeForfeitures[fKey3] ||
+                  (monthlyOffSchedule as any)?.forfeitedTokens?.some((t: string) => t === token || t.startsWith(`${token}_`)) ||
+                  tokensInSchedule.some((t) => t.isForfeited || t.lockReason?.toLowerCase().includes('forfeit'))
+                );
+
+                // 4. Consumed tokens for this month:
+                const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(fyId);
+                const isTokConsumedInRecord = (tok: string) => {
+                  const schedTok = tokensInSchedule.find((t) => t.token === tok);
+                  if (schedTok && (schedTok.state === 'CONSUMED' || (schedTok.state as string) === 'ASSIGNED')) return true;
+                  if (monthlyOffSchedule?.consumedTokens?.includes(tok)) return true;
+                  return allLeaveRecords.some((rec) => {
+                    if (!rec || rec.employeeId !== selectedEmployee.employeeId) return false;
+                    const st = String(rec.status || '').toLowerCase();
+                    if (st === 'cancelled' || st === 'rejected' || st === 'deleted' || st === 'voided' || st === 'reversed') return false;
+                    const sanc = String((rec as any).sanctioned || '').toLowerCase();
+                    if (sanc === 'cancelled' || sanc === 'deleted') return false;
+                    const recFY = (rec as any).financialYearId || (rec.leaveStartDate ? getFinancialYearFromDate(rec.leaveStartDate) : '');
+                    const recMatchesFY = !recFY || recFY === fyId || (rec.leaveStartDate && rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd);
+                    if (!recMatchesFY) return false;
+                    const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
+                    return allocs.some((a: any) => {
+                      if (!a) return false;
+                      const isMo = isMonthlyOffCategory(a.category || a.leaveTypeName) || isMonthlyOffLeaveType(a);
+                      if (!isMo) return false;
+                      const allocFY = a.financialYearId || recFY;
+                      if (allocFY && allocFY !== fyId) return false;
+                      return (
+                        a.token === tok ||
+                        (Array.isArray(a.consumedEntitlements) && a.consumedEntitlements.includes(tok))
+                      );
+                    }) || (
+                      (isMonthlyOffCategory((rec as any).category) || isMonthlyOffLeaveType(rec)) &&
+                      recMatchesFY &&
+                      (rec as any).consumedEntitlements?.includes(tok)
+                    );
+                  });
+                };
+
+                // Generate full list of tokens for this month
+                const allMonthTokens: string[] = tokensInSchedule.length > 0
+                  ? tokensInSchedule.map((t) => t.token)
+                  : getMonthlyOffTokensForQuantity(token, employeeMoAllowance, []);
+
+                const consumedTokens = allMonthTokens.filter(isTokConsumedInRecord);
+                const consumedCount = consumedTokens.length;
+
+                // Available tokens:
+                const availableTokens = (isEligible && !isForfeited)
+                  ? allMonthTokens.filter((tok) => !consumedTokens.includes(tok))
+                  : [];
+                const availableCount = availableTokens.length;
+
+                // Currently selected in wizard for this month:
+                const selectedInThisMonth = selectedMonthlyOffTokens.filter(
+                  (t) => t === token || t.startsWith(`${token}_`)
+                );
+                const selectedQty = selectedInThisMonth.length;
+                const isSelected = selectedQty > 0;
+
+                // Overall status:
+                const status: 'Pending' | 'Assigned' | 'Forfeited' = isForfeited
+                  ? 'Forfeited'
+                  : (consumedCount >= employeeMoAllowance && employeeMoAllowance > 0)
+                  ? 'Assigned'
+                  : 'Pending';
+
+                const isSelectable = status === 'Pending' && isEligible && availableCount > 0;
 
                 const cardStyle = isSelected
                   ? {
@@ -4948,7 +5064,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       valueColor: 'text-[#1F2937] font-extrabold',
                       actionColor: 'text-[#1F2937]',
                     }
-                  : isEligible
+                  : isEligible && availableCount > 0
                   ? {
                       bg: '#B9E8C5',
                       border: '#145C2E',
@@ -4974,10 +5090,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   <div
                     key={`${fyId}_${token}`}
                     onClick={() => {
-                      if (isSelectable) toggleMonthlyOffToken(token);
+                      if (isSelectable) {
+                        if (!isMultiAllowance) {
+                          toggleMonthlyOffToken(token);
+                        } else {
+                          // Quick selection for multi-allowance: if 0 selected, select 1
+                          if (selectedQty === 0) {
+                            setMonthlyOffQuantityForMonth(token, 1, availableTokens);
+                          }
+                        }
+                      }
                     }}
                     style={
-                      status === 'Forfeited' || status === 'Assigned' || isSelected || isEligible
+                      status === 'Forfeited' || status === 'Assigned' || isSelected || (isEligible && availableCount > 0)
                         ? { backgroundColor: cardStyle.bg, borderColor: cardStyle.border }
                         : undefined
                     }
@@ -4988,21 +5113,29 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         ? 'shadow-sm cursor-not-allowed'
                         : isSelected
                         ? 'shadow-md cursor-pointer ring-2 ring-[#245A8D]/40'
-                        : !isEligible
+                        : !isEligible || availableCount === 0
                         ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
                         : 'hover:shadow-md shadow-xs cursor-pointer'
                     } space-y-2`}
                   >
                     {/* Card Header */}
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
                         {isSelectable ? (
                           <input
                             type="checkbox"
                             checked={isSelected}
                             onChange={(e) => {
                               e.stopPropagation();
-                              toggleMonthlyOffToken(token);
+                              if (!isMultiAllowance) {
+                                toggleMonthlyOffToken(token);
+                              } else {
+                                if (isSelected) {
+                                  setMonthlyOffQuantityForMonth(token, 0, availableTokens);
+                                } else {
+                                  setMonthlyOffQuantityForMonth(token, 1, availableTokens);
+                                }
+                              }
                             }}
                             onClick={(e) => e.stopPropagation()}
                             className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
@@ -5017,10 +5150,17 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             aria-label={`${monthName} (${status})`}
                           />
                         )}
-                        <div className="min-w-0">
-                          <span className={`font-bold text-sm block leading-snug truncate ${cardStyle.titleColor}`} title={monthName}>
-                            {monthName}
-                          </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`font-bold text-sm leading-snug truncate ${cardStyle.titleColor}`} title={monthName}>
+                              {monthName}
+                            </span>
+                            {isMultiAllowance && (
+                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                                Max: {employeeMoAllowance}/mo
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -5033,22 +5173,27 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         ) : status === 'Assigned' ? (
                           <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
-                            Assigned
+                            Assigned {isMultiAllowance ? `(${consumedCount}/${employeeMoAllowance})` : ''}
                           </span>
                         ) : isSelected ? (
                           <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
-                            Selected (1d)
+                            Selected ({selectedQty}d)
                           </span>
                         ) : !isEligible ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300">
                             <AlertTriangle className="w-3 h-3 text-rose-600" />
                             Not Eligible
                           </span>
+                        ) : consumedCount > 0 ? (
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
+                            <CheckCircle2 className="w-3 h-3 text-white" />
+                            {availableCount} Avail ({consumedCount} Used)
+                          </span>
                         ) : (
                           <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
-                            Available
+                            Available {isMultiAllowance ? `(${availableCount}d)` : ''}
                           </span>
                         )}
 
@@ -5099,6 +5244,49 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     </div>
 
+                    {/* Multi-Allowance Stepper / Quantity Selector */}
+                    {isMultiAllowance && isSelectable && (
+                      <div
+                        className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/90 border border-[#245A8D]/20 shadow-2xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="text-[11px] font-bold text-slate-700">Days to take:</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={selectedQty <= 0}
+                            onClick={() => setMonthlyOffQuantityForMonth(token, selectedQty - 1, availableTokens)}
+                            className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold flex items-center justify-center text-xs disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition shadow-2xs"
+                            aria-label="Decrease days"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min={0}
+                            max={availableCount}
+                            value={selectedQty}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value, 10);
+                              setMonthlyOffQuantityForMonth(token, isNaN(val) ? 0 : val, availableTokens);
+                            }}
+                            className="w-10 text-center font-mono font-extrabold text-xs py-0.5 rounded-lg border border-slate-300 bg-white text-blue-950 focus:ring-1 focus:ring-blue-500"
+                            aria-label="Selected days"
+                          />
+                          <button
+                            type="button"
+                            disabled={selectedQty >= availableCount}
+                            onClick={() => setMonthlyOffQuantityForMonth(token, selectedQty + 1, availableTokens)}
+                            className="w-6 h-6 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center justify-center text-xs disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition shadow-2xs"
+                            aria-label="Increase days"
+                          >
+                            +
+                          </button>
+                          <span className="text-[10px] text-slate-500 font-medium ml-1">/ {availableCount} max</span>
+                        </div>
+                      </div>
+                    )}
+
                     {/* In-Card Reason Banner */}
                     {!isEligible && ineligibleReason && status === 'Pending' && (
                       <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1">
@@ -5121,9 +5309,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>{fyId}</span>
                       </div>
                       <div className="flex justify-between items-center gap-2">
-                        <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Entitlement</span>
-                        <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>1 Day</span>
+                        <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>
+                          {isMultiAllowance ? 'Max Allowance' : 'Entitlement'}
+                        </span>
+                        <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>
+                          {isMultiAllowance ? `${employeeMoAllowance} Days` : '1 Day'}
+                        </span>
                       </div>
+                      {isMultiAllowance && (
+                        <div className="flex justify-between items-center gap-2">
+                          <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Status Balance</span>
+                          <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>
+                            {consumedCount > 0 ? `${consumedCount} Assigned, ${availableCount} Avail` : `${availableCount} Available`}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex justify-between items-center gap-2">
                         <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Min. Service Required</span>
                         <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>{moMinService} Days</span>
@@ -6562,23 +6762,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1.5 pt-1">
-                      {selectedMonthlyOffTokens.map((token) => {
-                        const tokInfo = monthlyOffSchedule?.tokens.find((t) => t.token === token);
-                        return (
-                          <span
-                            key={token}
-                            className={`px-2 py-0.5 bg-white border rounded-md text-[11px] font-mono font-semibold ${
-                              tokInfo?.isCarriedForward
-                                ? 'border-amber-300 text-amber-800'
-                                : 'border-blue-300 text-blue-800'
-                            }`}
-                          >
-                            {tokInfo?.isCarriedForward
-                              ? `${tokInfo.monthName} (CF from ${tokInfo.sourceFinancialYearId || prevFYId})`
-                              : getMonthTokenDisplayName(token)}
-                          </span>
-                        );
-                      })}
+                      {Object.entries(
+                        selectedMonthlyOffTokens.reduce((acc, token) => {
+                          const tokInfo = monthlyOffSchedule?.tokens.find((t) => t.token === token);
+                          const label = tokInfo?.isCarriedForward
+                            ? `${tokInfo.monthName} (CF from ${tokInfo.sourceFinancialYearId || prevFYId})`
+                            : getMonthTokenDisplayName(token);
+                          acc[label] = (acc[label] || 0) + 1;
+                          return acc;
+                        }, {} as Record<string, number>)
+                      ).map(([label, count]) => (
+                        <span
+                          key={label}
+                          className="px-2 py-0.5 bg-white border border-blue-300 rounded-md text-[11px] font-mono font-semibold text-blue-800"
+                        >
+                          {label} ({count}d)
+                        </span>
+                      ))}
                     </div>
                   </div>
                 )}
