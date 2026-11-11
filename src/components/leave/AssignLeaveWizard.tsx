@@ -275,6 +275,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Independent Islamic Holiday requested day-count state per opportunity
   const [islamicDayCounts, setIslamicDayCounts] = useState<Record<string, number>>({});
 
+  // Input string state and validation error state for Monthly Off Assign textboxes
+  const [moInputValues, setMoInputValues] = useState<Record<string, string>>({});
+  const [moInputErrors, setMoInputErrors] = useState<Record<string, string>>({});
+
   // Close 3-dot dropdown menu on outside click
   useEffect(() => {
     const handleOutsideClick = () => {
@@ -649,6 +653,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       prevLeaveStartDateRef.current = leaveStartDate;
       setSelectedMonthlyOffTokens([]);
       setSelectedGazettedTokens([]);
+      setMoInputValues({});
+      setMoInputErrors({});
       setAllocatedDays((prev) => {
         const next: Record<string, number> = {};
         Object.entries(prev).forEach(([k, v]) => {
@@ -678,6 +684,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       prevTargetFYIdRef.current = targetFYId;
       setSelectedMonthlyOffTokens([]);
       setSelectedGazettedTokens([]);
+      setMoInputValues({});
+      setMoInputErrors({});
       if (empChanged) {
         setAllocatedDays({});
         setEditingAllocatedDays({});
@@ -704,6 +712,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setEmployeeBalances({});
       setSelectedMonthlyOffTokens([]);
       setSelectedGazettedTokens([]);
+      setMoInputValues({});
+      setMoInputErrors({});
       setEmployeeExtensions([]);
       setEmployeeClosures([]);
       setEmployeeQuotaSetup(null);
@@ -728,6 +738,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setSelectedEmployee(emp || null);
     setSelectedMonthlyOffTokens([]);
     setSelectedGazettedTokens([]);
+    setMoInputValues({});
+    setMoInputErrors({});
 
     if (emp) {
       const setupDocId = `${emp.employeeId}_${targetFYId}`;
@@ -2068,6 +2080,73 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     }));
   };
 
+  // Handle manual quantity input changes in Monthly Off Card Assign textbox
+  const handleAssignInputChange = (
+    token: string,
+    rawValue: string,
+    availableCount: number,
+    employeeMoAllowance: number,
+    availableTokens: string[]
+  ) => {
+    setMoInputValues((prev) => ({ ...prev, [token]: rawValue }));
+
+    // Empty input: clear assignment for this month and clear per-card error
+    if (rawValue.trim() === '') {
+      setMoInputErrors((prev) => {
+        const next = { ...prev };
+        delete next[token];
+        return next;
+      });
+      setStepError(null);
+      setMonthlyOffQuantityForMonth(token, 0, availableTokens);
+      return;
+    }
+
+    // Reject negative numbers, decimal values, or invalid non-numeric text
+    if (!/^\d+$/.test(rawValue.trim())) {
+      const errMsg = 'Only positive whole numbers are allowed.';
+      setMoInputErrors((prev) => ({ ...prev, [token]: errMsg }));
+      setStepError(errMsg);
+      setMonthlyOffQuantityForMonth(token, 0, availableTokens);
+      return;
+    }
+
+    const num = parseInt(rawValue.trim(), 10);
+
+    // Enforce designation maximum allowance limit
+    if (num > employeeMoAllowance) {
+      const errMsg = `Entered quantity (${num}) exceeds designation maximum allowance of ${employeeMoAllowance} day(s).`;
+      setMoInputErrors((prev) => ({ ...prev, [token]: errMsg }));
+      setStepError(errMsg);
+      setMonthlyOffQuantityForMonth(token, 0, availableTokens);
+      return;
+    }
+
+    // Enforce available entitlement balance limit
+    if (num > availableCount) {
+      const errMsg = `Entered quantity (${num}) exceeds available balance of ${availableCount} day(s).`;
+      setMoInputErrors((prev) => ({ ...prev, [token]: errMsg }));
+      setStepError(errMsg);
+      setMonthlyOffQuantityForMonth(token, 0, availableTokens);
+      return;
+    }
+
+    // Valid positive whole number within bounds
+    setMoInputErrors((prev) => {
+      const next = { ...prev };
+      delete next[token];
+      return next;
+    });
+    setStepError(null);
+    setMonthlyOffQuantityForMonth(token, num, availableTokens);
+  };
+
+  const handleAssignInputBlur = (token: string, currentSelectedQty: number) => {
+    if (!moInputErrors[token]) {
+      setMoInputValues((prev) => ({ ...prev, [token]: String(currentSelectedQty) }));
+    }
+  };
+
   // Toggle Gazetted Holiday token selection and sync allocatedDays
   const toggleGazettedHoliday = (lt: LeaveType, ent: GazettedEntitlementInfo) => {
     const current = new Set(selectedGazettedTokens);
@@ -2267,6 +2346,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     // 3. Validate Monthly Off Entitlement Tokens Selection
     if (typesList.some((lt) => lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID)) {
+      if (Object.keys(moInputErrors).length > 0) {
+        const firstErr = Object.values(moInputErrors)[0];
+        setStepError(firstErr || 'Please resolve invalid Monthly Off quantity inputs before proceeding.');
+        return false;
+      }
       const moDays = allocatedDays[MONTHLY_OFF_LEAVE_TYPE_ID] || 0;
       if ((moDays > 0 || selectedMonthlyOffTokens.length > 0) && (selectedEmployee as any)?.monthlyOffEligible === false) {
         setStepError('This employee is configured as Not Eligible for Monthly Off in Employee Leave Setup.');
@@ -5086,18 +5170,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       actionColor: 'text-slate-400',
                     };
 
+                const inputVal =
+                  moInputValues[token] !== undefined
+                    ? moInputValues[token]
+                    : selectedQty > 0
+                    ? String(selectedQty)
+                    : '0';
+                const inputErr = moInputErrors[token];
+
                 return (
                   <div
                     key={`${fyId}_${token}`}
                     onClick={() => {
                       if (isSelectable) {
-                        if (!isMultiAllowance) {
-                          toggleMonthlyOffToken(token);
-                        } else {
-                          // Quick selection for multi-allowance: if 0 selected, select 1
-                          if (selectedQty === 0) {
-                            setMonthlyOffQuantityForMonth(token, 1, availableTokens);
-                          }
+                        if (selectedQty === 0) {
+                          handleAssignInputChange(token, '1', availableCount, employeeMoAllowance, availableTokens);
                         }
                       }
                     }}
@@ -5116,9 +5203,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         : !isEligible || availableCount === 0
                         ? 'bg-slate-50 border-2 border-slate-300 text-slate-500 cursor-not-allowed opacity-75'
                         : 'hover:shadow-md shadow-xs cursor-pointer'
-                    } space-y-2`}
+                    } space-y-3`}
                   >
-                    {/* Card Header */}
+                    {/* Upper Section: Header, Month Title, Badge & Context Menu */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-start gap-2 min-w-0 flex-1">
                         {isSelectable ? (
@@ -5127,14 +5214,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             checked={isSelected}
                             onChange={(e) => {
                               e.stopPropagation();
-                              if (!isMultiAllowance) {
-                                toggleMonthlyOffToken(token);
+                              if (isSelected) {
+                                handleAssignInputChange(token, '0', availableCount, employeeMoAllowance, availableTokens);
                               } else {
-                                if (isSelected) {
-                                  setMonthlyOffQuantityForMonth(token, 0, availableTokens);
-                                } else {
-                                  setMonthlyOffQuantityForMonth(token, 1, availableTokens);
-                                }
+                                handleAssignInputChange(token, '1', availableCount, employeeMoAllowance, availableTokens);
                               }
                             }}
                             onClick={(e) => e.stopPropagation()}
@@ -5151,16 +5234,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className={`font-bold text-sm leading-snug truncate ${cardStyle.titleColor}`} title={monthName}>
-                              {monthName}
-                            </span>
-                            {isMultiAllowance && (
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
-                                Max: {employeeMoAllowance}/mo
-                              </span>
-                            )}
-                          </div>
+                          <span className={`font-bold text-sm leading-snug truncate block ${cardStyle.titleColor}`} title={monthName}>
+                            {monthName}
+                          </span>
                         </div>
                       </div>
 
@@ -5173,7 +5249,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         ) : status === 'Assigned' ? (
                           <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
-                            Assigned {isMultiAllowance ? `(${consumedCount}/${employeeMoAllowance})` : ''}
+                            Assigned
                           </span>
                         ) : isSelected ? (
                           <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono ${cardStyle.badgeBg}`}>
@@ -5185,19 +5261,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             <AlertTriangle className="w-3 h-3 text-rose-600" />
                             Not Eligible
                           </span>
-                        ) : consumedCount > 0 ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white" />
-                            {availableCount} Avail ({consumedCount} Used)
-                          </span>
                         ) : (
                           <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${cardStyle.badgeBg}`}>
                             <CheckCircle2 className="w-3 h-3 text-white" />
-                            Available {isMultiAllowance ? `(${availableCount}d)` : ''}
+                            Available
                           </span>
                         )}
 
-                        {/* 3-Dot Forfeit Menu */}
+                        {/* 3-Dot Forfeit / Unforfeit Context Menu */}
                         {status !== 'Assigned' && (
                           <div className="relative">
                             <button
@@ -5221,15 +5292,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                                     e.stopPropagation();
                                     setActiveMenuToken(null);
                                     if (status === 'Forfeited') {
-                                       handleUnforfeit(token, 'Monthly Off Leaves', monthName, fyId);
+                                      handleUnforfeit(token, 'Monthly Off Leaves', monthName, fyId);
                                     } else {
-                                       setForfeitTarget({
-                                         category: 'Monthly Off Leaves',
-                                         opportunityId: token,
-                                         leaveTypeName: monthName,
-                                         financialYearId: fyId,
-                                         eventDateOrMonth: monthName,
-                                       });
+                                      setForfeitTarget({
+                                        category: 'Monthly Off Leaves',
+                                        opportunityId: token,
+                                        leaveTypeName: monthName,
+                                        financialYearId: fyId,
+                                        eventDateOrMonth: monthName,
+                                      });
                                     }
                                   }}
                                   className={`w-full text-left px-3 py-1.5 text-xs font-semibold ${status === 'Forfeited' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-600 hover:bg-rose-50'} flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
@@ -5244,50 +5315,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     </div>
 
-                    {/* Multi-Allowance Stepper / Quantity Selector */}
-                    {isMultiAllowance && isSelectable && (
-                      <div
-                        className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/90 border border-[#245A8D]/20 shadow-2xs"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <span className="text-[11px] font-bold text-slate-700">Days to take:</span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={selectedQty <= 0}
-                            onClick={() => setMonthlyOffQuantityForMonth(token, selectedQty - 1, availableTokens)}
-                            className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold flex items-center justify-center text-xs disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition shadow-2xs"
-                            aria-label="Decrease days"
-                          >
-                            -
-                          </button>
-                          <input
-                            type="number"
-                            min={0}
-                            max={availableCount}
-                            value={selectedQty}
-                            onChange={(e) => {
-                              const val = parseInt(e.target.value, 10);
-                              setMonthlyOffQuantityForMonth(token, isNaN(val) ? 0 : val, availableTokens);
-                            }}
-                            className="w-10 text-center font-mono font-extrabold text-xs py-0.5 rounded-lg border border-slate-300 bg-white text-blue-950 focus:ring-1 focus:ring-blue-500"
-                            aria-label="Selected days"
-                          />
-                          <button
-                            type="button"
-                            disabled={selectedQty >= availableCount}
-                            onClick={() => setMonthlyOffQuantityForMonth(token, selectedQty + 1, availableTokens)}
-                            className="w-6 h-6 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center justify-center text-xs disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition shadow-2xs"
-                            aria-label="Increase days"
-                          >
-                            +
-                          </button>
-                          <span className="text-[10px] text-slate-500 font-medium ml-1">/ {availableCount} max</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* In-Card Reason Banner */}
+                    {/* In-Card Not Eligible Reason Banner */}
                     {!isEligible && ineligibleReason && status === 'Pending' && (
                       <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1">
                         <div className="flex items-center gap-1.5 font-bold text-rose-800">
@@ -5300,34 +5328,64 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </div>
                     )}
 
-                    {/* Middle Details Box */}
+                    {/* Lower Section: Financial Year, Remaining Balance (Assigned & Available), and Assign Textbox */}
                     <div
-                      className={`p-2.5 rounded-xl border space-y-1.5 text-xs transition-colors shadow-2xs ${cardStyle.boxBg}`}
+                      className={`p-2.5 rounded-xl border space-y-2 text-xs transition-colors shadow-2xs ${cardStyle.boxBg}`}
                     >
+                      {/* Financial Year */}
                       <div className="flex justify-between items-center gap-2">
                         <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Financial Year</span>
                         <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>{fyId}</span>
                       </div>
-                      <div className="flex justify-between items-center gap-2">
-                        <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>
-                          {isMultiAllowance ? 'Max Allowance' : 'Entitlement'}
-                        </span>
-                        <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>
-                          {isMultiAllowance ? `${employeeMoAllowance} Days` : '1 Day'}
-                        </span>
+
+                      {/* Remaining Balance Section */}
+                      <div className="pt-1.5 border-t border-slate-200/60 space-y-1">
+                        <span className={`font-bold text-[11px] block ${cardStyle.labelColor}`}>Remaining Balance</span>
+                        <div className="grid grid-cols-2 gap-1 text-[11px] pl-1">
+                          <div className="flex items-center gap-1">
+                            <span className="text-slate-500 font-medium">Assigned:</span>
+                            <span className={`font-mono font-bold tabular-nums ${cardStyle.valueColor}`}>{consumedCount}</span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <span className="text-slate-500 font-medium">Available:</span>
+                            <span className={`font-mono font-bold tabular-nums ${cardStyle.valueColor}`}>{availableCount}</span>
+                          </div>
+                        </div>
                       </div>
-                      {isMultiAllowance && (
-                        <div className="flex justify-between items-center gap-2">
-                          <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Status Balance</span>
-                          <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>
-                            {consumedCount > 0 ? `${consumedCount} Assigned, ${availableCount} Avail` : `${availableCount} Available`}
-                          </span>
+
+                      {/* Assign Textbox Section at Bottom of Card */}
+                      <div
+                        className="pt-2 border-t border-slate-200/60 flex items-center justify-between gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <label htmlFor={`assign-input-${fyId}-${token}`} className="text-[11px] font-bold text-slate-700 shrink-0">
+                          Assign
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            id={`assign-input-${fyId}-${token}`}
+                            type="number"
+                            min={0}
+                            max={Math.min(employeeMoAllowance, availableCount)}
+                            disabled={!isSelectable}
+                            value={inputVal}
+                            onChange={(e) => handleAssignInputChange(token, e.target.value, availableCount, employeeMoAllowance, availableTokens)}
+                            onBlur={() => handleAssignInputBlur(token, selectedQty)}
+                            className={`w-14 text-center font-mono font-extrabold text-xs py-1 px-1.5 rounded-lg border bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition shadow-2xs ${
+                              inputErr ? 'border-rose-500 ring-1 ring-rose-500 text-rose-900' : 'border-slate-300'
+                            }`}
+                            aria-label={`Assign days for ${monthName}`}
+                          />
+                          <span className="text-[11px] font-medium text-slate-500 shrink-0">days</span>
+                        </div>
+                      </div>
+
+                      {/* Inline Validation Error for Assign Textbox */}
+                      {inputErr && (
+                        <div className="mt-1 text-[10px] font-semibold text-rose-700 bg-rose-50 p-1.5 rounded-md border border-rose-200 leading-tight">
+                          {inputErr}
                         </div>
                       )}
-                      <div className="flex justify-between items-center gap-2">
-                        <span className={`font-semibold text-[11px] ${cardStyle.labelColor}`}>Min. Service Required</span>
-                        <span className={`font-mono font-bold tabular-nums text-xs shrink-0 ${cardStyle.valueColor}`}>{moMinService} Days</span>
-                      </div>
                     </div>
                   </div>
                 );
