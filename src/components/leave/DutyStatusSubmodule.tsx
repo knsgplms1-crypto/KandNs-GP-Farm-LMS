@@ -4,7 +4,6 @@ import { formatDate, parseDateToISO, getRecordActualLeaveEndDate, getNextCalenda
 import { isEmployeeActive, calculateOverdueDays } from '../../utils/employeeStatusUtils';
 import {
   UserCheck,
-  Search,
   Filter,
   ArrowUpDown,
   ChevronLeft,
@@ -34,11 +33,11 @@ export interface EmployeeDutyRow {
   // Duty Status: 'On Duty' | 'On Leave'
   dutyStatus: 'On Duty' | 'On Leave';
 
-  // On Duty Fields (Columns 4 & 5)
+  // On Duty Fields
   lastReturnDateIso: string;
   daysOnDuty: number | null;
 
-  // On Leave Fields (Columns 6, 7, 8, 9)
+  // On Leave Fields
   totalLeaveDays: number | null;
   leaveStatus: 'Active' | 'Scheduled' | 'Overdue' | null;
   expectedReturnDateIso: string;
@@ -51,13 +50,13 @@ export interface EmployeeDutyRow {
 type SortField =
   | 'employee'
   | 'farm'
+  | 'designation'
   | 'dutyStatus'
   | 'lastReturnDate'
   | 'daysOnDuty'
   | 'totalLeaveDays'
   | 'leaveStatus'
-  | 'expectedReturnDate'
-  | 'days';
+  | 'expectedReturnDate';
 
 export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
   employees,
@@ -79,6 +78,21 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
     return `${yyyy}-${mm}-${dd}`;
   }, []);
 
+  const tomorrowIso = useMemo(() => {
+    return getNextCalendarDay(todayIso);
+  }, [todayIso]);
+
+  const formatExpectedReturnDate = (isoDate: string) => {
+    if (!isoDate) return '—';
+    if (isoDate === todayIso) {
+      return <span className="text-emerald-700 font-bold">TODAY</span>;
+    }
+    if (isoDate === tomorrowIso) {
+      return <span className="text-blue-700 font-bold">TOMORROW</span>;
+    }
+    return formatDate(isoDate);
+  };
+
   // 1. Filters state
   const [searchTerm, setSearchTerm] = useState('');
   const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
@@ -91,7 +105,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
   const [sortField, setSortField] = useState<SortField>('expectedReturnDate');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
-  // 3. Pagination state
+  // 3. Pagination state (Fixed page size of 100)
   const [currentPage, setCurrentPage] = useState<number>(1);
   const pageSize = 100;
 
@@ -237,7 +251,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
         relevantRecord = undefined;
       }
 
-      // Calculate On Duty values (Cols 4 & 5)
+      // Calculate On Duty values
       let lastReturnDateIso = '';
       let daysOnDuty: number | null = null;
 
@@ -265,7 +279,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
         }
       }
 
-      // Calculate On Leave values (Cols 6, 7, 8, 9)
+      // Calculate On Leave values
       let totalLeaveDays: number | null = null;
       let expectedReturnDateIso = '';
       let daysValue: number | null = null;
@@ -288,7 +302,6 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
         }
 
         if (leaveStatus === 'Active') {
-          // Remaining Leave Days = Leave End Date - Current Date + 1
           if (endDateIso && endDateIso >= todayIso) {
             const dToday = new Date(todayIso + 'T00:00:00Z');
             const dEnd = new Date(endDateIso + 'T00:00:00Z');
@@ -298,14 +311,11 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
             daysValue = 1;
           }
         } else if (leaveStatus === 'Overdue') {
-          // Overdue Days = Current Date - Expected Return Date
           daysValue = calculateOverdueDays(expectedReturnDateIso || endDateIso, todayIso);
         } else {
-          // Scheduled leave
           daysValue = null;
         }
       } else if (dutyStatus === 'On Duty' && scheduledRecord) {
-        // Scheduled leave record reference for expected return date sorting/filtering
         expectedReturnDateIso = scheduledRecord.expectedReturnDate
           ? parseDateToISO(scheduledRecord.expectedReturnDate)
           : getNextCalendarDay(getRecordActualLeaveEndDate(scheduledRecord));
@@ -362,7 +372,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
         return false;
       }
 
-      // Filter 6: Days on Duty (MIN)
+      // Filter 6: Days on Duty (Minimum)
       if (minDaysOnDuty !== '') {
         const minVal = parseInt(minDaysOnDuty, 10);
         if (!isNaN(minVal)) {
@@ -376,7 +386,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
     });
   }, [allEmployeeDutyRows, searchTerm, farmFilter, designationFilter, dutyStatusFilter, leaveStatusFilter, minDaysOnDuty]);
 
-  // Apply Sorting across all 9 columns
+  // Apply Sorting across all columns
   const sortedRows = useMemo(() => {
     return [...filteredRows].sort((a, b) => {
       let cmp = 0;
@@ -388,6 +398,10 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
         }
         case 'farm': {
           cmp = a.farmName.localeCompare(b.farmName, undefined, { numeric: true, sensitivity: 'base' });
+          break;
+        }
+        case 'designation': {
+          cmp = a.designation.localeCompare(b.designation, undefined, { numeric: true, sensitivity: 'base' });
           break;
         }
         case 'dutyStatus': {
@@ -422,24 +436,17 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
           break;
         }
         case 'expectedReturnDate': {
-          // Rule 13 & 17: Valid Expected Return Dates first (nearest upcoming first), blank dates last
           const dateA = a.expectedReturnDateIso;
           const dateB = b.expectedReturnDateIso;
           if (dateA && dateB) {
             cmp = dateA.localeCompare(dateB);
           } else if (dateA && !dateB) {
-            cmp = -1; // dateA comes first
+            cmp = -1;
           } else if (!dateA && dateB) {
-            cmp = 1; // dateB comes first
+            cmp = 1;
           } else {
             cmp = 0;
           }
-          break;
-        }
-        case 'days': {
-          const valA = a.daysValue ?? -1;
-          const valB = b.daysValue ?? -1;
-          cmp = valA - valB;
           break;
         }
         default:
@@ -494,7 +501,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
           </div>
         </div>
 
-        {/* Six Filters Section */}
+        {/* Six Filters Section (No Numerical Prefixes on Labels) */}
         <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-3.5 space-y-3">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 pb-2 border-b border-slate-200">
             <Filter className="w-3.5 h-3.5 text-blue-600" />
@@ -502,30 +509,27 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
-            {/* Filter 1: Search Staff */}
+            {/* Filter 1: Search Staff (SVG Icon Removed) */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                1. Search Staff
+                Search Staff
               </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={searchTerm}
-                  onChange={(e) => {
-                    setSearchTerm(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  placeholder="Name or ID..."
-                  className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                />
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-              </div>
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Name or ID..."
+                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              />
             </div>
 
             {/* Filter 2: Farm */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                2. Farm
+                Farm
               </label>
               <select
                 value={farmFilter}
@@ -548,7 +552,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
             {/* Filter 3: Designation */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                3. Designation
+                Designation
               </label>
               <select
                 value={designationFilter}
@@ -570,7 +574,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
             {/* Filter 4: Duty Status */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                4. Duty Status
+                Duty Status
               </label>
               <select
                 value={dutyStatusFilter}
@@ -589,7 +593,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
             {/* Filter 5: Leave Status */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                5. Leave Status
+                Leave Status
               </label>
               <select
                 value={leaveStatusFilter}
@@ -606,10 +610,10 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
               </select>
             </div>
 
-            {/* Filter 6: Days on Duty (MIN) */}
+            {/* Filter 6: Days on Duty (Minimum) */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                6. Days on Duty (MIN)
+                Days on Duty (Minimum)
               </label>
               <input
                 type="number"
@@ -626,174 +630,151 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
           </div>
         </div>
 
-        {/* Staff Duty Table with Excel-Style Grouped Headers */}
+        {/* Total Records Label Directly Above Table */}
+        <div className="flex items-center justify-between pt-1 pb-1">
+          <div className="text-xs font-bold text-slate-800 tracking-tight">
+            Total Records: <span className="font-mono text-blue-700 font-bold">{totalMatchingCount}</span>
+          </div>
+        </div>
+
+        {/* Staff Duty Table */}
         <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs bg-white">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                {/* Level 1: Excel-Style Grouped Table Headers */}
-                <tr className="select-none text-[11px] font-bold tracking-wide">
-                  {/* Group 1: Employee Information (Cols 1, 2, 3) */}
-                  <th
-                    colSpan={3}
-                    className="bg-sky-100/90 text-sky-950 border-b border-r border-sky-200 text-center py-2.5 px-3 uppercase shadow-2xs"
-                  >
-                    Employee Information
-                  </th>
-
-                  {/* Group 2: On Duty Status (Cols 4, 5) */}
-                  <th
-                    colSpan={2}
-                    className="bg-emerald-100/90 text-emerald-950 border-b border-r border-emerald-200 text-center py-2.5 px-3 uppercase shadow-2xs"
-                  >
-                    On Duty Status
-                  </th>
-
-                  {/* Group 3: On Leave Status (Cols 6, 7, 8, 9) */}
-                  <th
-                    colSpan={4}
-                    className="bg-purple-100/90 text-purple-950 border-b border-purple-200 text-center py-2.5 px-3 uppercase shadow-2xs"
-                  >
-                    On Leave Status
-                  </th>
-                </tr>
-
-                {/* Level 2: Individual Column Headers */}
-                <tr className="border-b border-slate-200 text-[10px] tracking-wider uppercase font-semibold select-none">
-                  {/* Group 1 Sub-headers */}
+                {/* Main Column Header Row ONLY (Light Blue Background, Black Text, Bold Font, Grey Top/Bottom Horizontal Borders) */}
+                <tr className="border-t border-b border-slate-300 bg-sky-100 text-xs text-black font-bold uppercase tracking-wider select-none">
                   {/* 1. Employee */}
                   <th
-                    className="bg-sky-50/90 text-sky-900 px-3.5 py-2.5 cursor-pointer hover:bg-sky-100 transition whitespace-nowrap border-r border-sky-100"
+                    className="bg-sky-100 text-black font-bold px-3.5 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
                     onClick={() => handleSort('employee')}
                   >
                     <div className="flex items-center gap-1">
                       <span>Employee</span>
                       {sortField === 'employee' ? (
-                        <span className="text-blue-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
                       )}
                     </div>
                   </th>
 
                   {/* 2. Farm */}
                   <th
-                    className="bg-sky-50/90 text-sky-900 px-3 py-2.5 cursor-pointer hover:bg-sky-100 transition whitespace-nowrap border-r border-sky-100"
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
                     onClick={() => handleSort('farm')}
                   >
                     <div className="flex items-center gap-1">
                       <span>Farm</span>
                       {sortField === 'farm' ? (
-                        <span className="text-blue-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
                       )}
                     </div>
                   </th>
 
-                  {/* 3. Duty Status */}
+                  {/* 3. Designation */}
                   <th
-                    className="bg-sky-50/90 text-sky-900 px-3 py-2.5 cursor-pointer hover:bg-sky-100 transition whitespace-nowrap border-r border-slate-200"
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
+                    onClick={() => handleSort('designation')}
+                  >
+                    <div className="flex items-center gap-1">
+                      <span>Designation</span>
+                      {sortField === 'designation' ? (
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
+                      )}
+                    </div>
+                  </th>
+
+                  {/* 4. Duty Status (Separator 1: Grey vertical line immediately after Duty Status column) */}
+                  <th
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap border-r-2 border-slate-300"
                     onClick={() => handleSort('dutyStatus')}
                   >
                     <div className="flex items-center gap-1">
                       <span>Duty Status</span>
                       {sortField === 'dutyStatus' ? (
-                        <span className="text-blue-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
                       )}
                     </div>
                   </th>
 
-                  {/* Group 2 Sub-headers */}
-                  {/* 4. Last Return Date */}
+                  {/* 5. Last Return Date */}
                   <th
-                    className="bg-emerald-50/90 text-emerald-900 px-3 py-2.5 cursor-pointer hover:bg-emerald-100 transition whitespace-nowrap border-r border-emerald-100"
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
                     onClick={() => handleSort('lastReturnDate')}
                   >
                     <div className="flex items-center gap-1">
                       <span>Last Return Date</span>
                       {sortField === 'lastReturnDate' ? (
-                        <span className="text-emerald-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
                       )}
                     </div>
                   </th>
 
-                  {/* 5. Days on Duty */}
+                  {/* 6. Duty Days (Separator 2: Grey vertical line immediately after Duty Days column) */}
                   <th
-                    className="bg-emerald-50/90 text-emerald-900 px-3 py-2.5 text-right cursor-pointer hover:bg-emerald-100 transition whitespace-nowrap border-r border-slate-200"
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 text-right cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap border-r-2 border-slate-300"
                     onClick={() => handleSort('daysOnDuty')}
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Days on Duty</span>
+                      <span>Duty Days</span>
                       {sortField === 'daysOnDuty' ? (
-                        <span className="text-emerald-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
                       )}
                     </div>
                   </th>
 
-                  {/* Group 3 Sub-headers */}
-                  {/* 6. Total Leave Days */}
+                  {/* 7. Leave Days */}
                   <th
-                    className="bg-purple-50/90 text-purple-900 px-3 py-2.5 text-right cursor-pointer hover:bg-purple-100 transition whitespace-nowrap border-r border-purple-100"
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 text-right cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
                     onClick={() => handleSort('totalLeaveDays')}
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Total Leave Days</span>
+                      <span>Leave Days</span>
                       {sortField === 'totalLeaveDays' ? (
-                        <span className="text-purple-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
                       )}
                     </div>
                   </th>
 
-                  {/* 7. Leave Status */}
+                  {/* 8. Leave Status */}
                   <th
-                    className="bg-purple-50/90 text-purple-900 px-3 py-2.5 cursor-pointer hover:bg-purple-100 transition whitespace-nowrap border-r border-purple-100"
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
                     onClick={() => handleSort('leaveStatus')}
                   >
                     <div className="flex items-center gap-1">
                       <span>Leave Status</span>
                       {sortField === 'leaveStatus' ? (
-                        <span className="text-purple-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
                       )}
                     </div>
                   </th>
 
-                  {/* 8. Expected Return Date */}
+                  {/* 9. Expected Return Date */}
                   <th
-                    className="bg-purple-50/90 text-purple-900 px-3 py-2.5 cursor-pointer hover:bg-purple-100 transition whitespace-nowrap border-r border-purple-100"
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
                     onClick={() => handleSort('expectedReturnDate')}
                   >
                     <div className="flex items-center gap-1">
                       <span>Expected Return Date</span>
                       {sortField === 'expectedReturnDate' ? (
-                        <span className="text-purple-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                      )}
-                    </div>
-                  </th>
-
-                  {/* 9. Days */}
-                  <th
-                    className="bg-purple-50/90 text-purple-900 px-3 py-2.5 text-right cursor-pointer hover:bg-purple-100 transition whitespace-nowrap"
-                    onClick={() => handleSort('days')}
-                  >
-                    <div className="flex items-center justify-end gap-1">
-                      <span>Days</span>
-                      {sortField === 'days' ? (
-                        <span className="text-purple-700 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
                       )}
                     </div>
                   </th>
@@ -814,11 +795,11 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
 
                     return (
                       <tr key={row.employeeId} className="hover:bg-slate-50/80 transition">
-                        {/* 1. Employee Column (Compact 2 Lines) */}
+                        {/* 1. Employee Column */}
                         <td className="px-3.5 py-2.5 whitespace-nowrap">
                           <div className="font-bold text-slate-900">{row.employeeName}</div>
                           <div className="text-[10px] text-slate-400 font-mono">
-                            {row.employeeId} · {row.designation}
+                            {row.employeeId}
                           </div>
                         </td>
 
@@ -827,8 +808,13 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                           {row.farmName}
                         </td>
 
-                        {/* 3. Duty Status Column */}
-                        <td className="px-3 py-2.5 whitespace-nowrap">
+                        {/* 3. Designation Column */}
+                        <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">
+                          {row.designation}
+                        </td>
+
+                        {/* 4. Duty Status Column (Separator 1 immediately after) */}
+                        <td className="px-3 py-2.5 whitespace-nowrap border-r-2 border-slate-300">
                           <span
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                               isOnDuty
@@ -840,22 +826,22 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                           </span>
                         </td>
 
-                        {/* 4. Last Return Date Column (Shown only if On Duty) */}
+                        {/* 5. Last Return Date Column */}
                         <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
                           {isOnDuty ? (row.lastReturnDateIso ? formatDate(row.lastReturnDateIso) : '—') : ''}
                         </td>
 
-                        {/* 5. Days on Duty Column (Shown only if On Duty) */}
-                        <td className="px-3 py-2.5 font-mono text-right font-bold text-slate-900 whitespace-nowrap">
+                        {/* 6. Duty Days Column (Separator 2 immediately after) */}
+                        <td className="px-3 py-2.5 font-mono text-right font-bold text-slate-900 whitespace-nowrap border-r-2 border-slate-300">
                           {isOnDuty ? (row.daysOnDuty !== null ? row.daysOnDuty : '—') : ''}
                         </td>
 
-                        {/* 6. Total Leave Days Column (Shown only if On Leave) */}
+                        {/* 7. Leave Days Column */}
                         <td className="px-3 py-2.5 font-mono text-right font-bold text-slate-900 whitespace-nowrap">
                           {isOnLeave ? (row.totalLeaveDays !== null ? row.totalLeaveDays : '—') : ''}
                         </td>
 
-                        {/* 7. Leave Status Column (Shown only if On Leave) */}
+                        {/* 8. Leave Status Column */}
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           {isOnLeave && row.leaveStatus ? (
                             <span
@@ -874,28 +860,9 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                           )}
                         </td>
 
-                        {/* 8. Expected Return Date Column (Shown only if On Leave) */}
+                        {/* 9. Expected Return Date Column */}
                         <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                          {isOnLeave ? (row.expectedReturnDateIso ? formatDate(row.expectedReturnDateIso) : '—') : ''}
-                        </td>
-
-                        {/* 9. Days Column (Dynamic value depending on Leave Status) */}
-                        <td className="px-3 py-2.5 font-mono text-right font-bold whitespace-nowrap">
-                          {isOnLeave && row.daysValue !== null ? (
-                            <span
-                              className={
-                                row.leaveStatus === 'Active'
-                                  ? 'text-emerald-600 font-bold'
-                                  : row.leaveStatus === 'Overdue'
-                                  ? 'text-rose-600 font-bold'
-                                  : 'text-slate-700'
-                              }
-                            >
-                              {row.daysValue}
-                            </span>
-                          ) : (
-                            ''
-                          )}
+                          {isOnLeave ? formatExpectedReturnDate(row.expectedReturnDateIso) : ''}
                         </td>
                       </tr>
                     );
@@ -905,7 +872,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
             </table>
           </div>
 
-          {/* Pagination Footer */}
+          {/* Pagination Footer (Fixed Page Size of 100) */}
           <div className="bg-slate-50 border-t border-slate-200 px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
             <div className="flex items-center gap-2">
               <span className="font-semibold text-slate-700">

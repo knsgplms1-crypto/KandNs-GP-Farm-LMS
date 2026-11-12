@@ -286,6 +286,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     farm: string;
     joiningDate: string;
     dateOfBirth: string;
+    onSiteAttendanceDate: string;
     lastTransferDate: string;
     cnicNumber: string;
     cnicExpiryDate: string;
@@ -300,6 +301,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     farm: isPM ? '' : userFarmId,
     joiningDate: new Date().toISOString().split('T')[0],
     dateOfBirth: '',
+    onSiteAttendanceDate: '',
     lastTransferDate: '',
     cnicNumber: '',
     cnicExpiryDate: '',
@@ -549,9 +551,16 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
     try {
       const now = new Date().toISOString();
-      const rawLastTf = addForm.lastTransferDate ? addForm.lastTransferDate.trim() : '';
-      const parsedLastTf = parseDateToISO(rawLastTf);
-      const lastTf = parsedLastTf || rawLastTf;
+      const userOnsite = (addForm.onSiteAttendanceDate || addForm.lastTransferDate || '').trim();
+      let effectiveOnsiteDate = '';
+      if (userOnsite) {
+        const parsedUser = parseDateToISO(userOnsite);
+        effectiveOnsiteDate = parsedUser || userOnsite;
+      } else if (addForm.joiningDate && addForm.joiningDate.trim()) {
+        const parsedJoin = parseDateToISO(addForm.joiningDate.trim());
+        effectiveOnsiteDate = parsedJoin || addForm.joiningDate.trim();
+      }
+
       const cnicExpParsed = parseFlexibleDate(addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
       const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
 
@@ -564,8 +573,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         joiningDate: addForm.joiningDate,
         payrollStatus: addForm.payrollStatus || 'Permanent',
         dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
-        lastTransferDate: lastTf,
-        transferDate: lastTf,
+        onSiteAttendanceDate: effectiveOnsiteDate || undefined,
+        lastTransferDate: effectiveOnsiteDate || undefined,
+        transferDate: undefined, // NULL because newly created employee has not undergone a farm transfer
         cnicNumber: addForm.cnicNumber ? addForm.cnicNumber.trim() : '',
         cnicExpiryDate: cnicExpVal,
         location: addForm.location ? addForm.location.trim() : '',
@@ -579,24 +589,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
       await setDoc(doc(db, 'Employees', empId), newEmp);
 
-      // Initial Farm Assignment History Entry
-      if (parsedLastTf && addForm.farm) {
-        const initTransferRecord: FarmTransferRecord = {
-          transferId: `TF-INIT-${empId}`,
-          employeeId: empId,
-          employeeName: addForm.employeeName.trim(),
-          previousFarmId: '',
-          newFarmId: addForm.farm,
-          previousDesignation: '',
-          newDesignation: addForm.designation,
-          transferDate: parsedLastTf,
-          transferRemarks: 'Initial Farm Assignment - Initialized from employee creation data',
-          transferredBy: userProfile?.fullName || 'System Initialization',
-          createdDate: now,
-        };
-        await setDoc(doc(db, 'FarmTransferHistory', `TF-INIT-${empId}`), initTransferRecord, { merge: true });
-      }
-
       setNotification({ type: 'success', text: 'Employee added successfully.' });
       setAddForm({
         payrollStatus: 'Permanent',
@@ -607,6 +599,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         designation: '',
         joiningDate: new Date().toISOString().split('T')[0],
         dateOfBirth: '',
+        onSiteAttendanceDate: '',
         lastTransferDate: '',
         cnicNumber: '',
         cnicExpiryDate: '',
@@ -2620,7 +2613,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           <th className="px-3.5 py-2.5 font-bold">Transfer ID</th>
                           <th className="px-3 py-2.5 font-bold">Previous Farm</th>
                           <th className="px-3 py-2.5 font-bold">Destination Farm</th>
-                          <th className="px-3 py-2.5 font-bold">Effective Transfer Date</th>
+                          <th className="px-3 py-2.5 font-bold">Transfer Date</th>
+                          <th className="px-3 py-2.5 font-bold">On-site Attendance Date</th>
                           <th className="px-3 py-2.5 font-bold">Time Spent at Farm</th>
                           <th className="px-3 py-2.5 font-bold">Remarks</th>
                           <th className="px-3 py-2.5 font-bold">Transferred By</th>
@@ -2633,7 +2627,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           if (empTfs.length === 0) {
                             return (
                               <tr>
-                                <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                                <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                                   <div className="space-y-1">
                                     <p className="font-medium text-slate-600">No transfer history records found for this employee.</p>
                                     <p className="text-[11px] text-slate-500">
@@ -2693,8 +2687,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                                     {getFarmDisplayName(record.newFarmId)} ({record.newFarmId})
                                   </span>
                                 </td>
-                                <td className="px-3 py-2.5 font-mono font-bold text-slate-900 text-[11px]">
+                                <td className="px-3 py-2.5 font-mono font-medium text-slate-700 text-[11px]">
                                   {formatDate(record.transferDate)}
+                                </td>
+                                <td className="px-3 py-2.5 font-mono font-bold text-slate-900 text-[11px]">
+                                  {formatDate(record.onSiteAttendanceDate || record.transferDate)}
                                 </td>
                                 <td className="px-3 py-2.5 font-medium text-[11px] whitespace-nowrap">
                                   {spent.isCurrent ? (
@@ -3213,7 +3210,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               </div>
 
               <p className="text-xs text-slate-500 leading-relaxed">
-                Step 1: Enter employee information. Fields 1 to 5 are required; Date of Birth, Last Transfer Date, CNIC, Location, and Mobile are optional.
+                Step 1: Enter employee information. Fields 1 to 5 are required; Date of Birth, On-site Attendance Date, CNIC, Location, and Mobile are optional.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -3323,11 +3320,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    8. Last Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                    8. On-site Attendance Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <DateInput
-                    value={addForm.lastTransferDate}
-                    onChange={(e) => setAddForm({ ...addForm, lastTransferDate: e.target.value })}
+                    value={addForm.onSiteAttendanceDate || addForm.lastTransferDate}
+                    onChange={(e) => setAddForm({ ...addForm, onSiteAttendanceDate: e.target.value, lastTransferDate: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                 </div>
@@ -3459,8 +3456,12 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     <p className="text-slate-800">{addForm.dateOfBirth ? formatDate(addForm.dateOfBirth) : 'Not Provided'}</p>
                   </div>
                   <div>
-                    <span className="text-slate-500">8. Last Transfer Date:</span>
-                    <p className="text-slate-800">{addForm.lastTransferDate ? formatDate(addForm.lastTransferDate) : 'Not Provided'}</p>
+                    <span className="text-slate-500">8. On-site Attendance Date:</span>
+                    <p className="text-slate-800">
+                      {addForm.onSiteAttendanceDate || addForm.lastTransferDate
+                        ? formatDate(addForm.onSiteAttendanceDate || addForm.lastTransferDate)
+                        : (addForm.joiningDate ? `${formatDate(addForm.joiningDate)} (Auto-derived from Joining Date)` : 'Not Provided')}
+                    </p>
                   </div>
                   <div>
                     <span className="text-slate-500">9. CNIC Number:</span>

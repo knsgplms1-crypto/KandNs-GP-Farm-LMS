@@ -1215,7 +1215,7 @@ export const EXPORTABLE_FIELDS_SEQUENCE: Array<{ key: string; header: string }> 
   { key: 'farm', header: 'Farm' },
   { key: 'joiningDate', header: 'Date' },
   { key: 'dateOfBirth', header: 'Date of Birth' },
-  { key: 'lastTransferDate', header: 'Last Transfer Date' },
+  { key: 'onSiteAttendanceDate', header: 'On-site Attendance Date' },
   { key: 'cnicNumber', header: 'CNIC Number' },
   { key: 'cnicExpiryDate', header: 'CNIC Expiry' },
   { key: 'location', header: 'Location' },
@@ -1329,8 +1329,9 @@ export async function handleExportEmployees(
           return cleanVal(emp.joiningDate ? String(emp.joiningDate).split('T')[0] : '');
         case 'dateOfBirth':
           return cleanVal(emp.dateOfBirth ? String(emp.dateOfBirth).split('T')[0] : '');
+        case 'onSiteAttendanceDate':
         case 'lastTransferDate':
-          return cleanVal(emp.lastTransferDate || emp.transferDate ? String(emp.lastTransferDate || emp.transferDate).split('T')[0] : '');
+          return cleanVal(emp.onSiteAttendanceDate || emp.lastTransferDate || emp.transferDate ? String(emp.onSiteAttendanceDate || emp.lastTransferDate || emp.transferDate).split('T')[0] : '');
         case 'cnicNumber':
           return cleanVal(emp.cnicNumber);
         case 'cnicExpiryDate':

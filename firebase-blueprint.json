@@ -14,6 +14,7 @@
         "dateOfBirth": { "type": "string" },
         "dailyWagesHireDate": { "type": "string" },
         "lastTransferDate": { "type": "string" },
+        "onSiteAttendanceDate": { "type": "string" },
         "transferDate": { "type": "string" },
         "province": { "type": "string" },
         "provinceRegion": { "type": "string" },
@@ -115,6 +116,7 @@
         "previousDesignation": { "type": "string" },
         "newDesignation": { "type": "string" },
         "transferDate": { "type": "string" },
+        "onSiteAttendanceDate": { "type": "string" },
         "transferRemarks": { "type": "string" },
         "transferredBy": { "type": "string" },
         "createdDate": { "type": "string" }

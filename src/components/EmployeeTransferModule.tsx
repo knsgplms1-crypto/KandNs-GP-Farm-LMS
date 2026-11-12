@@ -35,6 +35,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   const [newDesignation, setNewDesignation] = useState('');
   const [designations, setDesignations] = useState<Designation[]>([]);
   const [transferDate, setTransferDate] = useState(new Date().toISOString().split('T')[0]);
+  const [onSiteAttendanceDate, setOnSiteAttendanceDate] = useState('');
   const [transferRemarks, setTransferRemarks] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -117,26 +118,37 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
 
     if (!selectedEmpId) {
       setNotification({ type: 'error', text: 'Please select an employee to transfer.' });
+      setIsProcessing(false);
       return;
     }
 
     if (!selectedEmployee) {
       setNotification({ type: 'error', text: 'Selected employee record not found.' });
+      setIsProcessing(false);
       return;
     }
 
     if (!newFarmId) {
       setNotification({ type: 'error', text: 'Please select a destination GP Farm.' });
+      setIsProcessing(false);
       return;
     }
 
     if (newFarmId === selectedEmployee.farm) {
       setNotification({ type: 'error', text: 'Destination farm must be different from the employee\'s current farm.' });
+      setIsProcessing(false);
       return;
     }
 
     if (!transferDate) {
-      setNotification({ type: 'error', text: 'Please specify a valid transfer date.' });
+      setNotification({ type: 'error', text: 'Please specify a valid Transfer Date.' });
+      setIsProcessing(false);
+      return;
+    }
+
+    if (!onSiteAttendanceDate) {
+      setNotification({ type: 'error', text: 'Please select an On-site Attendance Date.' });
+      setIsProcessing(false);
       return;
     }
 
@@ -155,6 +167,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         previousDesignation: selectedEmployee.designation,
         newDesignation: targetDesig,
         transferDate: transferDate,
+        onSiteAttendanceDate: onSiteAttendanceDate,
         transferRemarks: transferRemarks.trim() || 'Transferred by Production Manager',
         transferredBy: userProfile?.fullName || 'Production Manager',
         createdDate: now,
@@ -162,18 +175,19 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
 
       await setDoc(doc(db, 'FarmTransferHistory', transferId), transferRecord);
 
-      // 2. Update Employee profile (farm, designation, lastTransferDate/transferDate)
+      // 2. Update Employee profile (farm, designation, transferDate, onSiteAttendanceDate)
       await updateDoc(doc(db, 'Employees', selectedEmployee.employeeId), {
         farm: newFarmId,
         designation: targetDesig,
         transferDate: transferDate,
         lastTransferDate: transferDate,
+        onSiteAttendanceDate: onSiteAttendanceDate,
         lastUpdated: now,
       });
 
       setNotification({
         type: 'success',
-        text: `Success: Employee ${selectedEmployee.employeeId} (${selectedEmployee.employeeName}) successfully transferred from ${selectedEmployee.farm} to ${newFarmId} effective ${transferDate}.`,
+        text: `Success: Employee ${selectedEmployee.employeeId} (${selectedEmployee.employeeName}) successfully transferred from ${selectedEmployee.farm} to ${newFarmId} effective ${transferDate} (On-site Attendance: ${onSiteAttendanceDate}).`,
       });
 
       // Reset form fields
@@ -181,6 +195,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       setNewDesignation('');
       setTransferRemarks('');
       setTransferDate(new Date().toISOString().split('T')[0]);
+      setOnSiteAttendanceDate('');
 
       await loadData();
     } catch (err: any) {
@@ -335,19 +350,36 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
             {/* 4. Transfer Date */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Transfer Effective Date <span className="text-rose-500">*</span>
+                Transfer Date <span className="text-rose-500">*</span>
               </label>
               <input
                 type="date"
+                required
                 value={transferDate}
                 onChange={(e) => setTransferDate(e.target.value)}
-                disabled={!isPM || !selectedEmpId}
+                disabled={!isPM || !selectedEmpId || isProcessing}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-mono"
               />
-              <p className="text-[10px] text-slate-400 mt-1">Effective date of transfer recorded in audit history.</p>
+              <p className="text-[10px] text-slate-400 mt-1">Official effective date on which employee's farm transfer becomes effective.</p>
             </div>
 
-            {/* 5. Transfer Remarks */}
+            {/* 5. On-site Attendance Date */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                On-site Attendance Date <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="date"
+                required
+                value={onSiteAttendanceDate}
+                onChange={(e) => setOnSiteAttendanceDate(e.target.value)}
+                disabled={!isPM || !selectedEmpId || isProcessing}
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-mono"
+              />
+              <p className="text-[10px] text-slate-400 mt-1">Effective date from which attendance is considered effective at destination farm (Default: Empty).</p>
+            </div>
+
+            {/* 6. Transfer Remarks / Order Reference */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Transfer Remarks / Order Reference <span className="text-slate-400 font-normal">(Optional)</span>
@@ -356,7 +388,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                 rows={3}
                 value={transferRemarks}
                 onChange={(e) => setTransferRemarks(e.target.value)}
-                disabled={!isPM || !selectedEmpId}
+                disabled={!isPM || !selectedEmpId || isProcessing}
                 placeholder="e.g. Administrative transfer per annual rotation policy..."
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
               />
@@ -367,9 +399,9 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <button
                 type="button"
                 onClick={handleExecuteTransfer}
-                disabled={!isPM || !selectedEmpId || !newFarmId || isProcessing}
+                disabled={!isPM || !selectedEmpId || !newFarmId || !transferDate || !onSiteAttendanceDate || isProcessing}
                 className={`px-6 py-2.5 rounded-xl font-semibold text-xs shadow-sm transition flex items-center justify-center gap-2 ${
-                  isPM && selectedEmpId && newFarmId && !isProcessing
+                  isPM && selectedEmpId && newFarmId && transferDate && onSiteAttendanceDate && !isProcessing
                     ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
                     : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                 }`}
@@ -421,10 +453,11 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                 </div>
 
                 {newFarmId && (
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-1">
-                    <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">Transfer Destination</span>
+                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-1">
+                    <span className="text-[10px] font-bold text-blue-800 uppercase tracking-wider block">Transfer Destination</span>
                     <p className="font-bold text-slate-900">{getFarmName(newFarmId)}</p>
-                    <p className="text-[11px] text-slate-600">Effective: {transferDate}</p>
+                    <p className="text-[11px] text-slate-700">Transfer Date: <strong className="font-mono">{transferDate}</strong></p>
+                    <p className="text-[11px] text-blue-900">On-site Attendance: <strong className="font-mono">{onSiteAttendanceDate || 'Not Selected'}</strong></p>
                   </div>
                 )}
               </div>
@@ -461,7 +494,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                 <th className="px-4 py-3 font-semibold">Transfer ID</th>
                 <th className="px-4 py-3 font-semibold">Previous Farm</th>
                 <th className="px-4 py-3 font-semibold">Destination Farm</th>
-                <th className="px-4 py-3 font-semibold">Effective Transfer Date</th>
+                <th className="px-4 py-3 font-semibold">Transfer Date</th>
+                <th className="px-4 py-3 font-semibold">On-site Attendance Date</th>
                 <th className="px-4 py-3 font-semibold">Time Spent at Farm</th>
                 <th className="px-4 py-3 font-semibold">Transferred By</th>
                 <th className="px-4 py-3 font-semibold">Transfer Remarks</th>
@@ -471,20 +505,20 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                     Loading transfer history...
                   </td>
                 </tr>
               ) : !selectedEmpId ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-slate-400 space-y-2">
+                  <td colSpan={9} className="px-4 py-12 text-center text-slate-400 space-y-2">
                     <User className="w-8 h-8 mx-auto text-slate-300" />
                     <p className="text-xs font-medium">Please select an employee above to view their transfer history.</p>
                   </td>
                 </tr>
               ) : selectedEmpTransfers.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-slate-400 space-y-2">
+                  <td colSpan={9} className="px-4 py-12 text-center text-slate-400 space-y-2">
                     <History className="w-8 h-8 mx-auto text-slate-300" />
                     <p className="text-xs font-medium">No transfer history available for this employee.</p>
                   </td>
@@ -498,6 +532,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                       <td className="px-4 py-3 font-medium text-slate-600">{getFarmName(t.previousFarmId)}</td>
                       <td className="px-4 py-3 font-bold text-emerald-700">{getFarmName(t.newFarmId)}</td>
                       <td className="px-4 py-3 font-mono text-slate-700">{formatDate(t.transferDate)}</td>
+                      <td className="px-4 py-3 font-mono font-semibold text-blue-900">{formatDate(t.onSiteAttendanceDate || t.transferDate)}</td>
                       <td className="px-4 py-3 font-semibold text-blue-700 font-mono">{spentResult.durationText}</td>
                       <td className="px-4 py-3 text-slate-600">{t.transferredBy}</td>
                       <td className="px-4 py-3 text-slate-500 italic max-w-xs truncate" title={t.transferRemarks}>

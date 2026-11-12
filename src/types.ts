@@ -148,8 +148,9 @@ export interface Employee {
   dateOfBirth?: string; // Optional YYYY-MM-DD
   dailyWagesHireDate?: string; // Optional YYYY-MM-DD
   payrollStatus?: PayrollStatus; // Authoritative Payroll Status: Permanent | Casual | Daily Wager
-  transferDate?: string; // Optional YYYY-MM-DD (Preserved for backward compatibility)
-  lastTransferDate?: string; // Optional YYYY-MM-DD
+  transferDate?: string; // Optional YYYY-MM-DD (Official effective date of farm transfer, NULL for new employees)
+  onSiteAttendanceDate?: string; // Optional YYYY-MM-DD (Date from which attendance becomes effective at farm)
+  lastTransferDate?: string; // Optional YYYY-MM-DD (Preserved for backward compatibility)
   cnicNumber?: string; // Optional CNIC Number (Field 9)
   cnicExpiryDate?: string; // Optional CNIC Expiry Date (Field 10)
   location?: string; // Optional Location (Field 11)
@@ -378,7 +379,8 @@ export interface FarmTransferRecord {
   newFarmId: string;
   previousDesignation: string;
   newDesignation: string;
-  transferDate: string;
+  transferDate: string; // Official Transfer Date
+  onSiteAttendanceDate?: string; // Effective On-site Attendance Date
   transferRemarks?: string;
   transferredBy: string;
   createdDate: string;

@@ -305,6 +305,7 @@ export interface EmployeeInputData {
   farm: string;
   joiningDate: string;
   dateOfBirth?: string;
+  onSiteAttendanceDate?: string;
   lastTransferDate?: string;
   cnicNumber?: string;
   cnicExpiryDate?: string;
@@ -406,12 +407,12 @@ export const validateEmployeeData = (
     }
   }
 
-  // 7. Last Transfer Date (Optional, validate date if provided)
-  const tfDate = (data.lastTransferDate || '').trim();
+  // 7. On-site Attendance Date (Optional, validate date if provided)
+  const tfDate = (data.onSiteAttendanceDate || data.lastTransferDate || '').trim();
   if (tfDate) {
     const pDate = parseFlexibleDate(tfDate);
     if (!pDate.valid || !pDate.isoDate) {
-      errors.push(`Invalid Last Transfer Date "${tfDate}". Expected format: DD/MM/YYYY or YYYY-MM-DD.`);
+      errors.push(`Invalid On-site Attendance Date "${tfDate}". Expected format: DD/MM/YYYY or YYYY-MM-DD.`);
     }
   }
 

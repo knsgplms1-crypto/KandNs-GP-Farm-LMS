@@ -132,6 +132,7 @@ export const getEffectiveCurrentFarmStartDate = (
   employee: {
     farm?: string;
     joiningDate?: string;
+    onSiteAttendanceDate?: string;
     lastTransferDate?: string;
     transferDate?: string;
     employeeId?: string;
@@ -153,9 +154,10 @@ export const getEffectiveCurrentFarmStartDate = (
   );
 
   if (empTransfers.length === 0) {
-    // 1. Check if employee creation specified a valid Last Transfer Date for current farm
-    if (employee.lastTransferDate || employee.transferDate) {
-      const lastTfIso = parseDateToISO(employee.lastTransferDate || employee.transferDate);
+    // 1. Check if employee creation specified a valid On-site Attendance / Last Transfer Date for current farm
+    const onsiteDate = employee.onSiteAttendanceDate || employee.lastTransferDate || employee.transferDate;
+    if (onsiteDate) {
+      const lastTfIso = parseDateToISO(onsiteDate);
       if (lastTfIso) {
         return { effectiveDate: lastTfIso, source: 'transfer' };
       }
@@ -171,8 +173,8 @@ export const getEffectiveCurrentFarmStartDate = (
   // Employee has transfer history.
   // Sort transfers chronologically (most recent first) using parsed ISO dates
   const sortedTransfers = [...empTransfers].sort((a, b) => {
-    const dateA = parseDateToISO(a.transferDate) || a.transferDate || a.createdDate || '';
-    const dateB = parseDateToISO(b.transferDate) || b.transferDate || b.createdDate || '';
+    const dateA = parseDateToISO(a.onSiteAttendanceDate || a.transferDate) || a.onSiteAttendanceDate || a.transferDate || a.createdDate || '';
+    const dateB = parseDateToISO(b.onSiteAttendanceDate || b.transferDate) || b.onSiteAttendanceDate || b.transferDate || b.createdDate || '';
     return dateB.localeCompare(dateA);
   });
 
@@ -182,7 +184,7 @@ export const getEffectiveCurrentFarmStartDate = (
   );
 
   if (transferToCurrentFarm) {
-    const tfIso = parseDateToISO(transferToCurrentFarm.transferDate);
+    const tfIso = parseDateToISO(transferToCurrentFarm.onSiteAttendanceDate || transferToCurrentFarm.transferDate);
     if (tfIso) {
       return {
         effectiveDate: tfIso,
@@ -193,9 +195,9 @@ export const getEffectiveCurrentFarmStartDate = (
   }
 
   // Fallback: If no transfer had newFarmId matching currentFarm,
-  // check if employee's lastTransferDate matches
-  if (employee.lastTransferDate || employee.transferDate) {
-    const fallbackTfDate = employee.lastTransferDate || employee.transferDate;
+  // check if employee's onSiteAttendanceDate/lastTransferDate matches
+  const fallbackTfDate = employee.onSiteAttendanceDate || employee.lastTransferDate || employee.transferDate;
+  if (fallbackTfDate) {
     const fallbackIso = parseDateToISO(fallbackTfDate);
     if (fallbackIso) {
       return {
@@ -257,21 +259,22 @@ export const calculateTimeSpentAtFarm = (
   employee: {
     farm?: string;
     joiningDate?: string;
+    onSiteAttendanceDate?: string;
     lastTransferDate?: string;
     transferDate?: string;
     employeeId?: string;
   } | null | undefined,
   targetDateInput?: Date | string | null
 ): TimeSpentAtFarmResult => {
-  const startDate = parseDateToISO(record.transferDate);
+  const startDate = parseDateToISO(record.onSiteAttendanceDate || record.transferDate);
   if (!startDate) {
     return { durationText: 'N/A', startDate: null, endDate: null, isCurrent: false };
   }
 
   // Sort chronologically ascending (oldest first)
   const sortedAsc = [...allEmployeeTransfers].sort((a, b) => {
-    const dateA = parseDateToISO(a.transferDate) || a.transferDate || a.createdDate || '';
-    const dateB = parseDateToISO(b.transferDate) || b.transferDate || b.createdDate || '';
+    const dateA = parseDateToISO(a.onSiteAttendanceDate || a.transferDate) || a.onSiteAttendanceDate || a.transferDate || a.createdDate || '';
+    const dateB = parseDateToISO(b.onSiteAttendanceDate || b.transferDate) || b.onSiteAttendanceDate || b.transferDate || b.createdDate || '';
     return dateA.localeCompare(dateB);
   });
 

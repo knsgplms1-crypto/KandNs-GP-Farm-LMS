@@ -582,12 +582,12 @@ export const AUTHORITATIVE_EMPLOYEE_FIELDS: readonly AuthoritativeEmployeeField[
   },
   {
     fieldNumber: 8,
-    key: 'lastTransferDate',
-    label: 'Last Transfer Date',
-    excelHeader: 'Last Transfer Date',
+    key: 'onSiteAttendanceDate',
+    label: 'On-site Attendance Date',
+    excelHeader: 'On-site Attendance Date',
     required: false,
     type: 'date',
-    helperText: 'Optional. Date of last transfer if applicable.',
+    helperText: 'Optional. On-site attendance date at farm. Defaults to Date of Joining if left blank.',
   },
   {
     fieldNumber: 9,
