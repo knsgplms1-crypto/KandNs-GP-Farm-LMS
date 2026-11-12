@@ -20,7 +20,6 @@ import {
   getFinancialYearDateRange,
   getFinancialYearFromDate,
 } from '../../utils/leaveCalculations';
-import { getPreviousFinancialYearId } from '../../utils/monthlyOffUtils';
 import { parseDateToISO } from '../../utils/dateUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { commitChunkedOperations } from '../../utils/firestoreUtils';
@@ -297,84 +296,8 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
   }, [selectedEmpId, wizardFYId, quotaSetups, quotas]);
 
-  // Helper for Validation 2: Authoritative AL closing/outstanding balance calculation for previous FY
-  const getPreviousFYALBalance = (empId: string, prevFYId: string): number => {
-    const normEmpId = empId.trim().toLowerCase();
-
-    // Find AL leave type
-    const alLt = leaveTypes.find((lt) => {
-      const code = (lt.leaveCode || '').toUpperCase();
-      const name = (lt.leaveTypeName || '').toUpperCase();
-      return code === 'AL' || name.includes('ANNUAL') || name === 'AL' || lt.leaveTypeId === 'LT-001';
-    });
-
-    const alTypeId = alLt?.leaveTypeId || 'LT-001';
-
-    // 1. Check EmployeeQuotas ledger
-    const matchedQuota = (quotas || []).find(
-      (q) =>
-        (q.employeeId || '').trim().toLowerCase() === normEmpId &&
-        q.financialYearId === prevFYId &&
-        (q.leaveTypeId === alTypeId ||
-          (alLt?.leaveCode && q.leaveTypeId === alLt.leaveCode) ||
-          q.leaveTypeName?.toUpperCase().includes('ANNUAL'))
-    );
-
-    if (matchedQuota) {
-      const revQuota = matchedQuota.revisedQuota ?? matchedQuota.originalQuota ?? 0;
-      const carryForward = matchedQuota.carryForward ?? 0;
-      const encashed = matchedQuota.encashed ?? 0;
-
-      const usage = calculateAuthoritativeLeaveUsage({
-        employeeId: empId,
-        leaveTypeId: alTypeId,
-        financialYearId: prevFYId,
-        leaveRecords: leaveRecords || [],
-      });
-
-      return revQuota + carryForward - usage.netUsedDays - encashed;
-    }
-
-    // 2. Check EmployeeQuotaSetups master document
-    const matchedSetup = (quotaSetups || []).find(
-      (s) =>
-        (s.employeeId || '').trim().toLowerCase() === normEmpId &&
-        s.financialYearId === prevFYId &&
-        s.isCompleted
-    );
-
-    if (matchedSetup && matchedSetup.basicQuotas) {
-      const alQuota =
-        matchedSetup.basicQuotas[alTypeId] ??
-        matchedSetup.basicQuotas['LT-001'] ??
-        matchedSetup.basicQuotas['AL'] ??
-        0;
-
-      const matchedCF = (carryForwardRecords || []).find(
-        (r) =>
-          (r.employeeId || '').trim().toLowerCase() === normEmpId &&
-          r.newFinancialYearId === prevFYId &&
-          (r.leaveTypeId === alTypeId || r.leaveTypeName?.toUpperCase().includes('ANNUAL') || r.leaveTypeId === 'AL') &&
-          r.status === 'Completed'
-      );
-      const cfVal = Number(matchedCF?.actualCarryForward ?? matchedCF?.eligibleCarryForward ?? 0);
-
-      const usage = calculateAuthoritativeLeaveUsage({
-        employeeId: empId,
-        leaveTypeId: alTypeId,
-        financialYearId: prevFYId,
-        leaveRecords: leaveRecords || [],
-      });
-
-      return alQuota + cfVal - usage.netUsedDays;
-    }
-
-    // 3. Established zero-balance convention when no previous FY record exists
-    return 0;
-  };
-
-  // Helper for Validation 3: Date of Joining vs Selected Financial Year
-  const checkValidation3JoiningDate = (joiningDateStr: string, selectedFYId: string): boolean => {
+  // Helper for Validation 2: Date of Joining vs Selected Financial Year
+  const checkValidationJoiningDate = (joiningDateStr: string, selectedFYId: string): boolean => {
     if (!joiningDateStr) return false;
     const joiningIso = parseDateToISO(joiningDateStr);
     if (!joiningIso) return false;
@@ -401,7 +324,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     return true;
   };
 
-  // Action: Row-level Quota Setup Entry Point — performs 3 mandatory validations before opening wizard
+  // Action: Row-level Quota Setup Entry Point — performs 2 mandatory validations before opening wizard
   const handleStartQuotaSetup = (empId: string) => {
     setStepError(null);
     setValidationWarning(null);
@@ -424,35 +347,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         title: 'Quota Setup Not Allowed',
         message: "Quota setup cannot be performed for this employee because the employee's Payroll Status is Daily Wager.",
       });
-      return; // Stop immediately. Do not proceed to Validation 2 or 3.
+      return; // Stop immediately. Do not proceed to Validation 2.
     }
 
     // =========================================================================
-    // VALIDATION 2 — PREVIOUS FINANCIAL YEAR ANNUAL LEAVE BALANCE
-    // =========================================================================
-    let prevFYALBalance = 0;
-    try {
-      const prevFYId = getPreviousFinancialYearId(wizardFYId);
-      prevFYALBalance = getPreviousFYALBalance(emp.employeeId, prevFYId);
-    } catch (err) {
-      console.error('Error calculating previous FY AL balance:', err);
-      setValidationWarning({
-        title: 'Quota Setup Not Allowed',
-        message: "Quota setup cannot be performed due to an error retrieving the previous financial year's Annual Leave balance.",
-      });
-      return; // Stop immediately.
-    }
-
-    if (prevFYALBalance > 0) {
-      setValidationWarning({
-        title: 'Quota Setup Not Allowed',
-        message: "Quota setup cannot be performed for this employee because an outstanding Annual Leave (AL) balance exists in the previous financial year. Please clear the previous financial year's Annual Leave balance before proceeding.",
-      });
-      return; // Stop immediately. Do not proceed to Validation 3.
-    }
-
-    // =========================================================================
-    // VALIDATION 3 — DATE OF JOINING VS. SELECTED FINANCIAL YEAR
+    // VALIDATION 2 — DATE OF JOINING VS. SELECTED FINANCIAL YEAR
     // =========================================================================
     if (!emp.joiningDate || !emp.joiningDate.trim()) {
       setValidationWarning({
@@ -471,7 +370,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       return; // Stop immediately.
     }
 
-    const isValidJoiningDate = checkValidation3JoiningDate(emp.joiningDate, wizardFYId);
+    const isValidJoiningDate = checkValidationJoiningDate(emp.joiningDate, wizardFYId);
     if (!isValidJoiningDate) {
       setValidationWarning({
         title: 'Quota Setup Not Allowed',
@@ -480,7 +379,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       return; // Stop immediately.
     }
 
-    // All three validations passed! Initialize employee setup data and open wizard.
+    // Both validations passed! Initialize employee setup data and open wizard.
     setSelectedEmpId(empId);
     loadEmployeeSetupData(empId, wizardFYId);
     setIsWizardActive(true);
