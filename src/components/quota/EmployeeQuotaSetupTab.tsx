@@ -17,7 +17,11 @@ import {
 } from '../../types';
 import {
   calculateAuthoritativeLeaveUsage,
+  getFinancialYearDateRange,
+  getFinancialYearFromDate,
 } from '../../utils/leaveCalculations';
+import { getPreviousFinancialYearId } from '../../utils/monthlyOffUtils';
+import { parseDateToISO } from '../../utils/dateUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { commitChunkedOperations } from '../../utils/firestoreUtils';
 import { ResetQuotaModal } from './ResetQuotaModal';
@@ -114,6 +118,12 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const [stepError, setStepError] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
+  // Modal Warning Dialog State for Mandatory Quota Setup Validations
+  const [validationWarning, setValidationWarning] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
+
   // Sync FY from props
   useEffect(() => {
     if (selectedFYId) {
@@ -124,8 +134,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   // Sync preselected employee
   useEffect(() => {
     if (preselectedEmpId) {
-      setSelectedEmpId(preselectedEmpId);
-      setIsWizardActive(true);
+      handleStartQuotaSetup(preselectedEmpId);
     }
   }, [preselectedEmpId]);
 
@@ -288,11 +297,192 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
   }, [selectedEmpId, wizardFYId, quotaSetups, quotas]);
 
-  // Action: Row-level Quota Setup Entry Point — opens single-step wizard page
+  // Helper for Validation 2: Authoritative AL closing/outstanding balance calculation for previous FY
+  const getPreviousFYALBalance = (empId: string, prevFYId: string): number => {
+    const normEmpId = empId.trim().toLowerCase();
+
+    // Find AL leave type
+    const alLt = leaveTypes.find((lt) => {
+      const code = (lt.leaveCode || '').toUpperCase();
+      const name = (lt.leaveTypeName || '').toUpperCase();
+      return code === 'AL' || name.includes('ANNUAL') || name === 'AL' || lt.leaveTypeId === 'LT-001';
+    });
+
+    const alTypeId = alLt?.leaveTypeId || 'LT-001';
+
+    // 1. Check EmployeeQuotas ledger
+    const matchedQuota = (quotas || []).find(
+      (q) =>
+        (q.employeeId || '').trim().toLowerCase() === normEmpId &&
+        q.financialYearId === prevFYId &&
+        (q.leaveTypeId === alTypeId ||
+          (alLt?.leaveCode && q.leaveTypeId === alLt.leaveCode) ||
+          q.leaveTypeName?.toUpperCase().includes('ANNUAL'))
+    );
+
+    if (matchedQuota) {
+      const revQuota = matchedQuota.revisedQuota ?? matchedQuota.originalQuota ?? 0;
+      const carryForward = matchedQuota.carryForward ?? 0;
+      const encashed = matchedQuota.encashed ?? 0;
+
+      const usage = calculateAuthoritativeLeaveUsage({
+        employeeId: empId,
+        leaveTypeId: alTypeId,
+        financialYearId: prevFYId,
+        leaveRecords: leaveRecords || [],
+      });
+
+      return revQuota + carryForward - usage.netUsedDays - encashed;
+    }
+
+    // 2. Check EmployeeQuotaSetups master document
+    const matchedSetup = (quotaSetups || []).find(
+      (s) =>
+        (s.employeeId || '').trim().toLowerCase() === normEmpId &&
+        s.financialYearId === prevFYId &&
+        s.isCompleted
+    );
+
+    if (matchedSetup && matchedSetup.basicQuotas) {
+      const alQuota =
+        matchedSetup.basicQuotas[alTypeId] ??
+        matchedSetup.basicQuotas['LT-001'] ??
+        matchedSetup.basicQuotas['AL'] ??
+        0;
+
+      const matchedCF = (carryForwardRecords || []).find(
+        (r) =>
+          (r.employeeId || '').trim().toLowerCase() === normEmpId &&
+          r.newFinancialYearId === prevFYId &&
+          (r.leaveTypeId === alTypeId || r.leaveTypeName?.toUpperCase().includes('ANNUAL') || r.leaveTypeId === 'AL') &&
+          r.status === 'Completed'
+      );
+      const cfVal = Number(matchedCF?.actualCarryForward ?? matchedCF?.eligibleCarryForward ?? 0);
+
+      const usage = calculateAuthoritativeLeaveUsage({
+        employeeId: empId,
+        leaveTypeId: alTypeId,
+        financialYearId: prevFYId,
+        leaveRecords: leaveRecords || [],
+      });
+
+      return alQuota + cfVal - usage.netUsedDays;
+    }
+
+    // 3. Established zero-balance convention when no previous FY record exists
+    return 0;
+  };
+
+  // Helper for Validation 3: Date of Joining vs Selected Financial Year
+  const checkValidation3JoiningDate = (joiningDateStr: string, selectedFYId: string): boolean => {
+    if (!joiningDateStr) return false;
+    const joiningIso = parseDateToISO(joiningDateStr);
+    if (!joiningIso) return false;
+
+    const selectedFYRange = getFinancialYearDateRange(selectedFYId);
+    const joiningFYId = getFinancialYearFromDate(joiningIso);
+    const joiningFYRange = getFinancialYearDateRange(joiningFYId);
+
+    // 1. Block if selected FY is strictly earlier than employee's joining FY
+    if (selectedFYRange.startDate < joiningFYRange.startDate) {
+      return false;
+    }
+
+    // 2. Block if joining date is before 1 July of selected FY starting year (e.g. 30-Jun-2025 < 2025-07-01 for FY-2025-26)
+    if (joiningIso < selectedFYRange.startDate && selectedFYRange.startDate.startsWith(joiningIso.slice(0, 4))) {
+      return false;
+    }
+
+    // 3. Block if joining date is before selected FY start date for selectedFY == joiningFY
+    if (joiningIso < selectedFYRange.startDate && selectedFYId === joiningFYId) {
+      return false;
+    }
+
+    return true;
+  };
+
+  // Action: Row-level Quota Setup Entry Point — performs 3 mandatory validations before opening wizard
   const handleStartQuotaSetup = (empId: string) => {
+    setStepError(null);
+    setValidationWarning(null);
+
+    const emp = employees.find((e) => e.employeeId === empId);
+    if (!emp) {
+      setValidationWarning({
+        title: 'Quota Setup Not Allowed',
+        message: 'Quota setup cannot be performed because the selected employee record could not be found.',
+      });
+      return;
+    }
+
+    // =========================================================================
+    // VALIDATION 1 — EMPLOYEE PAYROLL STATUS
+    // =========================================================================
+    const payrollStatus = (emp.payrollStatus || '').trim().toLowerCase();
+    if (payrollStatus === 'daily wager' || payrollStatus === 'dailywager') {
+      setValidationWarning({
+        title: 'Quota Setup Not Allowed',
+        message: "Quota setup cannot be performed for this employee because the employee's Payroll Status is Daily Wager.",
+      });
+      return; // Stop immediately. Do not proceed to Validation 2 or 3.
+    }
+
+    // =========================================================================
+    // VALIDATION 2 — PREVIOUS FINANCIAL YEAR ANNUAL LEAVE BALANCE
+    // =========================================================================
+    let prevFYALBalance = 0;
+    try {
+      const prevFYId = getPreviousFinancialYearId(wizardFYId);
+      prevFYALBalance = getPreviousFYALBalance(emp.employeeId, prevFYId);
+    } catch (err) {
+      console.error('Error calculating previous FY AL balance:', err);
+      setValidationWarning({
+        title: 'Quota Setup Not Allowed',
+        message: "Quota setup cannot be performed due to an error retrieving the previous financial year's Annual Leave balance.",
+      });
+      return; // Stop immediately.
+    }
+
+    if (prevFYALBalance > 0) {
+      setValidationWarning({
+        title: 'Quota Setup Not Allowed',
+        message: "Quota setup cannot be performed for this employee because an outstanding Annual Leave (AL) balance exists in the previous financial year. Please clear the previous financial year's Annual Leave balance before proceeding.",
+      });
+      return; // Stop immediately. Do not proceed to Validation 3.
+    }
+
+    // =========================================================================
+    // VALIDATION 3 — DATE OF JOINING VS. SELECTED FINANCIAL YEAR
+    // =========================================================================
+    if (!emp.joiningDate || !emp.joiningDate.trim()) {
+      setValidationWarning({
+        title: 'Quota Setup Not Allowed',
+        message: "Quota setup cannot be performed because the employee's Date of Joining is missing or invalid.",
+      });
+      return; // Stop immediately.
+    }
+
+    const joiningIso = parseDateToISO(emp.joiningDate);
+    if (!joiningIso) {
+      setValidationWarning({
+        title: 'Quota Setup Not Allowed',
+        message: "Quota setup cannot be performed because the employee's Date of Joining is missing or invalid.",
+      });
+      return; // Stop immediately.
+    }
+
+    const isValidJoiningDate = checkValidation3JoiningDate(emp.joiningDate, wizardFYId);
+    if (!isValidJoiningDate) {
+      setValidationWarning({
+        title: 'Quota Setup Not Allowed',
+        message: "Quota setup cannot be performed because the selected financial year starts before the employee's Date of Joining. Quota setup is only allowed from the employee's joining financial year onwards.",
+      });
+      return; // Stop immediately.
+    }
+
+    // All three validations passed! Initialize employee setup data and open wizard.
     setSelectedEmpId(empId);
     loadEmployeeSetupData(empId, wizardFYId);
-    setStepError(null);
     setIsWizardActive(true);
   };
 
@@ -1474,6 +1664,35 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
             }
           }}
         />
+      )}
+      {/* Warning Card Dialog Box for Mandatory Quota Setup Validations */}
+      {validationWarning && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-amber-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-200">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-slate-900 leading-tight">
+                  {validationWarning.title}
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed pt-1">
+                  {validationWarning.message}
+                </p>
+              </div>
+            </div>
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setValidationWarning(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
