@@ -4,12 +4,12 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Farm } from '../types';
-import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
+import { hasPermission, canAccessFarm, getAccessibleFarms } from '../utils/permissionUtils';
 import { Building2, Plus, Edit2, ShieldAlert, CheckCircle2, AlertTriangle, X, MapPin, Upload, Image as ImageIcon, Loader2, Trash2, RefreshCw } from 'lucide-react';
 
 export const FarmManagement: React.FC = () => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
+  const canViewFarms = hasPermission(userProfile, 'farms', 'view');
   const canAddFarm = hasPermission(userProfile, 'farms', 'add');
   const canEditFarm = hasPermission(userProfile, 'farms', 'edit');
   const canToggleFarmStatus = hasPermission(userProfile, 'farms', 'toggle_status');
@@ -69,12 +69,7 @@ export const FarmManagement: React.FC = () => {
     try {
       const snap = await getDocs(collection(db, 'Farms'));
       const list = snap.docs.map((d) => d.data() as Farm);
-      // Filter if non-PM
-      if (!isPM) {
-        setFarms(list.filter((f) => canAccessFarm(userProfile, f.farmId)));
-      } else {
-        setFarms(list);
-      }
+      setFarms(getAccessibleFarms(userProfile, list));
     } catch (err: any) {
       console.error('Failed to load farms:', err);
     } finally {
@@ -88,7 +83,7 @@ export const FarmManagement: React.FC = () => {
 
   const handleAddFarm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isPM) return;
+    if (!canAddFarm) return;
     setNotification(null);
 
     const fId = addForm.farmId.trim().toUpperCase();
@@ -215,7 +210,7 @@ export const FarmManagement: React.FC = () => {
   };
 
   const handleSaveEdit = async () => {
-    if (!editingFarm || !isPM) return;
+    if (!editingFarm || !canEditFarm || !canAccessFarm(userProfile, editingFarm.farmId)) return;
     if (!editForm.farmName.trim() || !editForm.farmLocation.trim()) {
       setNotification({ type: 'error', text: 'Farm Name and Location are required.' });
       return;
@@ -263,7 +258,7 @@ export const FarmManagement: React.FC = () => {
   };
 
   const handleToggleStatus = async () => {
-    if (!statusTargetFarm || !isPM) return;
+    if (!statusTargetFarm || !canToggleFarmStatus || !canAccessFarm(userProfile, statusTargetFarm.farmId)) return;
     const newStatus = statusTargetFarm.farmStatus === 'Active' ? 'Inactive' : 'Active';
 
     try {
@@ -289,11 +284,15 @@ export const FarmManagement: React.FC = () => {
     setDeleteCheckLoading(true);
     setDeleteCheckResult(null);
     try {
-      // 1. Check users (Farm Manager or Office Clerk)
-      const usersSnap = await getDocs(
-        query(collection(db, 'Users'), where('assignedFarmId', '==', farmId))
-      );
-      const userList = usersSnap.docs.map((d) => d.data());
+      // 1. Check users (Farm Manager or Office Clerk) across both assignedFarmId and assignedFarmIds
+      const [usersPrimarySnap, usersArraySnap] = await Promise.all([
+        getDocs(query(collection(db, 'Users'), where('assignedFarmId', '==', farmId))),
+        getDocs(query(collection(db, 'Users'), where('assignedFarmIds', 'array-contains', farmId))),
+      ]);
+      const mergedUsers = new Map<string, any>();
+      usersPrimarySnap.docs.forEach((d) => mergedUsers.set(d.id, d.data()));
+      usersArraySnap.docs.forEach((d) => mergedUsers.set(d.id, d.data()));
+      const userList = Array.from(mergedUsers.values());
       const farmManagerCount = userList.filter((u) => u.role === 'Farm Manager').length;
       const officeClerkCount = userList.filter((u) => u.role === 'Office Clerk').length;
 
@@ -327,18 +326,22 @@ export const FarmManagement: React.FC = () => {
 
   // Perform Delete Farm
   const handleDeleteFarm = async () => {
-    if (!deleteTargetFarm || !isPM) return;
+    if (!deleteTargetFarm || !canDeleteFarm || !canAccessFarm(userProfile, deleteTargetFarm.farmId)) return;
     setIsDeletingFarm(true);
     setNotification(null);
 
     try {
       const farmId = deleteTargetFarm.farmId;
 
-      // Double safety check
-      const usersSnap = await getDocs(
-        query(collection(db, 'Users'), where('assignedFarmId', '==', farmId))
-      );
-      const userList = usersSnap.docs.map((d) => d.data());
+      // Double safety check across both assignedFarmId and assignedFarmIds
+      const [usersPrimarySnap, usersArraySnap] = await Promise.all([
+        getDocs(query(collection(db, 'Users'), where('assignedFarmId', '==', farmId))),
+        getDocs(query(collection(db, 'Users'), where('assignedFarmIds', 'array-contains', farmId))),
+      ]);
+      const mergedUsers = new Map<string, any>();
+      usersPrimarySnap.docs.forEach((d) => mergedUsers.set(d.id, d.data()));
+      usersArraySnap.docs.forEach((d) => mergedUsers.set(d.id, d.data()));
+      const userList = Array.from(mergedUsers.values());
       const fmCount = userList.filter((u) => u.role === 'Farm Manager').length;
       const ocCount = userList.filter((u) => u.role === 'Office Clerk').length;
 
@@ -394,7 +397,7 @@ export const FarmManagement: React.FC = () => {
           </p>
         </div>
 
-        {isPM && (
+        {canAddFarm && (
           <div className="flex items-center gap-2">
             <button
               onClick={() => setActiveTab('view')}
@@ -475,45 +478,51 @@ export const FarmManagement: React.FC = () => {
                 )}
               </div>
 
-              {/* Action Buttons for PM */}
-              {isPM && (
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                  <button
-                    onClick={() => {
-                      setEditingFarm(f);
-                      setEditForm({
-                        farmName: f.farmName,
-                        farmLocation: f.farmLocation,
-                        farmProfileImage: f.farmProfileImage || '',
-                      });
-                      setSelectedImageFile(null);
-                      setImagePreviewUrl(f.farmProfileImage || '');
-                    }}
-                    className="flex items-center gap-1 text-slate-600 hover:text-blue-600 font-medium cursor-pointer"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                    Edit Profile
-                  </button>
+              {/* Action Buttons gated by Granular Permissions */}
+              {(canEditFarm || canToggleFarmStatus || canDeleteFarm) && (
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                  {canEditFarm && (
+                    <button
+                      onClick={() => {
+                        setEditingFarm(f);
+                        setEditForm({
+                          farmName: f.farmName,
+                          farmLocation: f.farmLocation,
+                          farmProfileImage: f.farmProfileImage || '',
+                        });
+                        setSelectedImageFile(null);
+                        setImagePreviewUrl(f.farmProfileImage || '');
+                      }}
+                      className="flex items-center gap-1 text-slate-600 hover:text-blue-600 font-medium cursor-pointer"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      Edit Profile
+                    </button>
+                  )}
 
-                  <button
-                    onClick={() => setStatusTargetFarm(f)}
-                    className={`font-semibold cursor-pointer ${
-                      f.farmStatus === 'Active' ? 'text-amber-600 hover:text-amber-700' : 'text-emerald-600 hover:text-emerald-700'
-                    }`}
-                  >
-                    {f.farmStatus === 'Active' ? 'Inactivate Farm' : 'Activate Farm'}
-                  </button>
+                  {canToggleFarmStatus && (
+                    <button
+                      onClick={() => setStatusTargetFarm(f)}
+                      className={`font-semibold cursor-pointer ${
+                        f.farmStatus === 'Active' ? 'text-amber-600 hover:text-amber-700' : 'text-emerald-600 hover:text-emerald-700'
+                      }`}
+                    >
+                      {f.farmStatus === 'Active' ? 'Inactivate Farm' : 'Activate Farm'}
+                    </button>
+                  )}
 
-                  <button
-                    onClick={() => {
-                      setDeleteTargetFarm(f);
-                      runFarmDependencyCheck(f.farmId);
-                    }}
-                    className="flex items-center gap-1 text-rose-600 hover:text-rose-700 font-semibold cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete Farm
-                  </button>
+                  {canDeleteFarm && (
+                    <button
+                      onClick={() => {
+                        setDeleteTargetFarm(f);
+                        runFarmDependencyCheck(f.farmId);
+                      }}
+                      className="flex items-center gap-1 text-rose-600 hover:text-rose-700 font-semibold cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Farm
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -526,8 +535,8 @@ export const FarmManagement: React.FC = () => {
         </div>
       )}
 
-      {/* SUBMODULE 2: ADD NEW FARM (PM Only) */}
-      {activeTab === 'add' && isPM && (
+      {/* SUBMODULE 2: ADD NEW FARM */}
+      {activeTab === 'add' && canAddFarm && (
         <div className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
           <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Plus className="w-4 h-4 text-blue-600" />
@@ -624,8 +633,8 @@ export const FarmManagement: React.FC = () => {
         </div>
       )}
 
-      {/* EDIT FARM MODAL (PM Only) */}
-      {editingFarm && isPM && (
+      {/* EDIT FARM MODAL */}
+      {editingFarm && canEditFarm && (
         <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
@@ -787,7 +796,7 @@ export const FarmManagement: React.FC = () => {
       )}
 
       {/* ACTIVATE/INACTIVATE FARM CONFIRMATION MODAL */}
-      {statusTargetFarm && isPM && (
+      {statusTargetFarm && canToggleFarmStatus && (
         <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -828,7 +837,7 @@ export const FarmManagement: React.FC = () => {
       )}
 
       {/* DELETE FARM CONFIRMATION & DEPENDENCY MODAL */}
-      {deleteTargetFarm && isPM && (
+      {deleteTargetFarm && canDeleteFarm && (
         <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">

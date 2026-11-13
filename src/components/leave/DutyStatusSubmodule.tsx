@@ -1,5 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
+import { useAuth } from '../../context/AuthContext';
+import {
+  hasAllFarmsAccess,
+  canAccessFarm,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+} from '../../utils/permissionUtils';
 import { formatDate, parseDateToISO, getRecordActualLeaveEndDate, getNextCalendarDay } from '../../utils/dateUtils';
 import { isEmployeeActive, calculateOverdueDays } from '../../utils/employeeStatusUtils';
 import {
@@ -93,13 +100,26 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
     return formatDate(isoDate);
   };
 
+  const { userProfile } = useAuth();
+  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const accessibleFarms = useMemo(
+    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
+    [userProfile, farms]
+  );
+
   // 1. Filters state
   const [searchTerm, setSearchTerm] = useState('');
-  const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [farmFilter, setFarmFilter] = useState(defaultFarmFilter);
   const [designationFilter, setDesignationFilter] = useState('ALL');
   const [dutyStatusFilter, setDutyStatusFilter] = useState<'ALL' | 'On Duty' | 'On Leave'>('ALL');
   const [leaveStatusFilter, setLeaveStatusFilter] = useState<'ALL' | 'Active' | 'Scheduled' | 'Overdue'>('ALL');
   const [minDaysOnDuty, setMinDaysOnDuty] = useState<string>('');
+
+  useEffect(() => {
+    setFarmFilter(defaultFarmFilter);
+  }, [defaultFarmFilter]);
 
   // 2. Sorting state (Default sorting: expectedReturnDate with nearest date first)
   const [sortField, setSortField] = useState<SortField>('expectedReturnDate');
@@ -143,7 +163,9 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
     // Filter active employees matching farm scope
     const scopedEmps = employees.filter((emp) => {
       if (!isEmployeeActive(emp)) return false;
-      if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
+      if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
+        return false;
+      }
       return true;
     });
 
@@ -338,7 +360,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
         relevantLeaveRecord: relevantRecord,
       };
     });
-  }, [employees, leaveRecords, allClosures, isPM, userFarmId, todayIso, farmMap, closureMap]);
+  }, [employees, leaveRecords, allClosures, userProfile, isPM, userFarmId, todayIso, farmMap, closureMap]);
 
   // Apply all 6 Filters
   const filteredRows = useMemo(() => {
@@ -533,15 +555,17 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
               </label>
               <select
                 value={farmFilter}
-                disabled={!isPM}
+                disabled={!effectiveAllFarms && accessibleFarms.length <= 1}
                 onChange={(e) => {
                   setFarmFilter(e.target.value);
                   setCurrentPage(1);
                 }}
                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-500 cursor-pointer"
               >
-                {isPM && <option value="ALL">All Farms</option>}
-                {farms.map((f) => (
+                {(effectiveAllFarms || accessibleFarms.length > 1) && (
+                  <option value="ALL">{effectiveAllFarms ? 'All Farms' : 'All Assigned Farms'}</option>
+                )}
+                {accessibleFarms.map((f) => (
                   <option key={f.farmId} value={f.farmId}>
                     {f.farmName} ({f.farmId})
                   </option>

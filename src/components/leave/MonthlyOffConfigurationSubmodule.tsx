@@ -32,8 +32,9 @@ import {
 
 export const MonthlyOffConfigurationSubmodule: React.FC = () => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
-  const canManage = isPM || hasPermission(userProfile, 'leaves', 'manage') || hasPermission(userProfile, 'designations', 'manage');
+  const canManage =
+    hasPermission(userProfile, 'leaves', 'manage_monthly_off') ||
+    hasPermission(userProfile, 'designations', 'manage');
 
   // Master State
   const [configs, setConfigs] = useState<DesignationMonthlyOffConfig[]>([]);
@@ -170,6 +171,10 @@ export const MonthlyOffConfigurationSubmodule: React.FC = () => {
 
   // Handle Add Configuration
   const handleOpenAddModal = () => {
+    if (!canManage) {
+      setNotification({ type: 'error', text: 'Permission denied: you do not have permission to manage Monthly Off configurations.' });
+      return;
+    }
     setAddError(null);
     setAddMaxAllowance('1');
     setAddStatus('Active');
@@ -183,6 +188,10 @@ export const MonthlyOffConfigurationSubmodule: React.FC = () => {
 
   const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage) {
+      setAddError('Permission denied: you do not have permission to add Monthly Off configurations.');
+      return;
+    }
     setAddError(null);
 
     if (!addDesignationId) {
@@ -248,6 +257,7 @@ export const MonthlyOffConfigurationSubmodule: React.FC = () => {
 
   // Handle Edit Configuration
   const handleOpenEditModal = (config: DesignationMonthlyOffConfig) => {
+    if (!canManage) return;
     setEditingConfig(config);
     setEditMaxAllowance(String(config.maxMonthlyOffPerMonth));
     setEditStatus(config.status);
@@ -256,6 +266,10 @@ export const MonthlyOffConfigurationSubmodule: React.FC = () => {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage) {
+      setEditError('Permission denied: you do not have permission to edit Monthly Off configurations.');
+      return;
+    }
     if (!editingConfig) return;
     setEditError(null);
 
@@ -295,7 +309,7 @@ export const MonthlyOffConfigurationSubmodule: React.FC = () => {
 
   // Handle Delete Configuration
   const handleConfirmDelete = async () => {
-    if (!deletingConfig) return;
+    if (!canManage || !deletingConfig) return;
     setIsDeleting(true);
     try {
       await withExponentialBackoff(() =>

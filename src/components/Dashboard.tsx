@@ -4,6 +4,7 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Farm, LeaveRecord, LeaveClosure, MainNavModule } from '../types';
 import { formatDate } from '../utils/dateUtils';
+import { hasAllFarmsAccess, canAccessFarm, getAccessibleFarms, filterByAccessibleFarm } from '../utils/permissionUtils';
 import {
   calculateDashboardSummaryCounts,
   getAuthoritativeEmployeeCategory,
@@ -25,9 +26,8 @@ interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
-  const { userProfile, assignedFarm } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
-  const userFarmId = userProfile?.assignedFarmId || '';
+  const { userProfile } = useAuth();
+  const allFarmsScope = hasAllFarmsAccess(userProfile);
 
   const [farms, setFarms] = useState<Farm[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -48,24 +48,33 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       // 2. Employees
       const empSnap = await getDocs(collection(db, 'Employees'));
       let eList = empSnap.docs.map((d) => d.data() as Employee);
-      if (!isPM && userFarmId) {
-        eList = eList.filter((e) => e.farm === userFarmId);
-      }
+      eList = filterByAccessibleFarm(eList, userProfile, (e) => e.farm);
       setEmployees(eList);
 
       // 3. Leave Records
       const recSnap = await getDocs(collection(db, 'LeaveRecords'));
       let rList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-      if (!isPM && userFarmId) {
-        rList = rList.filter((r) => r.farmId === userFarmId);
-      }
+      rList = filterByAccessibleFarm(
+        rList,
+        userProfile,
+        (r) => r.farmId || eList.find((e) => e.employeeId === r.employeeId)?.farm
+      );
       setLeaveRecords(rList);
 
       // 4. Closures
       const clsSnap = await getDocs(collection(db, 'LeaveClosures'));
       let cList = clsSnap.docs.map((d) => d.data() as LeaveClosure);
-      if (!isPM && userFarmId) {
-        cList = cList.filter((c) => (c as any).farmId === userFarmId || (c as any).farm === userFarmId);
+      if (!allFarmsScope) {
+        cList = cList.filter((c) => {
+          const directFarm = (c as any).farmId || (c as any).farm;
+          if (directFarm) {
+            return canAccessFarm(userProfile, directFarm);
+          }
+          const matchedRec = rList.find((r) => r.leaveId === c.leaveId);
+          if (matchedRec) return true;
+          const matchedEmp = eList.find((e) => e.employeeId === c.employeeId);
+          return Boolean(matchedEmp);
+        });
       }
       cList.sort(
         (a, b) =>
@@ -240,7 +249,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {(isPM ? farms : farms.filter((f) => f.farmId === userFarmId)).map((farm) => {
+          {getAccessibleFarms(userProfile, farms).map((farm) => {
             const farmActiveEmployees = activeEmployees.filter((e) => e.farm === farm.farmId);
             const farmCounts = farmActiveEmployees.reduce(
               (acc, emp) => {

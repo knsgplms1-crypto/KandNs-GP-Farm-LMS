@@ -1,6 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
+import { useAuth } from '../../context/AuthContext';
+import {
+  hasAllFarmsAccess,
+  canAccessFarm,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+  hasPermission,
+} from '../../utils/permissionUtils';
 import {
   formatDate,
   formatMonthYearDisplay,
@@ -51,6 +59,17 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   onReturn,
   onDelete,
 }) => {
+  const { userProfile } = useAuth();
+  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const accessibleFarms = useMemo(
+    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
+    [userProfile, farms]
+  );
+  const canCloseLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'close') : !isGuest;
+  const canDeleteLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'delete') : !isGuest;
+
   // Calculate dynamic Month From (Immediately Preceding Calendar Month & Year dynamically)
   const defaultMonthFrom = useMemo(() => {
     return getPreviousMonthYearToken();
@@ -58,10 +77,14 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
 
   // Search and filter states
   const [searchTerm, setSearchTerm] = useState('');
-  const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [farmFilter, setFarmFilter] = useState(defaultFarmFilter);
   const [leaveStatusFilter, setLeaveStatusFilter] = useState<string>('All');
   const [monthFrom, setMonthFrom] = useState<string>(defaultMonthFrom);
   const [monthTo, setMonthTo] = useState<string>('');
+
+  useEffect(() => {
+    setFarmFilter(defaultFarmFilter);
+  }, [defaultFarmFilter]);
 
   // Month range validity
   const isInvalidMonthRange = Boolean(monthFrom && monthTo && monthFrom > monthTo);
@@ -85,13 +108,17 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
 
   const handleClearFilters = () => {
     setSearchTerm('');
-    setFarmFilter(isPM ? 'ALL' : userFarmId || 'ALL');
+    setFilterOrFarmReset();
     setLeaveStatusFilter('All');
     setMonthFrom(defaultMonthFrom);
     setMonthTo('');
     setSortField('leaveId');
     setSortOrder('desc');
   };
+
+  function setFilterOrFarmReset() {
+    setFarmFilter(defaultFarmFilter);
+  }
 
   const handleSort = (field: TransSortField) => {
     if (sortField === field) {
@@ -128,7 +155,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   const filteredRecords = useMemo(() => {
     return leaveRecords.filter((rec) => {
       // 1. Farm scope & Farm filter
-      if (!isPM && userFarmId && rec.farmId !== userFarmId) return false;
+      if (userProfile ? !canAccessFarm(userProfile, rec.farmId) : (!isPM && userFarmId && rec.farmId !== userFarmId)) return false;
       if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
 
       // 2. Leave Status Filter
@@ -192,6 +219,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     leaveRecords,
     allClosures,
     closureMap,
+    userProfile,
     isPM,
     userFarmId,
     farmFilter,
@@ -713,12 +741,14 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Farm</label>
               <select
                 value={farmFilter}
-                disabled={!isPM && !!userFarmId}
+                disabled={!effectiveAllFarms && accessibleFarms.length <= 1}
                 onChange={(e) => setFarmFilter(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100"
               >
-                {(isPM || !userFarmId) && <option value="ALL">All Farms</option>}
-                {farms.map((f) => (
+                {(effectiveAllFarms || accessibleFarms.length > 1) && (
+                  <option value="ALL">{effectiveAllFarms ? 'All Farms' : 'All Assigned Farms'}</option>
+                )}
+                {accessibleFarms.map((f) => (
                   <option key={f.farmId} value={f.farmId}>
                     {f.farmName} ({f.farmId})
                   </option>
@@ -966,9 +996,10 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                     const isClosed = liveStatus === 'Returned' || liveStatus === 'Closed' || !!closure;
                     const isApplicableForReturn =
                       !isGuest &&
+                      canCloseLeaves &&
                       !isClosed &&
                       liveStatus !== 'Cancelled' &&
-                      (isPM || !userFarmId || rec.farmId === userFarmId);
+                      (userProfile ? canAccessFarm(userProfile, rec.farmId) : (isPM || !userFarmId || rec.farmId === userFarmId));
 
                     const authoritativeEmployeeId =
                       rec.employeeId ||
@@ -1070,7 +1101,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                             </button>
                           )}
 
-                          {!isGuest && (
+                          {!isGuest && canDeleteLeaves && (!userProfile || canAccessFarm(userProfile, rec.farmId)) && (
                             <button
                               type="button"
                               onClick={() => onDelete(rec)}

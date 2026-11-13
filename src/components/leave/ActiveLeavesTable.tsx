@@ -1,5 +1,13 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
+import { useAuth } from '../../context/AuthContext';
+import {
+  hasAllFarmsAccess,
+  canAccessFarm,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+  hasPermission,
+} from '../../utils/permissionUtils';
 import { formatDate, calculateLeaveEndDate } from '../../utils/dateUtils';
 import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
 import {
@@ -43,11 +51,25 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
   onReturn,
   onDelete,
 }) => {
+  const { userProfile } = useAuth();
+  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const accessibleFarms = useMemo(
+    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
+    [userProfile, farms]
+  );
+  const canCloseLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'close') : !isGuest;
+
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
-  const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [farmFilter, setFarmFilter] = useState(defaultFarmFilter);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [leaveTypeFilter, setLeaveTypeFilter] = useState('ALL');
+
+  useEffect(() => {
+    setFarmFilter(defaultFarmFilter);
+  }, [defaultFarmFilter]);
 
   // Sorting
   const [sortField, setSortField] = useState<SortField>('leaveId');
@@ -84,7 +106,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
       }
 
       // Farm filter
-      if (!isPM && userFarmId && r.farmId !== userFarmId) return false;
+      if (userProfile ? !canAccessFarm(userProfile, r.farmId) : (!isPM && userFarmId && r.farmId !== userFarmId)) return false;
       if (farmFilter !== 'ALL' && r.farmId !== farmFilter) return false;
 
       // Status filter (Active, Scheduled, Overdue)
@@ -111,7 +133,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
 
       return true;
     });
-  }, [leaveRecords, allClosures, closureMap, searchTerm, farmFilter, statusFilter, leaveTypeFilter, isPM, userFarmId]);
+  }, [leaveRecords, allClosures, closureMap, searchTerm, farmFilter, statusFilter, leaveTypeFilter, userProfile, isPM, userFarmId]);
 
   // Sorted list
   const sortedLeaves = useMemo(() => {
@@ -236,15 +258,17 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Farm</label>
             <select
               value={farmFilter}
-              disabled={!isPM}
+              disabled={!effectiveAllFarms && accessibleFarms.length <= 1}
               onChange={(e) => {
                 setFarmFilter(e.target.value);
                 setCurrentPage(1);
               }}
               className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100"
             >
-              {isPM && <option value="ALL">All GP Farms</option>}
-              {farms.map((f) => (
+              {(effectiveAllFarms || accessibleFarms.length > 1) && (
+                <option value="ALL">{effectiveAllFarms ? 'All GP Farms' : 'All Assigned Farms'}</option>
+              )}
+              {accessibleFarms.map((f) => (
                 <option key={f.farmId} value={f.farmId}>
                   {f.farmName} ({f.farmId})
                 </option>
@@ -483,7 +507,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                             </button>
 
                             {/* Button 2: Return Closure (Green, Text Only, Natural Width) */}
-                            {!isGuest && (
+                            {!isGuest && canCloseLeaves && (!userProfile || canAccessFarm(userProfile, rec.farmId)) && (
                               <button
                                 type="button"
                                 onClick={() => onReturn(rec)}

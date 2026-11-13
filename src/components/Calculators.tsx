@@ -4,6 +4,7 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee } from '../types';
 import { formatDate } from '../utils/dateUtils';
+import { filterByAccessibleFarm } from '../utils/permissionUtils';
 import { DateInput } from './common/DateInput';
 import { Calculator, Calendar, Clock, UserCheck, ChevronDown, X, Check } from 'lucide-react';
 
@@ -32,8 +33,6 @@ const getDefaultQuotaCalculatorDates = (): { fromDate: string; toDate: string } 
 
 export const Calculators: React.FC = () => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
-  const userFarmId = userProfile?.assignedFarmId || '';
 
   // Exactly 2 Calculators per Requirement 22:
   // 1. Service Calculator (Search Employee ID, joining date from record, as-of date past/today/future -> Y/M/D)
@@ -109,11 +108,8 @@ export const Calculators: React.FC = () => {
 
   useEffect(() => {
     getDocs(collection(db, 'Employees')).then((snap) => {
-      let list = snap.docs.map((d) => d.data() as Employee);
-      if (!isPM && userFarmId) {
-        list = list.filter((e) => e.farm === userFarmId);
-      }
-      setEmployees(list);
+      const list = snap.docs.map((d) => d.data() as Employee);
+      setEmployees(filterByAccessibleFarm(list, userProfile, (e) => e.farm));
     });
   }, [userProfile]);
 

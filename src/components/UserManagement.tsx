@@ -11,6 +11,8 @@ import {
   resolveEffectivePermissions,
   hasPermission,
   canAccessFarm,
+  getUserAssignedFarmIds,
+  hasAllFarmsAccess,
   getActiveProductionManagersCount,
   canDeactivateOrDeleteUser,
   SystemModuleDescriptor,
@@ -73,6 +75,7 @@ export const UserManagement: React.FC = () => {
   const [password, setPassword] = useState('');
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [role, setRole] = useState<SystemRole>('Farm Manager');
+  const [farmScope, setFarmScope] = useState<'ALL' | 'SELECTED'>('SELECTED');
   const [assignedFarmId, setAssignedFarmId] = useState('');
   const [assignedFarmIds, setAssignedFarmIds] = useState<string[]>([]);
   const [accountStatus, setAccountStatus] = useState<'Active' | 'Inactive'>('Active');
@@ -87,6 +90,7 @@ export const UserManagement: React.FC = () => {
   const [editEmail, setEditEmail] = useState('');
   const [editLoginId, setEditLoginId] = useState('');
   const [editRole, setEditRole] = useState<SystemRole>('Farm Manager');
+  const [editFarmScope, setEditFarmScope] = useState<'ALL' | 'SELECTED'>('SELECTED');
   const [editRecoveryEmail, setEditRecoveryEmail] = useState('');
   const [editAssignedFarmId, setEditAssignedFarmId] = useState('');
   const [editAssignedFarmIds, setEditAssignedFarmIds] = useState<string[]>([]);
@@ -210,14 +214,18 @@ export const UserManagement: React.FC = () => {
 
   // Open Edit Modal
   const handleOpenEdit = (user: UserProfile) => {
+    const cleanFarmIds = getUserAssignedFarmIds(user);
+    const hasAll = user.role === 'Production Manager' || (user.role === 'Administrator' && hasAllFarmsAccess(user));
+
     setEditTargetUser(user);
     setEditFullName(user.fullName || (user as any).name || '');
     setEditEmail(user.email || '');
     setEditLoginId(user.loginId || user.email || '');
     setEditRole(user.role);
+    setEditFarmScope(hasAll ? 'ALL' : 'SELECTED');
     setEditRecoveryEmail(user.recoveryEmail || '');
-    setEditAssignedFarmId(user.assignedFarmId || (user as any).farmId || '');
-    setEditAssignedFarmIds(user.assignedFarmIds || [user.assignedFarmId || '']);
+    setEditAssignedFarmId(cleanFarmIds[0] || '');
+    setEditAssignedFarmIds(cleanFarmIds);
     setEditAccountStatus(user.accountStatus || (user as any).status || 'Active');
   };
 
@@ -225,6 +233,17 @@ export const UserManagement: React.FC = () => {
   const handleOpenPermissionsMatrix = (user: UserProfile) => {
     setPermissionTargetUser(user);
     const effective = resolveEffectivePermissions(user);
+    if (user.role !== 'Production Manager') {
+      effective.user_management = {
+        view: false,
+        create: false,
+        edit: false,
+        manage_permissions: false,
+        reset_password: false,
+        toggle_status: false,
+        delete: false,
+      };
+    }
     setDraftPermissions(JSON.parse(JSON.stringify(effective)));
   };
 
@@ -282,8 +301,22 @@ export const UserManagement: React.FC = () => {
       }
     }
 
-    if (role !== 'Production Manager' && !assignedFarmId) {
-      setNotification({ type: 'error', text: 'Please assign a primary Farm for this role.' });
+    const effectiveScope: 'ALL' | 'SELECTED' =
+      role === 'Production Manager' ? 'ALL' : role === 'Administrator' ? farmScope : 'SELECTED';
+    const normalizedSelectedFarms = Array.from(
+      new Set([
+        ...assignedFarmIds.map((f) => f.trim()).filter(Boolean),
+        ...(assignedFarmId.trim() ? [assignedFarmId.trim()] : []),
+      ])
+    );
+
+    if (effectiveScope === 'SELECTED' && normalizedSelectedFarms.length === 0) {
+      setNotification({
+        type: 'error',
+        text: role === 'Administrator'
+          ? 'Please select at least one farm for Selected Farms scope, or switch to All Farms.'
+          : 'Please assign at least one farm for this role.',
+      });
       return;
     }
 
@@ -294,6 +327,20 @@ export const UserManagement: React.FC = () => {
     try {
       const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
       let serverCreated = false;
+
+      const isEnrollingPm = role === 'Production Manager';
+      const targetAssignedFarm =
+        effectiveScope === 'ALL'
+          ? (role === 'Administrator' ? 'ALL' : '')
+          : normalizedSelectedFarms[0];
+      const targetAssignedFarmIds = effectiveScope === 'ALL' ? [] : normalizedSelectedFarms;
+      const targetFarmName =
+        effectiveScope === 'ALL'
+          ? 'Company-wide (All Farms)'
+          : normalizedSelectedFarms
+              .map((id) => farms.find((f) => f.farmId === id)?.farmName || id)
+              .join(', ');
+      const defaultPermissions = getDefaultRolePermissions(role);
 
       if (backendStatus?.firebaseAdmin?.isConfigured && token) {
         try {
@@ -308,9 +355,13 @@ export const UserManagement: React.FC = () => {
               email: cleanEmail,
               password,
               role,
-              assignedFarmId: role === 'Production Manager' ? '' : assignedFarmId,
+              farmScope: effectiveScope,
+              assignedFarmId: targetAssignedFarm,
+              assignedFarmIds: targetAssignedFarmIds,
+              farmName: targetFarmName,
               recoveryEmail: recoveryEmail.trim().toLowerCase(),
               accountStatus,
+              permissions: defaultPermissions,
             }),
           });
 
@@ -353,15 +404,8 @@ export const UserManagement: React.FC = () => {
           throw new Error('Failed to obtain a valid Firebase Authentication UID from created credentials.');
         }
 
-        const assignedFarmObj = farms.find((f) => f.farmId === assignedFarmId);
-        const farmName = assignedFarmObj ? assignedFarmObj.farmName : '';
-
         const now = new Date().toISOString();
-        const isEnrollingPm = role === 'Production Manager';
         const cleanRecovery = recoveryEmail.trim().toLowerCase();
-
-        // Baseline permissions template for the selected role
-        const defaultPermissions = getDefaultRolePermissions(role);
 
         const newUserDoc = {
           userId: uid,
@@ -371,12 +415,13 @@ export const UserManagement: React.FC = () => {
           email: cleanEmail,
           loginId: cleanEmail,
           recoveryEmail: isEnrollingPm ? cleanRecovery : (cleanRecovery || ''),
-          role: isEnrollingPm ? 'Production Manager' : role,
-          designation: isEnrollingPm ? 'Production Manager' : role,
-          assignedFarmId: isEnrollingPm ? '' : assignedFarmId,
-          assignedFarmIds: isEnrollingPm ? [] : (assignedFarmIds.length > 0 ? assignedFarmIds : [assignedFarmId]),
-          farmId: isEnrollingPm ? '' : assignedFarmId,
-          farmName: isEnrollingPm ? 'Company-wide (All Farms)' : farmName,
+          role: role,
+          designation: role,
+          farmScope: effectiveScope,
+          assignedFarmId: targetAssignedFarm,
+          assignedFarmIds: targetAssignedFarmIds,
+          farmId: targetAssignedFarm,
+          farmName: targetFarmName,
           accountStatus,
           status: accountStatus,
           permissions: defaultPermissions,
@@ -416,6 +461,7 @@ export const UserManagement: React.FC = () => {
       setPassword('');
       setRecoveryEmail('');
       setRole('Farm Manager');
+      setFarmScope('SELECTED');
       setAssignedFarmId('');
       setAssignedFarmIds([]);
       setActiveTab('list');
@@ -613,8 +659,22 @@ export const UserManagement: React.FC = () => {
       return;
     }
 
-    if (editRole !== 'Production Manager' && !editAssignedFarmId) {
-      setNotification({ type: 'error', text: 'Please select an assigned farm.' });
+    const effectiveEditScope: 'ALL' | 'SELECTED' =
+      editRole === 'Production Manager' ? 'ALL' : editRole === 'Administrator' ? editFarmScope : 'SELECTED';
+    const normalizedEditFarms = Array.from(
+      new Set([
+        ...editAssignedFarmIds.map((f) => f.trim()).filter(Boolean),
+        ...(editAssignedFarmId.trim() ? [editAssignedFarmId.trim()] : []),
+      ])
+    );
+
+    if (effectiveEditScope === 'SELECTED' && normalizedEditFarms.length === 0) {
+      setNotification({
+        type: 'error',
+        text: editRole === 'Administrator'
+          ? 'Please select at least one farm for Selected Farms scope, or choose All Farms.'
+          : 'Please select at least one assigned farm.',
+      });
       return;
     }
 
@@ -624,6 +684,18 @@ export const UserManagement: React.FC = () => {
       const targetUid = editTargetUser.userId || editTargetUser.uid;
       const emailChanged = cleanEmail !== editTargetUser.email?.toLowerCase();
       let updatedOnServer = false;
+
+      const targetAssignedFarm =
+        effectiveEditScope === 'ALL'
+          ? (editRole === 'Administrator' ? 'ALL' : '')
+          : normalizedEditFarms[0];
+      const targetAssignedFarmIds = effectiveEditScope === 'ALL' ? [] : normalizedEditFarms;
+      const targetFarmName =
+        effectiveEditScope === 'ALL'
+          ? 'Company-wide (All Farms)'
+          : normalizedEditFarms
+              .map((id) => farms.find((f) => f.farmId === id)?.farmName || id)
+              .join(', ');
 
       if (backendStatus?.firebaseAdmin?.isConfigured && token) {
         try {
@@ -638,8 +710,11 @@ export const UserManagement: React.FC = () => {
               fullName: editFullName.trim(),
               email: cleanEmail,
               role: editRole,
+              farmScope: effectiveEditScope,
               recoveryEmail: editRecoveryEmail.trim().toLowerCase(),
-              assignedFarmId: editRole === 'Production Manager' ? '' : editAssignedFarmId,
+              assignedFarmId: targetAssignedFarm,
+              assignedFarmIds: targetAssignedFarmIds,
+              farmName: targetFarmName,
               accountStatus: editAccountStatus,
               loginId: editLoginId.trim() || cleanEmail,
             }),
@@ -655,18 +730,18 @@ export const UserManagement: React.FC = () => {
       }
 
       if (!updatedOnServer) {
-        const assignedFarmObj = farms.find((f) => f.farmId === editAssignedFarmId);
         const updateData: Record<string, any> = {
           fullName: editFullName.trim(),
           name: editFullName.trim(),
           email: cleanEmail,
           role: editRole,
-          designation: editRole,
+          designation: editRole === editTargetUser.role ? (editTargetUser.designation || editRole) : editRole,
+          farmScope: effectiveEditScope,
           recoveryEmail: editRecoveryEmail.trim().toLowerCase(),
-          assignedFarmId: editRole === 'Production Manager' ? '' : editAssignedFarmId,
-          assignedFarmIds: editRole === 'Production Manager' ? [] : editAssignedFarmIds,
-          farmId: editRole === 'Production Manager' ? '' : editAssignedFarmId,
-          farmName: editRole === 'Production Manager' ? 'Company-wide (All Farms)' : (assignedFarmObj?.farmName || ''),
+          assignedFarmId: targetAssignedFarm,
+          assignedFarmIds: targetAssignedFarmIds,
+          farmId: targetAssignedFarm,
+          farmName: targetFarmName,
           accountStatus: editAccountStatus,
           status: editAccountStatus,
           loginId: editLoginId.trim() || cleanEmail,
@@ -704,11 +779,22 @@ export const UserManagement: React.FC = () => {
     setNotification(null);
 
     try {
-      const targetUid = permissionTargetUser.userId || permissionTargetUser.uid;
       const now = new Date().toISOString();
+      const sanitizedPermissions = JSON.parse(JSON.stringify(draftPermissions));
+      if (permissionTargetUser.role !== 'Production Manager') {
+        sanitizedPermissions.user_management = {
+          view: false,
+          create: false,
+          edit: false,
+          manage_permissions: false,
+          reset_password: false,
+          toggle_status: false,
+          delete: false,
+        };
+      }
 
       await updateDoc(doc(db, `Users/${targetUid}`), {
-        permissions: draftPermissions,
+        permissions: sanitizedPermissions,
         lastUpdated: now,
       });
 
@@ -734,6 +820,17 @@ export const UserManagement: React.FC = () => {
   const handleResetDraftPermissionsToRoleBaseline = () => {
     if (!permissionTargetUser) return;
     const baseline = getDefaultRolePermissions(permissionTargetUser.role);
+    if (permissionTargetUser.role !== 'Production Manager') {
+      baseline.user_management = {
+        view: false,
+        create: false,
+        edit: false,
+        manage_permissions: false,
+        reset_password: false,
+        toggle_status: false,
+        delete: false,
+      };
+    }
     setDraftPermissions(JSON.parse(JSON.stringify(baseline)));
   };
 
@@ -1053,6 +1150,8 @@ export const UserManagement: React.FC = () => {
                             className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
                               u.role === 'Production Manager'
                                 ? 'bg-purple-50 border-purple-200 text-purple-700'
+                                : u.role === 'Administrator'
+                                ? 'bg-amber-50 border-amber-200 text-amber-700'
                                 : u.role === 'Farm Manager'
                                 ? 'bg-blue-50 border-blue-200 text-blue-700'
                                 : 'bg-slate-100 border-slate-200 text-slate-700'
@@ -1062,13 +1161,24 @@ export const UserManagement: React.FC = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-slate-700">
-                          {u.role === 'Production Manager' ? (
+                          {hasAllFarmsAccess(u) ? (
                             <span className="font-semibold text-slate-800">Company-wide (All Farms)</span>
-                          ) : u.assignedFarmIds && u.assignedFarmIds.length > 0 ? (
-                            <span className="font-medium">{u.assignedFarmIds.join(', ')}</span>
-                          ) : (
-                            u.assignedFarmId || 'None'
-                          )}
+                          ) : (() => {
+                            const userFarms = getUserAssignedFarmIds(u);
+                            if (userFarms.length === 0) {
+                              return <span className="text-rose-600 font-medium">Unassigned</span>;
+                            }
+                            return (
+                              <span className="font-medium">
+                                {userFarms
+                                  .map((fid) => {
+                                    const match = farms.find((f) => f.farmId.toLowerCase() === fid.toLowerCase());
+                                    return match ? `${match.farmName} (${fid})` : fid;
+                                  })
+                                  .join(', ')}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3">
                           <button
@@ -1227,10 +1337,21 @@ export const UserManagement: React.FC = () => {
               </label>
               <select
                 value={role}
-                onChange={(e) => setRole(e.target.value as SystemRole)}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                onChange={(e) => {
+                  const newRole = e.target.value as SystemRole;
+                  setRole(newRole);
+                  if (newRole === 'Production Manager' || newRole === 'Administrator') {
+                    setFarmScope('ALL');
+                    setAssignedFarmId('');
+                    setAssignedFarmIds([]);
+                  } else {
+                    setFarmScope('SELECTED');
+                  }
+                }}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
               >
                 <option value="Production Manager">Production Manager (Master Admin / Company-wide)</option>
+                <option value="Administrator">Administrator (Master Operational Administrator)</option>
                 <option value="Farm Manager">Farm Manager (Operational Manager)</option>
                 <option value="Office Clerk">Office Clerk (Data Entry Staff)</option>
               </select>
@@ -1253,22 +1374,88 @@ export const UserManagement: React.FC = () => {
             )}
 
             {role !== 'Production Manager' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Assigned Primary Farm <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  value={assignedFarmId}
-                  onChange={(e) => setAssignedFarmId(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                >
-                  <option value="">Select Farm...</option>
-                  {farms.map((f, fIdx) => (
-                    <option key={f.farmId || `farm-opt-${fIdx}`} value={f.farmId}>
-                      {f.farmName} ({f.farmId})
-                    </option>
-                  ))}
-                </select>
+              <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                {role === 'Administrator' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Administrator Farm Access Scope <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFarmScope('ALL');
+                          setAssignedFarmId('');
+                          setAssignedFarmIds([]);
+                        }}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                          farmScope === 'ALL'
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        All Farms (Company-Wide)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFarmScope('SELECTED')}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                          farmScope === 'SELECTED'
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        Selected Farms Only
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {(role !== 'Administrator' || farmScope === 'SELECTED') && (
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Assigned Farm(s) <span className="text-rose-500">*</span>
+                      <span className="ml-1 text-[11px] font-normal text-slate-500">
+                        (Select one or more farms)
+                      </span>
+                    </label>
+                    <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                      {farms.map((f, fIdx) => {
+                        const checked = assignedFarmIds.includes(f.farmId);
+                        return (
+                          <label
+                            key={f.farmId || `farm-opt-${fIdx}`}
+                            className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs cursor-pointer transition ${
+                              checked
+                                ? 'bg-blue-50 border-blue-300 text-blue-900 font-semibold'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100/60'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  const next = checked
+                                    ? assignedFarmIds.filter((id) => id !== f.farmId)
+                                    : [...assignedFarmIds, f.farmId];
+                                  setAssignedFarmIds(next);
+                                  setAssignedFarmId(next[0] || '');
+                                }}
+                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                              />
+                              <span>{f.farmName} ({f.farmId})</span>
+                            </div>
+                            <span className="text-[10px] text-slate-400">{f.farmStatus}</span>
+                          </label>
+                        );
+                      })}
+                      {farms.length === 0 && (
+                        <p className="text-xs text-slate-400 italic py-2">No farms found.</p>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1396,16 +1583,27 @@ export const UserManagement: React.FC = () => {
                     </div>
 
                     {/* Actions Grid */}
+                    {mod.moduleId === 'user_management' && permissionTargetUser.role !== 'Production Manager' && (
+                      <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800 flex items-center gap-2 font-medium">
+                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>
+                          User Management is strictly restricted exclusively to Production Manager and cannot be granted to {permissionTargetUser.role}.
+                        </span>
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/60">
                       {mod.availableActions.map((act) => {
-                        const isGranted = Boolean(currentModDraft[act.key]);
+                        const isLockedUserMgmt =
+                          mod.moduleId === 'user_management' && permissionTargetUser.role !== 'Production Manager';
+                        const isGranted = isLockedUserMgmt ? false : Boolean(currentModDraft[act.key]);
                         const baselineGranted = Boolean(baseline[act.key]);
-                        const isOverridden = isGranted !== baselineGranted;
+                        const isOverridden = !isLockedUserMgmt && isGranted !== baselineGranted;
 
                         return (
                           <div
                             key={act.key}
                             onClick={() => {
+                              if (isLockedUserMgmt) return;
                               setDraftPermissions((prev) => {
                                 const next = JSON.parse(JSON.stringify(prev));
                                 if (!next[mod.moduleId]) next[mod.moduleId] = {};
@@ -1413,10 +1611,12 @@ export const UserManagement: React.FC = () => {
                                 return next;
                               });
                             }}
-                            className={`p-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between ${
-                              isGranted
-                                ? 'bg-purple-50/80 border-purple-200 text-purple-950'
-                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                            className={`p-2.5 rounded-xl border transition flex items-center justify-between ${
+                              isLockedUserMgmt
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
+                                : isGranted
+                                ? 'bg-purple-50/80 border-purple-200 text-purple-950 cursor-pointer'
+                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 cursor-pointer'
                             }`}
                           >
                             <div className="space-y-0.5">
@@ -1523,10 +1723,25 @@ export const UserManagement: React.FC = () => {
                 </label>
                 <select
                   value={editRole}
-                  onChange={(e) => setEditRole(e.target.value as SystemRole)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  onChange={(e) => {
+                    const nextRole = e.target.value as SystemRole;
+                    setEditRole(nextRole);
+                    if (nextRole === 'Production Manager') {
+                      setEditFarmScope('ALL');
+                      setEditAssignedFarmId('');
+                      setEditAssignedFarmIds([]);
+                    } else if (nextRole === 'Administrator') {
+                      if (editAssignedFarmIds.length === 0) {
+                        setEditFarmScope('ALL');
+                      }
+                    } else {
+                      setEditFarmScope('SELECTED');
+                    }
+                  }}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
                 >
                   <option value="Production Manager">Production Manager</option>
+                  <option value="Administrator">Administrator</option>
                   <option value="Farm Manager">Farm Manager</option>
                   <option value="Office Clerk">Office Clerk</option>
                 </select>
@@ -1548,22 +1763,88 @@ export const UserManagement: React.FC = () => {
               )}
 
               {editRole !== 'Production Manager' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Assigned Primary Farm <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={editAssignedFarmId}
-                    onChange={(e) => setEditAssignedFarmId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  >
-                    <option value="">Select Farm...</option>
-                    {farms.map((f, fIdx) => (
-                      <option key={f.farmId || `farm-edit-opt-${fIdx}`} value={f.farmId}>
-                        {f.farmName} ({f.farmId})
-                      </option>
-                    ))}
-                  </select>
+                <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                  {editRole === 'Administrator' && (
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Administrator Farm Access Scope <span className="text-rose-500">*</span>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditFarmScope('ALL');
+                            setEditAssignedFarmId('');
+                            setEditAssignedFarmIds([]);
+                          }}
+                          className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                            editFarmScope === 'ALL'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          All Farms (Company-Wide)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditFarmScope('SELECTED')}
+                          className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                            editFarmScope === 'SELECTED'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          Selected Farms Only
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {(editRole !== 'Administrator' || editFarmScope === 'SELECTED') && (
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Assigned Farm(s) <span className="text-rose-500">*</span>
+                        <span className="ml-1 text-[11px] font-normal text-slate-500">
+                          (Select one or more farms)
+                        </span>
+                      </label>
+                      <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                        {farms.map((f, fIdx) => {
+                          const checked = editAssignedFarmIds.includes(f.farmId);
+                          return (
+                            <label
+                              key={f.farmId || `farm-edit-opt-${fIdx}`}
+                              className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs cursor-pointer transition ${
+                                checked
+                                  ? 'bg-blue-50 border-blue-300 text-blue-900 font-semibold'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100/60'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const next = checked
+                                      ? editAssignedFarmIds.filter((id) => id !== f.farmId)
+                                      : [...editAssignedFarmIds, f.farmId];
+                                    setEditAssignedFarmIds(next);
+                                    setEditAssignedFarmId(next[0] || '');
+                                  }}
+                                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                                />
+                                <span>{f.farmName} ({f.farmId})</span>
+                              </div>
+                              <span className="text-[10px] text-slate-400">{f.farmStatus}</span>
+                            </label>
+                          );
+                        })}
+                        {farms.length === 0 && (
+                          <p className="text-xs text-slate-400 italic py-2">No farms found.</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

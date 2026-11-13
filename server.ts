@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   verifyAdminCaller,
+  verifyAuthenticatedUser,
   handleCreateUser,
   handleDeleteUser,
   handleChangePassword,
@@ -15,6 +16,7 @@ import {
   verifyExportCaller,
   handleExportEmployees,
 } from './server/adminService';
+import { hasPermission } from './src/utils/permissionUtils';
 import { isAdminConfigured } from './server/firebaseAdmin';
 import {
   autoInitializeIslamicHolidayEventsServer,
@@ -141,8 +143,13 @@ async function startServer() {
 
   // 3. CHANGE LOGIN ID / EMAIL ENDPOINT
   app.post('/api/admin/change-login-id', async (req, res) => {
-    const caller = await requireAdmin(req, res);
-    if (!caller) return;
+    let caller;
+    try {
+      caller = await verifyAuthenticatedUser(req.headers.authorization);
+    } catch (err: any) {
+      const status = err?.status || 401;
+      return res.status(status).json({ success: false, error: err?.message || String(err) });
+    }
 
     try {
       const result = await handleChangeLoginId(
@@ -242,12 +249,20 @@ async function startServer() {
   // 9. ISLAMIC HOLIDAYS AUTO-INITIALIZATION ENDPOINT
   app.post('/api/islamic-holidays/auto-init', async (req, res) => {
     try {
+      const caller = await verifyAuthenticatedUser(req.headers.authorization);
+      if (!hasPermission(caller.userProfile, 'leaves', 'manage_islamic_holidays')) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: You do not have permission to initialize Islamic holiday events.',
+        });
+      }
       const targetHNum = req.body?.targetHNum ? parseInt(req.body.targetHNum, 10) : undefined;
       const result = await autoInitializeIslamicHolidayEventsServer(targetHNum);
       return res.json(result);
     } catch (err: any) {
+      const status = err?.status || 500;
       console.error('[API ISLAMIC AUTO-INIT ERROR]:', err);
-      return res.status(500).json({ success: false, error: err?.message || String(err) });
+      return res.status(status).json({ success: false, error: err?.message || String(err) });
     }
   });
 

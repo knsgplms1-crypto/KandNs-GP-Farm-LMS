@@ -4,6 +4,7 @@ import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { changeOwnPassword, mapAuthErrorMessage } from '../services/authService';
+import { hasPermission } from '../utils/permissionUtils';
 import {
   Settings as SettingsIcon,
   Shield,
@@ -19,10 +20,21 @@ import {
 
 export const SettingsModule: React.FC = () => {
   const { userProfile, refreshAuth } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
-  const canChangePassword = !!userProfile;
+  const canViewSettings = hasPermission(userProfile, 'user_settings', 'view');
+  const canChangePassword = hasPermission(userProfile, 'user_settings', 'change_password');
+  const canChangeLoginId = hasPermission(userProfile, 'user_settings', 'change_login_id');
 
-  const [activeTab, setActiveTab] = useState<'changePassword' | 'changeLoginId'>('changePassword');
+  const [activeTab, setActiveTab] = useState<'changePassword' | 'changeLoginId'>(
+    canChangePassword ? 'changePassword' : 'changeLoginId'
+  );
+
+  React.useEffect(() => {
+    if (activeTab === 'changePassword' && !canChangePassword && canChangeLoginId) {
+      setActiveTab('changeLoginId');
+    } else if (activeTab === 'changeLoginId' && !canChangeLoginId && canChangePassword) {
+      setActiveTab('changePassword');
+    }
+  }, [activeTab, canChangePassword, canChangeLoginId]);
 
   // Change Password State
   const [currentPassword, setCurrentPassword] = useState('');
@@ -129,15 +141,15 @@ export const SettingsModule: React.FC = () => {
     }
   };
 
-  // Change Login ID handler (Production Manager only)
+  // Change Login ID handler (Enforced via user_settings.change_login_id permission)
   const handleChangeLoginId = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginIdMessage(null);
 
-    if (!isPM) {
+    if (!canChangeLoginId) {
       setLoginIdMessage({
         type: 'error',
-        text: 'Only the Production Manager can perform this action.',
+        text: 'You do not have permission to change your Login ID.',
       });
       return;
     }
@@ -293,6 +305,18 @@ export const SettingsModule: React.FC = () => {
     }
   };
 
+  if (!canViewSettings || (!canChangePassword && !canChangeLoginId)) {
+    return (
+      <div className="p-8 text-center bg-white border border-slate-200 rounded-2xl max-w-md mx-auto space-y-3 shadow-sm my-8">
+        <Shield className="w-10 h-10 text-rose-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900">Access Denied</h2>
+        <p className="text-xs text-slate-500">
+          You do not have permission to access User Settings actions.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Title */}
@@ -339,7 +363,7 @@ export const SettingsModule: React.FC = () => {
           </button>
         )}
 
-        {isPM && (
+        {canChangeLoginId && (
           <button
             onClick={() => setActiveTab('changeLoginId')}
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
@@ -475,8 +499,8 @@ export const SettingsModule: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 0.5: CHANGE LOGIN ID (Production Manager ONLY) */}
-      {activeTab === 'changeLoginId' && isPM && (
+      {/* TAB 0.5: CHANGE LOGIN ID */}
+      {activeTab === 'changeLoginId' && canChangeLoginId && (
         <div className="max-w-xl bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm">
           <div className="flex items-center gap-3 pb-4 border-b border-slate-200">
             <div className="p-2.5 bg-blue-100 text-blue-700 rounded-xl">

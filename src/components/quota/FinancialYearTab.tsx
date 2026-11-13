@@ -8,6 +8,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
+import { useAuth } from '../../context/AuthContext';
+import { hasPermission } from '../../utils/permissionUtils';
 import { FinancialYear, EmployeeQuota, LeaveRecord } from '../../types';
 import {
   Calendar,
@@ -50,6 +52,8 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
   onUpdateFinancialYears,
   onDeleteFinancialYear,
 }) => {
+  const { userProfile } = useAuth();
+  const canManageFY = userProfile ? hasPermission(userProfile, 'quotas', 'manage_fy') : isPM;
   const [showModal, setShowModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -113,8 +117,8 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isPM) {
-      setModalError('Only the Production Manager can configure Financial Years.');
+    if (!canManageFY) {
+      setModalError('Permission Denied: You do not have permission to configure Financial Years.');
       return;
     }
 
@@ -226,7 +230,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
   };
 
   const handleDelete = async () => {
-    if (!isPM || !deletingFY) return;
+    if (!canManageFY || !deletingFY) return;
     setIsDeleting(true);
 
     try {
@@ -277,7 +281,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
           </p>
         </div>
 
-        {isPM && (
+        {canManageFY && (
           <button
             type="button"
             onClick={handleOpenAdd}
@@ -349,7 +353,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
                   <td className="py-3 px-4 text-slate-500 max-w-xs truncate">{fy.notes || '-'}</td>
                   <td className="py-3 px-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      {isPM && (
+                      {canManageFY && (
                         <>
                           <button
                             type="button"

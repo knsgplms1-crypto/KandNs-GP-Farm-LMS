@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { collection, getDocs, doc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
+import { hasPermission, canAccessFarm, getAccessibleFarms } from '../utils/permissionUtils';
 import { Employee, Farm, FarmTransferRecord, Designation } from '../types';
 import { formatDate } from '../utils/validation';
 import { calculateTimeSpentAtFarm } from '../utils/serviceCalculator';
@@ -21,11 +21,12 @@ interface EmployeeTransferModuleProps {
 
 export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ preselectedEmpId }) => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
+  const canTransfer = hasPermission(userProfile, 'employees', 'transfer');
 
   // Master Data
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [farms, setFarms] = useState<Farm[]>([]);
+  const [allFarmsList, setAllFarmsList] = useState<Farm[]>([]);
   const [allTransfers, setAllTransfers] = useState<FarmTransferRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -62,7 +63,9 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
     try {
       // 1. Farms
       const farmSnap = await getDocs(collection(db, 'Farms'));
-      setFarms(farmSnap.docs.map((d) => d.data() as Farm));
+      const fetchedFarms = farmSnap.docs.map((d) => d.data() as Farm);
+      setAllFarmsList(fetchedFarms);
+      setFarms(getAccessibleFarms(userProfile, fetchedFarms));
 
       // 2. Designations
       const desigSnap = await getDocs(collection(db, 'Designations'));
@@ -71,14 +74,15 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       // 3. Employees
       const empSnap = await getDocs(collection(db, 'Employees'));
       let empList = empSnap.docs.map((d) => d.data() as Employee);
-      if (!isPM) {
-        empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
-      }
+      empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
       setEmployees(empList);
 
-      // 3. FarmTransferHistory
+      // 4. FarmTransferHistory (scoped to accessible farms)
       const tfSnap = await getDocs(collection(db, 'FarmTransferHistory'));
-      const tfList = tfSnap.docs.map((d) => d.data() as FarmTransferRecord);
+      let tfList = tfSnap.docs.map((d) => d.data() as FarmTransferRecord);
+      tfList = tfList.filter(
+        (t) => canAccessFarm(userProfile, t.previousFarmId) || canAccessFarm(userProfile, t.newFarmId)
+      );
       tfList.sort((a, b) => new Date(b.createdDate || b.transferDate || 0).getTime() - new Date(a.createdDate || a.transferDate || 0).getTime());
       setAllTransfers(tfList);
     } catch (err: any) {
@@ -94,7 +98,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   }, [userProfile]);
 
   const getFarmName = (farmId: string) => {
-    const f = farms.find((x) => x.farmId?.toLowerCase() === farmId?.toLowerCase());
+    const f = allFarmsList.find((x) => x.farmId?.toLowerCase() === farmId?.toLowerCase())
+      || farms.find((x) => x.farmId?.toLowerCase() === farmId?.toLowerCase());
     return f ? `${f.farmName} (${f.farmId})` : farmId;
   };
 
@@ -110,8 +115,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
     setNotification(null);
     setIsProcessing(true);
 
-    if (!isPM) {
-      setNotification({ type: 'error', text: 'Only Production Managers have permission to execute employee farm transfers.' });
+    if (!canTransfer) {
+      setNotification({ type: 'error', text: 'You do not have permission to execute employee farm transfers.' });
       setIsProcessing(false);
       return;
     }
@@ -128,8 +133,20 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       return;
     }
 
+    if (!canAccessFarm(userProfile, selectedEmployee.farm)) {
+      setNotification({ type: 'error', text: `You are not authorized to transfer employees from farm "${selectedEmployee.farm}".` });
+      setIsProcessing(false);
+      return;
+    }
+
     if (!newFarmId) {
       setNotification({ type: 'error', text: 'Please select a destination GP Farm.' });
+      setIsProcessing(false);
+      return;
+    }
+
+    if (!canAccessFarm(userProfile, newFarmId)) {
+      setNotification({ type: 'error', text: `You are not authorized to transfer employees to destination farm "${newFarmId}".` });
       setIsProcessing(false);
       return;
     }
@@ -168,8 +185,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         newDesignation: targetDesig,
         transferDate: transferDate,
         onSiteAttendanceDate: onSiteAttendanceDate,
-        transferRemarks: transferRemarks.trim() || 'Transferred by Production Manager',
-        transferredBy: userProfile?.fullName || 'Production Manager',
+        transferRemarks: transferRemarks.trim() || `Transferred by ${userProfile?.fullName || 'Authorized Staff'} (${userProfile?.role || 'Staff'})`,
+        transferredBy: userProfile?.fullName || userProfile?.role || 'Authorized Staff',
         createdDate: now,
       };
 
@@ -249,11 +266,11 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         </div>
       )}
 
-      {!isPM && (
+      {!canTransfer && (
         <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
           <span>
-            Notice: Employee Farm Transfers can only be executed by users with the <strong className="font-bold">Production Manager</strong> role. You are currently viewing transfer records in read-only mode.
+            Notice: You do not have permission to execute employee farm transfers. You are currently viewing transfer records in read-only mode.
           </span>
         </div>
       )}
@@ -288,7 +305,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                     setNewDesignation(emp.designation);
                   }
                 }}
-                disabled={!isPM}
+                disabled={!canTransfer}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-medium"
               >
                 <option value="">Select Employee by ID or Name...</option>
@@ -300,7 +317,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                     </option>
                   ))}
               </select>
-              <p className="text-[10px] text-slate-400 mt-1">Only active employees are eligible for transfer.</p>
+              <p className="text-[10px] text-slate-400 mt-1">Only active employees within your assigned farm scope are eligible for transfer.</p>
             </div>
 
             {/* 2. Destination Farm */}
@@ -311,7 +328,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <select
                 value={newFarmId}
                 onChange={(e) => setNewFarmId(e.target.value)}
-                disabled={!isPM || !selectedEmpId}
+                disabled={!canTransfer || !selectedEmpId}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-medium"
               >
                 <option value="">Select Destination GP Farm...</option>
@@ -334,7 +351,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <select
                 value={newDesignation}
                 onChange={(e) => setNewDesignation(e.target.value)}
-                disabled={!isPM || !selectedEmpId || isProcessing}
+                disabled={!canTransfer || !selectedEmpId || isProcessing}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-medium"
               >
                 <option value="">Select New Designation...</option>
@@ -357,7 +374,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                 required
                 value={transferDate}
                 onChange={(e) => setTransferDate(e.target.value)}
-                disabled={!isPM || !selectedEmpId || isProcessing}
+                disabled={!canTransfer || !selectedEmpId || isProcessing}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-mono"
               />
               <p className="text-[10px] text-slate-400 mt-1">Official effective date on which employee's farm transfer becomes effective.</p>
@@ -373,7 +390,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                 required
                 value={onSiteAttendanceDate}
                 onChange={(e) => setOnSiteAttendanceDate(e.target.value)}
-                disabled={!isPM || !selectedEmpId || isProcessing}
+                disabled={!canTransfer || !selectedEmpId || isProcessing}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-mono"
               />
               <p className="text-[10px] text-slate-400 mt-1">Effective date from which attendance is considered effective at destination farm (Default: Empty).</p>
@@ -388,7 +405,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                 rows={3}
                 value={transferRemarks}
                 onChange={(e) => setTransferRemarks(e.target.value)}
-                disabled={!isPM || !selectedEmpId || isProcessing}
+                disabled={!canTransfer || !selectedEmpId || isProcessing}
                 placeholder="e.g. Administrative transfer per annual rotation policy..."
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
               />
@@ -399,9 +416,9 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <button
                 type="button"
                 onClick={handleExecuteTransfer}
-                disabled={!isPM || !selectedEmpId || !newFarmId || !transferDate || !onSiteAttendanceDate || isProcessing}
+                disabled={!canTransfer || !selectedEmpId || !newFarmId || !transferDate || !onSiteAttendanceDate || isProcessing}
                 className={`px-6 py-2.5 rounded-xl font-semibold text-xs shadow-sm transition flex items-center justify-center gap-2 ${
-                  isPM && selectedEmpId && newFarmId && transferDate && onSiteAttendanceDate && !isProcessing
+                  canTransfer && selectedEmpId && newFarmId && transferDate && onSiteAttendanceDate && !isProcessing
                     ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
                     : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                 }`}

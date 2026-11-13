@@ -1,7 +1,7 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
 import { MainNavModule } from '../types';
-import { hasPermission } from '../utils/permissionUtils';
+import { hasPermission, hasAllFarmsAccess, getUserAssignedFarmIds } from '../utils/permissionUtils';
 import {
   LayoutDashboard,
   Users,
@@ -198,6 +198,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
   const userRole = userProfile?.role || 'Office Clerk';
 
   const isNavVisible = (moduleId: string, action: string) => {
+    if (moduleId === 'user_management') {
+      return userProfile?.role === 'Production Manager' && hasPermission(userProfile, 'user_management', action);
+    }
+    if (moduleId === 'backup_restore') {
+      return hasPermission(userProfile, 'backup_restore', 'export') || hasPermission(userProfile, 'backup_restore', 'restore');
+    }
+    if (moduleId === 'leave_types') {
+      return hasPermission(userProfile, 'leave_types', 'view') || hasPermission(userProfile, 'leave_types', 'manage');
+    }
+    if (moduleId === 'designations') {
+      return hasPermission(userProfile, 'designations', 'view') || hasPermission(userProfile, 'designations', 'manage');
+    }
     return hasPermission(userProfile, moduleId, action);
   };
 
@@ -206,15 +218,23 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
       return 'All G.P. Farms';
     }
 
-    const farmName = assignedFarm?.farmName || userProfile?.farmName;
-    const farmId = assignedFarm?.farmId || userProfile?.assignedFarmId || userProfile?.farmId;
+    if (hasAllFarmsAccess(userProfile)) {
+      return 'Company-wide (All Farms)';
+    }
 
-    if (farmName && farmId) {
-      return `${farmName} (Farm ID: ${farmId})`;
-    } else if (farmId) {
-      return `Farm ID: ${farmId}`;
-    } else if (farmName) {
-      return farmName;
+    const farmList = getUserAssignedFarmIds(userProfile);
+    if (farmList.length > 1) {
+      return `Farms: ${farmList.join(', ')}`;
+    }
+    if (farmList.length === 1) {
+      const onlyId = farmList[0];
+      const matchedName =
+        assignedFarm?.farmId?.toLowerCase() === onlyId.toLowerCase()
+          ? assignedFarm.farmName
+          : userProfile?.farmName && !userProfile.farmName.toLowerCase().includes('all farms')
+          ? userProfile.farmName
+          : '';
+      return matchedName ? `${matchedName} (Farm ID: ${onlyId})` : `Farm ID: ${onlyId}`;
     }
     return 'Unassigned Farm';
   };

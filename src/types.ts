@@ -1,4 +1,4 @@
-export type SystemRole = 'Production Manager' | 'Farm Manager' | 'Office Clerk';
+export type SystemRole = 'Production Manager' | 'Administrator' | 'Farm Manager' | 'Office Clerk';
 
 export type EmployeeStatus = 'Active' | 'Inactive';
 
@@ -55,7 +55,8 @@ export interface UserProfile {
   loginId?: string;
   recoveryEmail?: string; // Secure Account Recovery Email for Production Manager
   role: SystemRole;
-  assignedFarmId: string; // Primary farm ID or '' for company-wide
+  farmScope?: 'ALL' | 'SELECTED'; // Explicit farm assignment scope ('ALL' company-wide or 'SELECTED' specific farms)
+  assignedFarmId: string; // Primary farm ID, 'ALL', or '' for legacy All Farms
   assignedFarmIds?: string[]; // Multi-farm access support
   farmId?: string; // Backward compatibility alias
   farmName?: string;
@@ -306,6 +307,7 @@ export interface LeaveExtension {
   leaveId: string;
   employeeId: string;
   employeeName: string;
+  farmId?: string;
   extensionStartDate: string;
   extensionLeaveTypes: SelectedLeaveTypeAllocation[];
   extensionDays: number;
@@ -321,6 +323,7 @@ export interface LeaveClosure {
   returnId: string;
   leaveId: string;
   employeeId: string;
+  farmId?: string;
   leaveStartDate: string;
   expectedReturnDate: string;
   actualReturnDate: string;

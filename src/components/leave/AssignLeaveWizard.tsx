@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
+import { hasPermission, canAccessFarm } from '../../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
@@ -165,6 +166,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   preselectedEmployeeId,
 }) => {
   const { userProfile } = useAuth();
+  const canAssignLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'assign') : true;
 
   // Wizard Step: 1 to 6
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -291,6 +293,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Handle permanent, manual forfeiture of a leave opportunity
   const handleConfirmForfeit = async (reason?: string) => {
     if (!selectedEmployee || !forfeitTarget) return;
+    if (!canAssignLeaves || (userProfile && !canAccessFarm(userProfile, selectedEmployee.farm))) {
+      setStepError('Access denied: you do not have permission or farm access to modify leave opportunities for this employee.');
+      return;
+    }
     setForfeiting(true);
     setStepError(null);
     setStepSuccess(null);
@@ -384,6 +390,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   ) => {
     if (!selectedEmployee || !targetId) {
       setStepError('Cannot un-forfeit: missing employee or opportunity reference.');
+      return;
+    }
+    if (!canAssignLeaves || (userProfile && !canAccessFarm(userProfile, selectedEmployee.farm))) {
+      setStepError('Access denied: you do not have permission or farm access to restore leave opportunities for this employee.');
       return;
     }
     if (unforfeiting || forfeiting) return;
@@ -2828,6 +2838,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
   // Final Safe Atomic Submission
   const handleConfirmAndAssign = async () => {
+    if (!canAssignLeaves) {
+      setStepError('Permission denied: you do not have permission to assign leaves.');
+      return;
+    }
+    if (!selectedEmployee) return;
+    if (userProfile && !canAccessFarm(userProfile, selectedEmployee.farm)) {
+      setStepError(`Access denied: you do not have farm-level access to assign leaves for Farm "${selectedEmployee.farm}".`);
+      return;
+    }
     setStepError(null);
     setSubmitting(true);
 
@@ -3444,7 +3463,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const matchingEmployees = React.useMemo(() => {
     const q = empSearchFilter.trim().toLowerCase();
     const scoped = employees.filter((e) => {
-      if (!isPM && userFarmId && e.farm !== userFarmId) return false;
+      if (userProfile ? !canAccessFarm(userProfile, e.farm) : (!isPM && userFarmId && e.farm !== userFarmId)) {
+        return false;
+      }
       const status = (e.employeeStatus || e.employmentStatus || '').trim().toLowerCase();
       if (status === 'inactive') return false;
       return true;
@@ -3459,7 +3480,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const desig = (e.designation || '').toLowerCase();
       return name.includes(q) || id.includes(q) || farm.includes(q) || desig.includes(q);
     });
-  }, [employees, isPM, userFarmId, empSearchFilter]);
+  }, [employees, userProfile, isPM, userFarmId, empSearchFilter]);
 
   const filteredEmployees = matchingEmployees;
 

@@ -8,6 +8,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
+import { useAuth } from '../../context/AuthContext';
+import { hasPermission, canAccessFarm } from '../../utils/permissionUtils';
 import {
   Employee,
   FinancialYear,
@@ -61,6 +63,7 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
   onSuccess,
   onResetSuccess,
 }) => {
+  const { userProfile } = useAuth();
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,6 +91,13 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
   if (!isOpen || !employee) return null;
 
   const handleConfirmReset = async () => {
+    if (
+      userProfile &&
+      (!hasPermission(userProfile, 'quotas', 'setup') || !canAccessFarm(userProfile, employee.farm))
+    ) {
+      setError('Permission Denied: You are not authorized to reset quota for this employee.');
+      return;
+    }
     setResetting(true);
     setError(null);
 

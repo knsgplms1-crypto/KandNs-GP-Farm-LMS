@@ -1,5 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { CombinedLeaveTransaction, Employee, Farm, LeaveType } from '../types';
+import { useAuth } from '../context/AuthContext';
+import {
+  hasAllFarmsAccess,
+  canAccessFarm,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+} from '../utils/permissionUtils';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
 import {
   formatDate,
@@ -55,19 +62,32 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   onRefresh,
   loading = false,
 }) => {
+  const { userProfile } = useAuth();
+  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const accessibleFarms = useMemo(
+    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
+    [userProfile, farms]
+  );
+
   // Default Month From to preceding calendar month and Month To to current calendar month
   const defaultCurrentMonth = useMemo(() => getCurrentMonthYearToken(), []);
   const defaultPreviousMonth = useMemo(() => getPreviousMonthYearToken(), []);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterFarm, setFilterFarm] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [filterFarm, setFilterFarm] = useState(defaultFarmFilter);
   const [filterLeaveType, setFilterLeaveType] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('All');
   const [filterSanctioned, setFilterSanctioned] = useState('ALL');
   const [filterRelief, setFilterRelief] = useState('ALL');
   const [monthFrom, setMonthFrom] = useState<string>(defaultPreviousMonth);
   const [monthTo, setMonthTo] = useState<string>(defaultCurrentMonth);
+
+  useEffect(() => {
+    setFilterFarm(defaultFarmFilter);
+  }, [defaultFarmFilter]);
 
   // Month range validity
   const isInvalidMonthRange = Boolean(monthFrom && monthTo && monthFrom > monthTo);
@@ -92,8 +112,8 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   // Filter and Sort
   const filteredTransactions = useMemo(() => {
     return transactions.filter((txn) => {
-      // 1. Farm restriction based on user role
-      if (!isPM && userFarmId && txn.farm !== userFarmId) {
+      // 1. Farm restriction based on user role and assigned farm scope
+      if (userProfile ? !canAccessFarm(userProfile, txn.farm) : (!isPM && userFarmId && txn.farm !== userFarmId)) {
         return false;
       }
       if (filterFarm !== 'ALL' && txn.farm !== filterFarm) {
@@ -201,6 +221,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
     isInvalidMonthRange,
     sortField,
     sortOrder,
+    userProfile,
     isPM,
     userFarmId,
   ]);
@@ -223,7 +244,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
 
   const handleClearFilters = () => {
     setSearchTerm('');
-    setFilterFarm(isPM ? 'ALL' : userFarmId || 'ALL');
+    setFilterFarm(defaultFarmFilter);
     setFilterLeaveType('ALL');
     setFilterStatus('All');
     setFilterSanctioned('ALL');
@@ -518,15 +539,17 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Farm</label>
             <select
               value={filterFarm}
-              disabled={!isPM}
+              disabled={!effectiveAllFarms && accessibleFarms.length <= 1}
               onChange={(e) => {
                 setFilterFarm(e.target.value);
                 setCurrentPage(1);
               }}
               className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100"
             >
-              {isPM && <option value="ALL">All GP Farms</option>}
-              {farms.map((f) => (
+              {(effectiveAllFarms || accessibleFarms.length > 1) && (
+                <option value="ALL">{effectiveAllFarms ? 'All GP Farms' : 'All Assigned Farms'}</option>
+              )}
+              {accessibleFarms.map((f) => (
                 <option key={f.farmId} value={f.farmId}>
                   {f.farmName} ({f.farmId})
                 </option>
@@ -663,7 +686,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
           </div>
 
           {(searchTerm ||
-            filterFarm !== (isPM ? 'ALL' : userFarmId || 'ALL') ||
+            filterFarm !== defaultFarmFilter ||
             filterLeaveType !== 'ALL' ||
             filterStatus !== 'All' ||
             filterSanctioned !== 'ALL' ||

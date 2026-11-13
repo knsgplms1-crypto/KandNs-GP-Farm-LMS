@@ -13,31 +13,63 @@ export interface AdminCaller {
   token: string;
 }
 
+export function parseFirestoreValue(v: any): any {
+  if (!v || typeof v !== 'object') return v;
+  if (v.stringValue !== undefined) return v.stringValue;
+  if (v.booleanValue !== undefined) return v.booleanValue;
+  if (v.integerValue !== undefined) return parseInt(v.integerValue, 10);
+  if (v.doubleValue !== undefined) return parseFloat(v.doubleValue);
+  if (v.timestampValue !== undefined) return v.timestampValue;
+  if (v.nullValue !== undefined) return null;
+  if (v.arrayValue !== undefined) {
+    const values = Array.isArray(v.arrayValue.values) ? v.arrayValue.values : [];
+    return values.map(parseFirestoreValue);
+  }
+  if (v.mapValue !== undefined) {
+    return parseFirestoreFields(v.mapValue.fields);
+  }
+  return v;
+}
+
 export function parseFirestoreFields(fields: any) {
   if (!fields) return {};
   const obj: any = {};
   for (const [key, val] of Object.entries(fields)) {
-    const v: any = val;
-    if (v.stringValue !== undefined) obj[key] = v.stringValue;
-    else if (v.booleanValue !== undefined) obj[key] = v.booleanValue;
-    else if (v.integerValue !== undefined) obj[key] = parseInt(v.integerValue, 10);
-    else if (v.doubleValue !== undefined) obj[key] = parseFloat(v.doubleValue);
-    else if (v.mapValue !== undefined) obj[key] = parseFirestoreFields(v.mapValue.fields);
-    else obj[key] = v;
+    obj[key] = parseFirestoreValue(val);
   }
   return obj;
+}
+
+export function buildFirestoreValue(val: any): any {
+  if (val === null) return { nullValue: null };
+  if (typeof val === 'string') return { stringValue: val };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    if (Number.isInteger(val)) return { integerValue: val.toString() };
+    return { doubleValue: val };
+  }
+  if (Array.isArray(val)) {
+    return {
+      arrayValue: {
+        values: val.filter((v) => v !== undefined).map((v) => buildFirestoreValue(v)),
+      },
+    };
+  }
+  if (typeof val === 'object') {
+    return {
+      mapValue: {
+        fields: buildFirestoreFields(val),
+      },
+    };
+  }
+  return { stringValue: String(val) };
 }
 
 export function buildFirestoreFields(obj: Record<string, any>) {
   const fields: Record<string, any> = {};
   for (const [key, val] of Object.entries(obj)) {
-    if (val === undefined || val === null) continue;
-    if (typeof val === 'string') fields[key] = { stringValue: val };
-    else if (typeof val === 'boolean') fields[key] = { booleanValue: val };
-    else if (typeof val === 'number') {
-      if (Number.isInteger(val)) fields[key] = { integerValue: val.toString() };
-      else fields[key] = { doubleValue: val };
-    }
+    if (val === undefined) continue;
+    fields[key] = buildFirestoreValue(val);
   }
   return fields;
 }
@@ -118,10 +150,54 @@ export async function deleteFirestoreUserDoc(uid: string, token: string) {
   return res.status === 200 || res.status === 404;
 }
 
+export interface AuthenticatedCaller {
+  uid: string;
+  email: string;
+  fullName: string;
+  role: SystemRole;
+  userProfile: UserProfile;
+  token: string;
+}
+
+function normalizeAssignedFarmIdsServer(rawIds: any, primaryId?: string): string[] {
+  const list = Array.isArray(rawIds) ? rawIds : [];
+  const candidates = [...list, ...(primaryId ? [primaryId] : [])];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const c of candidates) {
+    const clean = String(c || '').trim();
+    const upper = clean.toUpperCase();
+    if (!clean || upper === 'ALL' || upper === 'ALL FARMS' || upper === 'ALL_FARMS' || upper === 'COMPANY-WIDE (ALL FARMS)') {
+      continue;
+    }
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function sanitizeNonPmPermissions(perms: any): Record<string, Record<string, boolean>> | undefined {
+  if (!perms || typeof perms !== 'object') return undefined;
+  const copy = JSON.parse(JSON.stringify(perms));
+  copy.user_management = {
+    view: false,
+    create: false,
+    edit: false,
+    manage_permissions: false,
+    reset_password: false,
+    toggle_status: false,
+    delete: false,
+  };
+  return copy;
+}
+
 /**
- * Validates requester token and verifies they hold the 'Production Manager' role.
+ * Validates requester Firebase ID token and returns their active UserProfile.
  */
-export async function verifyAdminCaller(authHeader: string | undefined): Promise<AdminCaller> {
+export async function verifyAuthenticatedUser(authHeader: string | undefined): Promise<AuthenticatedCaller> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     throw { status: 401, message: 'Unauthorized: Missing or invalid Authorization header.' };
   }
@@ -135,7 +211,6 @@ export async function verifyAdminCaller(authHeader: string | undefined): Promise
 
   const { auth: adminAuth } = getAdminInstances();
 
-  // Try verifying with Firebase Admin SDK if active
   if (adminAuth) {
     try {
       const decoded = await adminAuth.verifyIdToken(token);
@@ -146,7 +221,6 @@ export async function verifyAdminCaller(authHeader: string | undefined): Promise
     }
   }
 
-  // If not resolved, verify via Google Identity Toolkit REST API
   if (!uid) {
     try {
       const restRes = await fetch(
@@ -171,31 +245,72 @@ export async function verifyAdminCaller(authHeader: string | undefined): Promise
     throw { status: 401, message: 'Unauthorized: Invalid or expired authentication token. Please re-login.' };
   }
 
-  // Verify requester's role in Firestore Users collection
   const userData = await getFirestoreUserDoc(uid, token);
   if (!userData) {
     throw { status: 403, message: 'Forbidden: No authorized user profile found for this account.' };
   }
 
-  const role = userData.role || userData.designation;
+  const accountStatus = userData.accountStatus || userData.status || 'Active';
+  if (accountStatus === 'Inactive') {
+    throw { status: 403, message: 'Forbidden: Your account is currently inactive.' };
+  }
+
+  const rawRole = userData.role || userData.designation || 'Office Clerk';
   const isPM =
-    role === 'Production Manager' ||
-    String(role || '').toLowerCase().trim() === 'production manager' ||
+    rawRole === 'Production Manager' ||
+    String(rawRole || '').toLowerCase().trim() === 'production manager' ||
     userData.createdBy === 'First Admin Self-Registration';
 
-  if (!isPM) {
+  const resolvedRole: SystemRole = isPM ? 'Production Manager' : (rawRole as SystemRole);
+  const cleanFarmIds = normalizeAssignedFarmIdsServer(userData.assignedFarmIds, userData.assignedFarmId || userData.farmId);
+
+  const userProfile: UserProfile = {
+    userId: uid,
+    uid,
+    fullName: userData.fullName || userData.name || 'User',
+    email: email || userData.email || '',
+    role: resolvedRole,
+    farmScope: userData.farmScope,
+    assignedFarmId: userData.assignedFarmId || userData.farmId || '',
+    assignedFarmIds: cleanFarmIds,
+    farmId: userData.farmId || userData.assignedFarmId || '',
+    farmName: userData.farmName || '',
+    designation: userData.designation || resolvedRole,
+    accountStatus: accountStatus as 'Active' | 'Inactive',
+    status: accountStatus as 'Active' | 'Inactive',
+    permissions: userData.permissions,
+    createdDate: userData.createdDate || new Date().toISOString(),
+  };
+
+  return {
+    uid,
+    email: userProfile.email,
+    fullName: userProfile.fullName,
+    role: resolvedRole,
+    userProfile,
+    token,
+  };
+}
+
+/**
+ * Validates requester token and verifies they hold the 'Production Manager' role.
+ */
+export async function verifyAdminCaller(authHeader: string | undefined): Promise<AdminCaller> {
+  const authed = await verifyAuthenticatedUser(authHeader);
+
+  if (authed.role !== 'Production Manager') {
     throw {
       status: 403,
-      message: `Forbidden: Administrative operations require Production Manager privileges. Current role is "${role || 'Undefined'}".`,
+      message: `Forbidden: Administrative operations require Production Manager privileges. Current role is "${authed.role || 'Undefined'}".`,
     };
   }
 
   return {
-    uid,
-    email: email || userData.email || '',
-    fullName: userData.fullName || userData.name || 'Production Manager',
+    uid: authed.uid,
+    email: authed.email,
+    fullName: authed.fullName,
     role: 'Production Manager',
-    token,
+    token: authed.token,
   };
 }
 
@@ -412,22 +527,34 @@ export async function handleChangePassword(caller: AdminCaller, targetUid: strin
  * Changes a user's Login ID and email in Firebase Authentication and Firestore.
  */
 export async function handleChangeLoginId(
-  caller: AdminCaller,
+  caller: AdminCaller | AuthenticatedCaller,
   targetUid: string | undefined,
   newLoginId: string,
   newEmail?: string
 ) {
-  // 1. Authorization check: Only Production Manager can change Login ID
-  if (caller.role !== 'Production Manager') {
-    throw {
-      status: 403,
-      message: `Forbidden: Only the Production Manager is authorized to change Login ID. Current role is "${caller.role}".`,
-    };
-  }
-
   const finalUid = targetUid || caller.uid;
   if (!finalUid || typeof finalUid !== 'string') {
     throw { status: 400, message: 'Missing target user ID.' };
+  }
+
+  // 1. Authorization check:
+  //    - Production Manager can change Login ID for own or managed accounts.
+  //    - Non-PM users may ONLY change their OWN Login ID if granted user_settings.change_login_id permission.
+  const isPM = caller.role === 'Production Manager';
+  if (!isPM) {
+    if (finalUid !== caller.uid) {
+      throw {
+        status: 403,
+        message: 'Forbidden: Only the Production Manager can change another user account\'s Login ID.',
+      };
+    }
+    const callerProfile = 'userProfile' in caller ? caller.userProfile : undefined;
+    if (!callerProfile || !hasPermission(callerProfile, 'user_settings', 'change_login_id')) {
+      throw {
+        status: 403,
+        message: `Forbidden: Your account does not have permission to change Login ID.`,
+      };
+    }
   }
 
   // 2. Validate input format
@@ -632,12 +759,30 @@ export async function handleUpdateUser(caller: AdminCaller, targetUid: string, d
       }
     }
   }
-  const { fullName, email, recoveryEmail, role, accountStatus, loginId, assignedFarmId } = data;
+  const { fullName, email, recoveryEmail, role, accountStatus, loginId, assignedFarmId, farmScope } = data;
   const cleanEmail = email ? String(email).trim().toLowerCase() : '';
-  const cleanRecovery = recoveryEmail ? String(recoveryEmail).trim().toLowerCase() : '';
+  const cleanRecovery = recoveryEmail !== undefined ? String(recoveryEmail).trim().toLowerCase() : undefined;
 
   const currentEmail = currentDoc?.email ? String(currentDoc.email).trim().toLowerCase() : '';
   const emailChanged = Boolean(cleanEmail && currentEmail && cleanEmail !== currentEmail);
+
+  const effectiveRole: SystemRole = (role || currentDoc?.role || 'Farm Manager') as SystemRole;
+  const cleanFarmIds = normalizeAssignedFarmIdsServer(
+    data.assignedFarmIds !== undefined ? data.assignedFarmIds : currentDoc?.assignedFarmIds,
+    assignedFarmId !== undefined ? assignedFarmId : currentDoc?.assignedFarmId
+  );
+
+  if (effectiveRole !== 'Production Manager' && effectiveRole !== 'Administrator') {
+    if (
+      (assignedFarmId !== undefined || data.assignedFarmIds !== undefined || role !== undefined) &&
+      cleanFarmIds.length === 0
+    ) {
+      throw { status: 400, message: `Please assign at least one farm for role "${effectiveRole}".` };
+    }
+  }
+  if (effectiveRole === 'Administrator' && farmScope === 'SELECTED' && cleanFarmIds.length === 0) {
+    throw { status: 400, message: 'Please select at least one farm when Administrator farm scope is set to Selected Farms.' };
+  }
 
   const { auth: adminAuth } = getAdminInstances();
 
@@ -704,13 +849,72 @@ export async function handleUpdateUser(caller: AdminCaller, targetUid: string, d
   const updateData: Record<string, any> = {
     lastUpdated: now,
   };
-  if (fullName) updateData.fullName = fullName.trim();
+  if (fullName) {
+    updateData.fullName = fullName.trim();
+    updateData.name = fullName.trim();
+  }
   if (cleanEmail) updateData.email = cleanEmail;
   if (cleanRecovery !== undefined) updateData.recoveryEmail = cleanRecovery;
-  if (role) updateData.role = role;
-  if (accountStatus) updateData.accountStatus = accountStatus;
+  if (role) {
+    updateData.role = role;
+    if (data.designation !== undefined) {
+      updateData.designation = data.designation;
+    } else if (!currentDoc?.role || currentDoc.role !== role) {
+      updateData.designation = role;
+    }
+  }
+  if (accountStatus) {
+    updateData.accountStatus = accountStatus;
+    updateData.status = accountStatus;
+  }
   if (loginId || cleanEmail) updateData.loginId = loginId ? loginId.trim() : cleanEmail;
-  if (assignedFarmId !== undefined) updateData.assignedFarmId = assignedFarmId;
+
+  const isFarmPayloadProvided =
+    farmScope !== undefined ||
+    assignedFarmId !== undefined ||
+    data.assignedFarmIds !== undefined ||
+    data.farmName !== undefined ||
+    role !== undefined;
+
+  if (isFarmPayloadProvided) {
+    if (effectiveRole === 'Production Manager') {
+      updateData.farmScope = 'ALL';
+      updateData.assignedFarmId = '';
+      updateData.assignedFarmIds = [];
+      updateData.farmId = '';
+      updateData.farmName = 'Company-wide (All Farms)';
+    } else if (effectiveRole === 'Administrator') {
+      const isSelected =
+        farmScope === 'SELECTED' ||
+        (farmScope !== 'ALL' && cleanFarmIds.length > 0);
+      if (isSelected) {
+        updateData.farmScope = 'SELECTED';
+        updateData.assignedFarmId = cleanFarmIds[0];
+        updateData.assignedFarmIds = cleanFarmIds;
+        updateData.farmId = cleanFarmIds[0];
+        updateData.farmName = data.farmName !== undefined ? data.farmName : cleanFarmIds.join(', ');
+      } else {
+        updateData.farmScope = 'ALL';
+        updateData.assignedFarmId = 'ALL';
+        updateData.assignedFarmIds = [];
+        updateData.farmId = 'ALL';
+        updateData.farmName = 'Company-wide (All Farms)';
+      }
+    } else {
+      updateData.farmScope = 'SELECTED';
+      updateData.assignedFarmId = cleanFarmIds[0] || '';
+      updateData.assignedFarmIds = cleanFarmIds;
+      updateData.farmId = cleanFarmIds[0] || '';
+      updateData.farmName = data.farmName !== undefined ? data.farmName : cleanFarmIds.join(', ');
+    }
+  }
+
+  if (data.permissions !== undefined) {
+    updateData.permissions =
+      effectiveRole === 'Production Manager'
+        ? data.permissions
+        : sanitizeNonPmPermissions(data.permissions);
+  }
 
   await patchFirestoreUserDoc(targetUid, updateData, caller.token);
 
@@ -729,7 +933,7 @@ export async function handleUpdateUser(caller: AdminCaller, targetUid: string, d
  * Enrolls a new user with Firebase Authentication and Firestore profile.
  */
 export async function handleCreateUser(caller: AdminCaller, data: any) {
-  const { fullName, email, password, role, assignedFarmId, recoveryEmail, accountStatus } = data;
+  const { fullName, email, password, role, assignedFarmId, assignedFarmIds, farmScope, recoveryEmail, accountStatus, permissions } = data;
 
   if (!fullName || typeof fullName !== 'string' || !fullName.trim()) {
     throw { status: 400, message: 'Full name is required.' };
@@ -741,6 +945,21 @@ export async function handleCreateUser(caller: AdminCaller, data: any) {
   }
   if (!password || typeof password !== 'string' || password.length < 6) {
     throw { status: 400, message: 'Password must be at least 6 characters long.' };
+  }
+
+  const resolvedRole: SystemRole = (role || 'Farm Manager') as SystemRole;
+  const isEnrollingPm = resolvedRole === 'Production Manager';
+  const isEnrollingAdmin = resolvedRole === 'Administrator';
+  const cleanFarmIds = normalizeAssignedFarmIdsServer(assignedFarmIds, assignedFarmId);
+  const isAdminSelected =
+    isEnrollingAdmin &&
+    (farmScope === 'SELECTED' || (farmScope !== 'ALL' && cleanFarmIds.length > 0));
+
+  if (!isEnrollingPm && !isEnrollingAdmin && cleanFarmIds.length === 0) {
+    throw { status: 400, message: `Please assign at least one farm for role "${resolvedRole}".` };
+  }
+  if (isAdminSelected && cleanFarmIds.length === 0) {
+    throw { status: 400, message: 'Please select at least one farm when Administrator farm scope is set to Selected Farms.' };
   }
 
   const { auth: adminAuth } = getAdminInstances();
@@ -783,8 +1002,29 @@ export async function handleCreateUser(caller: AdminCaller, data: any) {
 
   // 3. Create Firestore Users record with exact UID
   const now = new Date().toISOString();
-  const isEnrollingPm = role === 'Production Manager';
   const cleanRecovery = (recoveryEmail || '').trim().toLowerCase();
+
+  let targetFarmScope: 'ALL' | 'SELECTED' = 'SELECTED';
+  let targetAssignedFarmId = '';
+  let targetAssignedFarmIds: string[] = [];
+  let targetFarmName = '';
+
+  if (isEnrollingPm) {
+    targetFarmScope = 'ALL';
+    targetAssignedFarmId = '';
+    targetAssignedFarmIds = [];
+    targetFarmName = 'Company-wide (All Farms)';
+  } else if (isEnrollingAdmin && !isAdminSelected) {
+    targetFarmScope = 'ALL';
+    targetAssignedFarmId = 'ALL';
+    targetAssignedFarmIds = [];
+    targetFarmName = 'Company-wide (All Farms)';
+  } else {
+    targetFarmScope = 'SELECTED';
+    targetAssignedFarmId = cleanFarmIds[0];
+    targetAssignedFarmIds = cleanFarmIds;
+    targetFarmName = data.farmName || cleanFarmIds.join(', ');
+  }
 
   const newUserDoc: Record<string, any> = {
     userId: uid,
@@ -794,12 +1034,16 @@ export async function handleCreateUser(caller: AdminCaller, data: any) {
     email: cleanEmail,
     loginId: cleanEmail,
     recoveryEmail: isEnrollingPm ? cleanRecovery : (cleanRecovery || ''),
-    role: isEnrollingPm ? 'Production Manager' : (role || 'Farm Manager'),
-    designation: isEnrollingPm ? 'Production Manager' : (role || 'Farm Manager'),
-    assignedFarmId: isEnrollingPm ? '' : (assignedFarmId || ''),
-    farmId: isEnrollingPm ? '' : (assignedFarmId || ''),
+    role: resolvedRole,
+    designation: resolvedRole,
+    farmScope: targetFarmScope,
+    assignedFarmId: targetAssignedFarmId,
+    assignedFarmIds: targetAssignedFarmIds,
+    farmId: targetAssignedFarmId,
+    farmName: targetFarmName,
     accountStatus: accountStatus || 'Active',
     status: accountStatus || 'Active',
+    permissions: isEnrollingPm ? permissions : sanitizeNonPmPermissions(permissions),
     createdBy: caller.fullName || 'Production Manager',
     createdDate: now,
     createdAt: now,
@@ -1174,14 +1418,21 @@ export async function verifyExportCaller(authHeader: string | undefined): Promis
     throw { status: 403, message: 'Forbidden: Your account is currently inactive.' };
   }
 
+  const cleanExportFarmIds = normalizeAssignedFarmIdsServer(
+    userData.assignedFarmIds,
+    userData.assignedFarmId || userData.farmId
+  );
+
   const userProfile: UserProfile = {
     userId: uid,
     uid,
     fullName: userData.fullName || userData.name || 'User',
     email: email || userData.email || '',
     role: (userData.role || userData.designation || 'Office Clerk') as SystemRole,
+    farmScope: userData.farmScope,
     assignedFarmId: userData.assignedFarmId || userData.farmId || '',
-    assignedFarmIds: userData.assignedFarmIds || [],
+    assignedFarmIds: cleanExportFarmIds,
+    farmId: userData.farmId || userData.assignedFarmId || '',
     accountStatus: accountStatus as 'Active' | 'Inactive',
     status: accountStatus as 'Active' | 'Inactive',
     permissions: userData.permissions,

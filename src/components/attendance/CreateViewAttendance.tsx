@@ -32,7 +32,13 @@ import { AttendanceCalendar } from './AttendanceCalendar';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { hasPermission } from '../../utils/permissionUtils';
+import {
+  hasPermission,
+  canAccessFarm,
+  hasAllFarmsAccess,
+  getUserAssignedFarmIds,
+  getAccessibleFarms,
+} from '../../utils/permissionUtils';
 import { ComFormulaEditorModal } from './ComFormulaEditorModal';
 import { DEFAULT_COM_FORMULA } from '../../utils/comFormulaEngine';
 import {
@@ -123,9 +129,12 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // Auth context and formula authorization
   const { userProfile, systemSettings, refreshAuth } = useAuth();
-  const isProductionManager =
-    userProfile?.role === 'Production Manager' || userProfile?.designation === 'Production Manager';
-  const canEditFormula = true;
+  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
+  const assignedFarmIds = useMemo(() => getUserAssignedFarmIds(userProfile), [userProfile]);
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const canEditFormula =
+    hasPermission(userProfile, 'attendance', 'settings') ||
+    hasPermission(userProfile, 'website_settings', 'manage');
 
   // Formula Editor & Context Menu State
   const [savedComFormula, setSavedComFormula] = useState<string>(() => systemSettings?.comFormula || DEFAULT_COM_FORMULA);
@@ -183,6 +192,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // Helper to open the context menu at specific viewport coordinates, safely clamped
   const openContextMenuAt = (clientX: number, clientY: number) => {
+    if (!canEditFormula) return;
     const menuWidth = 192;
     const menuHeight = 110;
     const posX = Math.max(12, Math.min(clientX, window.innerWidth - menuWidth - 12));
@@ -193,6 +203,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // COM card desktop right-click / context menu handler
   const handleComContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!canEditFormula) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -207,6 +218,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // COM card mobile touch start handler (starts 500ms long-press timer to open context menu)
   const handleComTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!canEditFormula) return;
     if (touchTimerRef.current) {
       clearTimeout(touchTimerRef.current);
       touchTimerRef.current = null;
@@ -287,6 +299,9 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // Save updated formula permanently to Firestore and recalculate COM
   const handleSaveComFormula = async (newFormula: string) => {
+    if (!canEditFormula) {
+      throw new Error('Permission Denied: You do not have permission to edit the COM formula.');
+    }
     const settingsRef = doc(db, 'WebsiteSystemSettings', 'main');
     await setDoc(
       settingsRef,
@@ -315,7 +330,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   };
 
   // Filters for the Attendance Records table
-  const [filterFarm, setFilterFarm] = useState<string>('ALL');
+  const [filterFarm, setFilterFarm] = useState<string>(defaultFarmFilter);
+  useEffect(() => {
+    setFilterFarm(defaultFarmFilter);
+  }, [defaultFarmFilter]);
   const [filterFY, setFilterFY] = useState<string>(initialFilters?.fy || 'ALL');
   const [filterMonth, setFilterMonth] = useState<string>(() => {
     if (initialFilters?.month && initialFilters.month !== 'ALL') {
@@ -431,18 +449,22 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Filter Active Employees only for new attendance creation
+  // Filter Active Employees only for new attendance creation (within accessible farms)
   const activeEmployees = useMemo(() => {
-    return employees.filter((e) => (e.employmentStatus || 'Active') === 'Active');
-  }, [employees]);
+    return employees.filter(
+      (e) => (e.employmentStatus || 'Active') === 'Active' && canAccessFarm(userProfile, e.farm)
+    );
+  }, [employees, userProfile]);
 
   // Available farms list for dropdown filter
   const availableFarms = useMemo(() => {
     if (farms && farms.length > 0) {
-      return farms;
+      return getAccessibleFarms(userProfile, farms);
     }
-    // Fallback: collect unique farm names from employees list
-    const uniqueFarms = Array.from(new Set(employees.map((e) => e.farm).filter(Boolean)));
+    // Fallback: collect unique accessible farm names from employees list
+    const uniqueFarms = Array.from(
+      new Set(employees.map((e) => e.farm).filter((f) => Boolean(f) && canAccessFarm(userProfile, f)))
+    );
     return uniqueFarms.map((f) => ({
       farmId: f,
       farmName: f,
@@ -452,7 +474,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       createdDate: '',
       lastUpdated: '',
     }));
-  }, [farms, employees]);
+  }, [farms, employees, userProfile]);
 
   // Quota configuration lookup
   const isEmployeeQuotaConfigured = (empId: string, fyId: string): boolean => {
@@ -665,6 +687,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Start Step 1 -> Validate and open Step 2
   const handleProceedToStep2 = async () => {
     setSaveError(null);
+    if (!canCreate) {
+      setSaveError('Permission Denied: You do not have permission to create attendance records.');
+      return;
+    }
     if (!selectedFY) {
       setSaveError('Please select a Financial Year.');
       return;
@@ -746,6 +772,19 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Save attendance record and return to Attendance Records page upon completion
   const handleSaveAndExit = async () => {
     if (!activeRecord || !selectedEmployeeObj) return;
+    if (!canAccessFarm(userProfile, activeRecord.farmId)) {
+      setSaveError('Permission Denied: You cannot save attendance records outside your assigned farm(s).');
+      return;
+    }
+    const isNewDocCheck = !attendanceRecords.some((r) => r.id === activeRecord.id);
+    if (isNewDocCheck && !canCreate) {
+      setSaveError('Permission Denied: You do not have permission to create attendance records.');
+      return;
+    }
+    if (!isNewDocCheck && !canEdit) {
+      setSaveError('Permission Denied: You do not have permission to edit attendance records.');
+      return;
+    }
 
     // Final duplicate check immediately before creation / saving
     const existing = checkDuplicateRecord(
@@ -845,6 +884,15 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | ''
   ) => {
     if (!activeRecord) return;
+    const isExistingRec = attendanceRecords.some((r) => r.id === activeRecord.id);
+    if ((isExistingRec && !canEdit) || (!isExistingRec && !canCreate && !canEdit)) {
+      setSaveError('Permission Denied: You do not have permission to edit attendance records.');
+      return;
+    }
+    if (!canAccessFarm(userProfile, activeRecord.farmId)) {
+      setSaveError('Permission Denied: You cannot edit attendance records outside your assigned farm(s).');
+      return;
+    }
     setSaveError(null);
 
     const updatedManual = { ...activeRecord.manualAttendance };
@@ -903,6 +951,15 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // Check blank dates before finalization
   const handleInitiateFinalize = async (targetRecord?: AttendanceRecord, targetEmp?: Employee) => {
+    const preRec = targetRecord || activeRecord;
+    if (!canFinalize) {
+      setSaveError('Permission Denied: You do not have permission to finalize attendance records.');
+      return;
+    }
+    if (preRec && !canAccessFarm(userProfile, preRec.farmId)) {
+      setSaveError('Permission Denied: You cannot finalize attendance records outside your assigned farm(s).');
+      return;
+    }
     if (onEnsureTier2Data) {
       await onEnsureTier2Data();
     }
@@ -950,6 +1007,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Confirm Finalize
   const handleConfirmFinalize = async () => {
     if (!activeRecord) return;
+    if (!canFinalize || !canAccessFarm(userProfile, activeRecord.farmId)) {
+      setShowFinalizeModal(false);
+      setSaveError('Permission Denied: You are not authorized to finalize this attendance record.');
+      return;
+    }
     setShowFinalizeModal(false);
     setSavingStatus(true);
 
@@ -1008,6 +1070,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Confirm Unfinalize Attendance Record
   const handleConfirmUnfinalize = async () => {
     if (!recordToUnfinalize) return;
+    if (!canFinalize || !canAccessFarm(userProfile, recordToUnfinalize.farmId)) {
+      setRecordToUnfinalize(null);
+      setSaveError('Permission Denied: You are not authorized to unfinalize this attendance record.');
+      return;
+    }
     setUnfinalizing(true);
     setSaveError(null);
 
@@ -1039,6 +1106,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Confirm Delete Record
   const handleConfirmDelete = async () => {
     if (!recordToDelete) return;
+    if (!canDelete || !canAccessFarm(userProfile, recordToDelete.farmId)) {
+      setRecordToDelete(null);
+      setSaveError('Permission Denied: You are not authorized to delete this attendance record.');
+      return;
+    }
     setDeleting(true);
     try {
       await onDeleteAttendanceRecord(recordToDelete.id);
@@ -1064,10 +1136,16 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Filtered and Sorted attendance records for the table below
   const filteredAndSortedRecords = useMemo(() => {
     const filtered = attendanceRecords.filter((rec) => {
+      const emp = employees.find((e) => e.employeeId === rec.employeeId);
+      const recordFarm = rec.farmId || emp?.farm || '';
+
+      // 0. Enforce farm scope defensively
+      if (!canAccessFarm(userProfile, recordFarm)) {
+        return false;
+      }
+
       // 1. Farm Filter
       if (filterFarm !== 'ALL') {
-        const emp = employees.find((e) => e.employeeId === rec.employeeId);
-        const recordFarm = rec.farmId || emp?.farm || '';
         if (recordFarm.toLowerCase() !== filterFarm.toLowerCase()) {
           return false;
         }
@@ -1153,6 +1231,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   }, [
     attendanceRecords,
     employees,
+    userProfile,
     filterFarm,
     filterFY,
     filterMonth,
@@ -1343,7 +1422,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     return (
       <>
         {/* COM Card Custom Context Menu & Backdrop */}
-        {showContextMenu && contextMenuPosition && (
+        {canEditFormula && showContextMenu && contextMenuPosition && (
           <>
             {/* Full-screen backdrop to capture outside clicks/taps cleanly on desktop and mobile */}
             <div
@@ -1821,22 +1900,24 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                     </span>
                   </div>
 
-                  {/* Card 3: COM (Interactive for Desktop Right-Click & Mobile Press-and-Hold) */}
+                  {/* Card 3: COM (Interactive for Desktop Right-Click & Mobile Press-and-Hold when authorized) */}
                   <div
                     data-testid="com-summary-card"
-                    onContextMenu={handleComContextMenu}
-                    onTouchStart={handleComTouchStart}
-                    onTouchMove={handleComTouchMove}
-                    onTouchEnd={handleComTouchEnd}
-                    onTouchCancel={handleComTouchCancel}
+                    onContextMenu={canEditFormula ? handleComContextMenu : undefined}
+                    onTouchStart={canEditFormula ? handleComTouchStart : undefined}
+                    onTouchMove={canEditFormula ? handleComTouchMove : undefined}
+                    onTouchEnd={canEditFormula ? handleComTouchEnd : undefined}
+                    onTouchCancel={canEditFormula ? handleComTouchCancel : undefined}
                     style={{
                       WebkitTouchCallout: 'none',
                       WebkitUserSelect: 'none',
                       userSelect: 'none',
                       touchAction: 'pan-y',
                     }}
-                    title="Right-click or Press and Hold to Edit Formula"
-                    className="bg-sky-50/70 border-2 border-blue-600 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-xs transition-all duration-150 flex-initial min-w-[85px] sm:min-w-[105px] relative select-none cursor-pointer hover:border-blue-700 hover:bg-sky-100/70 hover:shadow-sm active:bg-sky-100"
+                    title={canEditFormula ? 'Right-click or Press and Hold to Edit Formula' : `COM: ${summaryValues.com}`}
+                    className={`bg-sky-50/70 border-2 border-blue-600 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center shadow-xs transition-all duration-150 flex-initial min-w-[85px] sm:min-w-[105px] relative select-none ${
+                      canEditFormula ? 'cursor-pointer hover:border-blue-700 hover:bg-sky-100/70 hover:shadow-sm active:bg-sky-100' : ''
+                    }`}
                   >
                     <span className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none text-slate-900 pointer-events-none select-none">
                       {summaryValues.com}
@@ -1858,7 +1939,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                   return (
                     <div className="flex items-center gap-2.5">
                       {/* Save Attendance Record button */}
-                      {canEdit && activeRecord.status !== 'Finalized' && (
+                      {((isNewRec && canCreate) || (!isNewRec && canEdit)) && activeRecord.status !== 'Finalized' && (
                         <button
                           type="button"
                           onClick={handleSaveAndExit}
@@ -1957,14 +2038,16 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
             </button>
           )}
 
-          {/* Download Monthly Attendance button (UI only) */}
-          <button
-            type="button"
-            className="px-4 py-2.5 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-2"
-          >
-            <Download className="w-4 h-4" />
-            <span>Download Monthly Attendance</span>
-          </button>
+          {/* Download Monthly Attendance button */}
+          {canExport && (
+            <button
+              type="button"
+              className="px-4 py-2.5 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download Monthly Attendance</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -2001,9 +2084,12 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
             <select
               value={filterFarm}
               onChange={(e) => setFilterFarm(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
+              disabled={!effectiveAllFarms && availableFarms.length <= 1}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer disabled:opacity-80 disabled:cursor-default"
             >
-              <option value="ALL">All Farms</option>
+              {(effectiveAllFarms || availableFarms.length > 1) && (
+                <option value="ALL">{effectiveAllFarms ? 'All Farms' : 'All Assigned Farms'}</option>
+              )}
               {availableFarms.map((f) => (
                 <option key={f.farmId} value={f.farmId}>
                   {f.farmName || f.farmId}

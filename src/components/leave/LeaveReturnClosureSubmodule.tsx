@@ -11,6 +11,13 @@ import {
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import {
+  hasPermission,
+  hasAllFarmsAccess,
+  canAccessFarm,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+} from '../../utils/permissionUtils';
+import {
   Employee,
   Farm,
   LeaveClosure,
@@ -76,10 +83,22 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
   sourceTab,
 }) => {
   const { userProfile } = useAuth();
+  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const accessibleFarms = useMemo(
+    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
+    [userProfile, farms]
+  );
+  const canCloseLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'close') : true;
 
   // Search & filter for open eligible leaves
   const [searchTerm, setSearchTerm] = useState('');
-  const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [farmFilter, setFarmFilter] = useState(defaultFarmFilter);
+
+  useEffect(() => {
+    setFarmFilter(defaultFarmFilter);
+  }, [defaultFarmFilter]);
 
   // Currently selected record for closure
   const [targetRecord, setTargetRecord] = useState<LeaveRecord | null>(null);
@@ -114,8 +133,13 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         return;
       }
 
-      // Check farm access permissions
-      if (!isPM && userFarmId && match.farmId !== userFarmId) {
+      // Check permissions and farm access
+      if (!canCloseLeaves) {
+        setPreselectError('Access Denied: You do not have permission to process leave return closure.');
+        setTargetRecord(null);
+        return;
+      }
+      if (userProfile ? !canAccessFarm(userProfile, match.farmId) : (!isPM && userFarmId && match.farmId !== userFarmId)) {
         setPreselectError(
           `Access Denied: You do not have permission to process leave return closure for Farm "${match.farmId}".`
         );
@@ -149,7 +173,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
     } else {
       setPreselectError(null);
     }
-  }, [preselectedLeaveId, leaveRecords, allClosures, closureMap, isPM, userFarmId]);
+  }, [preselectedLeaveId, leaveRecords, allClosures, closureMap, userProfile, canCloseLeaves, isPM, userFarmId]);
 
   // Open eligible leave records (Not yet Returned / Closed)
   const openEligibleLeaves = useMemo(() => {
@@ -164,7 +188,9 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
       }
 
       // Farm scope
-      if (!isPM && userFarmId && rec.farmId !== userFarmId) return false;
+      if (userProfile ? !canAccessFarm(userProfile, rec.farmId) : (!isPM && userFarmId && rec.farmId !== userFarmId)) {
+        return false;
+      }
       if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
 
       // Search term
@@ -181,7 +207,18 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
 
       return true;
     });
-  }, [leaveRecords, allClosures, closureMap, isPM, userFarmId, farmFilter, searchTerm]);
+  }, [leaveRecords, allClosures, closureMap, userProfile, isPM, userFarmId, farmFilter, searchTerm]);
+
+  const visibleCompletedClosures = useMemo(() => {
+    const leaveMap = new Map(leaveRecords.map((r) => [r.leaveId, r]));
+    return allClosures.filter((c) => {
+      const resolvedFarm = c.farmId || leaveMap.get(c.leaveId)?.farmId;
+      if (!resolvedFarm) {
+        return leaveMap.has(c.leaveId) || hasAllFarmsAccess(userProfile);
+      }
+      return canAccessFarm(userProfile, resolvedFarm);
+    });
+  }, [allClosures, leaveRecords, userProfile]);
 
   // Extensions for selected target record
   const targetExtensions = useMemo(() => {
@@ -279,6 +316,14 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
   // Confirm and commit closure
   const handleConfirmClosure = async () => {
     if (!targetRecord || !actualReturnDate || submitting) return;
+    if (!canCloseLeaves) {
+      setError('Permission denied: you do not have permission to process leave return closure.');
+      return;
+    }
+    if (userProfile && !canAccessFarm(userProfile, targetRecord.farmId)) {
+      setError(`Access denied: you do not have farm-level access to close leave for Farm "${targetRecord.farmId}".`);
+      return;
+    }
     setError(null);
     setSubmitting(true);
 
@@ -828,12 +873,14 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
               </label>
               <select
                 value={farmFilter}
-                disabled={!isPM}
+                disabled={!effectiveAllFarms && accessibleFarms.length <= 1}
                 onChange={(e) => setFarmFilter(e.target.value)}
                 className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100"
               >
-                {isPM && <option value="ALL">All GP Farms</option>}
-                {farms.map((f) => (
+                {(effectiveAllFarms || accessibleFarms.length > 1) && (
+                  <option value="ALL">{effectiveAllFarms ? 'All GP Farms' : 'All Assigned Farms'}</option>
+                )}
+                {accessibleFarms.map((f) => (
                   <option key={f.farmId} value={f.farmId}>
                     {f.farmName} ({f.farmId})
                   </option>
@@ -952,11 +999,11 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         {/* ========================================================================= */}
         {/* RECENTLY COMPLETED RETURN CLOSURES */}
         {/* ========================================================================= */}
-        {!preselectError && (!sourceTab || !targetRecord) && allClosures.length > 0 && (
+        {!preselectError && (!sourceTab || !targetRecord) && visibleCompletedClosures.length > 0 && (
           <div className="space-y-3 pt-4 border-t border-slate-200">
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
               <History className="w-4 h-4 text-slate-500" />
-              Recent Completed Return Closures ({allClosures.length})
+              Recent Completed Return Closures ({visibleCompletedClosures.length})
             </h4>
 
             <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/50">
@@ -974,7 +1021,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700 font-mono">
-                    {allClosures.slice(0, 10).map((c) => (
+                    {visibleCompletedClosures.slice(0, 10).map((c) => (
                       <tr key={c.returnId} className="hover:bg-white/80 transition">
                         <td className="px-3.5 py-2 font-bold text-slate-900">{c.returnId}</td>
                         <td className="px-3 py-2 text-blue-600 font-bold">{c.leaveId}</td>

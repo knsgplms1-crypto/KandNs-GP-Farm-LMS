@@ -11,6 +11,7 @@ import {
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { LeaveType, LeaveCategory, QuotaType } from '../types';
+import { hasPermission } from '../utils/permissionUtils';
 import { withExponentialBackoff, commitChunkedOperations } from '../utils/firestoreUtils';
 import {
   Layers,
@@ -25,6 +26,7 @@ import {
   Check,
   RefreshCw,
   Info,
+  Shield,
 } from 'lucide-react';
 import { removeUndefinedFields } from '../utils/formUtils';
 import { CANONICAL_MONTHLY_OFF_LEAVE_TYPES, MONTHLY_OFF_LEAVE_TYPE_ID } from '../constants';
@@ -249,7 +251,9 @@ export const INITIAL_BASE_LEAVE_TYPES: Partial<LeaveType>[] = [
 
 export const LeaveTypesModule: React.FC = () => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
+  const canManageLeaveTypes = hasPermission(userProfile, 'leave_types', 'manage');
+  const canViewLeaveTypes = hasPermission(userProfile, 'leave_types', 'view') || canManageLeaveTypes;
+  const isPM = canManageLeaveTypes;
 
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   const [loading, setLoading] = useState(true);
@@ -733,6 +737,18 @@ export const LeaveTypesModule: React.FC = () => {
       return true;
     });
   }, [leaveTypes, categoryFilter, searchQuery]);
+
+  if (!canViewLeaveTypes) {
+    return (
+      <div className="p-8 text-center bg-white border border-slate-200 rounded-2xl max-w-md mx-auto space-y-3 shadow-sm my-8">
+        <Shield className="w-10 h-10 text-rose-500 mx-auto" />
+        <h2 className="text-base font-bold text-slate-900">Access Denied</h2>
+        <p className="text-xs text-slate-500">
+          You do not have permission to access Leave Types.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

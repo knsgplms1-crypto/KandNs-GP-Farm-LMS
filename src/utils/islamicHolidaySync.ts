@@ -5,7 +5,7 @@ import {
   setDoc,
   getDocs,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
 import { LeaveType, IslamicHolidayEvent, IslamicHolidayKey } from '../types';
 import {
   getPreviousAndCurrentHijriYears,
@@ -121,14 +121,22 @@ export async function ensureCurrentHijriYearEventsInitialized({
   }
 
   // 4. Background ping to server auto-init endpoint for server-level audit & synchronization
-  try {
-    fetch('/api/islamic-holidays/auto-init', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetHNum: curHijriNum }),
-    }).catch(() => {});
-  } catch {
-    // Non-blocking
+  if (isProductionManager) {
+    try {
+      const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+      if (token) {
+        fetch('/api/islamic-holidays/auto-init', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ targetHNum: curHijriNum }),
+        }).catch(() => {});
+      }
+    } catch {
+      // Non-blocking
+    }
   }
 
   return {

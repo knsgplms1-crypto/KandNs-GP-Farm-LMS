@@ -6,6 +6,13 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
+import { useAuth } from '../../context/AuthContext';
+import {
+  hasAllFarmsAccess,
+  canAccessFarm,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+} from '../../utils/permissionUtils';
 import {
   Employee,
   Farm,
@@ -126,6 +133,15 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   userFarmId,
   onAssignLeave,
 }) => {
+  const { userProfile } = useAuth();
+  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const accessibleFarms = useMemo(
+    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
+    [userProfile, farms]
+  );
+
   // Current FY default calculated dynamically
   const defaultFY = useMemo(() => getFinancialYearFromDate(new Date().toISOString().split('T')[0]), []);
   const [selectedFY, setSelectedFY] = useState<string>(defaultFY || 'FY-2026-27');
@@ -209,8 +225,12 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
   // Main Page Filter States (Exact order 1 to 6)
   const [searchQuery, setSearchQuery] = useState('');
-  const [farmFilter, setFarmFilter] = useState(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [farmFilter, setFarmFilter] = useState(defaultFarmFilter);
   const [designationFilter, setDesignationFilter] = useState('ALL');
+
+  useEffect(() => {
+    setFarmFilter(defaultFarmFilter);
+  }, [defaultFarmFilter]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'On Duty' | 'On Leave'>('ALL');
   const [dateOfReturnFrom, setDateOfReturnFrom] = useState('');
   const [dateOfReturnTo, setDateOfReturnTo] = useState('');
@@ -380,15 +400,17 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     return Array.from(s).sort();
   }, [employees]);
 
-  // Filter ONLY active employees according to LMS rules
+  // Filter ONLY active employees according to LMS rules and accessible farm scope
   const activeEmployees = useMemo(() => {
     return employees.filter((emp) => {
       const status = emp.employeeStatus || emp.employmentStatus || 'Active';
       if (status !== 'Active') return false;
-      if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
+      if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
+        return false;
+      }
       return true;
     });
-  }, [employees, isPM, userFarmId]);
+  }, [employees, userProfile, isPM, userFarmId]);
 
   // Map of last actual return-from-leave date per employee
   const employeeLastReturnMap = useMemo(() => {
@@ -890,7 +912,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   // Reset filters
   const handleResetFilters = () => {
     setSearchQuery('');
-    setFarmFilter(isPM ? 'ALL' : userFarmId || 'ALL');
+    setFarmFilter(defaultFarmFilter);
     setDesignationFilter('ALL');
     setStatusFilter('ALL');
     setDateOfReturnFrom('');
@@ -2035,12 +2057,14 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
               </label>
               <select
                 value={farmFilter}
-                disabled={!isPM}
+                disabled={!effectiveAllFarms && accessibleFarms.length <= 1}
                 onChange={(e) => setFarmFilter(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100"
               >
-                {isPM && <option value="ALL">All GP Farms</option>}
-                {farms.map((f) => (
+                {(effectiveAllFarms || accessibleFarms.length > 1) && (
+                  <option value="ALL">{effectiveAllFarms ? 'All GP Farms' : 'All Assigned Farms'}</option>
+                )}
+                {accessibleFarms.map((f) => (
                   <option key={f.farmId} value={f.farmId}>
                     {f.farmName} ({f.farmId})
                   </option>

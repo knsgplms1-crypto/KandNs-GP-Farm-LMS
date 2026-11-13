@@ -5,7 +5,14 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
+import {
+  hasPermission,
+  canAccessFarm,
+  hasAllFarmsAccess,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+  filterByAccessibleFarm,
+} from '../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
@@ -47,8 +54,20 @@ interface LeaveManagementProps {
 export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'duty_status' }) => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
+  const isAllFarms = hasAllFarmsAccess(userProfile);
   const isGuest = false;
-  const userFarmId = userProfile?.assignedFarmId || '';
+  const assignedFarmIds = getUserAssignedFarmIds(userProfile);
+  const userFarmId = assignedFarmIds[0] || '';
+
+  const canViewLeaves = hasPermission(userProfile, 'leaves', 'view');
+  const canAssignLeaves = hasPermission(userProfile, 'leaves', 'assign');
+  const canEditLeaves = hasPermission(userProfile, 'leaves', 'edit');
+  const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
+  const canDeleteLeaves = hasPermission(userProfile, 'leaves', 'delete');
+  const canManageIslamic = hasPermission(userProfile, 'leaves', 'manage_islamic_holidays');
+  const canManageMonthlyOff =
+    hasPermission(userProfile, 'leaves', 'manage_monthly_off') ||
+    hasPermission(userProfile, 'designations', 'manage');
 
   const [activeTab, setActiveTab] = useState<
     'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events' | 'monthly_off_config'
@@ -99,8 +118,9 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
         getDocs(collection(db, 'LeaveClosures')),
       ]);
 
-      // 1. Farms
-      setFarms(fSnap.docs.map((d) => d.data() as Farm));
+      // 1. Farms (scoped to user's accessible farms)
+      const allFarmsList = fSnap.docs.map((d) => d.data() as Farm);
+      setFarms(getAccessibleFarms(userProfile, allFarmsList));
 
       // 2. Leave Types with guaranteed minimumServiceDays backfill
       const ltList: LeaveType[] = [];
@@ -140,23 +160,42 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       setLeaveTypes(uniqueLtList.filter((lt) => lt.status === 'Active'));
 
       // 3. Employees
-      let empList = empSnap.docs.map((d) => d.data() as Employee);
-      if (!isPM) {
-        empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
-      }
+      const empList = filterByAccessibleFarm(
+        empSnap.docs.map((d) => d.data() as Employee),
+        userProfile,
+        (e) => e.farm
+      );
       setEmployees(empList);
+      const accessibleEmpIds = new Set(empList.map((e) => (e.employeeId || '').trim().toLowerCase()));
 
       // 4. Leave Records
-      let recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-      if (!isPM) {
-        recList = recList.filter((r) => canAccessFarm(userProfile, r.farmId));
-      }
+      const recList = filterByAccessibleFarm(
+        recSnap.docs.map((d) => d.data() as LeaveRecord),
+        userProfile,
+        (r) => r.farmId
+      );
       recList.sort((a, b) => (b.createdDate || '').localeCompare(a.createdDate || ''));
       setLeaveRecords(recList);
+      const accessibleLeaveIds = new Set(recList.map((r) => r.leaveId));
 
-      // 5. Extensions & Closures
-      setAllExtensions(extSnap.docs.map((d) => d.data() as LeaveExtension));
-      setAllClosures(clsSnap.docs.map((d) => d.data() as LeaveClosure));
+      // 5. Extensions & Closures (scoped to accessible farms / records)
+      const extList = extSnap.docs.map((d) => d.data() as LeaveExtension).filter((ext) => {
+        if (isAllFarms) return true;
+        if (ext.farmId) return canAccessFarm(userProfile, ext.farmId);
+        if (ext.leaveId && accessibleLeaveIds.has(ext.leaveId)) return true;
+        if (ext.employeeId && accessibleEmpIds.has(ext.employeeId.trim().toLowerCase())) return true;
+        return false;
+      });
+      setAllExtensions(extList);
+
+      const clsList = clsSnap.docs.map((d) => d.data() as LeaveClosure).filter((cls) => {
+        if (isAllFarms) return true;
+        if (cls.farmId) return canAccessFarm(userProfile, cls.farmId);
+        if (cls.leaveId && accessibleLeaveIds.has(cls.leaveId)) return true;
+        if (cls.employeeId && accessibleEmpIds.has(cls.employeeId.trim().toLowerCase())) return true;
+        return false;
+      });
+      setAllClosures(clsList);
     } catch (err: any) {
       console.error('Error loading leave operations data:', err);
       setNotification({
@@ -181,26 +220,51 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     rec: LeaveRecord,
     source: 'transactions' | 'active_leaves' = 'active_leaves'
   ) => {
+    if (!canCloseLeaves || !canAccessFarm(userProfile, rec.farmId)) {
+      setNotification({
+        type: 'error',
+        text: 'Access denied: you do not have permission to process leave return closure for this record.',
+      });
+      return;
+    }
     setClosurePreselectId(rec.leaveId);
     setClosureSourceTab(source);
     setActiveTab('closure');
   };
 
   const handleAssignLeaveForEmployee = (employeeId: string, farmId: string) => {
+    if (!canAssignLeaves || (farmId && !canAccessFarm(userProfile, farmId))) {
+      setNotification({
+        type: 'error',
+        text: 'Access denied: you do not have permission to assign leave for this employee.',
+      });
+      return;
+    }
     setAssignPreselectEmpId(employeeId);
     setActiveTab('assign');
   };
 
-  // Submodule definitions in exact specified order
-  const SUBMODULES = [
-    { id: 'duty_status' as const, label: 'Duty Status', icon: UserCheck },
-    { id: 'assign' as const, label: 'Assign Leave', icon: PlusCircle },
-    { id: 'balance' as const, label: 'Leave Balances', icon: Scale },
-    { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock },
-    { id: 'transactions' as const, label: 'Leave Transactions', icon: History },
-    { id: 'islamic_events' as const, label: 'Islamic Holiday Events', icon: Moon },
-    { id: 'monthly_off_config' as const, label: 'Monthly Off Configuration', icon: Sliders },
+  // Submodule definitions in exact specified order, filtered by Granular Permission Matrix
+  const ALL_SUBMODULES = [
+    { id: 'duty_status' as const, label: 'Duty Status', icon: UserCheck, allowed: canViewLeaves },
+    { id: 'assign' as const, label: 'Assign Leave', icon: PlusCircle, allowed: canAssignLeaves },
+    { id: 'balance' as const, label: 'Leave Balances', icon: Scale, allowed: canViewLeaves },
+    { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock, allowed: canViewLeaves },
+    { id: 'transactions' as const, label: 'Leave Transactions', icon: History, allowed: canViewLeaves },
+    { id: 'islamic_events' as const, label: 'Islamic Holiday Events', icon: Moon, allowed: canManageIslamic },
+    { id: 'monthly_off_config' as const, label: 'Monthly Off Configuration', icon: Sliders, allowed: canManageMonthlyOff },
   ];
+  const SUBMODULES = ALL_SUBMODULES.filter((sub) => sub.allowed);
+
+  useEffect(() => {
+    const isTabAllowed =
+      activeTab === 'closure'
+        ? canCloseLeaves
+        : SUBMODULES.some((s) => s.id === activeTab);
+    if (!isTabAllowed && SUBMODULES.length > 0) {
+      setActiveTab(SUBMODULES[0].id);
+    }
+  }, [activeTab, canCloseLeaves, canViewLeaves, canAssignLeaves, canManageIslamic, canManageMonthlyOff]);
 
   return (
     <div className="space-y-6">
@@ -288,7 +352,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 0. SUBMODULE 0: DUTY STATUS */}
       {/* ========================================================================= */}
-      {activeTab === 'duty_status' && (
+      {activeTab === 'duty_status' && canViewLeaves && (
         <DutyStatusSubmodule
           employees={employees}
           farms={farms}
@@ -296,7 +360,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           allClosures={allClosures}
           allExtensions={allExtensions}
           leaveTypes={leaveTypes}
-          isPM={isPM}
+          isPM={isAllFarms}
           isGuest={isGuest}
           userFarmId={userFarmId}
         />
@@ -305,7 +369,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 1. SUBMODULE 1: LEAVE BALANCES */}
       {/* ========================================================================= */}
-      {activeTab === 'balance' && (
+      {activeTab === 'balance' && canViewLeaves && (
         <LeaveBalancesModule
           employees={employees}
           farms={farms}
@@ -313,7 +377,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
           allClosures={allClosures}
-          isPM={isPM}
+          isPM={isAllFarms}
           isGuest={isGuest}
           userFarmId={userFarmId}
           onAssignLeave={handleAssignLeaveForEmployee}
@@ -323,13 +387,13 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 2. SUBMODULE 2: ASSIGN LEAVE */}
       {/* ========================================================================= */}
-      {activeTab === 'assign' && (
+      {activeTab === 'assign' && canAssignLeaves && (
         <AssignLeaveWizard
           employees={employees}
           farms={farms}
           leaveTypes={leaveTypes}
           allLeaveRecords={leaveRecords}
-          isPM={isPM}
+          isPM={isAllFarms}
           userFarmId={userFarmId}
           onSuccess={handleSuccess}
           preselectedEmployeeId={assignPreselectEmpId}
@@ -339,7 +403,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 3. SUBMODULE 3: ACTIVE LEAVES */}
       {/* ========================================================================= */}
-      {activeTab === 'active_leaves' && (
+      {activeTab === 'active_leaves' && canViewLeaves && (
         <ActiveLeavesTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
@@ -347,20 +411,24 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           employees={employees}
           farms={farms}
           leaveTypes={leaveTypes}
-          isPM={isPM}
+          isPM={isAllFarms}
           isGuest={isGuest}
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
-          onEdit={(rec) => setEditTarget(rec)}
+          onEdit={(rec) => {
+            if (canEditLeaves && canAccessFarm(userProfile, rec.farmId)) setEditTarget(rec);
+          }}
           onReturn={(rec) => handleOpenReturnFromRow(rec, 'active_leaves')}
-          onDelete={(rec) => setDeleteTarget(rec)}
+          onDelete={(rec) => {
+            if (canDeleteLeaves && canAccessFarm(userProfile, rec.farmId)) setDeleteTarget(rec);
+          }}
         />
       )}
 
       {/* ========================================================================= */}
       {/* 4. SUBMODULE 4: LEAVES TRANSACTIONS */}
       {/* ========================================================================= */}
-      {activeTab === 'transactions' && (
+      {activeTab === 'transactions' && canViewLeaves && (
         <LeavesTransactionsTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
@@ -368,19 +436,21 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           employees={employees}
           farms={farms}
           leaveTypes={leaveTypes}
-          isPM={isPM}
+          isPM={isAllFarms}
           isGuest={isGuest}
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
           onReturn={(rec) => handleOpenReturnFromRow(rec, 'transactions')}
-          onDelete={(rec) => setDeleteTarget(rec)}
+          onDelete={(rec) => {
+            if (canDeleteLeaves && canAccessFarm(userProfile, rec.farmId)) setDeleteTarget(rec);
+          }}
         />
       )}
 
       {/* ========================================================================= */}
       {/* 5. SUBMODULE 5: LEAVE RETURN CLOSURE */}
       {/* ========================================================================= */}
-      {activeTab === 'closure' && (
+      {activeTab === 'closure' && canCloseLeaves && (
         <LeaveReturnClosureSubmodule
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
@@ -388,7 +458,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           employees={employees}
           farms={farms}
           leaveTypes={leaveTypes}
-          isPM={isPM}
+          isPM={isAllFarms}
           userFarmId={userFarmId}
           onSuccess={(msg) => {
             const returnTab = closureSourceTab;
@@ -415,14 +485,14 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 6. SUBMODULE 6: ISLAMIC HOLIDAY EVENTS */}
       {/* ========================================================================= */}
-      {activeTab === 'islamic_events' && (
+      {activeTab === 'islamic_events' && canManageIslamic && (
         <IslamicHolidayEventsSubmodule />
       )}
 
       {/* ========================================================================= */}
       {/* 7. SUBMODULE 7: MONTHLY OFF CONFIGURATION */}
       {/* ========================================================================= */}
-      {activeTab === 'monthly_off_config' && (
+      {activeTab === 'monthly_off_config' && canManageMonthlyOff && (
         <MonthlyOffConfigurationSubmodule />
       )}
 

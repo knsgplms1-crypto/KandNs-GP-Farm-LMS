@@ -61,6 +61,8 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
       { key: 'extend', label: 'Extend Leave', description: 'Issue leave extensions' },
       { key: 'close', label: 'Close / Return Leave', description: 'Process employee return and closure' },
       { key: 'delete', label: 'Delete Leave', description: 'Cancel or delete leave transactions' },
+      { key: 'manage_islamic_holidays', label: 'Manage Islamic Holidays', description: 'Configure Islamic holiday event dates and approved days' },
+      { key: 'manage_monthly_off', label: 'Manage Monthly Off Rules', description: 'Configure designation-wise monthly off limits' },
     ],
   },
   {
@@ -205,15 +207,44 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
 ];
 
 /**
- * Default Baseline Permission Templates for the 3 Core Roles.
+ * Dynamically constructs default baseline permissions for the Administrator role.
+ * Enables all available operational actions across all canonical modules except User Management.
+ */
+export function buildDefaultAdministratorPermissions(): Record<string, Record<string, boolean>> {
+  const adminPerms: Record<string, Record<string, boolean>> = {};
+  for (const mod of CANONICAL_MODULE_REGISTRY) {
+    adminPerms[mod.moduleId] = {};
+    if (mod.moduleId === 'user_management') {
+      for (const act of mod.availableActions) {
+        adminPerms[mod.moduleId][act.key] = false;
+      }
+    } else {
+      for (const act of mod.availableActions) {
+        adminPerms[mod.moduleId][act.key] = true;
+      }
+      if (mod.subModules) {
+        for (const sub of mod.subModules) {
+          for (const sAct of sub.actions) {
+            adminPerms[mod.moduleId][sAct] = true;
+          }
+        }
+      }
+    }
+  }
+  return adminPerms;
+}
+
+/**
+ * Default Baseline Permission Templates for System Roles.
  * Production Managers have complete access across all modules.
+ * Administrators have full operational access across all modules except User Management.
  * Farm Managers & Office Clerks have scoped operational baselines.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<string, boolean>>> = {
   'Production Manager': {
     dashboard: { view: true },
     employees: { view: true, add: true, edit: true, delete: true, transfer: true, export: true, import: true },
-    leaves: { view: true, assign: true, edit: true, extend: true, close: true, delete: true },
+    leaves: { view: true, assign: true, edit: true, extend: true, close: true, delete: true, manage_islamic_holidays: true, manage_monthly_off: true },
     quotas: { view: true, setup: true, adjust: true, carry_forward: true, manage_fy: true },
     annual_leave_encashment: { view: true, add: true, delete: true },
     farms: { view: true, add: true, edit: true, toggle_status: true, delete: true },
@@ -236,10 +267,12 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
     payroll: { view: true, process: true, export: true },
   },
 
+  'Administrator': buildDefaultAdministratorPermissions(),
+
   'Farm Manager': {
     dashboard: { view: true },
     employees: { view: true, add: true, edit: true, delete: true, transfer: true, export: true, import: false },
-    leaves: { view: true, assign: true, edit: true, extend: true, close: true, delete: true },
+    leaves: { view: true, assign: true, edit: true, extend: true, close: true, delete: true, manage_islamic_holidays: false, manage_monthly_off: false },
     quotas: { view: true, setup: true, adjust: true, carry_forward: true, manage_fy: false },
     annual_leave_encashment: { view: true, add: true, delete: true },
     farms: { view: true, add: false, edit: false, toggle_status: false, delete: false },
@@ -265,7 +298,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
   'Office Clerk': {
     dashboard: { view: true },
     employees: { view: true, add: true, edit: true, delete: false, transfer: false, export: true, import: false },
-    leaves: { view: true, assign: true, edit: false, extend: true, close: true, delete: false },
+    leaves: { view: true, assign: true, edit: false, extend: true, close: true, delete: false, manage_islamic_holidays: false, manage_monthly_off: false },
     quotas: { view: true, setup: false, adjust: false, carry_forward: false, manage_fy: false },
     annual_leave_encashment: { view: true, add: true, delete: false },
     farms: { view: true, add: false, edit: false, toggle_status: false, delete: false },
@@ -294,6 +327,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<
  * Returns default baseline permissions for a given role.
  */
 export function getDefaultRolePermissions(role: SystemRole): Record<string, Record<string, boolean>> {
+  if (role === 'Administrator') {
+    return buildDefaultAdministratorPermissions();
+  }
   const base = DEFAULT_ROLE_PERMISSIONS[role] || DEFAULT_ROLE_PERMISSIONS['Office Clerk'];
   // Return a deep copy
   return JSON.parse(JSON.stringify(base));
@@ -312,6 +348,18 @@ export function resolveEffectivePermissions(
   const baseline = getDefaultRolePermissions(role);
 
   if (!user.permissions || typeof user.permissions !== 'object') {
+    // Ensure User Management remains strictly false for non-PM roles
+    if (role !== 'Production Manager') {
+      baseline['user_management'] = {
+        view: false,
+        create: false,
+        edit: false,
+        manage_permissions: false,
+        reset_password: false,
+        toggle_status: false,
+        delete: false,
+      };
+    }
     return baseline;
   }
 
@@ -339,6 +387,19 @@ export function resolveEffectivePermissions(
     }
   }
 
+  // Strict Protection: User Management is EXCLUSIVELY accessible to Production Manager
+  if (role !== 'Production Manager') {
+    merged['user_management'] = {
+      view: false,
+      create: false,
+      edit: false,
+      manage_permissions: false,
+      reset_password: false,
+      toggle_status: false,
+      delete: false,
+    };
+  }
+
   return merged;
 }
 
@@ -362,6 +423,11 @@ export function hasPermission(
   const status = user.accountStatus || user.status;
   if (status === 'Inactive') {
     return false;
+  }
+
+  // PART 4: User Management module is strictly EXCLUSIVE to Production Manager
+  if (module === 'user_management') {
+    return user.role === 'Production Manager';
   }
 
   // Production Manager with Active status has global company-wide authorization
@@ -393,11 +459,143 @@ export function hasPermission(
 }
 
 /**
+ * Checks whether a user has at least one enabled action within a module.
+ * Enforces account active status and Production Manager exclusivity for user_management.
+ */
+export function hasAnyModulePermission(
+  user: UserProfile | null | undefined,
+  module: string
+): boolean {
+  if (!user) return false;
+
+  const status = user.accountStatus || user.status;
+  if (status === 'Inactive') {
+    return false;
+  }
+
+  if (module === 'user_management') {
+    return user.role === 'Production Manager';
+  }
+
+  const effective = resolveEffectivePermissions(user);
+  const modActions = effective[module];
+  if (!modActions || typeof modActions !== 'object') {
+    return false;
+  }
+
+  return Object.values(modActions).some((allowed) => allowed === true);
+}
+
+const ALL_FARMS_TOKENS = new Set([
+  'ALL',
+  'ALL FARMS',
+  'ALL_FARMS',
+  'COMPANY-WIDE (ALL FARMS)',
+  'COMPANY_WIDE',
+]);
+
+function isExplicitAllFarmsToken(val?: string | null): boolean {
+  if (!val) return false;
+  return ALL_FARMS_TOKENS.has(val.trim().toUpperCase());
+}
+
+/**
+ * Normalizes the list of assigned farm IDs for a user, stripping empty or placeholder values.
+ */
+export function getUserAssignedFarmIds(user: UserProfile | null | undefined): string[] {
+  if (!user) return [];
+  const rawList = Array.isArray(user.assignedFarmIds) ? user.assignedFarmIds : [];
+  const primary = (user.assignedFarmId || user.farmId || '').trim();
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const entry of [...rawList, ...(primary ? [primary] : [])]) {
+    const clean = String(entry || '').trim();
+    if (!clean || isExplicitAllFarmsToken(clean)) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(clean);
+    }
+  }
+  return result;
+}
+
+/**
+ * Evaluates whether a user has company-wide (All Farms) access.
+ * - Production Manager always has All Farms access.
+ * - Administrator has All Farms access unless explicitly restricted via farmScope === 'SELECTED'
+ *   or assigned specific farm IDs.
+ * - Farm Manager and Office Clerk NEVER have implicit All Farms access even if farm fields are empty.
+ */
+export function hasAllFarmsAccess(user: UserProfile | null | undefined): boolean {
+  if (!user) return false;
+  const status = user.accountStatus || user.status;
+  if (status === 'Inactive') return false;
+
+  if (user.role === 'Production Manager') {
+    return true;
+  }
+
+  if (user.role !== 'Administrator') {
+    return false;
+  }
+
+  if (user.farmScope === 'SELECTED') {
+    return false;
+  }
+
+  const assignedPrimary = (user.assignedFarmId || user.farmId || '').trim();
+  const cleanAssignedIds = getUserAssignedFarmIds(user);
+
+  if (user.farmScope === 'ALL') {
+    return true;
+  }
+
+  const hasExplicitAllToken =
+    isExplicitAllFarmsToken(assignedPrimary) ||
+    (Array.isArray(user.assignedFarmIds) && user.assignedFarmIds.some((f) => isExplicitAllFarmsToken(f)));
+
+  if (hasExplicitAllToken && cleanAssignedIds.length === 0) {
+    return true;
+  }
+
+  // Backward compatibility: legacy Administrator records with no assigned farms default to All Farms
+  return assignedPrimary === '' && cleanAssignedIds.length === 0;
+}
+
+/**
+ * Returns the subset of farms a user is authorized to view or select.
+ */
+export function getAccessibleFarms<T extends { farmId: string }>(
+  user: UserProfile | null | undefined,
+  farms: T[]
+): T[] {
+  if (!user || !Array.isArray(farms)) return [];
+  if (hasAllFarmsAccess(user)) return farms;
+  return farms.filter((f) => canAccessFarm(user, f.farmId));
+}
+
+/**
+ * Filters arbitrary domain records to those belonging to farms accessible by the user.
+ */
+export function filterByAccessibleFarm<T>(
+  items: T[],
+  user: UserProfile | null | undefined,
+  getFarmId: (item: T) => string | null | undefined
+): T[] {
+  if (!user || !Array.isArray(items)) return [];
+  if (hasAllFarmsAccess(user)) return items;
+  return items.filter((item) => canAccessFarm(user, getFarmId(item)));
+}
+
+/**
  * Centralized Farm Scope Validator.
  * Determines if a user is authorized to view or modify records for a given farm.
  *
  * @param user User profile to validate
- * @param farmId Farm ID to test (e.g. 'GP-01', 'GP-02')
+ * @param farmId Farm ID to test (e.g. 'GP-01', 'GP-02', or 'ALL')
  */
 export function canAccessFarm(
   user: UserProfile | null | undefined,
@@ -408,28 +606,20 @@ export function canAccessFarm(
   const status = user.accountStatus || user.status;
   if (status === 'Inactive') return false;
 
-  // Production Managers have company-wide access to all farms
-  if (user.role === 'Production Manager') {
+  // Production Managers and All-Farms Administrators have company-wide access
+  if (hasAllFarmsAccess(user)) {
     return true;
   }
 
-  // If no specific farm is requested or target is 'ALL', non-PM users do not have company-wide access
-  if (!farmId || farmId === 'ALL') {
+  // User does NOT have company-wide access:
+  // A non-company-wide user cannot claim global access ('ALL' or empty target)
+  const cleanTarget = (farmId || '').trim();
+  if (!cleanTarget || isExplicitAllFarmsToken(cleanTarget)) {
     return false;
   }
 
-  const assignedPrimary = user.assignedFarmId || user.farmId || '';
-  const assignedList = user.assignedFarmIds || [];
-
-  if (assignedPrimary && assignedPrimary.toLowerCase() === farmId.toLowerCase()) {
-    return true;
-  }
-
-  if (assignedList.some((f) => f.toLowerCase() === farmId.toLowerCase())) {
-    return true;
-  }
-
-  return false;
+  const assignedIds = getUserAssignedFarmIds(user);
+  return assignedIds.some((f) => f.toLowerCase() === cleanTarget.toLowerCase());
 }
 
 /**

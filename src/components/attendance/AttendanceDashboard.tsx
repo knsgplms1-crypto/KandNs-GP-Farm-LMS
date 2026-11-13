@@ -17,6 +17,8 @@ interface AttendanceDashboardProps {
   financialYears: FinancialYear[];
   attendanceRecords: AttendanceRecord[];
   currentFYId: string;
+  canCreate?: boolean;
+  isAllFarms?: boolean;
   onNavigateToTab: (tab: 'create_view', filterFY?: string, filterMonth?: string, filterStatus?: string) => void;
   onOpenCreateWizard: (fyId: string, month: string) => void;
 }
@@ -26,6 +28,8 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
   financialYears,
   attendanceRecords,
   currentFYId,
+  canCreate = true,
+  isAllFarms = true,
   onNavigateToTab,
   onOpenCreateWizard,
 }) => {
@@ -142,7 +146,9 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
             <Users className="w-4 h-4 text-blue-600" />
             <span>Employee Summary</span>
           </h3>
-          <span className="text-xs text-slate-400">Total company workforce</span>
+          <span className="text-xs text-slate-400">
+            {isAllFarms ? 'Total company workforce' : 'Assigned farm workforce'}
+          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -283,8 +289,14 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
 
           {/* Card 7: Not Created */}
           <div
-            onClick={() => onOpenCreateWizard(selectedFY, selectedMonth)}
-            className="bg-white border border-slate-200 hover:border-rose-400 rounded-2xl p-5 shadow-xs cursor-pointer transition group"
+            onClick={() => {
+              if (canCreate) {
+                onOpenCreateWizard(selectedFY, selectedMonth);
+              }
+            }}
+            className={`bg-white border border-slate-200 rounded-2xl p-5 shadow-xs transition group ${
+              canCreate ? 'hover:border-rose-400 cursor-pointer' : 'cursor-default'
+            }`}
           >
             <div className="flex items-center justify-between">
               <div>
@@ -296,13 +308,19 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
                   Eligible active employees
                 </span>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center group-hover:scale-105 transition">
+              <div className={`w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center transition ${canCreate ? 'group-hover:scale-105' : ''}`}>
                 <AlertCircle className="w-6 h-6" />
               </div>
             </div>
             <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-rose-600 font-semibold">
-              <span>Create attendance</span>
-              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition" />
+              {canCreate ? (
+                <>
+                  <span>Create attendance</span>
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition" />
+                </>
+              ) : (
+                <span className="text-slate-400">Pending creation</span>
+              )}
             </div>
           </div>
         </div>

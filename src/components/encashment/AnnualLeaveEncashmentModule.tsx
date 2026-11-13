@@ -8,7 +8,13 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { hasPermission, canAccessFarm } from '../../utils/permissionUtils';
+import {
+  hasPermission,
+  canAccessFarm,
+  hasAllFarmsAccess,
+  getUserAssignedFarmIds,
+  getAccessibleFarms,
+} from '../../utils/permissionUtils';
 import { withExponentialBackoff } from '../../utils/firestoreUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import {
@@ -45,8 +51,10 @@ import {
 
 export const AnnualLeaveEncashmentModule: React.FC = () => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
-  const userFarmId = userProfile?.assignedFarmId || '';
+  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
+  const assignedFarmIds = useMemo(() => getUserAssignedFarmIds(userProfile), [userProfile]);
+  const userFarmId = assignedFarmIds[0] || '';
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
 
   // Permissions
   const canView = hasPermission(userProfile, 'annual_leave_encashment', 'view');
@@ -71,8 +79,12 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
 
   // List Filters
   const [selectedFYFilter, setSelectedFYFilter] = useState<string>('');
-  const [selectedFarmFilter, setSelectedFarmFilter] = useState<string>('ALL');
+  const [selectedFarmFilter, setSelectedFarmFilter] = useState<string>(defaultFarmFilter);
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  useEffect(() => {
+    setSelectedFarmFilter(defaultFarmFilter);
+  }, [defaultFarmFilter]);
 
   // Notifications
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -220,14 +232,15 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Scoped Employees according to Farm Manager farm or PM
+  // Accessible farms for dropdown filter
+  const accessibleFarms = useMemo(() => {
+    return getAccessibleFarms(userProfile, farms);
+  }, [userProfile, farms]);
+
+  // Scoped Employees according to assigned farms / All Farms scope
   const scopedEmployees = useMemo(() => {
-    return employees.filter((emp) => {
-      if (isPM) return true;
-      if (userFarmId) return emp.farm === userFarmId;
-      return true;
-    });
-  }, [employees, isPM, userFarmId]);
+    return employees.filter((emp) => canAccessFarm(userProfile, emp.farm));
+  }, [employees, userProfile]);
 
   // Autocomplete suggestions in Wizard
   const matchingEmployees = useMemo(() => {
@@ -428,6 +441,10 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
 
   // Open Add Wizard
   const handleOpenAddWizard = () => {
+    if (!canAdd) {
+      showToast('Permission Denied: You do not have permission to add Annual Leave Encashment.', 'error');
+      return;
+    }
     setSelectedEmp(null);
     setEmpSearchInput('');
     setEncashDaysInput('');
@@ -516,9 +533,14 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
       return;
     }
 
+    if (!canAdd) {
+      setWizardError('Permission Denied: You do not have permission to add Annual Leave Encashment.');
+      return;
+    }
+
     // Verify farm access
-    if (!isPM && userFarmId && selectedEmp.farm !== userFarmId) {
-      setWizardError(`Permission Denied: You can only encash leaves for employees of your assigned farm (${userFarmId}).`);
+    if (!canAccessFarm(userProfile, selectedEmp.farm)) {
+      setWizardError('Permission Denied: You can only encash leaves for employees within your assigned farm(s).');
       return;
     }
 
@@ -656,7 +678,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
       showToast(`Permission Denied: You cannot delete encashment records for other farms.`, 'error');
       return;
     }
-    if (!canDeleteGeneral && !isPM) {
+    if (!canDeleteGeneral) {
       showToast(`Permission Denied: Your role does not have delete privileges for Annual Leave Encashment.`, 'error');
       return;
     }
@@ -666,6 +688,11 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
   // Confirm Delete Encashment & Restore Balance
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
+    if (!canDeleteGeneral || !canAccessFarm(userProfile, deleteTarget.farmId || deleteTarget.farm)) {
+      showToast('Permission Denied: You are not authorized to delete this encashment record.', 'error');
+      setDeleteTarget(null);
+      return;
+    }
 
     try {
       setIsDeleting(true);
@@ -726,7 +753,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
   const filteredRecords = useMemo(() => {
     return encashmentRecords.filter((rec) => {
       // 1. Farm Scope check
-      if (!isPM && userFarmId && rec.farmId !== userFarmId && rec.farm !== userFarmId) {
+      if (!canAccessFarm(userProfile, rec.farmId || rec.farm)) {
         return false;
       }
       if (selectedFarmFilter !== 'ALL' && rec.farmId !== selectedFarmFilter && rec.farm !== selectedFarmFilter) {
@@ -752,7 +779,19 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
 
       return true;
     });
-  }, [encashmentRecords, isPM, userFarmId, selectedFarmFilter, selectedFYFilter, searchQuery]);
+  }, [encashmentRecords, userProfile, selectedFarmFilter, selectedFYFilter, searchQuery]);
+
+  if (!canView) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-md mx-auto space-y-3">
+        <ShieldAlert className="w-10 h-10 text-amber-500 mx-auto" />
+        <h3 className="text-base font-bold text-slate-900">Access Restricted</h3>
+        <p className="text-xs text-slate-500">
+          You do not have permission to view Annual Leave Encashment records. Please contact your system administrator.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-in fade-in duration-150">
@@ -834,8 +873,8 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
             </select>
           </div>
 
-          {/* Farm Filter (For Production Manager) */}
-          {isPM && (
+          {/* Farm Filter (All Farms or Multi-Farm Scope) */}
+          {(effectiveAllFarms || accessibleFarms.length > 1) && (
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
               <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span className="text-slate-500 font-medium">Farm:</span>
@@ -844,8 +883,8 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
                 onChange={(e) => setSelectedFarmFilter(e.target.value)}
                 className="bg-transparent font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
               >
-                <option value="ALL">All Farms</option>
-                {farms.map((farm) => (
+                <option value="ALL">{effectiveAllFarms ? 'All Farms' : 'All Assigned Farms'}</option>
+                {accessibleFarms.map((farm) => (
                   <option key={farm.farmId} value={farm.farmId}>
                     {farm.farmName || farm.farmId}
                   </option>
@@ -854,8 +893,8 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
             </div>
           )}
 
-          {/* Farm Manager Scope Indicator */}
-          {!isPM && userFarmId && (
+          {/* Single-Farm Scope Indicator */}
+          {!effectiveAllFarms && assignedFarmIds.length === 1 && userFarmId && (
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 font-medium">
               <Building2 className="w-3.5 h-3.5 text-blue-600" />
               <span>Assigned Farm: <strong className="font-bold">{userFarmId}</strong></span>
@@ -925,8 +964,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
                   const empBalance = getAuthoritativeALRemainingBalance(rec.employeeId, rec.financialYearId);
                   const encDays = rec.encashedDays ?? rec.annualLeaveEncash ?? 0;
                   const canDeleteRecord =
-                    (isPM || (canDeleteGeneral && canAccessFarm(userProfile, rec.farmId || rec.farm))) &&
-                    userProfile?.role !== 'Office Clerk';
+                    canDeleteGeneral && canAccessFarm(userProfile, rec.farmId || rec.farm);
 
                   return (
                     <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">

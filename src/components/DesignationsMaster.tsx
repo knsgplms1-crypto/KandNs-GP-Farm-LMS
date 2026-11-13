@@ -31,8 +31,9 @@ import {
 
 export const DesignationsMaster: React.FC = () => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
   const canManageDesignations = hasPermission(userProfile, 'designations', 'manage');
+  const canViewDesignations = hasPermission(userProfile, 'designations', 'view') || canManageDesignations;
+  const isPM = canManageDesignations;
 
   const [designations, setDesignations] = useState<Designation[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -304,13 +305,13 @@ export const DesignationsMaster: React.FC = () => {
   const inactiveCount = designations.filter((d) => d.status === 'Inactive').length;
   const totalStaffCount = employees.length;
 
-  if (!isPM) {
+  if (!canViewDesignations) {
     return (
       <div className="p-8 text-center bg-white border border-slate-200 rounded-2xl max-w-md mx-auto space-y-3 shadow-sm">
         <Shield className="w-10 h-10 text-rose-500 mx-auto" />
         <h2 className="text-base font-bold text-slate-900">Access Denied</h2>
         <p className="text-xs text-slate-500">
-          Designations management is restricted exclusively to the authorized Production Manager.
+          You do not have permission to view or manage Designations.
         </p>
       </div>
     );
@@ -331,13 +332,15 @@ export const DesignationsMaster: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            onClick={handleOpenAddModal}
-            className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Designation</span>
-          </button>
+          {canManageDesignations && (
+            <button
+              onClick={handleOpenAddModal}
+              className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Designation</span>
+            </button>
+          )}
           <button
             onClick={loadData}
             disabled={loading}
@@ -439,7 +442,7 @@ export const DesignationsMaster: React.FC = () => {
                 <th className="px-4 py-3 font-semibold">Designation Name</th>
                 <th className="px-4 py-3 font-semibold">Assigned Staff</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
-                <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                {canManageDesignations && <th className="px-4 py-3 font-semibold text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -485,51 +488,65 @@ export const DesignationsMaster: React.FC = () => {
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStatus(d)}
-                          title={`Click to set status to ${d.status === 'Active' ? 'Inactive' : 'Active'}`}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
-                            d.status === 'Active'
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                              : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
-                          }`}
-                        >
-                          <Power className="w-3 h-3" />
-                          <span>{d.status}</span>
-                        </button>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {/* Edit Action */}
+                        {canManageDesignations ? (
                           <button
                             type="button"
-                            onClick={() => handleOpenEditModal(d)}
-                            title="Edit Designation Name & Status"
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-600 border border-slate-200 transition cursor-pointer"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* Delete Action */}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDeleteModal(d)}
-                            title={
-                              isAssigned
-                                ? 'Designation is in use by employees (inactivate instead)'
-                                : 'Delete Designation'
-                            }
-                            className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                              isAssigned
-                                ? 'bg-slate-50 hover:bg-amber-50 text-slate-400 hover:text-amber-700 border-slate-200'
-                                : 'bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 border-slate-200'
+                            onClick={() => handleToggleStatus(d)}
+                            title={`Click to set status to ${d.status === 'Active' ? 'Inactive' : 'Active'}`}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
+                              d.status === 'Active'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                                : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
                             }`}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Power className="w-3 h-3" />
+                            <span>{d.status}</span>
                           </button>
-                        </div>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
+                              d.status === 'Active'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : 'bg-slate-100 border-slate-200 text-slate-500'
+                            }`}
+                          >
+                            <span>{d.status}</span>
+                          </span>
+                        )}
                       </td>
+                      {canManageDesignations && (
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {/* Edit Action */}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(d)}
+                              title="Edit Designation Name & Status"
+                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-600 border border-slate-200 transition cursor-pointer"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+
+                            {/* Delete Action */}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDeleteModal(d)}
+                              title={
+                                isAssigned
+                                  ? 'Designation is in use by employees (inactivate instead)'
+                                  : 'Delete Designation'
+                              }
+                              className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                                isAssigned
+                                  ? 'bg-slate-50 hover:bg-amber-50 text-slate-400 hover:text-amber-700 border-slate-200'
+                                  : 'bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 border-slate-200'
+                              }`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

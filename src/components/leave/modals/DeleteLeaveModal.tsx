@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
+import { hasPermission, canAccessFarm } from '../../../utils/permissionUtils';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, EmployeeQuota, LeaveClosure, CarryForwardRecord, EmployeeQuotaSetup, Employee } from '../../../types';
 import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { formatDateRange } from '../../../utils/dateUtils';
@@ -24,6 +25,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
   onSuccess,
 }) => {
   const { userProfile } = useAuth();
+  const canDeleteLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'delete') : true;
   const [extensions, setExtensions] = useState<LeaveExtension[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
@@ -92,6 +94,15 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
 
   const handleConfirmDelete = async () => {
     if (loading) return;
+    if (!canDeleteLeaves) {
+      setError('Permission denied: you do not have permission to delete leave records.');
+      return;
+    }
+    const targetFarmId = 'farmId' in record ? record.farmId : record.farm;
+    if (userProfile && !canAccessFarm(userProfile, targetFarmId)) {
+      setError(`Access denied: you do not have farm-level access to delete leave records for Farm "${targetFarmId}".`);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {

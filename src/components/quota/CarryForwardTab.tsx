@@ -5,6 +5,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
+import { useAuth } from '../../context/AuthContext';
+import { hasPermission, canAccessFarm, hasAllFarmsAccess } from '../../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
@@ -145,8 +147,12 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   onRefreshData,
   onUpdateCarryForward,
 }) => {
+  const { userProfile } = useAuth();
+  const canProcessCarryForward = userProfile ? hasPermission(userProfile, 'quotas', 'carry_forward') : !isGuest;
+  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+
   // Wizard steps: 1: Select FYs & Employees, 2: Review Amounts, 3: Summary & Confirm, 4: History View
-  const [activeView, setActiveView] = useState<'wizard' | 'history'>('wizard');
+  const [activeView, setActiveView] = useState<'wizard' | 'history'>(canProcessCarryForward ? 'wizard' : 'history');
   const [wizardStep, setWizardStep] = useState<number>(1);
 
   // Target FY and Source FY calculated chronologically and strictly per specifications
@@ -228,7 +234,9 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     return employees
       .filter((emp) => {
         if ((emp.employmentStatus as string) === 'Inactive') return false;
-        if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
+        if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
+          return false;
+        }
         return hasEmployeePendingCarryForward({
           employee: emp,
           sourceFYId,
@@ -239,7 +247,15 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         });
       })
       .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
-  }, [employees, isPM, userFarmId, sourceFYId, targetFYId, eligibleLeaveTypes, carryForwardRecords, quotas]);
+  }, [employees, userProfile, isPM, userFarmId, sourceFYId, targetFYId, eligibleLeaveTypes, carryForwardRecords, quotas]);
+
+  const scopedCarryForwardRecords = useMemo(() => {
+    if (effectiveAllFarms) return carryForwardRecords;
+    const accessibleIds = new Set(employees.filter((e) => !userProfile || canAccessFarm(userProfile, e.farm)).map((e) => e.employeeId));
+    return carryForwardRecords.filter(
+      (r) => (userProfile ? canAccessFarm(userProfile, r.farmId) : !userFarmId || r.farmId === userFarmId) || accessibleIds.has(r.employeeId)
+    );
+  }, [carryForwardRecords, effectiveAllFarms, employees, userProfile, userFarmId]);
 
   // Dynamically filter matching employees by complete or partial ID or Name (case-insensitive)
   const matchingEmployees = useMemo(() => {
@@ -363,6 +379,13 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   // Confirmation & Save
   const handleConfirmAndProcess = async () => {
     if (itemsToProcess.length === 0) return;
+    if (!canProcessCarryForward || (userProfile && itemsToProcess.some((item) => !canAccessFarm(userProfile, item.employee.farm)))) {
+      setNotification({
+        type: 'error',
+        text: 'Permission Denied: You do not have carry-forward privileges for one or more selected employees.',
+      });
+      return;
+    }
     setSaving(true);
     setNotification(null);
 
@@ -484,15 +507,17 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveView('wizard')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-              activeView === 'wizard' ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            Carry Forward Wizard
-          </button>
+          {canProcessCarryForward && (
+            <button
+              type="button"
+              onClick={() => setActiveView('wizard')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                activeView === 'wizard' ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              Carry Forward Wizard
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveView('history')}
@@ -501,7 +526,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
             }`}
           >
             <History className="w-3.5 h-3.5" />
-            <span>Processed Records ({carryForwardRecords.filter((r) => r.newFinancialYearId === targetFYId).length})</span>
+            <span>Processed Records ({scopedCarryForwardRecords.filter((r) => r.newFinancialYearId === targetFYId).length})</span>
           </button>
         </div>
       </div>
@@ -1055,7 +1080,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {carryForwardRecords
+                {scopedCarryForwardRecords
                   .filter((r) => r.newFinancialYearId === targetFYId && r.status === 'Completed')
                   .map((rec) => (
                     <tr key={rec.id} className="hover:bg-slate-50">
@@ -1073,7 +1098,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                     </tr>
                   ))}
 
-                {carryForwardRecords.filter((r) => r.newFinancialYearId === targetFYId && r.status === 'Completed').length === 0 && (
+                {scopedCarryForwardRecords.filter((r) => r.newFinancialYearId === targetFYId && r.status === 'Completed').length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-8 text-center text-slate-400">
                       No carry-forward records executed for {targetFYId} yet.

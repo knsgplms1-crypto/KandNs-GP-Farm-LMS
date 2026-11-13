@@ -4,6 +4,14 @@ import {
   WriteBatch,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
+import { useAuth } from '../../context/AuthContext';
+import {
+  hasPermission,
+  hasAllFarmsAccess,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+  canAccessFarm,
+} from '../../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
@@ -92,8 +100,18 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   initialStep,
   onClose,
 }) => {
+  const { userProfile } = useAuth();
+  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const accessibleFarms = useMemo(
+    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
+    [userProfile, farms]
+  );
+  const canSetupQuota = userProfile ? hasPermission(userProfile, 'quotas', 'setup') : !isGuest;
+
   // Wizard active state: false = main Employee Quota Setup table view; true = dedicated wizard page
-  const [isWizardActive, setIsWizardActive] = useState<boolean>(Boolean(preselectedEmpId));
+  const [isWizardActive, setIsWizardActive] = useState<boolean>(Boolean(preselectedEmpId && canSetupQuota));
 
   // Reset Quota Modal State
   const [resetModalOpen, setResetModalOpen] = useState<boolean>(false);
@@ -103,9 +121,13 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const [wizardFYId, setWizardFYId] = useState<string>(selectedFYId || financialYears[0]?.id || 'FY-2026-27');
   const [selectedEmpId, setSelectedEmpId] = useState<string>(preselectedEmpId || '');
   const [empSearch, setEmpSearch] = useState<string>('');
-  const [farmFilter, setFarmFilter] = useState<string>(isPM ? 'ALL' : userFarmId || 'ALL');
+  const [farmFilter, setFarmFilter] = useState<string>(defaultFarmFilter);
   const [setupStatusFilter, setSetupStatusFilter] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState<number>(1);
+
+  useEffect(() => {
+    setFarmFilter(defaultFarmFilter);
+  }, [defaultFarmFilter]);
 
   // Card Leave Quotas ONLY for AL, CL, SL
   const [basicQuotas, setBasicQuotas] = useState<Record<string, number>>({});
@@ -329,11 +351,27 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     setStepError(null);
     setValidationWarning(null);
 
+    if (!canSetupQuota) {
+      setValidationWarning({
+        title: 'Permission Denied',
+        message: 'You do not have permission to configure or modify employee leave quotas.',
+      });
+      return;
+    }
+
     const emp = employees.find((e) => e.employeeId === empId);
     if (!emp) {
       setValidationWarning({
         title: 'Quota Setup Not Allowed',
         message: 'Quota setup cannot be performed because the selected employee record could not be found.',
+      });
+      return;
+    }
+
+    if (userProfile && !canAccessFarm(userProfile, emp.farm)) {
+      setValidationWarning({
+        title: 'Farm Scope Restricted',
+        message: `You do not have access to configure quotas for employees in farm "${emp.farm}".`,
       });
       return;
     }
@@ -439,6 +477,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const handleConfirmAndAssignQuota = async () => {
     if (!selectedEmployee) return;
     if (saving) return; // Prevent duplicate submissions
+
+    if (!canSetupQuota || (userProfile && !canAccessFarm(userProfile, selectedEmployee.farm))) {
+      setStepError('Permission Denied: You are not authorized to assign quota for this employee.');
+      return;
+    }
 
     if (!validateQuotaInputs()) return;
 
@@ -635,10 +678,12 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const baseEmployees = useMemo(() => {
     return employees.filter((emp) => {
       if ((emp.employmentStatus as string) === 'Inactive') return false;
-      if (!isPM && userFarmId && emp.farm !== userFarmId) return false;
+      if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
+        return false;
+      }
       return true;
     });
-  }, [employees, isPM, userFarmId]);
+  }, [employees, userProfile, isPM, userFarmId]);
 
   // Enriched staff objects with status, carry-forward, and quotas
   const enrichedEmployees = useMemo(() => {
@@ -860,7 +905,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Financial Year Selector */}
-              <div className={isPM ? '' : 'md:col-span-2'}>
+              <div className={(effectiveAllFarms || accessibleFarms.length > 1) ? '' : 'md:col-span-2'}>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   Select Financial Year <span className="text-rose-500">*</span>
                 </label>
@@ -881,7 +926,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               </div>
 
               {/* Farm Filter */}
-              {isPM && (
+              {(effectiveAllFarms || accessibleFarms.length > 1) && (
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Filter Staff by Farm</label>
                   <select
@@ -889,8 +934,8 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                     onChange={(e) => setFarmFilter(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 cursor-pointer"
                   >
-                    <option value="ALL">All Farms</option>
-                    {farms.map((f) => (
+                    <option value="ALL">All Accessible Farms</option>
+                    {accessibleFarms.map((f) => (
                       <option key={f.farmId} value={f.farmId}>
                         {f.farmName} ({f.farmId})
                       </option>
@@ -1175,16 +1220,20 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                               {slQuotaDisplay}
                             </td>
                             <td className="py-2.5 px-3 text-center">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleStartQuotaSetup(emp.employeeId);
-                                }}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer whitespace-nowrap"
-                              >
-                                <span>Quota Setup</span>
-                              </button>
+                              {canSetupQuota && (!userProfile || canAccessFarm(userProfile, emp.farm)) ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleStartQuotaSetup(emp.employeeId);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer whitespace-nowrap"
+                                >
+                                  <span>Quota Setup</span>
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">View Only</span>
+                              )}
                             </td>
                           </tr>
                         );

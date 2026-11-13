@@ -10,6 +10,7 @@ import {
 } from '../constants';
 import { resolveMonthlyOffMetadata } from '../utils/monthlyOffUtils';
 import { withExponentialBackoff, commitChunkedOperations } from '../utils/firestoreUtils';
+import { hasAllFarmsAccess, getUserAssignedFarmIds } from '../utils/permissionUtils';
 
 import { isSystemInitialized } from '../services/authService';
 
@@ -190,12 +191,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           snap = await getDocs(q);
         }
 
-        if (snap.empty) {
-          // If no document matches email, check if a Production Manager profile exists in Users collection
-          q = query(collection(db, 'Users'), where('role', '==', 'Production Manager'), limit(1));
-          snap = await getDocs(q);
-        }
-
         if (!snap.empty) {
           const oldDoc = snap.docs[0];
           const oldId = oldDoc.id;
@@ -205,10 +200,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const isPmRole =
             oldData.role === 'Production Manager' ||
-            oldData.designation === 'Production Manager' ||
             String(oldData.role || '').toLowerCase().trim() === 'production manager' ||
-            String(oldData.designation || '').toLowerCase().trim() === 'production manager' ||
-            ['knsgplms1@gmail.com', 'sajjadahmad@lms.com'].includes(userEmail);
+            (!oldData.role && (
+              oldData.designation === 'Production Manager' ||
+              String(oldData.designation || '').toLowerCase().trim() === 'production manager' ||
+              ['knsgplms1@gmail.com', 'sajjadahmad@lms.com'].includes(userEmail)
+            ));
+
+          const cleanMigratedFarmIds = Array.isArray(oldData.assignedFarmIds)
+            ? oldData.assignedFarmIds.map((f: any) => String(f || '').trim()).filter(Boolean)
+            : [];
 
           const migratedProfile = {
             ...oldData,
@@ -220,6 +221,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             recoveryEmail: oldData.recoveryEmail || userEmail,
             role: isPmRole ? 'Production Manager' : (oldData.role || 'Office Clerk'),
             assignedFarmId: isPmRole ? '' : (oldData.assignedFarmId || oldData.farmId || ''),
+            assignedFarmIds: isPmRole ? [] : cleanMigratedFarmIds,
             farmId: isPmRole ? '' : (oldData.farmId || oldData.assignedFarmId || ''),
             farmName: isPmRole ? 'Company-wide (All Farms)' : (oldData.farmName || ''),
             designation: isPmRole ? 'Production Manager' : (oldData.designation || oldData.role || ''),
@@ -244,29 +246,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           userDoc = await getDoc(userDocRef);
         } else {
-          // If no user profile exists in Firestore at all, auto-bootstrap the initial Production Manager profile
-          console.log(`[AUTH DEBUG] Initializing default Production Manager profile for Users/${uid}...`);
-          const defaultPmProfile = {
-            userId: uid,
-            uid: uid,
-            fullName: auth.currentUser.displayName || 'Sajjad Ahmad',
-            name: auth.currentUser.displayName || 'Sajjad Ahmad',
-            email: userEmail,
-            recoveryEmail: userEmail,
-            role: 'Production Manager',
-            assignedFarmId: '',
-            farmId: '',
-            farmName: 'Company-wide (All Farms)',
-            designation: 'Production Manager',
-            accountStatus: 'Active',
-            status: 'Active',
-            createdBy: 'First Admin Self-Registration',
-            createdDate: new Date().toISOString(),
-            createdAt: new Date().toISOString(),
-            lastUpdated: new Date().toISOString(),
-          };
-          await setDoc(doc(db, 'Users', uid), defaultPmProfile);
-          userDoc = await getDoc(userDocRef);
+          // Only auto-bootstrap the initial Production Manager profile if NO Users exist in Firestore at all
+          const anyUsersSnap = await getDocs(query(collection(db, 'Users'), limit(1)));
+          if (anyUsersSnap.empty) {
+            console.log(`[AUTH DEBUG] Initializing default Production Manager profile for Users/${uid}...`);
+            const defaultPmProfile = {
+              userId: uid,
+              uid: uid,
+              fullName: auth.currentUser.displayName || 'Sajjad Ahmad',
+              name: auth.currentUser.displayName || 'Sajjad Ahmad',
+              email: userEmail,
+              recoveryEmail: userEmail,
+              role: 'Production Manager',
+              farmScope: 'ALL',
+              assignedFarmId: '',
+              assignedFarmIds: [],
+              farmId: '',
+              farmName: 'Company-wide (All Farms)',
+              designation: 'Production Manager',
+              accountStatus: 'Active',
+              status: 'Active',
+              createdBy: 'First Admin Self-Registration',
+              createdDate: new Date().toISOString(),
+              createdAt: new Date().toISOString(),
+              lastUpdated: new Date().toISOString(),
+            };
+            await setDoc(doc(db, 'Users', uid), defaultPmProfile);
+            userDoc = await getDoc(userDocRef);
+          }
         }
       }
 
@@ -282,21 +289,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const profile = userDoc.data() as any;
       const userEmail = (auth.currentUser?.email || profile.email || '').trim().toLowerCase();
 
-      // Check if this document represents the Production Manager account
+      // Check if this document represents a Production Manager account
       const isPmAccount =
         profile.role === 'Production Manager' ||
-        profile.designation === 'Production Manager' ||
         String(profile.role || '').toLowerCase().trim() === 'production manager' ||
-        String(profile.designation || '').toLowerCase().trim() === 'production manager' ||
-        ['knsgplms1@gmail.com', 'sajjadahmad@lms.com'].includes(userEmail) ||
-        profile.createdBy === 'First Admin Self-Registration';
+        profile.createdBy === 'First Admin Self-Registration' ||
+        (!profile.role && (
+          profile.designation === 'Production Manager' ||
+          String(profile.designation || '').toLowerCase().trim() === 'production manager' ||
+          ['knsgplms1@gmail.com', 'sajjadahmad@lms.com'].includes(userEmail)
+        ));
 
       // Persist canonical "Production Manager" role into Firestore if needed
       if (isPmAccount && profile.role !== 'Production Manager') {
         console.log(`[AUTH DEBUG] Correcting role for Users/${uid} to "Production Manager"...`);
         profile.role = 'Production Manager';
         profile.designation = 'Production Manager';
+        profile.farmScope = 'ALL';
         profile.assignedFarmId = '';
+        profile.assignedFarmIds = [];
         profile.farmId = '';
         profile.farmName = 'Company-wide (All Farms)';
         try {
@@ -313,6 +324,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
+      // Normalize assignedFarmIds (strip empty strings from legacy records)
+      const normalizedAssignedFarmIds = getUserAssignedFarmIds(profile);
+      profile.assignedFarmIds = normalizedAssignedFarmIds;
+      if (profile.role !== 'Production Manager' && profile.role !== 'Administrator') {
+        profile.farmScope = 'SELECTED';
+        if (!profile.assignedFarmId && normalizedAssignedFarmIds.length > 0) {
+          profile.assignedFarmId = normalizedAssignedFarmIds[0];
+          profile.farmId = normalizedAssignedFarmIds[0];
+        }
+      }
+
       const userStatus = profile.accountStatus || profile.status || 'Active';
       const userRole = (profile.role || 'Office Clerk') as SystemRole;
       const userFarmId = profile.assignedFarmId || profile.farmId || '';
@@ -324,6 +346,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.log(`[AUTH DEBUG] RETRIEVED ROLE: "${userRole}"`);
       console.log(`[AUTH DEBUG] RETRIEVED STATUS: "${userStatus}"`);
       console.log(`[AUTH DEBUG] FARM ID: "${userFarmId}"`);
+      console.log(`[AUTH DEBUG] FARM IDS: ${JSON.stringify(normalizedAssignedFarmIds)}`);
       console.log(`[AUTH DEBUG] IS PRODUCTION MANAGER: ${userRole === 'Production Manager'}`);
       console.log(`[AUTH DEBUG] AUTHORIZATION RESULT: ${userStatus === 'Inactive' ? 'DENIED (Inactive)' : 'SUCCESS'}`);
 
@@ -337,16 +360,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUserProfile(profile);
       setAuthError(null);
 
-      // If user has an assigned farm, fetch farm details
-      if (userFarmId) {
+      // If user has specific assigned farm(s), fetch primary farm details
+      const primarySpecificFarmId = !hasAllFarmsAccess(profile) ? (normalizedAssignedFarmIds[0] || '') : '';
+      if (primarySpecificFarmId) {
         try {
-          const farmDoc = await getDoc(doc(db, 'Farms', userFarmId));
+          const farmDoc = await getDoc(doc(db, 'Farms', primarySpecificFarmId));
           if (farmDoc.exists()) {
             setAssignedFarm(farmDoc.data() as Farm);
+          } else {
+            setAssignedFarm(null);
           }
         } catch {
-          // Keep farm ID without metadata if read error
+          setAssignedFarm(null);
         }
+      } else {
+        setAssignedFarm(null);
       }
     } catch (err: any) {
       console.warn('[AUTH DEBUG] Failed to load user profile (may be offline):', err);

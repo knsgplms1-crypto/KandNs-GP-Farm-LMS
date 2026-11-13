@@ -10,6 +10,7 @@ import {
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { IslamicHolidayEvent, IslamicHolidayKey, LeaveType } from '../../types';
+import { hasPermission } from '../../utils/permissionUtils';
 import {
   ISLAMIC_HOLIDAY_KEYS,
   HOLIDAY_KEY_DEFAULTS,
@@ -40,7 +41,7 @@ import {
 
 export const IslamicHolidayEventsSubmodule: React.FC = () => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
+  const canManageIslamicHolidays = hasPermission(userProfile, 'leaves', 'manage_islamic_holidays');
 
   // Master Data
   const [events, setEvents] = useState<IslamicHolidayEvent[]>([]);
@@ -107,12 +108,12 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
       const syncResult = await ensureCurrentHijriYearEventsInitialized({
         existingEvents: evList,
         leaveTypes: ltList,
-        isProductionManager: isPM,
+        isProductionManager: canManageIslamicHolidays,
         userFullName: userProfile?.fullName,
       });
 
-      // If new cards were persisted in Firestore by PM, reload fresh docs
-      if (syncResult.newlyInitializedCount > 0 && isPM) {
+      // If new cards were persisted in Firestore by authorized user, reload fresh docs
+      if (syncResult.newlyInitializedCount > 0 && canManageIslamicHolidays) {
         const freshSnap = await getDocs(collection(db, 'IslamicHolidayEvents'));
         evList = freshSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
       } else {
@@ -130,7 +131,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [isPM]);
+  }, [canManageIslamicHolidays]);
 
   // Active Islamic Leave Types defined in Leave Types module
   const activeIslamicLeaveTypes = useMemo(() => {
@@ -307,8 +308,8 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
   // Save Event to Firestore
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isPM) {
-      setModalError('Only Production Managers can configure Islamic Holiday Events.');
+    if (!canManageIslamicHolidays) {
+      setModalError('You do not have permission to configure Islamic Holiday Events.');
       return;
     }
 
@@ -453,7 +454,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
             )}
           </div>
 
-          {isPM && (
+          {canManageIslamicHolidays && (
             <button
               type="button"
               onClick={() => handleOpenEdit(ev, hYearLabel)}

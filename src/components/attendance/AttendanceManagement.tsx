@@ -8,7 +8,13 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { hasPermission, canAccessFarm } from '../../utils/permissionUtils';
+import {
+  hasPermission,
+  canAccessFarm,
+  hasAllFarmsAccess,
+  getUserAssignedFarmIds,
+  getAccessibleFarms,
+} from '../../utils/permissionUtils';
 import {
   Employee,
   FinancialYear,
@@ -67,8 +73,10 @@ let activeTier2Promise: Promise<void> | null = null;
 
 export const AttendanceManagement: React.FC = () => {
   const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
-  const currentUserKey = `${userProfile?.uid || ''}_${userProfile?.role || ''}_${userProfile?.assignedFarmId || ''}`;
+  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
+  const assignedFarmIds = getUserAssignedFarmIds(userProfile);
+  const assignedFarmsKey = assignedFarmIds.join(',');
+  const currentUserKey = `${userProfile?.uid || ''}_${userProfile?.role || ''}_${userProfile?.farmScope || ''}_${assignedFarmsKey}`;
 
   // Check if existing cache is fresh and valid for the current user
   const hasValidCache = Boolean(
@@ -170,12 +178,12 @@ export const AttendanceManagement: React.FC = () => {
         const setupList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
 
         let rList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-        if (!isPM) {
+        if (!effectiveAllFarms) {
           rList = rList.filter((r) => canAccessFarm(userProfile, r.farmId));
         }
 
         let tList = txnSnap.docs.map((d) => d.data() as CombinedLeaveTransaction);
-        if (!isPM) {
+        if (!effectiveAllFarms) {
           tList = tList.filter((t) => canAccessFarm(userProfile, t.farm));
         }
 
@@ -245,16 +253,13 @@ export const AttendanceManagement: React.FC = () => {
 
       // 1. Employees
       let eList = empSnap.docs.map((d) => d.data() as Employee);
-      if (!isPM) {
+      if (!effectiveAllFarms) {
         eList = eList.filter((e) => canAccessFarm(userProfile, e.farm));
       }
       setEmployees(eList);
 
       // 2. Farms
-      let fList = farmSnap.docs.map((d) => d.data() as Farm);
-      if (!isPM) {
-        fList = fList.filter((f) => canAccessFarm(userProfile, f.farmId));
-      }
+      const fList = getAccessibleFarms(userProfile, farmSnap.docs.map((d) => d.data() as Farm));
       setFarms(fList);
 
       // 3. Financial Years
@@ -263,7 +268,7 @@ export const AttendanceManagement: React.FC = () => {
 
       // 4. Attendance Records
       let aList = attSnap.docs.map((d) => d.data() as AttendanceRecord);
-      if (!isPM) {
+      if (!effectiveAllFarms) {
         aList = aList.filter((a) => canAccessFarm(userProfile, a.farmId));
       }
       setAttendanceRecords(aList);
@@ -304,7 +309,13 @@ export const AttendanceManagement: React.FC = () => {
 
   useEffect(() => {
     fetchTier1Data();
-  }, [userProfile?.uid, userProfile?.role, userProfile?.assignedFarmId]);
+  }, [userProfile?.uid, userProfile?.role, userProfile?.farmScope, assignedFarmsKey]);
+
+  useEffect(() => {
+    if (activeTab === 'settings' && !canManageSettings) {
+      setActiveTab('dashboard');
+    }
+  }, [activeTab, canManageSettings]);
 
   // Current Financial Year ID determined dynamically from current date (1 July - 30 June)
   const currentFYId = useMemo(() => {
@@ -313,6 +324,18 @@ export const AttendanceManagement: React.FC = () => {
 
   // Persistence handler for Attendance Record
   const handleSaveAttendanceRecord = async (record: AttendanceRecord) => {
+    const isExisting = attendanceRecords.some((r) => r.id === record.id);
+    if (!canAccessFarm(userProfile, record.farmId)) {
+      throw new Error('Permission Denied: You cannot modify attendance records outside your assigned farm(s).');
+    }
+    if (isExisting) {
+      if (!canEdit && !canFinalize) {
+        throw new Error('Permission Denied: You do not have permission to edit or finalize attendance records.');
+      }
+    } else if (!canCreate) {
+      throw new Error('Permission Denied: You do not have permission to create attendance records.');
+    }
+
     const docRef = doc(db, 'AttendanceRecords', record.id);
     await setDoc(docRef, record, { merge: true });
 
@@ -331,6 +354,14 @@ export const AttendanceManagement: React.FC = () => {
 
   // Delete handler for Attendance Record
   const handleDeleteAttendanceRecord = async (recordId: string) => {
+    const targetRecord = attendanceRecords.find((r) => r.id === recordId);
+    if (!canDelete) {
+      throw new Error('Permission Denied: You do not have permission to delete attendance records.');
+    }
+    if (targetRecord && !canAccessFarm(userProfile, targetRecord.farmId)) {
+      throw new Error('Permission Denied: You cannot delete attendance records outside your assigned farm(s).');
+    }
+
     const docRef = doc(db, 'AttendanceRecords', recordId);
     await deleteDoc(docRef);
 
@@ -367,6 +398,7 @@ export const AttendanceManagement: React.FC = () => {
 
   // Launcher wizard directly from Dashboard
   const handleOpenCreateWizard = (fyId: string, month: string) => {
+    if (!canCreate) return;
     setInitialWizardTrigger({ fyId, month });
     setActiveTab('create_view');
   };
@@ -426,18 +458,20 @@ export const AttendanceManagement: React.FC = () => {
             <span>Attendance Records</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-              activeTab === 'settings'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Attendance Settings</span>
-          </button>
+          {canManageSettings && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+                activeTab === 'settings'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              <span>Attendance Settings</span>
+            </button>
+          )}
         </div>
 
         {/* Refresh button */}
@@ -468,6 +502,8 @@ export const AttendanceManagement: React.FC = () => {
           financialYears={financialYears}
           attendanceRecords={attendanceRecords}
           currentFYId={currentFYId}
+          canCreate={canCreate}
+          isAllFarms={effectiveAllFarms}
           onNavigateToTab={handleDashboardNavigate}
           onOpenCreateWizard={handleOpenCreateWizard}
         />
@@ -516,7 +552,7 @@ export const AttendanceManagement: React.FC = () => {
       )}
 
       {/* TAB 3: ATTENDANCE SETTINGS */}
-      {activeTab === 'settings' && (
+      {activeTab === 'settings' && canManageSettings && (
         <AttendanceSettingsSubmodule
           currentColors={cardColors}
           onSettingsSaved={(newColors) => {

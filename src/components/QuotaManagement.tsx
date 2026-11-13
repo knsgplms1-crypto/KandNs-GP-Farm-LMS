@@ -7,7 +7,13 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { canAccessFarm } from '../utils/permissionUtils';
+import {
+  canAccessFarm,
+  hasAllFarmsAccess,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+  hasPermission,
+} from '../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
@@ -53,8 +59,17 @@ export const QuotaManagement: React.FC = () => {
   const { userProfile } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;
-  const userFarmId = userProfile?.assignedFarmId || '';
+  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
+  const assignedFarmIds = getUserAssignedFarmIds(userProfile);
+  const userFarmId = assignedFarmIds[0] || '';
   const userName = userProfile?.fullName || 'System User';
+
+  const canViewQuotas = hasPermission(userProfile, 'quotas', 'view');
+  const canSetupQuota = hasPermission(userProfile, 'quotas', 'setup');
+  const canAdjustQuota = hasPermission(userProfile, 'quotas', 'adjust');
+  const canCarryForward = hasPermission(userProfile, 'quotas', 'carry_forward');
+  const canManageFY = hasPermission(userProfile, 'quotas', 'manage_fy');
+  const canAccessAnyQuotaTab = canViewQuotas || canSetupQuota || canAdjustQuota || canCarryForward || canManageFY;
 
   // EXACT 4 Modules in exact order
   const [activeTab, setActiveTab] = useState<
@@ -314,7 +329,7 @@ export const QuotaManagement: React.FC = () => {
 
       // Parallel query execution
       if (hasValidStaticCache && staticMasterCache) {
-        setFarms(staticMasterCache.farms);
+        setFarms(getAccessibleFarms(userProfile, staticMasterCache.farms));
         setDesignations(staticMasterCache.designations);
         setLeaveTypes(staticMasterCache.leaveTypes);
 
@@ -329,10 +344,11 @@ export const QuotaManagement: React.FC = () => {
 
         let empList = empSnap.docs.map((d) => d.data() as Employee);
         empList = empList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
-        if (!isPM) {
+        if (!effectiveAllFarms) {
           empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
         }
         setEmployees(empList);
+        const accessibleEmpIds = new Set(empList.map((e) => e.employeeId));
 
         let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
         if (fyList.length === 0) {
@@ -350,13 +366,28 @@ export const QuotaManagement: React.FC = () => {
           setSelectedFYId(currentFY.id);
         }
 
-        const recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
+        let recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
+        if (!effectiveAllFarms) {
+          recList = recList.filter(
+            (r) => canAccessFarm(userProfile, r.farmId) || accessibleEmpIds.has(r.employeeId)
+          );
+        }
         setLeaveRecords(recList);
 
-        const setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
+        let setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
+        if (!effectiveAllFarms) {
+          setupsList = setupsList.filter(
+            (s) => canAccessFarm(userProfile, s.farmId) || accessibleEmpIds.has(s.employeeId)
+          );
+        }
         setQuotaSetups(setupsList);
 
-        const qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+        let qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+        if (!effectiveAllFarms) {
+          qList = qList.filter(
+            (q) => canAccessFarm(userProfile, q.farmId) || accessibleEmpIds.has(q.employeeId)
+          );
+        }
         const reconciledQuotas = reconcileEmployeeQuotasList({
           quotas: qList,
           employees: empList,
@@ -367,7 +398,13 @@ export const QuotaManagement: React.FC = () => {
         });
         setQuotas(reconciledQuotas);
 
-        setCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
+        let cfList = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
+        if (!effectiveAllFarms) {
+          cfList = cfList.filter(
+            (cf) => canAccessFarm(userProfile, cf.farmId) || accessibleEmpIds.has(cf.employeeId)
+          );
+        }
+        setCarryForwardRecords(cfList);
       } else {
         // Fetch all 9 collections in parallel
         const [
@@ -393,7 +430,7 @@ export const QuotaManagement: React.FC = () => {
         ]);
 
         const farmList = farmSnap.docs.map((d) => d.data() as Farm);
-        setFarms(farmList);
+        setFarms(getAccessibleFarms(userProfile, farmList));
 
         const desigList = desigSnap.docs.map((d) => d.data() as Designation);
         setDesignations(desigList);
@@ -413,10 +450,11 @@ export const QuotaManagement: React.FC = () => {
 
         let empList = empSnap.docs.map((d) => d.data() as Employee);
         empList = empList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
-        if (!isPM) {
+        if (!effectiveAllFarms) {
           empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
         }
         setEmployees(empList);
+        const accessibleEmpIds = new Set(empList.map((e) => e.employeeId));
 
         let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
         if (fyList.length === 0) {
@@ -434,13 +472,28 @@ export const QuotaManagement: React.FC = () => {
           setSelectedFYId(currentFY.id);
         }
 
-        const recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
+        let recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
+        if (!effectiveAllFarms) {
+          recList = recList.filter(
+            (r) => canAccessFarm(userProfile, r.farmId) || accessibleEmpIds.has(r.employeeId)
+          );
+        }
         setLeaveRecords(recList);
 
-        const setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
+        let setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
+        if (!effectiveAllFarms) {
+          setupsList = setupsList.filter(
+            (s) => canAccessFarm(userProfile, s.farmId) || accessibleEmpIds.has(s.employeeId)
+          );
+        }
         setQuotaSetups(setupsList);
 
-        const qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+        let qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
+        if (!effectiveAllFarms) {
+          qList = qList.filter(
+            (q) => canAccessFarm(userProfile, q.farmId) || accessibleEmpIds.has(q.employeeId)
+          );
+        }
         const reconciledQuotas = reconcileEmployeeQuotasList({
           quotas: qList,
           employees: empList,
@@ -451,7 +504,13 @@ export const QuotaManagement: React.FC = () => {
         });
         setQuotas(reconciledQuotas);
 
-        setCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
+        let cfList = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
+        if (!effectiveAllFarms) {
+          cfList = cfList.filter(
+            (cf) => canAccessFarm(userProfile, cf.farmId) || accessibleEmpIds.has(cf.employeeId)
+          );
+        }
+        setCarryForwardRecords(cfList);
       }
     } catch (err: any) {
       console.error('Error loading quota master data:', err);
@@ -465,6 +524,20 @@ export const QuotaManagement: React.FC = () => {
     loadMasterData(false);
   }, [userProfile]);
 
+  useEffect(() => {
+    if (activeTab === 'dashboard' && !canViewQuotas) {
+      if (canSetupQuota || canAdjustQuota) setActiveTab('setup');
+      else if (canCarryForward) setActiveTab('carry_forward');
+      else if (canManageFY) setActiveTab('fy');
+    } else if (activeTab === 'setup' && !canViewQuotas && !canSetupQuota && !canAdjustQuota) {
+      setActiveTab(canViewQuotas ? 'dashboard' : canCarryForward ? 'carry_forward' : 'fy');
+    } else if (activeTab === 'carry_forward' && !canViewQuotas && !canCarryForward) {
+      setActiveTab(canViewQuotas ? 'dashboard' : canSetupQuota ? 'setup' : 'fy');
+    } else if (activeTab === 'fy' && !canViewQuotas && !canManageFY) {
+      setActiveTab(canViewQuotas ? 'dashboard' : canSetupQuota ? 'setup' : 'carry_forward');
+    }
+  }, [activeTab, canViewQuotas, canSetupQuota, canAdjustQuota, canCarryForward, canManageFY]);
+
   const currentFY =
     financialYears.find((f) => f.id === selectedFYId) ||
     financialYears.find((f) => f.status === 'Current') ||
@@ -477,6 +550,18 @@ export const QuotaManagement: React.FC = () => {
       setNavTargetFilter(filterState);
     }
   };
+
+  if (userProfile && !canAccessAnyQuotaTab) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-md mx-auto space-y-3 my-8">
+        <ShieldAlert className="w-10 h-10 text-amber-500 mx-auto" />
+        <h3 className="text-base font-bold text-slate-900">Access Restricted</h3>
+        <p className="text-xs text-slate-500">
+          You do not have permission to access Quota Management. Contact your Production Manager.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -565,65 +650,73 @@ export const QuotaManagement: React.FC = () => {
 
       {/* Exactly 4 Main Modules Navigation Tabs in Exact Order */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200">
-        <button
-          onClick={() => {
-            setActiveTab('dashboard');
-            setNavTargetFilter(null);
-          }}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'dashboard'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <LayoutDashboard className="w-4 h-4" />
-          <span>1. Dashboard</span>
-        </button>
+        {canViewQuotas && (
+          <button
+            onClick={() => {
+              setActiveTab('dashboard');
+              setNavTargetFilter(null);
+            }}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+              activeTab === 'dashboard'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <LayoutDashboard className="w-4 h-4" />
+            <span>1. Dashboard</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => {
-            setActiveTab('setup');
-            setNavTargetFilter(null);
-          }}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'setup'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>2. Employee Quota Setup</span>
-        </button>
+        {(canViewQuotas || canSetupQuota || canAdjustQuota) && (
+          <button
+            onClick={() => {
+              setActiveTab('setup');
+              setNavTargetFilter(null);
+            }}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+              activeTab === 'setup'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>2. Employee Quota Setup</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => {
-            setActiveTab('carry_forward');
-            setNavTargetFilter(null);
-          }}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'carry_forward'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <ArrowRight className="w-4 h-4" />
-          <span>3. Carry Forward</span>
-        </button>
+        {(canViewQuotas || canCarryForward) && (
+          <button
+            onClick={() => {
+              setActiveTab('carry_forward');
+              setNavTargetFilter(null);
+            }}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+              activeTab === 'carry_forward'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <ArrowRight className="w-4 h-4" />
+            <span>3. Carry Forward</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => {
-            setActiveTab('fy');
-            setNavTargetFilter(null);
-          }}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-            activeTab === 'fy'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Calendar className="w-4 h-4" />
-          <span>4. Financial Year Management</span>
-        </button>
+        {(canViewQuotas || canManageFY) && (
+          <button
+            onClick={() => {
+              setActiveTab('fy');
+              setNavTargetFilter(null);
+            }}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+              activeTab === 'fy'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+            <span>4. Financial Year Management</span>
+          </button>
+        )}
       </div>
 
       {/* Subtle Background Refresh Progress Indicator */}
@@ -642,7 +735,7 @@ export const QuotaManagement: React.FC = () => {
       ) : (
         <>
           {/* Module 1: Dashboard */}
-          {activeTab === 'dashboard' && (
+          {activeTab === 'dashboard' && canViewQuotas && (
             <QuotaDashboardTab
               currentFY={currentFY}
               allFYs={financialYears}
@@ -652,12 +745,12 @@ export const QuotaManagement: React.FC = () => {
               quotaSetups={quotaSetups}
               carryForwardRecords={carryForwardRecords}
               onNavigateTab={handleDashboardNavigate}
-              isPM={isPM}
+              isPM={effectiveAllFarms}
             />
           )}
 
           {/* Module 2: Employee Quota Setup */}
-          {activeTab === 'setup' && (
+          {activeTab === 'setup' && (canViewQuotas || canSetupQuota || canAdjustQuota) && (
             <EmployeeQuotaSetupTab
               employees={employees}
               farms={farms}
@@ -670,7 +763,7 @@ export const QuotaManagement: React.FC = () => {
               quotaSetups={quotaSetups}
               carryForwardRecords={carryForwardRecords}
               leaveRecords={leaveRecords}
-              isPM={isPM}
+              isPM={effectiveAllFarms}
               isGuest={isGuest}
               userFarmId={userFarmId}
               userName={userName}
@@ -683,7 +776,7 @@ export const QuotaManagement: React.FC = () => {
           )}
 
           {/* Module 3: Carry Forward Wizard */}
-          {activeTab === 'carry_forward' && (
+          {activeTab === 'carry_forward' && (canViewQuotas || canCarryForward) && (
             <CarryForwardTab
               employees={employees}
               farms={farms}
@@ -692,7 +785,7 @@ export const QuotaManagement: React.FC = () => {
               selectedFYId={selectedFYId}
               quotas={quotas}
               carryForwardRecords={carryForwardRecords}
-              isPM={isPM}
+              isPM={effectiveAllFarms}
               isGuest={isGuest}
               userFarmId={userFarmId}
               userName={userName}
@@ -702,14 +795,14 @@ export const QuotaManagement: React.FC = () => {
           )}
 
           {/* Module 4: Financial Year Management */}
-          {activeTab === 'fy' && (
+          {activeTab === 'fy' && (canViewQuotas || canManageFY) && (
             <FinancialYearTab
               financialYears={financialYears}
               selectedFYId={selectedFYId}
               onSelectFY={setSelectedFYId}
               quotas={quotas}
               leaveRecords={leaveRecords}
-              isPM={isPM}
+              isPM={canManageFY}
               isGuest={isGuest}
               userName={userName}
               onRefreshData={() => loadMasterData(true, true)}

@@ -3,7 +3,14 @@ import * as XLSX from 'xlsx';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch, deleteField } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { hasPermission, canAccessFarm } from '../utils/permissionUtils';
+import {
+  hasPermission,
+  canAccessFarm,
+  hasAllFarmsAccess,
+  getAccessibleFarms,
+  getUserAssignedFarmIds,
+  filterByAccessibleFarm,
+} from '../utils/permissionUtils';
 import {
   Employee,
   Farm,
@@ -125,17 +132,35 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const { userProfile, assignedFarm } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;
+  const canViewEmployees = hasPermission(userProfile, 'employees', 'view');
   const canAddEmployee = hasPermission(userProfile, 'employees', 'add');
   const canEditEmployee = hasPermission(userProfile, 'employees', 'edit');
   const canDeleteEmployee = hasPermission(userProfile, 'employees', 'delete');
   const canTransferEmployee = hasPermission(userProfile, 'employees', 'transfer');
   const canExportEmployees = hasPermission(userProfile, 'employees', 'export');
   const canImportEmployees = hasPermission(userProfile, 'employees', 'import');
-  const userFarmId = userProfile?.assignedFarmId || '';
+  const isAllFarms = hasAllFarmsAccess(userProfile);
+  const assignedFarmIds = getUserAssignedFarmIds(userProfile);
+  const userFarmId = assignedFarmIds[0] || '';
+  const defaultFarmFilter = isAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const defaultSingleFarm = !isAllFarms && assignedFarmIds.length === 1 ? assignedFarmIds[0] : '';
 
   // Tabs / Views
-  const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'delete' | 'transfer'>('list');
+  const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'delete' | 'transfer'>(() =>
+    canViewEmployees ? 'list' : canAddEmployee ? 'add' : canImportEmployees ? 'bulk' : 'list'
+  );
   const [transferEmpId, setTransferEmpId] = useState<string>('');
+
+  useEffect(() => {
+    if (activeSubTab === 'list' && !canViewEmployees) {
+      if (canAddEmployee) setActiveSubTab('add');
+      else if (canImportEmployees) setActiveSubTab('bulk');
+    } else if (activeSubTab === 'add' && !canAddEmployee) {
+      setActiveSubTab(canViewEmployees ? 'list' : canImportEmployees ? 'bulk' : 'list');
+    } else if (activeSubTab === 'bulk' && !canImportEmployees) {
+      setActiveSubTab(canViewEmployees ? 'list' : canAddEmployee ? 'add' : 'list');
+    }
+  }, [activeSubTab, canViewEmployees, canAddEmployee, canImportEmployees]);
 
   // Selected Employee View State inside All Employees
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
@@ -187,7 +212,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterFarm, setFilterFarm] = useState(isPM ? 'ALL' : userFarmId);
+  const [filterFarm, setFilterFarm] = useState(defaultFarmFilter);
   const [filterDesignation, setFilterDesignation] = useState('ALL');
   const [filterEmployeeStatus, setFilterEmployeeStatus] = useState<string>(
     initialStatusFilter === 'Active' || initialStatusFilter === 'Inactive' ? initialStatusFilter : 'ALL'
@@ -298,7 +323,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     employeeName: '',
     fatherName: '',
     designation: '',
-    farm: isPM ? '' : userFarmId,
+    farm: defaultSingleFarm,
     joiningDate: new Date().toISOString().split('T')[0],
     dateOfBirth: '',
     onSiteAttendanceDate: '',
@@ -465,10 +490,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         console.log(`[EMPLOYEE MIGRATION] Processed employee records: removed registrationType from ${cleanupCount}, backfilled Permanent payrollStatus for ${payrollMigratedCount}.`);
       }
 
-      // Enforce farm-based access strictly
-      if (!isPM) {
-        empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
-      }
+      // Enforce farm-based access strictly across all roles (All Farms vs Selected Farms)
+      empList = filterByAccessibleFarm(empList, userProfile, (e) => e.farm);
       setEmployees(empList);
 
       // 5. Farm Transfer History
@@ -511,7 +534,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   const handleClearFilters = () => {
     setSearchQuery('');
-    setFilterFarm(isPM ? 'ALL' : userFarmId);
+    setFilterFarm(defaultFarmFilter);
     setFilterDesignation('ALL');
     setFilterEmployeeStatus('ALL');
     setFilterPayrollStatus('ALL');
@@ -520,13 +543,33 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   };
 
   useEffect(() => {
+    setFilterFarm(defaultFarmFilter);
+    setAddForm((prev) => ({
+      ...prev,
+      farm: defaultSingleFarm || (canAccessFarm(userProfile, prev.farm) ? prev.farm : ''),
+    }));
     loadAllData();
-  }, [userProfile]);
+  }, [userProfile, defaultFarmFilter, defaultSingleFarm]);
+
+  const accessibleFarms = React.useMemo(
+    () => getAccessibleFarms(userProfile, farms),
+    [userProfile, farms]
+  );
 
 
   // Add Employee Workflow
   const handleCreateEmployee = async () => {
     if (isAddingEmployeeRef.current || isAddingEmployee) {
+      return;
+    }
+
+    if (!canAddEmployee) {
+      setNotification({ type: 'error', text: 'Permission denied: you do not have permission to add employees.' });
+      return;
+    }
+
+    if (!canAccessFarm(userProfile, addForm.farm)) {
+      setNotification({ type: 'error', text: `Access denied: you cannot add employees to farm "${addForm.farm}".` });
       return;
     }
 
@@ -595,7 +638,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         employeeId: '',
         employeeName: '',
         fatherName: '',
-        farm: isPM ? '' : userFarmId,
+        farm: defaultSingleFarm,
         designation: '',
         joiningDate: new Date().toISOString().split('T')[0],
         dateOfBirth: '',
@@ -621,6 +664,16 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   // Edit Employee Profile
   const handleSaveEditProfile = async () => {
     if (!editingEmployee || isSavingEdit) return;
+
+    if (!canEditEmployee) {
+      setNotification({ type: 'error', text: 'Permission denied: you do not have permission to edit employees.' });
+      return;
+    }
+
+    if (!canAccessFarm(userProfile, editingEmployee.farm)) {
+      setNotification({ type: 'error', text: `Access denied: you cannot edit employees assigned to farm "${editingEmployee.farm}".` });
+      return;
+    }
 
     if (!editForm.employeeName.trim()) {
       setNotification({ type: 'error', text: 'Employee Name is required.' });
@@ -689,10 +742,15 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       return;
     }
 
-    if (!isPM && userFarmId && employeeToDelete.farm !== userFarmId) {
+    if (!canDeleteEmployee) {
+      setNotification({ type: 'error', text: 'Permission denied: you do not have permission to delete employees.' });
+      return;
+    }
+
+    if (!canAccessFarm(userProfile, employeeToDelete.farm)) {
       setNotification({
         type: 'error',
-        text: `Access denied. You can only delete employees assigned to your farm (${userFarmId}).`,
+        text: `Access denied. You do not have access to delete employees assigned to farm "${employeeToDelete.farm}".`,
       });
       return;
     }
@@ -1003,6 +1061,21 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           }
         });
       }
+
+      if (farmRaw) {
+        const matchedFarm = farms.find(
+          (f) =>
+            f.farmId.toLowerCase() === farmRaw.toLowerCase() ||
+            f.farmName.toLowerCase() === farmRaw.toLowerCase()
+        );
+        if (matchedFarm && !canAccessFarm(userProfile, matchedFarm.farmId)) {
+          errors.push({
+            row: rowNum,
+            empId,
+            message: `Access denied: you do not have farm-level access to import employees into Farm "${matchedFarm.farmName} (${matchedFarm.farmId})".`,
+          });
+        }
+      }
     });
 
     const totalRows = data.length;
@@ -1161,6 +1234,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       return;
     }
 
+    if (!canImportEmployees) {
+      setNotification({ type: 'error', text: 'Permission denied: you do not have permission to bulk import employees.' });
+      return;
+    }
+
     if (!validationResults || parsedData.length === 0) {
       setNotification({ type: 'error', text: 'Please upload a valid Excel file first.' });
       return;
@@ -1214,6 +1292,15 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             f.farmName.toLowerCase() === farmRaw.toLowerCase()
         );
         const farmId = targetFarm ? targetFarm.farmId : farmRaw;
+        if (!canAccessFarm(userProfile, farmId)) {
+          failedCount++;
+          importErrors.push({
+            row: rowNumber,
+            empId,
+            message: `Access denied: you cannot import employee into farm "${farmId}".`,
+          });
+          continue;
+        }
 
         const targetDesig = designations.find(
           (d) =>
@@ -1483,6 +1570,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   const handleDirectDownloadExcel = async () => {
     if (isExporting) return;
+    if (!canExportEmployees) {
+      setNotification({ type: 'error', text: 'Permission denied: you do not have permission to export employee data.' });
+      return;
+    }
     setIsExporting(true);
     setNotification(null);
 
@@ -1841,6 +1932,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       return;
     }
 
+    if (!canAccessFarm(userProfile, emp.farm) || !canAccessFarm(userProfile, transferDestFarm)) {
+      setNotification({ type: 'error', text: 'Access denied: you can only transfer employees between your assigned farms.' });
+      return;
+    }
+
     if (!transferDestFarm) {
       setNotification({ type: 'error', text: 'Please select a destination GP Farm.' });
       return;
@@ -1926,6 +2022,18 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     }
   };
 
+  if (!canViewEmployees && !canAddEmployee && !canImportEmployees) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-md mx-auto space-y-3 my-8">
+        <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
+        <h3 className="text-base font-bold text-slate-900">Access Restricted</h3>
+        <p className="text-xs text-slate-500">
+          You do not have permission to access Employee Management. Contact your Production Manager.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
       {/* Header Banner */}
@@ -1944,46 +2052,48 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
         {/* Action Tabs Switcher */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('list')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-              activeSubTab === 'list'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>All Employees</span>
-          </button>
+          {canViewEmployees && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('list')}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                activeSubTab === 'list'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>All Employees</span>
+            </button>
+          )}
 
           {canAddEmployee && !isGuest && (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveSubTab('add')}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                  activeSubTab === 'add'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                }`}
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Add Employee</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveSubTab('bulk')}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                  activeSubTab === 'bulk'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                }`}
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Bulk Import</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('add')}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                activeSubTab === 'add'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Add Employee</span>
+            </button>
+          )}
+          {canImportEmployees && !isGuest && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('bulk')}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                activeSubTab === 'bulk'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Bulk Import</span>
+            </button>
           )}
         </div>
       </div>
@@ -2015,7 +2125,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       )}
 
       {/* SUB-VIEW 1: ALL EMPLOYEES DIRECTORY LIST */}
-      {activeSubTab === 'list' && !selectedEmployee && !editingEmployee && (
+      {activeSubTab === 'list' && canViewEmployees && !selectedEmployee && !editingEmployee && (
         <div className="space-y-4">
           {/* Filters Bar */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
@@ -2066,11 +2176,13 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 <select
                   value={filterFarm}
                   onChange={(e) => setFilterFarm(e.target.value)}
-                  disabled={!isPM}
+                  disabled={!isAllFarms && accessibleFarms.length <= 1}
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100"
                 >
-                  {isPM && <option value="ALL">All Farms</option>}
-                  {farms.map((f) => (
+                  {(isAllFarms || accessibleFarms.length > 1) && (
+                    <option value="ALL">{isAllFarms ? 'All Farms' : 'All Assigned Farms'}</option>
+                  )}
+                  {accessibleFarms.map((f) => (
                     <option key={f.farmId} value={f.farmId}>
                       {f.farmName} ({f.farmId})
                     </option>
@@ -2320,18 +2432,20 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                                 <Eye className="w-3.5 h-3.5 text-emerald-600" />
                                 <span>Profile</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setTransferEmpId(emp.employeeId);
-                                  setActiveSubTab('transfer');
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border border-blue-200 hover:border-blue-300 font-semibold text-xs transition cursor-pointer shadow-2xs"
-                                title="Transfer Employee"
-                              >
-                                <ArrowRightLeft className="w-3.5 h-3.5 text-blue-600" />
-                                <span>Transfer</span>
-                              </button>
+                              {canTransferEmployee && !isGuest && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTransferEmpId(emp.employeeId);
+                                    setActiveSubTab('transfer');
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border border-blue-200 hover:border-blue-300 font-semibold text-xs transition cursor-pointer shadow-2xs"
+                                  title="Transfer Employee"
+                                >
+                                  <ArrowRightLeft className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>Transfer</span>
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -3132,7 +3246,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       )}
 
       {/* SUB-VIEW 2: ADD NEW EMPLOYEE WORKFLOW */}
-      {activeSubTab === 'add' && !isGuest && (
+      {activeSubTab === 'add' && canAddEmployee && !isGuest && (
         <div className="max-w-4xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-200 pb-4 mb-6">
             <div className="flex items-center gap-3">
@@ -3283,11 +3397,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   <select
                     value={addForm.farm}
                     onChange={(e) => setAddForm({ ...addForm, farm: e.target.value })}
-                    disabled={!isPM}
+                    disabled={!isAllFarms && accessibleFarms.length <= 1}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:opacity-60"
                   >
                     <option value="">Select Farm...</option>
-                    {farms.map((f) => (
+                    {accessibleFarms.map((f) => (
                       <option key={f.farmId} value={f.farmId}>
                         {f.farmName} ({f.farmId})
                       </option>
@@ -3512,7 +3626,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       )}
 
       {/* SUB-VIEW 3: BULK EMPLOYEE IMPORT */}
-      {activeSubTab === 'bulk' && !isGuest && (
+      {activeSubTab === 'bulk' && canImportEmployees && !isGuest && (
         <div className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 space-y-5 shadow-sm">
           <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
             <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
@@ -3877,7 +3991,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       )}
 
       {/* SUB-VIEW: TRANSFER EMPLOYEE */}
-      {activeSubTab === 'transfer' && (
+      {activeSubTab === 'transfer' && canTransferEmployee && (
         <div className="space-y-4 animate-fadeIn">
           <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
             <button
@@ -3894,7 +4008,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       )}
 
       {/* SUB-VIEW 5: PERMANENT DELETE EMPLOYEE SUB-MODULE */}
-      {activeSubTab === 'delete' && (
+      {activeSubTab === 'delete' && canDeleteEmployee && (
         <div className="space-y-5 animate-fadeIn">
           <div className="bg-white border border-rose-200 rounded-2xl p-5 shadow-sm space-y-4">
             <div className="flex items-center gap-3 pb-3 border-b border-rose-100">
@@ -3938,7 +4052,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       const matchSearch =
                         e.employeeId.toLowerCase().includes(deleteSubSearch.toLowerCase()) ||
                         e.employeeName.toLowerCase().includes(deleteSubSearch.toLowerCase());
-                      const matchFarm = isPM || !userFarmId || e.farm === userFarmId;
+                      const matchFarm = canAccessFarm(userProfile, e.farm);
                       return matchSearch && matchFarm;
                     })
                     .map((emp) => (

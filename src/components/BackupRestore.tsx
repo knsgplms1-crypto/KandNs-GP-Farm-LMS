@@ -20,7 +20,7 @@ export const BackupRestore: React.FC = () => {
 
   // 1. DATABASE BACKUP HANDLER
   const handleExportBackup = async () => {
-    if (!isPM) return;
+    if (!canExportBackup) return;
     setLoading(true);
     try {
       const backupData: { [collectionName: string]: any[] } = {};
@@ -70,7 +70,7 @@ export const BackupRestore: React.FC = () => {
 
   // 2. DATABASE RESTORE HANDLER
   const handleRestoreDatabase = async () => {
-    if (!isPM || !restoreFileContent) return;
+    if (!canRestoreBackup || !restoreFileContent) return;
 
     setLoading(true);
     try {
@@ -82,6 +82,10 @@ export const BackupRestore: React.FC = () => {
       }
 
       for (const [colName, docs] of Object.entries(parsed)) {
+        // Security Safeguard: Non-Production Managers cannot overwrite Users collection via backup restore
+        if (colName === 'Users' && !isPM) {
+          continue;
+        }
         if (Array.isArray(docs)) {
           for (const item of docs) {
             const docId =
@@ -115,13 +119,13 @@ export const BackupRestore: React.FC = () => {
     }
   };
 
-  if (!isPM) {
+  if (!canExportBackup && !canRestoreBackup) {
     return (
       <div className="p-8 text-center bg-white border border-slate-200 rounded-2xl max-w-md mx-auto space-y-3 shadow-sm">
         <Shield className="w-10 h-10 text-rose-500 mx-auto" />
         <h2 className="text-base font-bold text-slate-900">Access Denied</h2>
         <p className="text-xs text-slate-500">
-          Database Backup & Restore is restricted exclusively to the authorized Production Manager.
+          You do not have permission to access Database Backup & Restore.
         </p>
       </div>
     );
@@ -170,81 +174,85 @@ export const BackupRestore: React.FC = () => {
       {/* Main Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Export Card */}
-        <div className="p-6 bg-white border border-slate-200 rounded-2xl space-y-4 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0">
-              <Download className="w-5 h-5" />
+        {canExportBackup && (
+          <div className="p-6 bg-white border border-slate-200 rounded-2xl space-y-4 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0">
+                <Download className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Export Complete Database Backup</h3>
+                <p className="text-xs text-slate-500">Creates an offline JSON snapshot of all system collections</p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Export Complete Database Backup</h3>
-              <p className="text-xs text-slate-500">Creates an offline JSON snapshot of all 12 system collections</p>
+
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 space-y-2">
+              <p className="font-semibold text-slate-700">Backed Up Collections:</p>
+              <p className="text-[11px] leading-relaxed">
+                Employees, LeaveBalances, LeaveRecords, LeaveExtensions, LeaveClosures, FarmTransferHistory, Designations, LeaveTypes, GazettedHolidayEvents, Farms, Users, and WebsiteSystemSettings.
+              </p>
             </div>
-          </div>
 
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 space-y-2">
-            <p className="font-semibold text-slate-700">Backed Up Collections:</p>
-            <p className="text-[11px] leading-relaxed">
-              Employees, LeaveBalances, LeaveRecords, LeaveExtensions, LeaveClosures, FarmTransferHistory, Designations, LeaveTypes, GazettedHolidayEvents, Farms, Users, and WebsiteSystemSettings.
-            </p>
+            <button
+              disabled={loading}
+              onClick={handleExportBackup}
+              className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{loading ? 'Exporting...' : 'Export Complete Backup (JSON)'}</span>
+            </button>
           </div>
-
-          <button
-            disabled={loading}
-            onClick={handleExportBackup}
-            className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            <span>{loading ? 'Exporting...' : 'Export Complete Backup (JSON)'}</span>
-          </button>
-        </div>
+        )}
 
         {/* Restore Card */}
-        <div className="p-6 bg-white border border-slate-200 rounded-2xl space-y-4 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
-              <Upload className="w-5 h-5" />
+        {canRestoreBackup && (
+          <div className="p-6 bg-white border border-slate-200 rounded-2xl space-y-4 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
+                <Upload className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Restore Database from Backup</h3>
+                <p className="text-xs text-slate-500">Imports and merges collections from an authorized JSON snapshot</p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Restore Database from Backup</h3>
-              <p className="text-xs text-slate-500">Imports and merges collections from an authorized JSON snapshot</p>
+
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-1">
+              <p className="font-semibold">Important Restore Guidelines:</p>
+              <p className="text-[11px] leading-relaxed">
+                Restoring overwrites conflicting record IDs. Ensure the selected JSON file is an authoritative backup generated by this system.
+              </p>
             </div>
+
+            <input
+              type="file"
+              accept=".json"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  const reader = new FileReader();
+                  reader.onload = (event) => {
+                    setRestoreFileContent((event.target?.result as string) || '');
+                  };
+                  reader.readAsText(file);
+                }
+              }}
+              className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-800 hover:file:bg-slate-200 cursor-pointer"
+            />
+
+            <button
+              disabled={!restoreFileContent || loading}
+              onClick={() => setRestoreConfirmOpen(true)}
+              className="w-full py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
+            >
+              Verify & Prepare Restore
+            </button>
           </div>
-
-          <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-1">
-            <p className="font-semibold">Important Restore Guidelines:</p>
-            <p className="text-[11px] leading-relaxed">
-              Restoring overwrites conflicting record IDs. Ensure the selected JSON file is an authoritative backup generated by this system.
-            </p>
-          </div>
-
-          <input
-            type="file"
-            accept=".json"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) {
-                const reader = new FileReader();
-                reader.onload = (event) => {
-                  setRestoreFileContent((event.target?.result as string) || '');
-                };
-                reader.readAsText(file);
-              }
-            }}
-            className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-800 hover:file:bg-slate-200 cursor-pointer"
-          />
-
-          <button
-            disabled={!restoreFileContent || loading}
-            onClick={() => setRestoreConfirmOpen(true)}
-            className="w-full py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-semibold text-xs rounded-xl shadow-sm transition cursor-pointer"
-          >
-            Verify & Prepare Restore
-          </button>
-        </div>
+        )}
       </div>
 
       {/* RESTORE CONFIRMATION MODAL */}
-      {restoreConfirmOpen && (
+      {restoreConfirmOpen && canRestoreBackup && (
         <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
