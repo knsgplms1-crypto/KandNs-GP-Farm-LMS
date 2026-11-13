@@ -298,7 +298,7 @@ service cloud.firestore {
             hasModulePerm('employees', 'edit', roleDefault(true, true, true)) ||
             hasRestorePerm() ||
             (
-              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['employeeStatus', 'lastUpdated']) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['employeeStatus', 'dutyStatus', 'lastUpdated']) &&
               (
                 hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
                 hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
@@ -448,6 +448,11 @@ service cloud.firestore {
         hasModulePerm('quotas', 'adjust', roleDefault(true, true, false)) ||
         hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
         hasModulePerm('annual_leave_encashment', 'add', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+        hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
         hasRestorePerm()
       );
       allow update: if isActiveUser() &&

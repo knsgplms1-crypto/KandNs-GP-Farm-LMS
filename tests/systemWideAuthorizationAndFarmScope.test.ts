@@ -404,6 +404,18 @@ function runSuite() {
     !rulesSrc.includes('match /LeaveEncashments/{encashmentId} {\n      allow read, write: if isAuthenticated();'),
     'firestore.rules no longer leaves LeaveEncashments wide open to any authenticated write'
   );
+  assert(
+    rulesSrc.includes("affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated'])"),
+    'firestore.rules allows dutyStatus updates alongside leave workflow permissions'
+  );
+  assert(
+    /match \/EmployeeQuotas\/\{quotaId\}[\s\S]*?allow create:[\s\S]*?hasModulePerm\('leaves', 'assign'/.test(rulesSrc),
+    'firestore.rules allows EmployeeQuotas creation during leave assignment'
+  );
+  assert(
+    rulesSrc.includes('exists(userDocPath())\n        ? getUserData()'),
+    'firestore.rules guards getRole() with exists(userDocPath()) before reading Users/{uid}'
+  );
 
   console.log(`\n================================================================`);
   console.log(`ALL ${passed}/${total} SYSTEM-WIDE AUTHORIZATION & FARM SCOPE TESTS PASSED!`);

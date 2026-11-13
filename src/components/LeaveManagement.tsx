@@ -208,6 +208,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   };
 
   useEffect(() => {
+    if (!userProfile) return;
     loadData();
   }, [userProfile]);
 
