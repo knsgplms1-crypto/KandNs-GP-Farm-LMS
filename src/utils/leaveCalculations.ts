@@ -517,6 +517,9 @@ export const calculateAuthoritativeLeaveBalance = ({
     // Encashment is deducted directly from remaining Annual Leave balance
     remainingDays = isUnlimited ? 'Unlimited' : Math.max(0, totalEffectiveQuota - usage.netUsedDays - (isAL ? alEncashed : 0));
   }
+  if (quota?.isClosed) {
+    remainingDays = 0;
+  }
 
   return {
     employeeId,
@@ -609,7 +612,7 @@ export const reconcileEmployeeQuotasList = ({
         revisedQuota: schedule.totalEarned,
         carryForward: cf,
         used,
-        remaining: Math.max(0, totalEffective - used),
+        remaining: q.isClosed ? 0 : Math.max(0, totalEffective - used),
       };
     }
 
@@ -650,7 +653,7 @@ export const reconcileEmployeeQuotasList = ({
         revisedQuota: earned,
         carryForward: cf,
         used: netUsed,
-        remaining: Math.max(0, totalEffective - netUsed),
+        remaining: q.isClosed ? 0 : Math.max(0, totalEffective - netUsed),
       };
     }
 
@@ -680,7 +683,9 @@ export const reconcileEmployeeQuotasList = ({
     const revisedQ = isUnlimited ? 0 : (q.revisedQuota !== undefined ? Number(q.revisedQuota) : originalQ + adj);
     const cf = isUnlimited ? 0 : Number(q.carryForward || 0);
     const totalEffective = isUnlimited ? 999999 : revisedQ + cf;
-    const remaining = isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays - (isAL ? encashCount : 0));
+    const remaining = q.isClosed
+      ? 0
+      : (isUnlimited ? 999999 : Math.max(0, totalEffective - usage.netUsedDays - (isAL ? encashCount : 0)));
 
     return {
       ...q,

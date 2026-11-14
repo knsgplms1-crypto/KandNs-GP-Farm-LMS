@@ -508,12 +508,14 @@ service cloud.firestore {
       allow read: if isActiveUser();
       allow create: if isActiveUser() && isAssignedFarm(request.resource.data.farmId) && (
         hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
         hasRestorePerm()
       );
       allow update: if isActiveUser() &&
         isAssignedFarm(resource.data.farmId) &&
         isAssignedFarm(request.resource.data.farmId) && (
           hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+          hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
           hasRestorePerm()
         );
       allow delete: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (
@@ -526,12 +528,14 @@ service cloud.firestore {
       allow read: if isActiveUser();
       allow create: if isActiveUser() && isAssignedFarm(request.resource.data.farmId) && (
         hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
         hasRestorePerm()
       );
       allow update: if isActiveUser() &&
         isAssignedFarm(resource.data.farmId) &&
         isAssignedFarm(request.resource.data.farmId) && (
           hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+          hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
           hasRestorePerm()
         );
       allow delete: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (

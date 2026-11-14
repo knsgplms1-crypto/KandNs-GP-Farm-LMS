@@ -1,9 +1,4 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import {
-  collection,
-  doc,
-  writeBatch,
-} from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { hasPermission, canAccessFarm, hasAllFarmsAccess } from '../../utils/permissionUtils';
@@ -12,10 +7,20 @@ import {
   LeaveType,
   FinancialYear,
   EmployeeQuota,
+  EmployeeQuotaSetup,
   CarryForwardRecord,
+  LeaveRecord,
   Farm,
 } from '../../types';
-import { withExponentialBackoff, commitChunkedOperations } from '../../utils/firestoreUtils';
+import {
+  calculateSourceClosingBalance,
+  calculateEligibleCarryForward,
+  executeCarryForwardStep3Transaction,
+  isRelevantTargetQuotaLeaveType,
+  getConfiguredMaximumQuota,
+  isAnnualLeaveType,
+  type CarryForwardExecutionSummary,
+} from '../../utils/carryForwardUtils';
 import {
   ArrowRight,
   ArrowLeft,
@@ -23,15 +28,12 @@ import {
   AlertTriangle,
   X,
   Sparkles,
-  RefreshCw,
-  Clock,
   History,
   Check,
   ChevronDown,
   User,
   AlertCircle,
 } from 'lucide-react';
-import { removeUndefinedFields } from '../../utils/formUtils';
 
 interface CarryForwardTabProps {
   employees: Employee[];
@@ -40,13 +42,19 @@ interface CarryForwardTabProps {
   financialYears: FinancialYear[];
   selectedFYId: string;
   quotas: EmployeeQuota[];
+  quotaSetups?: EmployeeQuotaSetup[];
   carryForwardRecords: CarryForwardRecord[];
+  leaveRecords?: LeaveRecord[];
   isPM: boolean;
   isGuest: boolean;
   userFarmId: string;
   userName: string;
   onRefreshData: () => Promise<void>;
-  onUpdateCarryForward?: (newRecords: CarryForwardRecord[], updatedQuotas: EmployeeQuota[]) => void;
+  onUpdateCarryForward?: (
+    newRecords: CarryForwardRecord[],
+    updatedQuotas: EmployeeQuota[],
+    updatedSetup?: EmployeeQuotaSetup | null
+  ) => void;
 }
 
 export interface CheckPendingCarryForwardParams {
@@ -107,7 +115,7 @@ export const hasEmployeePendingCarryForward = ({
       return true;
     }
 
-    // 3. Check authoritative source FY quota closing balance and limit
+    // 3. Check authoritative source FY quota closing balance and dynamic limit (no hardcoded fallback)
     const sourceQuota = quotas.find(
       (q) =>
         q.employeeId === employee.employeeId &&
@@ -115,18 +123,16 @@ export const hasEmployeePendingCarryForward = ({
         q.leaveTypeId === lt.leaveTypeId
     );
 
-    let closingBalance = 0;
-    if (sourceQuota) {
-      closingBalance = Math.max(
-        0,
-        (sourceQuota.revisedQuota || 0) +
-          (sourceQuota.carryForward || 0) -
-          (sourceQuota.used || 0)
-      );
-    }
+    const closingBalance = calculateSourceClosingBalance({
+      sourceQuota,
+      employeeId: employee.employeeId,
+      sourceFYId,
+    });
 
-    const maxLimit = lt.maximumCarryForward ?? (lt.leaveTypeName === 'AL' ? 10 : 0);
-    const eligibleAmount = Math.min(closingBalance, maxLimit);
+    const { eligibleAmount } = calculateEligibleCarryForward({
+      closingBalance,
+      leaveType: lt,
+    });
 
     return eligibleAmount > 0;
   });
@@ -139,7 +145,9 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   financialYears,
   selectedFYId,
   quotas,
+  quotaSetups = [],
   carryForwardRecords,
+  leaveRecords,
   isPM,
   isGuest,
   userFarmId,
@@ -207,6 +215,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [lastAppliedSummary, setLastAppliedSummary] = useState<CarryForwardExecutionSummary | null>(null);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -300,6 +309,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
       closingBalance: number;
       maxLimit: number;
       eligibleAmount: number;
+      configError?: string;
       isAlreadyProcessed: boolean;
       existingRecord?: CarryForwardRecord;
     }[] = [];
@@ -313,29 +323,33 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         (q) => q.employeeId === selectedEmployee.employeeId && q.financialYearId === sourceFYId && q.leaveTypeId === lt.leaveTypeId
       );
 
-      // Actual closing balance = revisedQuota + carryForward - used
-      let closingBalance = 0;
-      if (sourceQuota) {
-        closingBalance = Math.max(0, (sourceQuota.revisedQuota || 0) + (sourceQuota.carryForward || 0) - (sourceQuota.used || 0));
-      }
+      const closingBalance = calculateSourceClosingBalance({
+        sourceQuota,
+        employeeId: selectedEmployee.employeeId,
+        sourceFYId,
+        leaveRecords,
+      });
 
-      const maxLimit = lt.maximumCarryForward ?? (lt.leaveTypeName === 'AL' ? 10 : 0);
-      const eligibleAmount = Math.min(closingBalance, maxLimit);
+      const cfEval = calculateEligibleCarryForward({
+        closingBalance,
+        leaveType: lt,
+      });
 
       list.push({
         id: recId,
         employee: selectedEmployee,
         leaveType: lt,
         closingBalance,
-        maxLimit,
-        eligibleAmount,
+        maxLimit: cfEval.maxLimit,
+        eligibleAmount: cfEval.eligibleAmount,
+        configError: cfEval.configError,
         isAlreadyProcessed: !!existing,
         existingRecord: existing,
       });
     });
 
     return list;
-  }, [selectedEmployee, eligibleLeaveTypes, sourceFYId, targetFYId, quotas, carryForwardRecords]);
+  }, [selectedEmployee, eligibleLeaveTypes, sourceFYId, targetFYId, quotas, carryForwardRecords, leaveRecords]);
 
   // Initial selection of records that have eligible amount > 0 and not already processed
   const pendingEligibleItems = useMemo(() => {
@@ -376,9 +390,64 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     return itemsToProcess.reduce((sum, i) => sum + (carryForwardAmounts[i.id] ?? i.eligibleAmount), 0);
   }, [itemsToProcess, carryForwardAmounts]);
 
-  // Confirmation & Save
+  // Preview Target FY scenario for Step 3 summary display
+  const step3TargetPreview = useMemo(() => {
+    if (!selectedEmployee || !targetFYId) return null;
+    const empTargetSetup = quotaSetups.find(
+      (s) => s.employeeId === selectedEmployee.employeeId && s.financialYearId === targetFYId && s.isCompleted
+    );
+    const empTargetQuotas = quotas.filter(
+      (q) => q.employeeId === selectedEmployee.employeeId && q.financialYearId === targetFYId
+    );
+    const relevantLts = leaveTypes.filter(isRelevantTargetQuotaLeaveType);
+    const hasExistingTargetQuota =
+      Boolean(empTargetSetup) ||
+      empTargetQuotas.some((q) => relevantLts.some((lt) => lt.leaveTypeId === q.leaveTypeId));
+
+    const itemPreviews = itemsToProcess.map((item) => {
+      const carryAmount = Math.max(0, carryForwardAmounts[item.id] ?? item.eligibleAmount);
+      const existingTQ = empTargetQuotas.find((q) => q.leaveTypeId === item.leaveType.leaveTypeId);
+      let currentTargetAssigned = 0;
+      if (hasExistingTargetQuota) {
+        const baseQ = existingTQ
+          ? Number(existingTQ.revisedQuota ?? existingTQ.originalQuota ?? 0)
+          : Number(empTargetSetup?.basicQuotas?.[item.leaveType.leaveTypeId] ?? getConfiguredMaximumQuota(item.leaveType) ?? 0);
+        currentTargetAssigned = baseQ + Number(existingTQ?.carryForward || 0);
+      } else {
+        currentTargetAssigned = Number(getConfiguredMaximumQuota(item.leaveType) ?? 0);
+      }
+      return {
+        ...item,
+        carryAmount,
+        currentTargetAssigned,
+        finalTargetAssigned: currentTargetAssigned + carryAmount,
+      };
+    });
+
+    return {
+      hasExistingTargetQuota,
+      itemPreviews,
+      autoCreatedQuotaTypes: !hasExistingTargetQuota
+        ? relevantLts.map((lt) => {
+            const carried = itemsToProcess.find((i) => i.leaveType.leaveTypeId === lt.leaveTypeId);
+            const carryAmt = carried ? Math.max(0, carryForwardAmounts[carried.id] ?? carried.eligibleAmount) : 0;
+            const maxPolicy = Number(getConfiguredMaximumQuota(lt) ?? 0);
+            return {
+              leaveTypeId: lt.leaveTypeId,
+              leaveTypeName: lt.leaveTypeName,
+              maxPolicy,
+              carryAmt,
+              finalAssigned: maxPolicy + carryAmt,
+              isAnnual: isAnnualLeaveType(lt),
+            };
+          })
+        : [],
+    };
+  }, [selectedEmployee, targetFYId, quotaSetups, quotas, leaveTypes, itemsToProcess, carryForwardAmounts]);
+
+  // Confirmation & Save (Atomic Firestore Transaction supporting Scenario 1 & Scenario 2 + Source FY Reset)
   const handleConfirmAndProcess = async () => {
-    if (itemsToProcess.length === 0) return;
+    if (itemsToProcess.length === 0 || !selectedEmployee) return;
     if (!canProcessCarryForward || (userProfile && itemsToProcess.some((item) => !canAccessFarm(userProfile, item.employee.farm)))) {
       setNotification({
         type: 'error',
@@ -388,105 +457,50 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     }
     setSaving(true);
     setNotification(null);
+    setLastAppliedSummary(null);
 
     try {
-      const now = new Date().toISOString();
-      const operations: Array<(b: any) => void> = [];
+      const selectedItemsPayload = itemsToProcess.map((item) => ({
+        leaveTypeId: item.leaveType.leaveTypeId,
+        carryAmount: Math.max(0, carryForwardAmounts[item.id] ?? item.eligibleAmount),
+      }));
 
-      const processedCFDocs: CarryForwardRecord[] = [];
-      const processedTargetQuotas: EmployeeQuota[] = [];
-
-      for (const item of itemsToProcess) {
-        const carryAmount = Math.max(0, carryForwardAmounts[item.id] ?? item.eligibleAmount);
-        const nonCarriedExpired = Math.max(0, item.closingBalance - carryAmount);
-
-        // 1. Create or update CarryForwardRecord
-        const cfDoc: CarryForwardRecord = {
-          id: item.id,
-          employeeId: item.employee.employeeId,
-          employeeName: item.employee.employeeName,
-          farmId: item.employee.farm,
-          designation: item.employee.designation,
-          leaveTypeId: item.leaveType.leaveTypeId,
-          leaveTypeName: item.leaveType.leaveTypeName,
-          previousFinancialYearId: sourceFYId,
-          newFinancialYearId: targetFYId,
-          closingBalance: item.closingBalance,
-          carryForwardAllowed: true,
-          maximumCarryForward: item.maxLimit,
-          eligibleCarryForward: item.eligibleAmount,
-          actualCarryForward: carryAmount,
-          nonCarriedExpired,
-          processingDate: now,
-          processedBy: userName || 'Production Manager',
-          status: 'Completed',
-          remarks: `Carried forward ${carryAmount} days from ${sourceFYId} to ${targetFYId}`,
-        };
-
-        processedCFDocs.push(cfDoc);
-        operations.push((b) =>
-          b.set(doc(db, 'CarryForwardRecords', item.id), removeUndefinedFields(cfDoc), { merge: true })
-        );
-
-        // 2. Apply carry-forward amount to Target Financial Year in EmployeeQuotas
-        const targetQuotaDocId = `${item.employee.employeeId}_${targetFYId}_${item.leaveType.leaveTypeId}`;
-        const existingTargetQuota = quotas.find((q) => q.id === targetQuotaDocId);
-
-        const originalQuota = existingTargetQuota?.originalQuota || 0;
-        const adjustments = existingTargetQuota?.adjustments || 0;
-        const revisedQuota = originalQuota + adjustments;
-        const used = existingTargetQuota?.used || 0;
-        const newCarryForward = carryAmount;
-        const remaining = Math.max(0, revisedQuota + newCarryForward - used);
-
-        const targetQuotaData: EmployeeQuota = {
-          id: targetQuotaDocId,
-          employeeId: item.employee.employeeId,
-          employeeName: item.employee.employeeName,
-          farmId: item.employee.farm,
-          designation: item.employee.designation,
-          financialYearId: targetFYId,
-          financialYearName: targetFYId,
-          leaveTypeId: item.leaveType.leaveTypeId,
-          leaveTypeName: item.leaveType.leaveTypeName,
-          category: item.leaveType.category,
-          quotaType: item.leaveType.quotaType,
-          originalQuota,
-          adjustments,
-          revisedQuota,
-          carryForward: newCarryForward,
-          used,
-          remaining,
-          createdDate: existingTargetQuota?.createdDate || now,
-          createdBy: existingTargetQuota?.createdBy || (userName || 'Production Manager'),
-          lastUpdated: now,
-          lastUpdatedBy: userName || 'Production Manager',
-        };
-
-        processedTargetQuotas.push(targetQuotaData);
-        operations.push((b) =>
-          b.set(doc(db, 'EmployeeQuotas', targetQuotaDocId), removeUndefinedFields(targetQuotaData), { merge: true })
-        );
-      }
-
-      await commitChunkedOperations(db, operations, 20, 200);
+      const plan = await executeCarryForwardStep3Transaction({
+        db,
+        employee: selectedEmployee,
+        sourceFY: computedSourceFY,
+        targetFY: computedTargetFY,
+        leaveTypes,
+        selectedItems: selectedItemsPayload,
+        leaveRecords,
+        userName: userName || 'Production Manager',
+        userProfile,
+      });
 
       setNotification({
         type: 'success',
-        text: `Successfully processed ${itemsToProcess.length} carry-forward record(s) totaling ${totalCarriedDays} days from ${sourceFYId} to ${targetFYId}!`,
+        text: plan.successMessage,
       });
+      setLastAppliedSummary(plan.summary);
 
       setSelectedRecordIds([]);
+      setCarryForwardAmounts({});
+      setEditingCarryForwardAmounts({});
+      setSelectedEmpId('');
       setWizardStep(1);
 
+      const allUpdatedQuotas = [...plan.targetQuotasToWrite, ...plan.sourceQuotasToReset];
       if (onUpdateCarryForward) {
-        onUpdateCarryForward(processedCFDocs, processedTargetQuotas);
+        onUpdateCarryForward(plan.carryForwardRecordsToWrite, allUpdatedQuotas, plan.targetSetupToWrite);
       } else {
         await onRefreshData();
       }
     } catch (err: any) {
       console.error('Failed to process carry forward:', err);
-      setNotification({ type: 'error', text: 'Failed to process carry forward: ' + (err.message || '') });
+      setNotification({
+        type: 'error',
+        text: err?.message || 'Failed to process carry forward. No changes were committed.',
+      });
     } finally {
       setSaving(false);
     }
@@ -533,23 +547,67 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
 
       {notification && (
         <div
-          className={`p-4 rounded-xl text-xs flex items-center justify-between gap-3 ${
+          className={`p-4 rounded-xl text-xs space-y-3 ${
             notification.type === 'error'
               ? 'bg-rose-50 border border-rose-200 text-rose-800'
               : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
           }`}
         >
-          <div className="flex items-center gap-2">
-            {notification.type === 'error' ? (
-              <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            )}
-            <span>{notification.text}</span>
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2">
+              {notification.type === 'error' ? (
+                <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              )}
+              <span className="font-semibold leading-relaxed">{notification.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setNotification(null);
+                setLastAppliedSummary(null);
+              }}
+              className="cursor-pointer text-slate-400 hover:text-slate-600 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button onClick={() => setNotification(null)} className="cursor-pointer text-slate-400 hover:text-slate-600">
-            <X className="w-4 h-4" />
-          </button>
+
+          {notification.type === 'success' && lastAppliedSummary && (
+            <div className="pt-2.5 border-t border-emerald-200/80 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-[11px]">
+              <div>
+                <span className="text-emerald-700/80 block">Employee Name</span>
+                <strong className="text-emerald-950 font-bold">
+                  {lastAppliedSummary.employeeName} ({lastAppliedSummary.employeeId})
+                </strong>
+              </div>
+              <div>
+                <span className="text-emerald-700/80 block">Source Financial Year</span>
+                <strong className="text-emerald-950 font-mono">{lastAppliedSummary.sourceFYId}</strong>
+              </div>
+              <div>
+                <span className="text-emerald-700/80 block">Target Financial Year</span>
+                <strong className="text-emerald-950 font-mono">{lastAppliedSummary.targetFYId}</strong>
+              </div>
+              <div>
+                <span className="text-emerald-700/80 block">Eligible Carry Forward Days</span>
+                <strong className="text-emerald-950 font-bold">+{lastAppliedSummary.totalCarriedDays} Days</strong>
+              </div>
+              <div>
+                <span className="text-emerald-700/80 block">Final Annual Assigned Days</span>
+                <strong className="text-emerald-950 font-bold">{lastAppliedSummary.finalAnnualAssignedDays} Days</strong>
+              </div>
+              <div>
+                <span className="text-emerald-700/80 block">Target Quota Status</span>
+                <strong className="text-emerald-950 font-bold">
+                  {lastAppliedSummary.targetQuotaNewlyCreated
+                    ? 'Newly Created Automatically'
+                    : 'Already Existed (Updated)'}
+                </strong>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -843,6 +901,13 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
                                     Already Processed
                                   </span>
+                                ) : item.configError && item.closingBalance > 0 ? (
+                                  <span
+                                    title={item.configError}
+                                    className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200"
+                                  >
+                                    Invalid CF Limit
+                                  </span>
                                 ) : item.eligibleAmount > 0 ? (
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                     Eligible
@@ -1018,10 +1083,81 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                 </div>
               </div>
 
+              {/* Employee Summary Table */}
+              {step3TargetPreview && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700">Employee Carry-Forward &amp; Target Quota Summary</span>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                        step3TargetPreview.hasExistingTargetQuota
+                          ? 'bg-blue-50 text-blue-700 border-blue-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {step3TargetPreview.hasExistingTargetQuota
+                        ? `Target FY (${targetFYId}) Quota Already Configured — Will Add Carry Forward`
+                        : `Target FY (${targetFYId}) Quota Not Configured — Will Auto-Create From Policy`}
+                    </span>
+                  </div>
+
+                  <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2.5 px-3">Employee</th>
+                          <th className="py-2.5 px-3">Leave Type</th>
+                          <th className="py-2.5 px-3 text-center">{sourceFYId} Closing</th>
+                          <th className="py-2.5 px-3 text-center">Eligible CF</th>
+                          <th className="py-2.5 px-3 text-center">Applying CF</th>
+                          <th className="py-2.5 px-3 text-center">{targetFYId} Base</th>
+                          <th className="py-2.5 px-3 text-center">Final {targetFYId} Assigned</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {step3TargetPreview.itemPreviews.map((row) => (
+                          <tr key={row.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-slate-900">{row.employee.employeeName}</div>
+                              <span className="font-mono text-[10px] text-slate-400">{row.employee.employeeId}</span>
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-800">{row.leaveType.leaveTypeName}</td>
+                            <td className="py-2.5 px-3 text-center font-semibold text-slate-700">{row.closingBalance}d</td>
+                            <td className="py-2.5 px-3 text-center text-slate-500">{row.eligibleAmount}d</td>
+                            <td className="py-2.5 px-3 text-center font-bold text-emerald-700">+{row.carryAmount}d</td>
+                            <td className="py-2.5 px-3 text-center text-slate-700">{row.currentTargetAssigned}d</td>
+                            <td className="py-2.5 px-3 text-center font-extrabold text-blue-700">{row.finalTargetAssigned}d</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {!step3TargetPreview.hasExistingTargetQuota && step3TargetPreview.autoCreatedQuotaTypes.length > 0 && (
+                    <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl text-xs text-blue-900 space-y-1.5">
+                      <span className="font-bold block">
+                        Automatic Target Financial Year ({targetFYId}) Quota Creation Preview:
+                      </span>
+                      <div className="flex flex-wrap gap-3 text-[11px]">
+                        {step3TargetPreview.autoCreatedQuotaTypes.map((qt) => (
+                          <div key={qt.leaveTypeId} className="bg-white border border-blue-200 rounded-lg px-2.5 py-1">
+                            <span className="font-bold text-slate-800">{qt.leaveTypeName}:</span>{' '}
+                            <span className="text-slate-600">{qt.maxPolicy}d policy</span>
+                            {qt.carryAmt > 0 && <span className="text-emerald-700 font-semibold"> + {qt.carryAmt}d CF</span>}
+                            {' = '}
+                            <strong className="text-blue-700">{qt.finalAssigned}d</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>
-                  Confirming will record official CarryForwardRecords and credit {totalCarriedDays} days to the {targetFYId} balance ledger.
+                  Confirming will atomically record CarryForwardRecords, credit {totalCarriedDays} days to {targetFYId} (updating existing quota or auto-creating from policy), and reset all remaining {sourceFYId} balances to 0 while preserving historical leave records.
                 </span>
               </div>
 

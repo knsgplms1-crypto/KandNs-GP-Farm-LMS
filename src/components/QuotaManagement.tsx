@@ -128,7 +128,11 @@ export const QuotaManagement: React.FC = () => {
     });
   };
 
-  const handleUpdateCarryForward = (newCFRecords: CarryForwardRecord[], updatedTargetQuotas: EmployeeQuota[]) => {
+  const handleUpdateCarryForward = (
+    newCFRecords: CarryForwardRecord[],
+    updatedTargetQuotas: EmployeeQuota[],
+    updatedTargetSetup?: EmployeeQuotaSetup | null
+  ) => {
     setCarryForwardRecords((prev) => {
       const map = new Map(prev.map((r) => [r.id, r]));
       for (const r of newCFRecords) {
@@ -144,6 +148,18 @@ export const QuotaManagement: React.FC = () => {
       }
       return Array.from(map.values());
     });
+
+    if (updatedTargetSetup) {
+      setQuotaSetups((prev) => {
+        const idx = prev.findIndex((s) => s.id === updatedTargetSetup.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = updatedTargetSetup;
+          return next;
+        }
+        return [...prev, updatedTargetSetup];
+      });
+    }
   };
 
   const handleUpdateFinancialYears = (updatedFYList: FinancialYear[], newSelectedFYId?: string) => {
@@ -784,7 +800,9 @@ export const QuotaManagement: React.FC = () => {
               financialYears={financialYears}
               selectedFYId={selectedFYId}
               quotas={quotas}
+              quotaSetups={quotaSetups}
               carryForwardRecords={carryForwardRecords}
+              leaveRecords={leaveRecords}
               isPM={effectiveAllFarms}
               isGuest={isGuest}
               userFarmId={userFarmId}

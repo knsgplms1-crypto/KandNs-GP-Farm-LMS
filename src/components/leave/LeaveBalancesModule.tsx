@@ -724,7 +724,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         );
         alEncashed = encRec ? Number(encRec.encashedDays || encRec.annualLeaveEncash || 0) : Number(alQDoc?.encashed || 0);
 
-        alRemaining = Math.max(0, alQuota + alCarryForward - alUsed - alEncashed);
+        alRemaining = alQDoc?.isClosed ? 0 : Math.max(0, alQuota + alCarryForward - alUsed - alEncashed);
       }
 
       // Check CL
@@ -766,7 +766,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           closures: allClosures,
         });
         clUsed = usage.netUsedDays;
-        clRemaining = clQuota + clCarryForward - clUsed;
+        clRemaining = clQDoc?.isClosed ? 0 : clQuota + clCarryForward - clUsed;
       }
 
       // Check SL
@@ -808,7 +808,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           closures: allClosures,
         });
         slUsed = usage.netUsedDays;
-        slRemaining = slQuota + slCarryForward - slUsed;
+        slRemaining = slQDoc?.isClosed ? 0 : slQuota + slCarryForward - slUsed;
       }
 
       return {

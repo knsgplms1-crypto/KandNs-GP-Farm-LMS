@@ -268,7 +268,11 @@
         "revisedQuota": { "type": "number" },
         "carryForward": { "type": "number" },
         "used": { "type": "number" },
-        "remaining": { "type": "number" }
+        "encashed": { "type": "number" },
+        "remaining": { "type": "number" },
+        "closingBalance": { "type": "number" },
+        "expiredAmount": { "type": "number" },
+        "isClosed": { "type": "boolean" }
       },
       "required": ["id", "employeeId", "financialYearId", "leaveTypeId", "originalQuota", "revisedQuota", "remaining"]
     },
