@@ -43,7 +43,7 @@ import {
   calculateAuthoritativeLeaveUsage,
   getFinancialYearFromDate,
 } from '../utils/leaveCalculations';
-import { selectOnFocus } from '../utils/formUtils';
+import { selectOnFocus, removeUndefinedFields } from '../utils/formUtils';
 import {
   validateLeaveQuota,
   validateEmployeeData,
@@ -352,6 +352,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     joiningDate: string;
     dateOfBirth: string;
     transferDate: string;
+    onSiteAttendanceDate: string;
     cnicNumber: string;
     cnicExpiryDate: string;
     location: string;
@@ -366,6 +367,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     joiningDate: '',
     dateOfBirth: '',
     transferDate: '',
+    onSiteAttendanceDate: '',
     cnicNumber: '',
     cnicExpiryDate: '',
     location: '',
@@ -599,9 +601,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       if (userOnsite) {
         const parsedUser = parseDateToISO(userOnsite);
         effectiveOnsiteDate = parsedUser || userOnsite;
-      } else if (addForm.joiningDate && addForm.joiningDate.trim()) {
-        const parsedJoin = parseDateToISO(addForm.joiningDate.trim());
-        effectiveOnsiteDate = parsedJoin || addForm.joiningDate.trim();
       }
 
       const cnicExpParsed = parseFlexibleDate(addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
@@ -616,9 +615,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         joiningDate: addForm.joiningDate,
         payrollStatus: addForm.payrollStatus || 'Permanent',
         dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
-        onSiteAttendanceDate: effectiveOnsiteDate || undefined,
-        lastTransferDate: effectiveOnsiteDate || undefined,
-        transferDate: undefined, // NULL because newly created employee has not undergone a farm transfer
+        ...(effectiveOnsiteDate ? { onSiteAttendanceDate: effectiveOnsiteDate, lastTransferDate: effectiveOnsiteDate } : {}),
         cnicNumber: addForm.cnicNumber ? addForm.cnicNumber.trim() : '',
         cnicExpiryDate: cnicExpVal,
         location: addForm.location ? addForm.location.trim() : '',
@@ -630,7 +627,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         lastUpdated: now,
       };
 
-      await setDoc(doc(db, 'Employees', empId), newEmp);
+      await setDoc(doc(db, 'Employees', empId), removeUndefinedFields(newEmp));
 
       setNotification({ type: 'success', text: 'Employee added successfully.' });
       setAddForm({
@@ -705,15 +702,13 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const cnicExpParsed = parseFlexibleDate(editForm.cnicExpiryDate ? editForm.cnicExpiryDate.trim() : '');
       const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (editForm.cnicExpiryDate ? editForm.cnicExpiryDate.trim() : '');
 
-      const empRef = doc(db, 'Employees', editingEmployee.employeeId);
-      await updateDoc(empRef, {
+      const updatePayload: Record<string, any> = {
         payrollStatus: editForm.payrollStatus,
         employeeName: editForm.employeeName.trim(),
         fatherName: editForm.fatherName ? editForm.fatherName.trim() : '',
         designation: editForm.designation,
         joiningDate: finalJoiningDate,
         dateOfBirth: editForm.dateOfBirth ? editForm.dateOfBirth.trim() : '',
-        transferDate: editForm.transferDate ? editForm.transferDate.trim() : '',
         cnicNumber: editForm.cnicNumber ? editForm.cnicNumber.trim() : '',
         cnicExpiryDate: cnicExpVal,
         location: editForm.location ? editForm.location.trim() : '',
@@ -721,7 +716,21 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         employeeStatus: editForm.employeeStatus || editForm.employmentStatus || 'Active',
         employmentStatus: editForm.employeeStatus || editForm.employmentStatus || 'Active',
         lastUpdated: new Date().toISOString(),
-      });
+      };
+
+      if (editForm.onSiteAttendanceDate && editForm.onSiteAttendanceDate.trim()) {
+        const parsedOnsite = parseFlexibleDate(editForm.onSiteAttendanceDate.trim());
+        const onsiteVal = parsedOnsite.isoDate || editForm.onSiteAttendanceDate.trim();
+        updatePayload.onSiteAttendanceDate = onsiteVal;
+        updatePayload.lastTransferDate = onsiteVal;
+      }
+      if (editForm.transferDate && editForm.transferDate.trim()) {
+        const parsedTf = parseFlexibleDate(editForm.transferDate.trim());
+        updatePayload.transferDate = parsedTf.isoDate || editForm.transferDate.trim();
+      }
+
+      const empRef = doc(db, 'Employees', editingEmployee.employeeId);
+      await updateDoc(empRef, removeUndefinedFields(updatePayload));
       setNotification({ type: 'success', text: 'Success: Employee profile and payroll status updated successfully.' });
       setEditingEmployee(null);
       await loadAllData();
@@ -2496,7 +2505,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           designation: selectedEmployee.designation || '',
                           joiningDate: selectedEmployee.joiningDate || '',
                           dateOfBirth: selectedEmployee.dateOfBirth || '',
-                          transferDate: selectedEmployee.transferDate || selectedEmployee.lastTransferDate || '',
+                          transferDate: selectedEmployee.transferDate || '',
+                          onSiteAttendanceDate: selectedEmployee.onSiteAttendanceDate || selectedEmployee.lastTransferDate || '',
                           cnicNumber: selectedEmployee.cnicNumber || '',
                           cnicExpiryDate: selectedEmployee.cnicExpiryDate || '',
                           location: selectedEmployee.location || '',
@@ -3118,6 +3128,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 <DateInput
                   value={editForm.dateOfBirth}
                   onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  On-site Attendance Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
+                </label>
+                <DateInput
+                  value={editForm.onSiteAttendanceDate}
+                  onChange={(e) => setEditForm({ ...editForm, onSiteAttendanceDate: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
               </div>
