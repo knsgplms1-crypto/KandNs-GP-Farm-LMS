@@ -19,8 +19,11 @@ import {
   isRelevantTargetQuotaLeaveType,
   getConfiguredMaximumQuota,
   isAnnualLeaveType,
+  checkAnnualLeaveCarryForwardEligibility,
+  isEmployeeEligibleForAnnualLeaveCarryForward,
   type CarryForwardExecutionSummary,
 } from '../../utils/carryForwardUtils';
+import { calculateEmployeeServiceDays } from '../../utils/serviceCalculator';
 import {
   ArrowRight,
   ArrowLeft,
@@ -67,9 +70,10 @@ export interface CheckPendingCarryForwardParams {
 }
 
 /**
- * Determine whether an employee has at least one Leave Type with an actual pending carry-forward record.
- * An employee is included if at least one eligible Leave Type has a valid outstanding balance that has not yet
- * been fully processed (Completed).
+ * Determine whether an employee has eligible Annual Leave pending carry-forward based on three mandatory conditions:
+ * 1. Source Annual Leave Balance > 0.
+ * 2. Minimum Service of 365 Days (serviceDays >= 365 up to actual current date).
+ * 3. No Previous Carry Forward Processing for the selected Source and Target FY combination (status === 'Completed').
  */
 export const hasEmployeePendingCarryForward = ({
   employee,
@@ -78,64 +82,25 @@ export const hasEmployeePendingCarryForward = ({
   eligibleLeaveTypes,
   carryForwardRecords,
   quotas,
-}: CheckPendingCarryForwardParams): boolean => {
-  if (!sourceFYId || !targetFYId || !employee) return false;
-
-  return eligibleLeaveTypes.some((lt) => {
-    const recId = `${employee.employeeId}_${lt.leaveTypeId}_${sourceFYId}_${targetFYId}`;
-
-    // 1. If an existing record is already Completed, this leave type is fully processed
-    const isAlreadyProcessed = carryForwardRecords.some(
-      (r) =>
-        (r.id === recId ||
-          (r.employeeId === employee.employeeId &&
-            r.leaveTypeId === lt.leaveTypeId &&
-            r.newFinancialYearId === targetFYId &&
-            r.previousFinancialYearId === sourceFYId)) &&
-        r.status === 'Completed'
-    );
-    if (isAlreadyProcessed) return false;
-
-    // 2. Check if an explicit Pending record exists with outstanding days
-    const explicitPending = carryForwardRecords.find(
-      (r) =>
-        (r.id === recId ||
-          (r.employeeId === employee.employeeId &&
-            r.leaveTypeId === lt.leaveTypeId &&
-            r.newFinancialYearId === targetFYId &&
-            r.previousFinancialYearId === sourceFYId)) &&
-        r.status === 'Pending'
-    );
-    if (
-      explicitPending &&
-      ((explicitPending.eligibleCarryForward || 0) > 0 ||
-        (explicitPending.actualCarryForward || 0) > 0 ||
-        (explicitPending.closingBalance || 0) > 0)
-    ) {
-      return true;
-    }
-
-    // 3. Check authoritative source FY quota closing balance and dynamic limit (no hardcoded fallback)
-    const sourceQuota = quotas.find(
-      (q) =>
-        q.employeeId === employee.employeeId &&
-        q.financialYearId === sourceFYId &&
-        q.leaveTypeId === lt.leaveTypeId
-    );
-
-    const closingBalance = calculateSourceClosingBalance({
-      sourceQuota,
-      employeeId: employee.employeeId,
-      sourceFYId,
-    });
-
-    const { eligibleAmount } = calculateEligibleCarryForward({
-      closingBalance,
-      leaveType: lt,
-    });
-
-    return eligibleAmount > 0;
-  });
+  quotaSetups = [],
+  leaveRecords,
+  currentDate,
+}: CheckPendingCarryForwardParams & {
+  quotaSetups?: EmployeeQuotaSetup[];
+  leaveRecords?: LeaveRecord[];
+  currentDate?: Date | string | null;
+}): boolean => {
+  return checkAnnualLeaveCarryForwardEligibility({
+    employee,
+    sourceFYId,
+    targetFYId,
+    leaveTypes: eligibleLeaveTypes,
+    carryForwardRecords,
+    quotas,
+    quotaSetups,
+    leaveRecords,
+    currentDate,
+  }).eligible;
 };
 
 export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
@@ -238,25 +203,32 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     return leaveTypes.filter((lt) => lt.status === 'Active' && lt.allowCarryForward);
   }, [leaveTypes]);
 
-  // Available employees scoped by permissions and filtered strictly to those with pending carry forward
+  // Available employees scoped by permissions and filtered strictly to those satisfying all three mandatory eligibility conditions:
+  // 1. Positive Source Annual Leave Balance (strictly > 0).
+  // 2. Minimum Service of 365 Days (serviceDays >= 365 up to actual current date).
+  // 3. No Previous Carry Forward Processing for the selected Source and Target FY combination (status === 'Completed').
   const availableEmployees = useMemo(() => {
     return employees
       .filter((emp) => {
-        if ((emp.employmentStatus as string) === 'Inactive') return false;
+        if ((emp.employmentStatus as string) === 'Inactive' || emp.employeeStatus === 'Inactive') return false;
+        const payroll = (emp.payrollStatus || '').trim().toLowerCase();
+        if (payroll === 'daily wager' || payroll === 'dailywager') return false;
         if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
           return false;
         }
-        return hasEmployeePendingCarryForward({
+        return isEmployeeEligibleForAnnualLeaveCarryForward({
           employee: emp,
           sourceFYId,
           targetFYId,
-          eligibleLeaveTypes,
+          leaveTypes,
           carryForwardRecords,
           quotas,
+          quotaSetups,
+          leaveRecords,
         });
       })
       .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
-  }, [employees, userProfile, isPM, userFarmId, sourceFYId, targetFYId, eligibleLeaveTypes, carryForwardRecords, quotas]);
+  }, [employees, userProfile, isPM, userFarmId, sourceFYId, targetFYId, leaveTypes, carryForwardRecords, quotas, quotaSetups, leaveRecords]);
 
   const scopedCarryForwardRecords = useMemo(() => {
     if (effectiveAllFarms) return carryForwardRecords;
@@ -281,8 +253,39 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
     setSelectedEmpId(emp.employeeId);
     setEmpSearchQuery('');
     setIsDropdownOpen(false);
-    setSelectedRecordIds([]);
-    setCarryForwardAmounts({});
+
+    // Auto-select pending eligible records for this employee
+    const pendingIds: string[] = [];
+    const amounts: Record<string, number> = {};
+    eligibleLeaveTypes.forEach((lt) => {
+      const recId = `${emp.employeeId}_${lt.leaveTypeId}_${sourceFYId}_${targetFYId}`;
+      const existing = carryForwardRecords.find((r) => r.id === recId && r.status === 'Completed');
+      if (existing) return;
+
+      const sourceQuota = quotas.find(
+        (q) => q.employeeId === emp.employeeId && q.financialYearId === sourceFYId && q.leaveTypeId === lt.leaveTypeId
+      );
+
+      const closingBalance = calculateSourceClosingBalance({
+        sourceQuota,
+        employeeId: emp.employeeId,
+        sourceFYId,
+        leaveRecords,
+      });
+
+      const cfEval = calculateEligibleCarryForward({
+        closingBalance,
+        leaveType: lt,
+      });
+
+      if (cfEval.allowed && cfEval.eligibleAmount > 0) {
+        pendingIds.push(recId);
+        amounts[recId] = cfEval.eligibleAmount;
+      }
+    });
+
+    setSelectedRecordIds(pendingIds);
+    setCarryForwardAmounts(amounts);
   };
 
   const handleClearEmployee = () => {
@@ -295,7 +298,6 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
 
   // Selected items to carry forward: map recordId -> actual carry forward amount
   const [carryForwardAmounts, setCarryForwardAmounts] = useState<Record<string, number>>({});
-  const [editingCarryForwardAmounts, setEditingCarryForwardAmounts] = useState<Record<string, string>>({});
   const [selectedRecordIds, setSelectedRecordIds] = useState<string[]>([]);
 
   // Compute actual closing balances from source Financial Year ONLY for selected employee
@@ -455,6 +457,26 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
       });
       return;
     }
+
+    // Pre-flight check: Revalidate employee eligibility prior to executing carry-forward
+    const eligibility = checkAnnualLeaveCarryForwardEligibility({
+      employee: selectedEmployee,
+      sourceFYId,
+      targetFYId,
+      leaveTypes,
+      quotas,
+      carryForwardRecords,
+      quotaSetups,
+      leaveRecords,
+    });
+    if (!eligibility.eligible) {
+      setNotification({
+        type: 'error',
+        text: `Carry Forward Blocked: ${eligibility.failedConditions.join(' ')}`,
+      });
+      return;
+    }
+
     setSaving(true);
     setNotification(null);
     setLastAppliedSummary(null);
@@ -485,7 +507,6 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
 
       setSelectedRecordIds([]);
       setCarryForwardAmounts({});
-      setEditingCarryForwardAmounts({});
       setSelectedEmpId('');
       setWizardStep(1);
 
@@ -617,13 +638,11 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
           {/* Wizard Header Progress */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-slate-800">Wizard Step {wizardStep} of 3:</span>
+              <span className="font-bold text-slate-800">Wizard Step {wizardStep} of 2:</span>
               <span className="text-slate-500">
                 {wizardStep === 1
                   ? 'Select Financial Years & Eligible Employees'
-                  : wizardStep === 2
-                  ? 'Review & Adjust Carry-Forward Amounts'
-                  : 'Final Summary & Confirmation'}
+                  : 'Final Confirmation & Commit'}
               </span>
             </div>
 
@@ -634,10 +653,6 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
               <span className="text-slate-300">→</span>
               <span className={`px-2 py-0.5 rounded-lg ${wizardStep === 2 ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
                 2
-              </span>
-              <span className="text-slate-300">→</span>
-              <span className={`px-2 py-0.5 rounded-lg ${wizardStep === 3 ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
-                3
               </span>
             </div>
           </div>
@@ -772,7 +787,15 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                         </div>
 
                         <div className="max-h-60 overflow-y-auto divide-y divide-slate-50">
-                          {matchingEmployees.length === 0 ? (
+                          {availableEmployees.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-slate-600 space-y-1">
+                              <AlertCircle className="w-4 h-4 text-amber-500 mx-auto mb-1" />
+                              <div className="font-bold text-slate-800 text-xs">No Eligible Employees Found</div>
+                              <p className="text-[11px] text-slate-500 leading-relaxed">
+                                No employees are eligible for Annual Leave Carry Forward based on the selected Source Financial Year and eligibility criteria.
+                              </p>
+                            </div>
+                          ) : matchingEmployees.length === 0 ? (
                             <div className="p-4 text-center text-xs text-slate-500">
                               <AlertCircle className="w-4 h-4 text-amber-500 mx-auto mb-1" />
                               <span>
@@ -840,7 +863,15 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
               </div>
 
               {/* Candidate Items Content */}
-              {!selectedEmployee ? (
+              {availableEmployees.length === 0 && !hasFYError ? (
+                <div className="p-10 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50 space-y-2">
+                  <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+                  <h4 className="text-sm font-bold text-slate-800">No Eligible Employees Found</h4>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    No employees are eligible for Annual Leave Carry Forward based on the selected Source Financial Year and eligibility criteria.
+                  </p>
+                </div>
+              ) : !selectedEmployee ? (
                 <div className="p-12 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50 space-y-2">
                   <User className="w-8 h-8 text-slate-400 mx-auto" />
                   <h4 className="text-sm font-bold text-slate-700">No Employee Selected</h4>
@@ -940,10 +971,10 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
                     <button
                       type="button"
                       onClick={() => setWizardStep(2)}
-                      disabled={hasFYError || selectedRecordIds.length === 0}
+                      disabled={hasFYError || availableEmployees.length === 0 || selectedRecordIds.length === 0 || !selectedEmployee}
                       className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition disabled:opacity-40 cursor-pointer"
                     >
-                      <span>Review Amounts</span>
+                      <span>Proceed to Confirmation</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -952,112 +983,13 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
             </div>
           )}
 
-          {/* STEP 2: REVIEW & ADJUST AMOUNTS */}
+          {/* STEP 2: FINAL CONFIRMATION & COMMIT */}
           {wizardStep === 2 && (
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
-              <div className="border-b border-slate-100 pb-3">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Step 2: Review and Adjust Carry-Forward Quantities
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Confirm or adjust the number of days to carry forward for each employee into {targetFYId}.
-                </p>
-              </div>
-
-              <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-96 overflow-y-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-50 sticky top-0 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
-                    <tr>
-                      <th className="py-2.5 px-3">Employee</th>
-                      <th className="py-2.5 px-3">Leave Type</th>
-                      <th className="py-2.5 px-3 text-center">Closing Balance</th>
-                      <th className="py-2.5 px-3 text-center">Max Eligible</th>
-                      <th className="py-2.5 px-3 text-center">Amount to Carry Forward</th>
-                      <th className="py-2.5 px-3 text-center">Expired (Non-Carried)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {itemsToProcess.map((item) => {
-                      const currentVal = editingCarryForwardAmounts[item.id] !== undefined 
-                        ? editingCarryForwardAmounts[item.id] 
-                        : (carryForwardAmounts[item.id] !== undefined ? String(carryForwardAmounts[item.id]) : String(item.eligibleAmount));
-                      const amount = carryForwardAmounts[item.id] ?? item.eligibleAmount;
-                      const expired = Math.max(0, item.closingBalance - amount);
-                      return (
-                        <tr key={item.id} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-3">
-                            <div className="font-bold text-slate-900">{item.employee.employeeName}</div>
-                            <span className="font-mono text-[10px] text-slate-400">{item.employee.employeeId}</span>
-                          </td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-800">{item.leaveType.leaveTypeName}</td>
-                          <td className="py-2.5 px-3 text-center font-bold text-slate-700">{item.closingBalance}d</td>
-                          <td className="py-2.5 px-3 text-center text-slate-500">{item.eligibleAmount}d</td>
-                          <td className="py-2.5 px-3 text-center">
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={currentVal}
-                              onChange={(e) => {
-                                const raw = e.target.value.replace(/[^0-9]/g, '');
-                                let cleaned = raw;
-                                if (raw.length > 1 && raw.startsWith('0')) {
-                                  cleaned = raw.replace(/^0+/, '');
-                                }
-                                setEditingCarryForwardAmounts((prev) => ({ ...prev, [item.id]: cleaned }));
-
-                                const parsed = parseInt(cleaned, 10) || 0;
-                                const clamped = Math.max(0, Math.min(item.eligibleAmount, parsed));
-                                setCarryForwardAmounts((prev) => ({ ...prev, [item.id]: clamped }));
-                              }}
-                              onBlur={() => {
-                                setEditingCarryForwardAmounts((prev) => {
-                                  const copy = { ...prev };
-                                  delete copy[item.id];
-                                  return copy;
-                                });
-                              }}
-                              className="w-20 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-bold text-center text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
-                            />
-                          </td>
-                          <td className="py-2.5 px-3 text-center font-semibold text-amber-700">
-                            {expired}d
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="flex items-center justify-between pt-2">
-                <button
-                  type="button"
-                  onClick={() => setWizardStep(1)}
-                  className="flex items-center gap-1.5 px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setWizardStep(3)}
-                  className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
-                >
-                  <span>Proceed to Summary</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* STEP 3: SUMMARY & CONFIRMATION */}
-          {wizardStep === 3 && (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
               <div className="border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Step 3: Final Confirmation & Commit</span>
+                  <span>Step 2: Final Confirmation & Commit</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Review the complete carry-forward transfer before updating employee target year quotas.
@@ -1164,7 +1096,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="button"
-                  onClick={() => setWizardStep(2)}
+                  onClick={() => setWizardStep(1)}
                   className="flex items-center gap-1.5 px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />

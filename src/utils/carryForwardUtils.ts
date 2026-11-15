@@ -22,7 +22,7 @@ import {
 } from '../types';
 import { parseDateToISO } from './dateUtils';
 import { removeUndefinedFields } from './formUtils';
-import { checkLeaveServiceEligibility } from './serviceCalculator';
+import { checkLeaveServiceEligibility, calculateEmployeeServiceDays } from './serviceCalculator';
 import {
   calculateAuthoritativeLeaveUsage,
   getFinancialYearDateRange,
@@ -266,6 +266,147 @@ export const isJoiningDateValidForFY = (joiningDateStr: string, fy: FinancialYea
   const joiningFYRange = getFinancialYearDateRange(joiningFYId);
 
   return targetRange.startDate >= joiningFYRange.startDate && targetRange.endDate >= joiningIso;
+};
+
+export interface CheckAnnualCarryForwardEligibilityParams {
+  employee: Employee;
+  sourceFYId: string;
+  targetFYId: string;
+  leaveTypes: LeaveType[];
+  carryForwardRecords: CarryForwardRecord[];
+  quotas: EmployeeQuota[];
+  quotaSetups?: EmployeeQuotaSetup[];
+  leaveRecords?: LeaveRecord[];
+  encashmentRecords?: any[];
+  currentDate?: Date | string | null;
+}
+
+export interface AnnualCarryForwardEligibilityResult {
+  eligible: boolean;
+  sourceALBalance: number;
+  serviceDays: number;
+  hasPreviousProcessing: boolean;
+  failedConditions: string[];
+}
+
+/**
+ * Validates employee eligibility for Annual Leave Carry Forward based on three mandatory conditions:
+ * 1. Positive Source Annual Leave Balance (strictly > 0).
+ * 2. Minimum Service of 365 Days (serviceDays >= 365 up to actual current date).
+ * 3. No Previous Carry Forward Processing for the same Source & Target FY combination (status === 'Completed').
+ */
+export const checkAnnualLeaveCarryForwardEligibility = ({
+  employee,
+  sourceFYId,
+  targetFYId,
+  leaveTypes,
+  carryForwardRecords,
+  quotas,
+  quotaSetups = [],
+  leaveRecords,
+  encashmentRecords = [],
+  currentDate,
+}: CheckAnnualCarryForwardEligibilityParams): AnnualCarryForwardEligibilityResult => {
+  if (!employee || !sourceFYId || !targetFYId) {
+    return {
+      eligible: false,
+      sourceALBalance: 0,
+      serviceDays: 0,
+      hasPreviousProcessing: false,
+      failedConditions: ['Missing required employee or financial year identifiers.'],
+    };
+  }
+
+  const failed: string[] = [];
+
+  // Identify Annual Leave type
+  const alLeaveType =
+    leaveTypes.find(isAnnualLeaveType) ||
+    leaveTypes.find((lt) => lt.leaveTypeId === 'LT-001' || (lt.leaveCode || '').toUpperCase() === 'AL');
+
+  // Condition 1: Positive Source Annual Leave Balance
+  const alLtId = alLeaveType?.leaveTypeId || 'LT-001';
+  const sourceALQuota = quotas.find(
+    (q) =>
+      q.employeeId === employee.employeeId &&
+      q.financialYearId === sourceFYId &&
+      (alLeaveType ? q.leaveTypeId === alLeaveType.leaveTypeId : isAnnualLeaveType(q))
+  );
+
+  let sourceALBalance = 0;
+  if (sourceALQuota) {
+    sourceALBalance = calculateSourceClosingBalance({
+      sourceQuota: sourceALQuota,
+      employeeId: employee.employeeId,
+      sourceFYId,
+      leaveRecords,
+      encashmentRecords,
+    });
+  } else {
+    // Check if defined in quotaSetups basicQuotas
+    const setup = quotaSetups.find(
+      (s) => s.employeeId === employee.employeeId && s.financialYearId === sourceFYId
+    );
+    if (setup && setup.basicQuotas && setup.basicQuotas[alLtId] !== undefined) {
+      const basicVal = Number(setup.basicQuotas[alLtId] || 0);
+      const used = Array.isArray(leaveRecords)
+        ? calculateAuthoritativeLeaveUsage({
+            employeeId: employee.employeeId,
+            leaveTypeId: alLtId,
+            financialYearId: sourceFYId,
+            leaveRecords,
+          }).netUsedDays
+        : 0;
+      sourceALBalance = Math.max(0, basicVal - used);
+    }
+  }
+
+  if (sourceALBalance <= 0) {
+    failed.push('Source Annual Leave balance must be strictly greater than zero.');
+  }
+
+  // Condition 2: Minimum Service of 365 Days
+  const serviceDays = calculateEmployeeServiceDays(employee.joiningDate, currentDate || new Date());
+  if (serviceDays < 365) {
+    failed.push(
+      `Employee has ${serviceDays} calendar days of service, but a minimum of 365 days is required.`
+    );
+  }
+
+  // Condition 3: No Previous Carry Forward Processing
+  const hasPreviousProcessing = carryForwardRecords.some((r) => {
+    if (r.employeeId !== employee.employeeId) return false;
+    if (r.previousFinancialYearId !== sourceFYId) return false;
+    if (r.newFinancialYearId !== targetFYId) return false;
+    const isAL =
+      (alLeaveType ? r.leaveTypeId === alLeaveType.leaveTypeId : false) ||
+      r.leaveTypeId === 'LT-001' ||
+      (r.leaveTypeName && (r.leaveTypeName === 'AL' || r.leaveTypeName.toUpperCase().includes('ANNUAL'))) ||
+      r.id === `${employee.employeeId}_${alLtId}_${sourceFYId}_${targetFYId}`;
+    return isAL && r.status === 'Completed';
+  });
+
+  if (hasPreviousProcessing) {
+    failed.push(
+      `Annual Leave Carry Forward has already been successfully processed for ${sourceFYId} → ${targetFYId}.`
+    );
+  }
+
+  const eligible = sourceALBalance > 0 && serviceDays >= 365 && !hasPreviousProcessing;
+
+  return {
+    eligible,
+    sourceALBalance,
+    serviceDays,
+    hasPreviousProcessing,
+    failedConditions: failed,
+  };
+};
+
+export const isEmployeeEligibleForAnnualLeaveCarryForward = (
+  params: CheckAnnualCarryForwardEligibilityParams
+): boolean => {
+  return checkAnnualLeaveCarryForwardEligibility(params).eligible;
 };
 
 export interface BuildCarryForwardPlanParams {

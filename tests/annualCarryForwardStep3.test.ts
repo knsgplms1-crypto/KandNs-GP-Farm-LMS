@@ -4,12 +4,15 @@ import {
   calculateSourceClosingBalance,
   SCENARIO_1_SUCCESS_MESSAGE,
   SCENARIO_2_SUCCESS_MESSAGE,
+  checkAnnualLeaveCarryForwardEligibility,
+  isEmployeeEligibleForAnnualLeaveCarryForward,
 } from '../src/utils/carryForwardUtils';
 import {
   reconcileEmployeeQuotasList,
   calculateAuthoritativeLeaveBalance,
 } from '../src/utils/leaveCalculations';
 import { hasEmployeePendingCarryForward } from '../src/components/quota/CarryForwardTab';
+import { calculateEmployeeServiceDays } from '../src/utils/serviceCalculator';
 import {
   CarryForwardRecord,
   Employee,
@@ -925,6 +928,374 @@ function runTests() {
         }),
       'Permission Denied',
       'Test H10: User lacking farm permission for employee is blocked'
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // TEST I — PART 1: THREE MANDATORY ELIGIBILITY CONDITIONS (SCENARIOS 1-8)
+  // -------------------------------------------------------------------------
+  {
+    console.log('\n--- PART 1: ELIGIBILITY VALIDATION TESTS ---');
+    const evalDate = '2026-11-15'; // reference evaluation date
+
+    // Scenario 1: Positive balance, 365+ service days, no previous processing -> Appears
+    {
+      const emp: Employee = { ...baseEmployee, joiningDate: '2023-01-15' }; // > 365 days
+      const quotas = makeSourceQuotas('EMP-101'); // AL balance = 11 > 0
+      const res = checkAnnualLeaveCarryForwardEligibility({
+        employee: emp,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(res.eligible === true, 'Test I1: Scenario 1 — Positive balance, 365+ service days, no previous processing -> Appears');
+      assert(res.sourceALBalance === 11, 'Test I1: Correct Source AL balance (11)');
+      assert(res.serviceDays > 365, 'Test I1: Service days > 365');
+      assert(!res.hasPreviousProcessing, 'Test I1: No previous processing');
+    }
+
+    // Scenario 2: Zero Annual Leave balance -> Excluded
+    {
+      const emp: Employee = { ...baseEmployee, joiningDate: '2023-01-15' };
+      const quotas = makeSourceQuotas('EMP-101');
+      // Set AL quota remaining to 0
+      quotas[0] = { ...quotas[0], used: 26, remaining: 0 };
+      const res = checkAnnualLeaveCarryForwardEligibility({
+        employee: emp,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(res.eligible === false, 'Test I2: Scenario 2 — Zero Annual Leave balance -> Excluded');
+      assert(res.failedConditions.some((c) => c.includes('strictly greater than zero')), 'Test I2: Failed condition recorded for zero balance');
+    }
+
+    // Scenario 3: Negative Annual Leave balance -> Excluded
+    {
+      const emp: Employee = { ...baseEmployee, joiningDate: '2023-01-15' };
+      const quotas = makeSourceQuotas('EMP-101');
+      // Set AL quota to used=30 with original=26 -> closing balance = 0 (or negative)
+      quotas[0] = { ...quotas[0], used: 30, remaining: 0 };
+      const res = checkAnnualLeaveCarryForwardEligibility({
+        employee: emp,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(res.eligible === false, 'Test I3: Scenario 3 — Negative/Zero balance -> Excluded');
+    }
+
+    // Scenario 4: Service below 365 days -> Excluded
+    {
+      // Joined on 2026-06-01 -> as of 2026-11-15 is ~168 days (< 365)
+      const emp: Employee = { ...baseEmployee, joiningDate: '2026-06-01' };
+      const quotas = makeSourceQuotas('EMP-101');
+      const res = checkAnnualLeaveCarryForwardEligibility({
+        employee: emp,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(res.eligible === false, 'Test I4: Scenario 4 — Service below 365 days -> Excluded');
+      assert(res.serviceDays < 365, `Test I4: Service days (${res.serviceDays}) strictly below 365`);
+      assert(res.failedConditions.some((c) => c.includes('minimum of 365 days')), 'Test I4: Failed condition mentions 365 days');
+    }
+
+    // Scenario 5: Exactly 365 service days -> Appears if other conditions pass
+    {
+      // 2025-11-16 to 2026-11-15 inclusive is exactly 365 calendar days!
+      const serviceDaysExact = calculateEmployeeServiceDays('2025-11-16', '2026-11-15');
+      assert(serviceDaysExact === 365, `Test I5: Exact calendar calculation gives 365 days (got ${serviceDaysExact})`);
+
+      const empExact: Employee = { ...baseEmployee, joiningDate: '2025-11-16' };
+      const quotas = makeSourceQuotas('EMP-101');
+      const resExact = checkAnnualLeaveCarryForwardEligibility({
+        employee: empExact,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(resExact.eligible === true, 'Test I5: Scenario 5 — Exactly 365 service days -> Appears when other conditions pass');
+
+      // 1 day less (2025-11-17) is 364 days -> must be excluded!
+      const emp364: Employee = { ...baseEmployee, joiningDate: '2025-11-17' };
+      const res364 = checkAnnualLeaveCarryForwardEligibility({
+        employee: emp364,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(res364.eligible === false && res364.serviceDays === 364, 'Test I5: 364 service days is strictly excluded');
+    }
+
+    // Scenario 6: Previous successful Carry Forward exists -> Excluded
+    {
+      const emp: Employee = { ...baseEmployee, joiningDate: '2023-01-15' };
+      const quotas = makeSourceQuotas('EMP-101');
+      const completedCF: CarryForwardRecord = {
+        id: 'EMP-101_LT-001_FY-2025-26_FY-2026-27',
+        employeeId: 'EMP-101',
+        employeeName: emp.employeeName,
+        farmId: 'FARM-1',
+        leaveTypeId: 'LT-001',
+        leaveTypeName: 'AL',
+        previousFinancialYearId: 'FY-2025-26',
+        newFinancialYearId: 'FY-2026-27',
+        closingBalance: 11,
+        carryForwardAllowed: true,
+        maximumCarryForward: 11,
+        eligibleCarryForward: 11,
+        actualCarryForward: 11,
+        nonCarriedExpired: 0,
+        processingDate: '2026-07-02T10:00:00.000Z',
+        processedBy: 'PM',
+        status: 'Completed',
+      };
+      const res = checkAnnualLeaveCarryForwardEligibility({
+        employee: emp,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [completedCF],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(res.eligible === false, 'Test I6: Scenario 6 — Previous successful Carry Forward exists -> Excluded');
+      assert(res.hasPreviousProcessing === true, 'Test I6: hasPreviousProcessing is true');
+      assert(res.failedConditions.some((c) => c.includes('already been successfully processed')), 'Test I6: Correct error recorded');
+    }
+
+    // Scenario 7: Previous failed or incomplete processing -> Appears (not excluded merely due to non-completed history)
+    {
+      const emp: Employee = { ...baseEmployee, joiningDate: '2023-01-15' };
+      const quotas = makeSourceQuotas('EMP-101');
+      const pendingCF: CarryForwardRecord = {
+        id: 'EMP-101_LT-001_FY-2025-26_FY-2026-27',
+        employeeId: 'EMP-101',
+        employeeName: emp.employeeName,
+        farmId: 'FARM-1',
+        leaveTypeId: 'LT-001',
+        leaveTypeName: 'AL',
+        previousFinancialYearId: 'FY-2025-26',
+        newFinancialYearId: 'FY-2026-27',
+        closingBalance: 11,
+        carryForwardAllowed: true,
+        maximumCarryForward: 11,
+        eligibleCarryForward: 11,
+        actualCarryForward: 11,
+        nonCarriedExpired: 0,
+        processingDate: '2026-07-02T10:00:00.000Z',
+        processedBy: 'PM',
+        status: 'Pending', // NOT Completed!
+      };
+      const failedCF: CarryForwardRecord = {
+        ...pendingCF,
+        status: 'Failed' as any,
+      };
+      const resPending = checkAnnualLeaveCarryForwardEligibility({
+        employee: emp,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [pendingCF],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(resPending.eligible === true, 'Test I7: Scenario 7 — Incomplete/Pending record does NOT exclude employee');
+
+      const resFailed = checkAnnualLeaveCarryForwardEligibility({
+        employee: emp,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [failedCF],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(resFailed.eligible === true, 'Test I7: Scenario 7 — Failed record does NOT exclude employee');
+    }
+
+    // Scenario 8: All three conditions satisfied simultaneously (AND logic)
+    {
+      const emp: Employee = { ...baseEmployee, joiningDate: '2024-01-01' }; // 2+ years > 365d
+      const quotas = makeSourceQuotas('EMP-101'); // Balance 11 > 0
+      const isEligible = isEmployeeEligibleForAnnualLeaveCarryForward({
+        employee: emp,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas,
+        currentDate: evalDate,
+      });
+      assert(isEligible === true, 'Test I8: Scenario 8 — All three conditions satisfied simultaneously -> Selectable');
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // TEST J — AND LOGIC VALIDATION (FAILURE OF ANY SINGLE CONDITION DISQUALIFIES)
+  // -------------------------------------------------------------------------
+  {
+    console.log('\n--- PART 1: STRICT AND LOGIC VALIDATION ---');
+    const evalDate = '2026-11-15';
+    const empValid: Employee = { ...baseEmployee, joiningDate: '2024-01-01' };
+    const empUnder365: Employee = { ...baseEmployee, joiningDate: '2026-08-01' };
+    const quotasPositive = makeSourceQuotas('EMP-101');
+    const quotasZero = makeSourceQuotas('EMP-101').map((q) =>
+      q.leaveTypeId === 'LT-001' ? { ...q, remaining: 0, used: 26 } : q
+    );
+    const completedRecord: CarryForwardRecord = {
+      id: 'EMP-101_LT-001_FY-2025-26_FY-2026-27',
+      employeeId: 'EMP-101',
+      leaveTypeId: 'LT-001',
+      previousFinancialYearId: 'FY-2025-26',
+      newFinancialYearId: 'FY-2026-27',
+      status: 'Completed',
+    } as any;
+
+    // Cond 1 pass, Cond 2 pass, Cond 3 fail -> false
+    assert(
+      !isEmployeeEligibleForAnnualLeaveCarryForward({
+        employee: empValid,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [completedRecord],
+        quotas: quotasPositive,
+        currentDate: evalDate,
+      }),
+      'Test J1: Condition 3 failure disqualifies even when Cond 1 and Cond 2 pass'
+    );
+
+    // Cond 1 fail, Cond 2 pass, Cond 3 pass -> false
+    assert(
+      !isEmployeeEligibleForAnnualLeaveCarryForward({
+        employee: empValid,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas: quotasZero,
+        currentDate: evalDate,
+      }),
+      'Test J2: Condition 1 failure disqualifies even when Cond 2 and Cond 3 pass'
+    );
+
+    // Cond 1 pass, Cond 2 fail, Cond 3 pass -> false
+    assert(
+      !isEmployeeEligibleForAnnualLeaveCarryForward({
+        employee: empUnder365,
+        sourceFYId: 'FY-2025-26',
+        targetFYId: 'FY-2026-27',
+        leaveTypes,
+        carryForwardRecords: [],
+        quotas: quotasPositive,
+        currentDate: evalDate,
+      }),
+      'Test J3: Condition 2 failure disqualifies even when Cond 1 and Cond 3 pass'
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // TEST K — BACKEND REVALIDATION & TRANSACTION ATOMICITY
+  // -------------------------------------------------------------------------
+  {
+    console.log('\n--- PART 3: BACKEND REVALIDATION & TRANSACTION ATOMICITY ---');
+    // Verify buildCarryForwardExecutionPlan rejects duplicate processing with authoritative exception
+    const completedRecord: CarryForwardRecord = {
+      id: 'EMP-101_LT-001_FY-2025-26_FY-2026-27',
+      employeeId: 'EMP-101',
+      employeeName: 'Tariq Mahmood',
+      farmId: 'FARM-1',
+      leaveTypeId: 'LT-001',
+      leaveTypeName: 'AL',
+      previousFinancialYearId: 'FY-2025-26',
+      newFinancialYearId: 'FY-2026-27',
+      closingBalance: 11,
+      carryForwardAllowed: true,
+      maximumCarryForward: 11,
+      eligibleCarryForward: 11,
+      actualCarryForward: 11,
+      nonCarriedExpired: 0,
+      processingDate: '2026-07-02T10:00:00.000Z',
+      processedBy: 'PM',
+      status: 'Completed',
+    };
+
+    assertThrows(
+      () =>
+        buildCarryForwardExecutionPlan({
+          employee: baseEmployee,
+          sourceFY,
+          targetFY,
+          leaveTypes,
+          selectedItems: [{ leaveTypeId: 'LT-001' }],
+          sourceQuotas: makeSourceQuotas('EMP-101'),
+          targetQuotas: [],
+          existingCFRecords: [completedRecord],
+          userProfile: pmUser,
+          referenceDate: '2026-11-15',
+        }),
+      'Duplicate Carry Forward Blocked',
+      'Test K1: Backend transaction validator strictly blocks already-completed Annual Leave carry forward'
+    );
+
+    // Verify buildCarryForwardExecutionPlan rejects zero balance
+    assertThrows(
+      () =>
+        buildCarryForwardExecutionPlan({
+          employee: baseEmployee,
+          sourceFY,
+          targetFY,
+          leaveTypes,
+          selectedItems: [{ leaveTypeId: 'LT-001' }],
+          sourceQuotas: makeSourceQuotas('EMP-101').map((q) =>
+            q.leaveTypeId === 'LT-001' ? { ...q, remaining: 0, used: 26 } : q
+          ),
+          targetQuotas: [],
+          existingCFRecords: [],
+          userProfile: pmUser,
+          referenceDate: '2026-11-15',
+        }),
+      'zero eligible remaining balance',
+      'Test K2: Backend transaction validator strictly blocks zero balance'
+    );
+
+    // Verify buildCarryForwardExecutionPlan rejects service under 365 days
+    assertThrows(
+      () =>
+        buildCarryForwardExecutionPlan({
+          employee: { ...baseEmployee, joiningDate: '2026-03-01' },
+          sourceFY,
+          targetFY,
+          leaveTypes,
+          selectedItems: [{ leaveTypeId: 'LT-001' }],
+          sourceQuotas: makeSourceQuotas('EMP-101'),
+          targetQuotas: [],
+          existingCFRecords: [],
+          userProfile: pmUser,
+          referenceDate: '2026-11-15',
+        }),
+      'Service Eligibility Validation Failed',
+      'Test K3: Backend transaction validator strictly blocks service below 365 days'
     );
   }
 
