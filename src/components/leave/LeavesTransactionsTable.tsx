@@ -14,9 +14,12 @@ import {
   formatMonthYearDisplay,
   isLeaveOverlappingMonthRange,
   calculateLeaveEndDate,
-  getPreviousMonthYearToken,
 } from '../../utils/dateUtils';
-import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
+import {
+  getAuthoritativeLeaveStatus,
+  getFinancialYearFromDate,
+  getFinancialYearDateRange,
+} from '../../utils/leaveCalculations';
 import { MonthYearPicker } from '../common/MonthYearPicker';
 import {
   History,
@@ -70,9 +73,12 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
   const canDeleteLeaves = hasPermission(userProfile, 'leaves', 'delete');
 
-  // Calculate dynamic Month From (Immediately Preceding Calendar Month & Year dynamically)
+  // Calculate dynamic Month From (July of the currently active Financial Year)
   const defaultMonthFrom = useMemo(() => {
-    return getPreviousMonthYearToken();
+    const todayIso = new Date().toISOString().split('T')[0];
+    const fyId = getFinancialYearFromDate(todayIso);
+    const { startDate } = getFinancialYearDateRange(fyId);
+    return startDate.slice(0, 7);
   }, []);
 
   // Search and filter states

@@ -12,9 +12,12 @@ import {
   formatDate,
   formatMonthYearDisplay,
   getCurrentMonthYearToken,
-  getPreviousMonthYearToken,
   isLeaveOverlappingMonthRange,
 } from '../utils/dateUtils';
+import {
+  getFinancialYearFromDate,
+  getFinancialYearDateRange,
+} from '../utils/leaveCalculations';
 import { MonthYearPicker } from './common/MonthYearPicker';
 import {
   FileText,
@@ -71,9 +74,14 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
     [userProfile, farms]
   );
 
-  // Default Month From to preceding calendar month and Month To to current calendar month
+  // Default Month From to July of the currently active Financial Year and Month To to current calendar month
   const defaultCurrentMonth = useMemo(() => getCurrentMonthYearToken(), []);
-  const defaultPreviousMonth = useMemo(() => getPreviousMonthYearToken(), []);
+  const defaultFinancialYearJuly = useMemo(() => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    const fyId = getFinancialYearFromDate(todayIso);
+    const { startDate } = getFinancialYearDateRange(fyId);
+    return startDate.slice(0, 7);
+  }, []);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -82,7 +90,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   const [filterStatus, setFilterStatus] = useState('All');
   const [filterSanctioned, setFilterSanctioned] = useState('ALL');
   const [filterRelief, setFilterRelief] = useState('ALL');
-  const [monthFrom, setMonthFrom] = useState<string>(defaultPreviousMonth);
+  const [monthFrom, setMonthFrom] = useState<string>(defaultFinancialYearJuly);
   const [monthTo, setMonthTo] = useState<string>(defaultCurrentMonth);
 
   useEffect(() => {
@@ -249,7 +257,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
     setFilterStatus('All');
     setFilterSanctioned('ALL');
     setFilterRelief('ALL');
-    setMonthFrom(defaultPreviousMonth);
+    setMonthFrom(defaultFinancialYearJuly);
     setMonthTo(defaultCurrentMonth);
     setCurrentPage(1);
     setSortField('leaveId');
@@ -691,7 +699,7 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
             filterStatus !== 'All' ||
             filterSanctioned !== 'ALL' ||
             filterRelief !== 'ALL' ||
-            monthFrom !== defaultPreviousMonth ||
+            monthFrom !== defaultFinancialYearJuly ||
             monthTo !== defaultCurrentMonth) && (
             <button
               type="button"
