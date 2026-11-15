@@ -10,7 +10,7 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { db } from '../../firebase';
+import { auth, db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { hasPermission, canAccessFarm } from '../../utils/permissionUtils';
 import {
@@ -116,7 +116,7 @@ import {
 } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
-import { withExponentialBackoff } from '../../utils/firestoreUtils';
+import { withExponentialBackoff, logFirestoreError, OperationType } from '../../utils/firestoreUtils';
 import {
   User,
   Calendar,
@@ -166,7 +166,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   preselectedEmployeeId,
 }) => {
   const { userProfile } = useAuth();
-  const canAssignLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'assign') : true;
+  const canAssignLeaves = hasPermission(userProfile, 'leaves', 'assign');
 
   // Wizard Step: 1 to 6
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -293,7 +293,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Handle permanent, manual forfeiture of a leave opportunity
   const handleConfirmForfeit = async (reason?: string) => {
     if (!selectedEmployee || !forfeitTarget) return;
-    if (!canAssignLeaves || (userProfile && !canAccessFarm(userProfile, selectedEmployee.farm))) {
+    if (!canAssignLeaves || !canAccessFarm(userProfile, selectedEmployee.farm)) {
       setStepError('Access denied: you do not have permission or farm access to modify leave opportunities for this employee.');
       return;
     }
@@ -392,7 +392,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setStepError('Cannot un-forfeit: missing employee or opportunity reference.');
       return;
     }
-    if (!canAssignLeaves || (userProfile && !canAccessFarm(userProfile, selectedEmployee.farm))) {
+    if (!canAssignLeaves || !canAccessFarm(userProfile, selectedEmployee.farm)) {
       setStepError('Access denied: you do not have permission or farm access to restore leave opportunities for this employee.');
       return;
     }
@@ -3360,6 +3360,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         selectedList.push(alloc);
       }
 
+      const targetEmpFarm =
+        selectedEmployee.farm ||
+        selectedEmployee.farmId ||
+        (userFarmId && userFarmId !== 'ALL' ? userFarmId : '') ||
+        '';
+      const empDocId = selectedEmployee.docId || selectedEmployee.employeeId;
+
       const batch = writeBatch(db);
 
       // 1. LeaveRecord document
@@ -3368,7 +3375,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         leaveId,
         employeeId: selectedEmployee.employeeId,
         employeeName: selectedEmployee.employeeName,
-        farmId: selectedEmployee.farm,
+        farmId: targetEmpFarm,
         designation: selectedEmployee.designation,
         leaveStartDate,
         leaveEndDate,
@@ -3390,7 +3397,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         leaveId,
         employeeId: selectedEmployee.employeeId,
         employeeName: selectedEmployee.employeeName,
-        farm: selectedEmployee.farm,
+        farm: targetEmpFarm,
         designation: selectedEmployee.designation,
         leaveStartDate,
         leaveEndDate,
@@ -3412,7 +3419,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         batch,
         db,
         employeeId: selectedEmployee.employeeId,
-        employee: selectedEmployee,
+        employee: { ...selectedEmployee, farm: targetEmpFarm },
+        farmId: targetEmpFarm,
         financialYearId: targetFYId,
         leaveRecords: freshRecords,
         extensions: employeeExtensions,
@@ -3424,11 +3432,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         quotaSetup: employeeQuotaSetup,
         balances: Object.values(employeeBalances),
         carryForwardRecords: employeeCarryForwardRecords,
+        encashmentRecords: Object.values(employeeEncashments),
       });
 
       // 4. Update employee duty status if active today or past
       if (!isFuture) {
-        const empRef = doc(db, 'Employees', selectedEmployee.employeeId);
+        const empRef = doc(db, 'Employees', empDocId);
         batch.update(empRef, {
           dutyStatus: 'On Leave',
           lastUpdated: now,
@@ -3452,6 +3461,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setIsSuggestionsOpen(false);
       setHighlightedIndex(-1);
     } catch (err) {
+      logFirestoreError(
+        err,
+        OperationType.WRITE,
+        `LeaveRecords|LeavesTransactions|EmployeeQuotas|LeaveBalances|Employees/${selectedEmployee?.docId || selectedEmployee?.employeeId || 'unknown'}`,
+        auth.currentUser
+      );
       console.error('Error assigning leave:', err);
       setStepError('Failed to assign leave: ' + ((err as Error)?.message || ''));
     } finally {

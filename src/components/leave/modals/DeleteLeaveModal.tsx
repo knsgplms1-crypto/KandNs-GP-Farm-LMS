@@ -25,7 +25,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
   onSuccess,
 }) => {
   const { userProfile } = useAuth();
-  const canDeleteLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'delete') : true;
+  const canDeleteLeaves = hasPermission(userProfile, 'leaves', 'delete');
   const [extensions, setExtensions] = useState<LeaveExtension[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
@@ -175,6 +175,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         db,
         employeeId: record.employeeId,
         employee: empData,
+        farmId: empData?.farm || targetFarmId,
         financialYearId: fyId,
         leaveRecords: remainingRecords,
         extensions: remainingExtensions,

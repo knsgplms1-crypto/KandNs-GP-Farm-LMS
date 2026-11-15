@@ -45,8 +45,9 @@ import { EmployeeQuotaSetupTab } from './quota/EmployeeQuotaSetupTab';
 import { CarryForwardTab } from './quota/CarryForwardTab';
 import { FinancialYearTab } from './quota/FinancialYearTab';
 
-// In-memory module cache for static master collections within active session
+// In-memory module cache for static master collections within active session, scoped by user identity & farm scope
 interface StaticMasterDataCache {
+  userKey: string;
   farms: Farm[];
   designations: Designation[];
   leaveTypes: LeaveType[];
@@ -63,6 +64,9 @@ export const QuotaManagement: React.FC = () => {
   const assignedFarmIds = getUserAssignedFarmIds(userProfile);
   const userFarmId = assignedFarmIds[0] || '';
   const userName = userProfile?.fullName || 'System User';
+  const currentUserKey = userProfile
+    ? `${userProfile.userId || userProfile.uid || ''}_${userProfile.role}_${userProfile.farmScope || ''}_${assignedFarmIds.join(',')}`
+    : 'anon';
 
   const canViewQuotas = hasPermission(userProfile, 'quotas', 'view');
   const canSetupQuota = hasPermission(userProfile, 'quotas', 'setup');
@@ -341,6 +345,7 @@ export const QuotaManagement: React.FC = () => {
       const hasValidStaticCache =
         !forceBypassCache &&
         staticMasterCache !== null &&
+        staticMasterCache.userKey === currentUserKey &&
         now - staticMasterCache.cachedAt < CACHE_TTL_MS;
 
       // Parallel query execution
@@ -368,11 +373,13 @@ export const QuotaManagement: React.FC = () => {
 
         let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
         if (fyList.length === 0) {
-          const batch = writeBatch(db);
-          for (const defFY of INITIAL_DEFAULT_FINANCIAL_YEARS) {
-            batch.set(doc(db, 'FinancialYears', defFY.id), defFY);
+          if (canManageFY) {
+            const batch = writeBatch(db);
+            for (const defFY of INITIAL_DEFAULT_FINANCIAL_YEARS) {
+              batch.set(doc(db, 'FinancialYears', defFY.id), defFY);
+            }
+            await withExponentialBackoff(() => batch.commit());
           }
-          await withExponentialBackoff(() => batch.commit());
           fyList = [...INITIAL_DEFAULT_FINANCIAL_YEARS];
         }
         setFinancialYears(fyList);
@@ -456,8 +463,9 @@ export const QuotaManagement: React.FC = () => {
           .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
         setLeaveTypes(ltList);
 
-        // Cache static master data in memory
+        // Cache static master data in memory scoped to user & farm context
         staticMasterCache = {
+          userKey: currentUserKey,
           farms: farmList,
           designations: desigList,
           leaveTypes: ltList,
@@ -474,11 +482,13 @@ export const QuotaManagement: React.FC = () => {
 
         let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
         if (fyList.length === 0) {
-          const batch = writeBatch(db);
-          for (const defFY of INITIAL_DEFAULT_FINANCIAL_YEARS) {
-            batch.set(doc(db, 'FinancialYears', defFY.id), defFY);
+          if (canManageFY) {
+            const batch = writeBatch(db);
+            for (const defFY of INITIAL_DEFAULT_FINANCIAL_YEARS) {
+              batch.set(doc(db, 'FinancialYears', defFY.id), defFY);
+            }
+            await withExponentialBackoff(() => batch.commit());
           }
-          await withExponentialBackoff(() => batch.commit());
           fyList = [...INITIAL_DEFAULT_FINANCIAL_YEARS];
         }
         setFinancialYears(fyList);

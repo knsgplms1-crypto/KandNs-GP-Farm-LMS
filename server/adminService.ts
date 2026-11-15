@@ -1621,4 +1621,145 @@ export async function handleExportEmployees(
   };
 }
 
+/**
+ * Safely reconciles a signed-in user's legacy Firestore Users profile (stored under a pre-Auth doc ID)
+ * to their authoritative Firebase Auth UID document `Users/{uid}` without permitting client-side role escalation.
+ */
+export async function handleReconcileSelf(authHeader: string | undefined) {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    throw { status: 401, message: 'Unauthorized: Missing or invalid Authorization header.' };
+  }
+  const token = authHeader.split('Bearer ')[1]?.trim();
+  if (!token) {
+    throw { status: 401, message: 'Unauthorized: Empty bearer token provided.' };
+  }
+
+  let uid = '';
+  let email = '';
+
+  const { auth: adminAuth, db } = getAdminInstances();
+
+  if (adminAuth) {
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      uid = decoded.uid;
+      email = decoded.email || '';
+    } catch {
+      // Fall through to Identity Toolkit REST verification
+    }
+  }
+
+  if (!uid) {
+    try {
+      const restRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseConfig.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token }),
+        }
+      );
+      const restData = await restRes.json();
+      if (restData.users && restData.users[0]) {
+        uid = restData.users[0].localId;
+        email = restData.users[0].email || '';
+      }
+    } catch (err: any) {
+      console.warn('[RECONCILE SELF] Identity Toolkit verification error:', err);
+    }
+  }
+
+  if (!uid) {
+    throw { status: 401, message: 'Unauthorized: Invalid or expired authentication token.' };
+  }
+
+  if (!db) {
+    throw {
+      status: 503,
+      code: 'ADMIN_CREDENTIALS_REQUIRED',
+      message: 'Firebase Administrative database service is unavailable for self-reconciliation.',
+    };
+  }
+
+  const uidRef = db.collection('Users').doc(uid);
+  const existingUidSnap = await uidRef.get();
+  if (existingUidSnap.exists) {
+    return { success: true, alreadyExists: true, uid };
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) {
+    throw { status: 404, code: 'PROFILE_NOT_FOUND', message: 'Authenticated account has no email for reconciliation.' };
+  }
+
+  let matchedDoc: any = null;
+  const emailQuery = await db.collection('Users').where('email', '==', cleanEmail).limit(1).get();
+  if (!emailQuery.empty) {
+    matchedDoc = emailQuery.docs[0];
+  } else {
+    const recQuery = await db.collection('Users').where('recoveryEmail', '==', cleanEmail).limit(1).get();
+    if (!recQuery.empty) {
+      matchedDoc = recQuery.docs[0];
+    } else {
+      const allSnap = await db.collection('Users').get();
+      matchedDoc =
+        allSnap.docs.find((d) => {
+          const data = d.data() || {};
+          return (
+            String(data.email || '').trim().toLowerCase() === cleanEmail ||
+            String(data.recoveryEmail || '').trim().toLowerCase() === cleanEmail
+          );
+        }) || null;
+    }
+  }
+
+  if (!matchedDoc) {
+    throw { status: 404, code: 'PROFILE_NOT_FOUND', message: 'No matching user profile found for this email.' };
+  }
+
+  const oldId = matchedDoc.id;
+  const oldData = matchedDoc.data() || {};
+  const isPmRole =
+    oldData.role === 'Production Manager' ||
+    String(oldData.role || '').toLowerCase().trim() === 'production manager';
+
+  const cleanMigratedFarmIds = normalizeAssignedFarmIdsServer(
+    oldData.assignedFarmIds,
+    oldData.assignedFarmId || oldData.farmId
+  );
+
+  const migratedProfile = {
+    ...oldData,
+    userId: uid,
+    uid,
+    fullName: oldData.fullName || oldData.name || 'User',
+    name: oldData.name || oldData.fullName || 'User',
+    email: oldData.email || cleanEmail,
+    recoveryEmail: oldData.recoveryEmail || (isPmRole ? cleanEmail : ''),
+    role: isPmRole ? 'Production Manager' : (oldData.role || 'Office Clerk'),
+    assignedFarmId: isPmRole ? '' : (oldData.assignedFarmId || oldData.farmId || cleanMigratedFarmIds[0] || ''),
+    assignedFarmIds: isPmRole ? [] : cleanMigratedFarmIds,
+    farmId: isPmRole ? '' : (oldData.farmId || oldData.assignedFarmId || cleanMigratedFarmIds[0] || ''),
+    farmName: isPmRole ? 'Company-wide (All Farms)' : (oldData.farmName || ''),
+    designation: isPmRole ? 'Production Manager' : (oldData.designation || oldData.role || ''),
+    accountStatus: oldData.accountStatus || oldData.status || 'Active',
+    status: oldData.status || oldData.accountStatus || 'Active',
+    createdBy: oldData.createdBy || 'Production Manager',
+    createdDate: oldData.createdDate || oldData.createdAt || new Date().toISOString(),
+    createdAt: oldData.createdAt || oldData.createdDate || new Date().toISOString(),
+    lastUpdated: new Date().toISOString(),
+  };
+
+  await uidRef.set(migratedProfile);
+  if (oldId !== uid) {
+    await db.collection('Users').doc(oldId).delete();
+  }
+
+  return {
+    success: true,
+    reconciled: true,
+    uid,
+    oldId,
+  };
+}
 

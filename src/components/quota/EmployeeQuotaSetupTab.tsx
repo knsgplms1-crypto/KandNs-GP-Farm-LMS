@@ -101,14 +101,14 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   onClose,
 }) => {
   const { userProfile } = useAuth();
-  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
-  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
+  const assignedFarmIds = getUserAssignedFarmIds(userProfile);
   const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
   const accessibleFarms = useMemo(
-    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
+    () => getAccessibleFarms(userProfile, farms),
     [userProfile, farms]
   );
-  const canSetupQuota = userProfile ? hasPermission(userProfile, 'quotas', 'setup') : !isGuest;
+  const canSetupQuota = hasPermission(userProfile, 'quotas', 'setup');
 
   // Wizard active state: false = main Employee Quota Setup table view; true = dedicated wizard page
   const [isWizardActive, setIsWizardActive] = useState<boolean>(Boolean(preselectedEmpId && canSetupQuota));

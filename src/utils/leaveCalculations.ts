@@ -755,6 +755,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   balances = [],
   carryForwardRecords = [],
   encashmentRecords = [],
+  farmId,
 }: {
   batch: WriteBatch;
   db: Firestore;
@@ -772,6 +773,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
   balances?: LeaveBalance[];
   carryForwardRecords?: CarryForwardRecord[];
   encashmentRecords?: any[];
+  farmId?: string;
 }) => {
   const now = new Date().toISOString();
 
@@ -910,7 +912,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
         id: quotaDocId,
         employeeId,
         employeeName: employee?.employeeName || existingQ?.employeeName || '',
-        farmId: employee?.farm || existingQ?.farmId || '',
+        farmId: employee?.farm || existingQ?.farmId || farmId || '',
         designation: employee?.designation || existingQ?.designation || '',
         financialYearId,
         financialYearName: financialYearId.replace('-', ' '),

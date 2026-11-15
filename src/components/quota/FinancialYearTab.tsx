@@ -53,7 +53,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
   onDeleteFinancialYear,
 }) => {
   const { userProfile } = useAuth();
-  const canManageFY = userProfile ? hasPermission(userProfile, 'quotas', 'manage_fy') : isPM;
+  const canManageFY = hasPermission(userProfile, 'quotas', 'manage_fy');
   const [showModal, setShowModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);

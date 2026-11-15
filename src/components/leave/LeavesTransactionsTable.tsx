@@ -67,8 +67,8 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
     [userProfile, farms]
   );
-  const canCloseLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'close') : !isGuest;
-  const canDeleteLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'delete') : !isGuest;
+  const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
+  const canDeleteLeaves = hasPermission(userProfile, 'leaves', 'delete');
 
   // Calculate dynamic Month From (Immediately Preceding Calendar Month & Year dynamically)
   const defaultMonthFrom = useMemo(() => {

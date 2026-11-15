@@ -21,6 +21,7 @@ import {
   Employee,
   EmployeeQuota,
   LeaveClosure,
+  LeaveExtension,
   IslamicHolidayEvent,
   CarryForwardRecord,
 } from '../../../types';
@@ -85,7 +86,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
   onSuccess,
 }) => {
   const { userProfile } = useAuth();
-  const canEditLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'edit') : true;
+  const canEditLeaves = hasPermission(userProfile, 'leaves', 'edit');
 
   // Wizard Step inside Edit Studio: 1 to 6
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -96,7 +97,10 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
   const [employeeQuotas, setEmployeeQuotas] = useState<EmployeeQuota[]>([]);
   const [employeeCFRecords, setEmployeeCFRecords] = useState<CarryForwardRecord[]>([]);
   const [allEmpRecords, setAllEmpRecords] = useState<LeaveRecord[]>([]);
+  const [allEmpExtensions, setAllEmpExtensions] = useState<LeaveExtension[]>([]);
   const [allEmpClosures, setAllEmpClosures] = useState<LeaveClosure[]>([]);
+  const [employeeQuotaSetup, setEmployeeQuotaSetup] = useState<any | null>(null);
+  const [employeeEncashments, setEmployeeEncashments] = useState<any[]>([]);
   const [holidayEvents, setHolidayEvents] = useState<any[]>([]);
   const [islamicHolidayEvents, setIslamicHolidayEvents] = useState<IslamicHolidayEvent[]>([]);
 
@@ -208,11 +212,14 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         )
       ),
       getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))),
+      getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))),
       getDocs(query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))),
+      getDoc(doc(db, 'EmployeeQuotaSetups', `${record.employeeId}_${fyId}`)),
+      getDocs(query(collection(db, 'LeaveEncashments'), where('employeeId', '==', record.employeeId))),
       getDocs(collection(db, 'GazettedHolidayEvents')),
       getDocs(collection(db, 'IslamicHolidayEvents')),
     ])
-      .then(([balSnap, qSnap, cfSnap, recSnap, clsSnap, holSnap, islSnap]) => {
+      .then(([balSnap, qSnap, cfSnap, recSnap, extSnap, clsSnap, setupSnap, encSnap, holSnap, islSnap]) => {
         const balMap: { [ltId: string]: LeaveBalance } = {};
         balSnap.docs.forEach((d) => {
           const b = d.data() as LeaveBalance;
@@ -222,7 +229,10 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         setEmployeeQuotas(qSnap.docs.map((d) => d.data() as EmployeeQuota));
         setEmployeeCFRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
         setAllEmpRecords(recSnap.docs.map((d) => d.data() as LeaveRecord));
+        setAllEmpExtensions(extSnap.docs.map((d) => d.data() as LeaveExtension));
         setAllEmpClosures(clsSnap.docs.map((d) => d.data() as LeaveClosure));
+        setEmployeeQuotaSetup(setupSnap.exists() ? setupSnap.data() : null);
+        setEmployeeEncashments(encSnap.docs.map((d) => d.data()));
         setHolidayEvents(holSnap.docs.map((d) => d.data()));
         setIslamicHolidayEvents(islSnap.docs.map((d) => d.data() as IslamicHolidayEvent));
       })
@@ -551,15 +561,20 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         batch,
         db,
         employeeId: record.employeeId,
+        employee: employeeData || undefined,
+        farmId: employeeData?.farm || targetFarmId,
         financialYearId: fyId,
         leaveRecords: freshRecords,
-        extensions: [],
+        extensions: allEmpExtensions,
         closures: allEmpClosures,
         leaveTypes,
         holidayEvents,
         quotas: employeeQuotas,
         userName: userProfile?.fullName || 'Authorized Staff',
+        quotaSetup: employeeQuotaSetup,
         balances: Object.values(employeeBalances),
+        carryForwardRecords: employeeCFRecords,
+        encashmentRecords: employeeEncashments,
       });
 
       // 4. Update LeaveRecords document

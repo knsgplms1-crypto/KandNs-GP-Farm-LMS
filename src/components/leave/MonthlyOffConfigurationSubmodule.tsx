@@ -32,9 +32,7 @@ import {
 
 export const MonthlyOffConfigurationSubmodule: React.FC = () => {
   const { userProfile } = useAuth();
-  const canManage =
-    hasPermission(userProfile, 'leaves', 'manage_monthly_off') ||
-    hasPermission(userProfile, 'designations', 'manage');
+  const canManage = hasPermission(userProfile, 'leaves', 'manage_monthly_off');
 
   // Master State
   const [configs, setConfigs] = useState<DesignationMonthlyOffConfig[]>([]);

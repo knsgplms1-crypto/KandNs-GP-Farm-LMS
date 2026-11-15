@@ -90,7 +90,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
     () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
     [userProfile, farms]
   );
-  const canCloseLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'close') : true;
+  const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
 
   // Search & filter for open eligible leaves
   const [searchTerm, setSearchTerm] = useState('');
@@ -344,6 +344,10 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         qSnap,
         balSnap,
         holidaySnap,
+        empDocSnap,
+        setupDocSnap,
+        cfSnap,
+        encSnap,
       ] = await Promise.all([
         getDoc(doc(db, 'LeaveRecords', targetRecord.leaveId)),
         getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', targetRecord.employeeId))),
@@ -359,6 +363,16 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         ),
         getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', targetRecord.employeeId))),
         getDocs(collection(db, 'GazettedHolidayEvents')),
+        getDoc(doc(db, 'Employees', targetRecord.employeeId)),
+        getDoc(doc(db, 'EmployeeQuotaSetups', `${targetRecord.employeeId}_${targetFYId}`)),
+        getDocs(
+          query(
+            collection(db, 'CarryForwardRecords'),
+            where('employeeId', '==', targetRecord.employeeId),
+            where('newFinancialYearId', '==', targetFYId)
+          )
+        ),
+        getDocs(query(collection(db, 'LeaveEncashments'), where('employeeId', '==', targetRecord.employeeId))),
       ]);
 
       // MANDATORY BACKEND AUTHORITATIVE VALIDATION BEFORE ANY WRITE
@@ -513,11 +527,19 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
       const employeeQuotasList = qSnap.docs.map((d) => d.data() as any);
       const employeeBalancesSnap = balSnap.docs.map((d) => d.data() as any);
       const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
+      const targetEmployeeObj =
+        employees.find((e) => e.employeeId === targetRecord.employeeId) ||
+        (empDocSnap.exists() ? (empDocSnap.data() as Employee) : undefined);
+      const employeeQuotaSetup = setupDocSnap.exists() ? setupDocSnap.data() : null;
+      const employeeCarryForwards = cfSnap.docs.map((d) => d.data() as any);
+      const employeeEncashments = encSnap.docs.map((d) => d.data() as any);
 
       syncAuthoritativeFirestoreLeaveData({
         batch,
         db,
         employeeId: targetRecord.employeeId,
+        employee: targetEmployeeObj,
+        farmId: targetEmployeeObj?.farm || authRecord.farmId || targetRecord.farmId,
         financialYearId: targetFYId,
         leaveRecords: freshRecords,
         extensions: empExtensions,
@@ -526,7 +548,10 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         holidayEvents,
         quotas: employeeQuotasList,
         userName: userProfile?.fullName || 'Staff',
+        quotaSetup: employeeQuotaSetup,
         balances: employeeBalancesSnap,
+        carryForwardRecords: employeeCarryForwards,
+        encashmentRecords: employeeEncashments,
       });
 
       // 6. Update LeavesTransactions document

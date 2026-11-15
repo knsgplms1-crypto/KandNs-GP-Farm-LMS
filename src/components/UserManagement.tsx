@@ -129,6 +129,7 @@ export const UserManagement: React.FC = () => {
           const resolvedId = data.userId || data.uid || d.id;
           return {
             ...data,
+            docId: d.id,
             userId: resolvedId,
             uid: data.uid || resolvedId,
           };
@@ -481,8 +482,9 @@ export const UserManagement: React.FC = () => {
   // 2. USER DELETION HANDLER (Includes Last Active Production Manager Safeguard)
   const handleDeleteUser = async () => {
     if (!deleteTargetUser || !isPM) return;
-    const targetUid = deleteTargetUser.userId || deleteTargetUser.uid;
-    if (!targetUid) return;
+    const targetUid = deleteTargetUser.userId || deleteTargetUser.uid || deleteTargetUser.docId;
+    const targetDocId = deleteTargetUser.docId || targetUid;
+    if (!targetUid || !targetDocId) return;
 
     // Last Active Production Manager Protection
     const checkResult = canDeactivateOrDeleteUser(userProfile!, deleteTargetUser, users);
@@ -497,7 +499,6 @@ export const UserManagement: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const targetUid = deleteTargetUser.userId || deleteTargetUser.uid;
       const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
       let deletedOnServer = false;
 
@@ -522,11 +523,11 @@ export const UserManagement: React.FC = () => {
       }
 
       if (!deletedOnServer) {
-        await deleteDoc(doc(db, `Users/${targetUid}`));
+        await deleteDoc(doc(db, 'Users', targetDocId));
       }
 
       const updatedUsersSnap = await getDocs(collection(db, 'Users'));
-      const userStillPresent = updatedUsersSnap.docs.some((d) => d.id === targetUid);
+      const userStillPresent = updatedUsersSnap.docs.some((d) => d.id === targetDocId);
       if (userStillPresent) {
         throw new Error('Verification failed: User profile still exists in Firestore after deletion.');
       }
@@ -639,8 +640,9 @@ export const UserManagement: React.FC = () => {
   const handleUpdateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editTargetUser || !isPM) return;
-    const targetUid = editTargetUser.userId || editTargetUser.uid;
-    if (!targetUid) return;
+    const targetUid = editTargetUser.userId || editTargetUser.uid || editTargetUser.docId;
+    const targetDocId = editTargetUser.docId || targetUid;
+    if (!targetUid || !targetDocId) return;
 
     if (!editFullName.trim()) {
       setNotification({ type: 'error', text: 'Full Name is required.' });
@@ -681,7 +683,6 @@ export const UserManagement: React.FC = () => {
     setSubmitting(true);
     try {
       const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
-      const targetUid = editTargetUser.userId || editTargetUser.uid;
       const emailChanged = cleanEmail !== editTargetUser.email?.toLowerCase();
       let updatedOnServer = false;
 
@@ -747,7 +748,7 @@ export const UserManagement: React.FC = () => {
           loginId: editLoginId.trim() || cleanEmail,
           lastUpdated: new Date().toISOString(),
         };
-        await updateDoc(doc(db, `Users/${targetUid}`), updateData);
+        await updateDoc(doc(db, 'Users', targetDocId), updateData);
       }
 
       setNotification({
@@ -773,8 +774,9 @@ export const UserManagement: React.FC = () => {
   // 5. SAVE GRANULAR PERMISSIONS MATRIX HANDLER
   const handleSavePermissionsMatrix = async () => {
     if (!permissionTargetUser || !isPM) return;
-    const targetUid = permissionTargetUser.userId || permissionTargetUser.uid;
-    if (!targetUid) return;
+    const targetDocId =
+      permissionTargetUser.docId || permissionTargetUser.userId || permissionTargetUser.uid;
+    if (!targetDocId) return;
     setIsSavingPermissions(true);
     setNotification(null);
 
@@ -793,7 +795,7 @@ export const UserManagement: React.FC = () => {
         };
       }
 
-      await updateDoc(doc(db, `Users/${targetUid}`), {
+      await updateDoc(doc(db, 'Users', targetDocId), {
         permissions: sanitizedPermissions,
         lastUpdated: now,
       });
@@ -895,8 +897,9 @@ export const UserManagement: React.FC = () => {
   // Toggle User Activation / Inactivation
   const handleToggleUserStatus = async () => {
     if (!statusTargetUser || !isPM) return;
-    const targetUid = statusTargetUser.userId || statusTargetUser.uid;
-    if (!targetUid) return;
+    const targetUid = statusTargetUser.userId || statusTargetUser.uid || statusTargetUser.docId;
+    const targetDocId = statusTargetUser.docId || targetUid;
+    if (!targetUid || !targetDocId) return;
 
     // Check Last Active PM Guard
     const checkResult = canDeactivateOrDeleteUser(userProfile!, statusTargetUser, users);
@@ -913,7 +916,6 @@ export const UserManagement: React.FC = () => {
 
     try {
       const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
-      const targetUid = statusTargetUser.userId || statusTargetUser.uid;
       const res = await fetch('/api/admin/update-user', {
         method: 'POST',
         headers: {
@@ -929,7 +931,7 @@ export const UserManagement: React.FC = () => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         // Fallback to direct Firestore update
-        await updateDoc(doc(db, `Users/${targetUid}`), {
+        await updateDoc(doc(db, 'Users', targetDocId), {
           accountStatus: newStatus,
           status: newStatus,
           lastUpdated: new Date().toISOString(),
@@ -1648,7 +1650,7 @@ export const UserManagement: React.FC = () => {
             {/* Modal Footer */}
             <div className="flex items-center justify-between pt-3 border-t border-slate-200 shrink-0">
               <span className="text-xs text-slate-500">
-                Custom permission overrides saved directly to <span className="font-mono">Users/{permissionTargetUser.userId || permissionTargetUser.uid}</span>.
+                Custom permission overrides saved directly to <span className="font-mono">Users/{permissionTargetUser.docId || permissionTargetUser.userId || permissionTargetUser.uid}</span>.
               </span>
               <div className="flex items-center gap-3">
                 <button

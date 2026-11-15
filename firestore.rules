@@ -19,39 +19,35 @@ service cloud.firestore {
     }
 
     function isBootstrapPmEmail() {
-      return request.auth.token.email == 'knsgplms1@gmail.com';
+      return 'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'knsgplms1@gmail.com';
     }
 
     function isActiveUser() {
       return isAuthenticated() && (
         isBootstrapPmEmail() ||
         (exists(userDocPath()) &&
-         getUserData().get('accountStatus', '') != 'Inactive' &&
-         getUserData().get('status', '') != 'Inactive' &&
-         (getUserData().get('accountStatus', '') == 'Active' ||
-          getUserData().get('status', '') == 'Active' ||
-          getUserData().get('status', '') == ''))
+         getUserData().get('accountStatus', 'Active') != 'Inactive' &&
+         getUserData().get('status', 'Active') != 'Inactive')
       );
     }
 
     function getRole() {
-      return getUserData().get('role', 'Office Clerk');
+      return exists(userDocPath())
+        ? getUserData().get('role', 'Office Clerk')
+        : 'Office Clerk';
     }
 
     function isProductionManager() {
       return isAuthenticated() && (
         isBootstrapPmEmail() ||
-        (isActiveUser() && (
-          getRole() == 'Production Manager' ||
-          getUserData().get('designation', '') == 'Production Manager'
-        ))
+        (exists(userDocPath()) &&
+         getUserData().get('accountStatus', 'Active') != 'Inactive' &&
+         getUserData().get('status', 'Active') != 'Inactive' &&
+         (getUserData().get('role', '') == 'Production Manager' ||
+          getUserData().get('designation', '') == 'Production Manager'))
       );
-    }
-
-    function hasAssignedFarmIdsList() {
-      return 'assignedFarmIds' in getUserData() &&
-             getUserData().assignedFarmIds is list &&
-             getUserData().assignedFarmIds.size() > 0;
     }
 
     // Production Manager always has company-wide access.
@@ -60,15 +56,17 @@ service cloud.firestore {
     // Farm Manager and Office Clerk are strictly restricted to assigned farm(s).
     function hasAllFarmsAccess() {
       return isProductionManager() || (
-        isActiveUser() &&
-        getRole() == 'Administrator' &&
+        exists(userDocPath()) &&
+        getUserData().get('role', '') == 'Administrator' &&
         getUserData().get('farmScope', '') != 'SELECTED' &&
         (
           getUserData().get('farmScope', '') == 'ALL' ||
           (
-            getUserData().get('assignedFarmId', '') in ['', 'ALL'] &&
-            getUserData().get('farmId', '') in ['', 'ALL'] &&
-            !hasAssignedFarmIdsList()
+            getUserData().get('assignedFarmId', '') in ['', 'ALL', null] &&
+            getUserData().get('farmId', '') in ['', 'ALL', null] &&
+            !('assignedFarmIds' in getUserData() &&
+              getUserData().assignedFarmIds is list &&
+              getUserData().assignedFarmIds.size() > 0)
           )
         )
       );
@@ -76,15 +74,17 @@ service cloud.firestore {
 
     function isAssignedFarm(farmId) {
       return hasAllFarmsAccess() || (
-        isActiveUser() &&
+        exists(userDocPath()) &&
         farmId is string &&
         farmId != '' &&
         (
-          getUserData().get('assignedFarmId', '') == farmId ||
-          getUserData().get('farmId', '') == farmId ||
+          (getUserData().get('assignedFarmId', '') is string &&
+           getUserData().get('assignedFarmId', '').lower() == farmId.lower()) ||
+          (getUserData().get('farmId', '') is string &&
+           getUserData().get('farmId', '').lower() == farmId.lower()) ||
           ('assignedFarmIds' in getUserData() &&
            getUserData().assignedFarmIds is list &&
-           farmId in getUserData().assignedFarmIds)
+           getUserData().assignedFarmIds.hasAny([farmId, farmId.upper(), farmId.lower()]))
         )
       );
     }
@@ -99,6 +99,22 @@ service cloud.firestore {
       return docFarmId(data) == '' || isAssignedFarm(docFarmId(data));
     }
 
+    // For existing quota/setup/leave documents (including legacy empty-farmId docs
+    // or records created before an employee transferred to another farm),
+    // verify either the document's farm OR the referenced live employee's current farm
+    // belongs to the user's assigned farm.
+    function existingEmpRefFarmAllowed(data) {
+      return hasAllFarmsAccess() ||
+        (docFarmId(data) != '' && isAssignedFarm(docFarmId(data))) ||
+        (
+          'employeeId' in data &&
+          data.employeeId is string &&
+          data.employeeId != '' &&
+          exists(/databases/$(database)/documents/Employees/$(data.employeeId)) &&
+          isAssignedFarm(docFarmId(get(/databases/$(database)/documents/Employees/$(data.employeeId)).data))
+        );
+    }
+
     function roleDefault(adminVal, fmVal, ocVal) {
       return getRole() == 'Administrator'
         ? adminVal
@@ -110,6 +126,7 @@ service cloud.firestore {
     // falling back to roleDefault when not explicitly overridden.
     function hasModulePerm(mod, act, defaultVal) {
       return isProductionManager() ? (
+        !exists(userDocPath()) ||
         !('permissions' in getUserData() &&
           getUserData().permissions is map &&
           mod in getUserData().permissions &&
@@ -122,7 +139,7 @@ service cloud.firestore {
              getUserData().permissions[mod].actions[act] == false)
           ))
       ) : (
-        isActiveUser() && (
+        isActiveUser() && exists(userDocPath()) && (
           ('permissions' in getUserData() &&
            getUserData().permissions is map &&
            mod in getUserData().permissions &&
@@ -190,12 +207,12 @@ service cloud.firestore {
         hasModulePerm('farms', 'add', roleDefault(true, false, false)) ||
         hasRestorePerm()
       );
-      allow update: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (
+      allow update: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
         hasModulePerm('farms', 'edit', roleDefault(true, false, false)) ||
         hasModulePerm('farms', 'toggle_status', roleDefault(true, false, false)) ||
         hasRestorePerm()
       );
-      allow delete: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (
+      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
         hasModulePerm('farms', 'delete', roleDefault(true, false, false))
       );
     }
@@ -285,20 +302,20 @@ service cloud.firestore {
     // 1. Employees Collection
     match /Employees/{employeeDocId} {
       allow read: if isActiveUser();
-      allow create: if isActiveUser() && isAssignedFarm(request.resource.data.farm) && (
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasModulePerm('employees', 'add', roleDefault(true, true, true)) ||
         hasModulePerm('employees', 'import', roleDefault(true, false, false)) ||
         hasRestorePerm()
       );
       allow update: if isActiveUser() && (
         (
-          request.resource.data.farm == resource.data.farm &&
-          isAssignedFarm(resource.data.farm) &&
+          docFarmId(request.resource.data).lower() == docFarmId(resource.data).lower() &&
+          isAssignedFarm(docFarmId(resource.data)) &&
           (
             hasModulePerm('employees', 'edit', roleDefault(true, true, true)) ||
             hasRestorePerm() ||
             (
-              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['employeeStatus', 'dutyStatus', 'lastUpdated']) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated']) &&
               (
                 hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
                 hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
@@ -309,16 +326,16 @@ service cloud.firestore {
           )
         ) ||
         (
-          request.resource.data.farm != resource.data.farm &&
-          isAssignedFarm(resource.data.farm) &&
-          isAssignedFarm(request.resource.data.farm) &&
+          docFarmId(request.resource.data).lower() != docFarmId(resource.data).lower() &&
+          isAssignedFarm(docFarmId(resource.data)) &&
+          isAssignedFarm(docFarmId(request.resource.data)) &&
           (
             hasModulePerm('employees', 'transfer', roleDefault(true, true, false)) ||
             hasRestorePerm()
           )
         )
       );
-      allow delete: if isActiveUser() && isAssignedFarm(resource.data.farm) && (
+      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
         hasModulePerm('employees', 'delete', roleDefault(true, true, false))
       );
     }
@@ -349,19 +366,19 @@ service cloud.firestore {
     // 3. LeaveRecords Collection
     match /LeaveRecords/{leaveId} {
       allow read: if isActiveUser();
-      allow create: if isActiveUser() && isAssignedFarm(request.resource.data.farmId) && (
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
         hasRestorePerm()
       );
       allow update: if isActiveUser() &&
-        isAssignedFarm(resource.data.farmId) &&
-        isAssignedFarm(request.resource.data.farmId) && (
+        existingEmpRefFarmAllowed(resource.data) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
           hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
           hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
           hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
           hasRestorePerm()
         );
-      allow delete: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (
+      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
         hasModulePerm('employees', 'delete', roleDefault(true, true, false))
       );
@@ -397,8 +414,8 @@ service cloud.firestore {
     match /FarmTransferHistory/{transferId} {
       allow read: if isActiveUser();
       allow create: if isActiveUser() &&
-        isAssignedFarm(request.resource.data.previousFarmId) &&
-        isAssignedFarm(request.resource.data.newFarmId) && (
+        isAssignedFarm(request.resource.data.get('previousFarmId', '')) &&
+        isAssignedFarm(request.resource.data.get('newFarmId', '')) && (
           hasModulePerm('employees', 'transfer', roleDefault(true, true, false)) ||
           hasRestorePerm()
         );
@@ -443,7 +460,7 @@ service cloud.firestore {
     // 15. EmployeeQuotas Collection
     match /EmployeeQuotas/{quotaId} {
       allow read: if isActiveUser();
-      allow create: if isActiveUser() && isAssignedFarm(request.resource.data.farmId) && (
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
         hasModulePerm('quotas', 'adjust', roleDefault(true, true, false)) ||
         hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
@@ -456,8 +473,8 @@ service cloud.firestore {
         hasRestorePerm()
       );
       allow update: if isActiveUser() &&
-        isAssignedFarm(resource.data.farmId) &&
-        isAssignedFarm(request.resource.data.farmId) && (
+        existingEmpRefFarmAllowed(resource.data) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
           hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
           hasModulePerm('quotas', 'adjust', roleDefault(true, true, false)) ||
           hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
@@ -470,7 +487,7 @@ service cloud.firestore {
           hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
           hasRestorePerm()
         );
-      allow delete: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (
+      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
         hasModulePerm('employees', 'delete', roleDefault(true, true, false))
       );
@@ -506,19 +523,19 @@ service cloud.firestore {
     // 18. EmployeeQuotaSetups & EmployeeQuotaSetup Collections
     match /EmployeeQuotaSetups/{setupId} {
       allow read: if isActiveUser();
-      allow create: if isActiveUser() && isAssignedFarm(request.resource.data.farmId) && (
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
         hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
         hasRestorePerm()
       );
       allow update: if isActiveUser() &&
-        isAssignedFarm(resource.data.farmId) &&
-        isAssignedFarm(request.resource.data.farmId) && (
+        existingEmpRefFarmAllowed(resource.data) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
           hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
           hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
           hasRestorePerm()
         );
-      allow delete: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (
+      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
         hasModulePerm('employees', 'delete', roleDefault(true, true, false))
       );
@@ -526,19 +543,19 @@ service cloud.firestore {
 
     match /EmployeeQuotaSetup/{setupId} {
       allow read: if isActiveUser();
-      allow create: if isActiveUser() && isAssignedFarm(request.resource.data.farmId) && (
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
         hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
         hasRestorePerm()
       );
       allow update: if isActiveUser() &&
-        isAssignedFarm(resource.data.farmId) &&
-        isAssignedFarm(request.resource.data.farmId) && (
+        existingEmpRefFarmAllowed(resource.data) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
           hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
           hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
           hasRestorePerm()
         );
-      allow delete: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (
+      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
         hasModulePerm('employees', 'delete', roleDefault(true, true, false))
       );
@@ -547,18 +564,18 @@ service cloud.firestore {
     // 19. AttendanceRecords Collection
     match /AttendanceRecords/{recordId} {
       allow read: if isActiveUser();
-      allow create: if isActiveUser() && isAssignedFarm(request.resource.data.farmId) && (
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasModulePerm('attendance', 'create', roleDefault(true, true, true)) ||
         hasRestorePerm()
       );
       allow update: if isActiveUser() &&
-        isAssignedFarm(resource.data.farmId) &&
-        isAssignedFarm(request.resource.data.farmId) && (
+        isAssignedFarm(docFarmId(resource.data)) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
           hasModulePerm('attendance', 'edit', roleDefault(true, true, true)) ||
           hasModulePerm('attendance', 'finalize', roleDefault(true, true, true)) ||
           hasRestorePerm()
         );
-      allow delete: if isActiveUser() && isAssignedFarm(resource.data.farmId) && (
+      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
         hasModulePerm('attendance', 'delete', roleDefault(true, true, false)) ||
         hasModulePerm('employees', 'delete', roleDefault(true, true, false))
       );
@@ -575,6 +592,8 @@ service cloud.firestore {
         hasRestorePerm()
       );
       allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
         hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
         hasModulePerm('employees', 'delete', roleDefault(true, true, false)) ||
         hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false))

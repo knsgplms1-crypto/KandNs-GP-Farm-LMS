@@ -411,7 +411,9 @@ export const LeaveTypesModule: React.FC = () => {
           ops.push((b) => b.set(doc(db, 'LeaveTypes', docData.leaveTypeId), removeUndefinedFields(docData)));
           seededList.push(docData);
         }
-        await commitChunkedOperations(db, ops, 15, 150);
+        if (canManageLeaveTypes && ops.length > 0) {
+          await commitChunkedOperations(db, ops, 15, 150);
+        }
         list = seededList;
       } else {
         // Ensure the 12 Monthly Off Leave Types exist in Firestore
@@ -429,7 +431,7 @@ export const LeaveTypesModule: React.FC = () => {
               list.push(canonical);
             }
           }
-          if (ops.length > 0) {
+          if (canManageLeaveTypes && ops.length > 0) {
             await commitChunkedOperations(db, ops, 15, 150);
           }
         }
@@ -501,7 +503,7 @@ export const LeaveTypesModule: React.FC = () => {
         }
       }
 
-      if (migrationOps.length > 0) {
+      if (canManageLeaveTypes && migrationOps.length > 0) {
         await commitChunkedOperations(db, migrationOps, 15, 150);
       }
 

@@ -11,6 +11,7 @@ import {
   handleChangeLoginId,
   handleUpdateUser,
   handleReconcileUsers,
+  handleReconcileSelf,
   getAdminStatus,
   handlePublicSearch,
   verifyExportCaller,
@@ -102,6 +103,21 @@ async function startServer() {
     } catch (err: any) {
       const status = err?.status || 500;
       return res.status(status).json({ success: false, error: err?.message || String(err), code: err?.code });
+    }
+  });
+
+  // 5b. SELF-PROFILE RECONCILE ENDPOINT (Migrates legacy email-matched Users doc to caller's verified UID)
+  app.post('/api/admin/reconcile-self', async (req, res) => {
+    try {
+      const result = await handleReconcileSelf(req.headers.authorization);
+      return res.json(result);
+    } catch (err: any) {
+      const status = err?.status || 500;
+      return res.status(status).json({
+        success: false,
+        error: err?.message || String(err),
+        code: err?.code,
+      });
     }
   });
 

@@ -59,7 +59,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
     () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
     [userProfile, farms]
   );
-  const canCloseLeaves = userProfile ? hasPermission(userProfile, 'leaves', 'close') : !isGuest;
+  const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');

@@ -156,8 +156,8 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   onUpdateCarryForward,
 }) => {
   const { userProfile } = useAuth();
-  const canProcessCarryForward = userProfile ? hasPermission(userProfile, 'quotas', 'carry_forward') : !isGuest;
-  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
+  const canProcessCarryForward = hasPermission(userProfile, 'quotas', 'carry_forward');
+  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
 
   // Wizard steps: 1: Select FYs & Employees, 2: Review Amounts, 3: Summary & Confirm, 4: History View
   const [activeView, setActiveView] = useState<'wizard' | 'history'>(canProcessCarryForward ? 'wizard' : 'history');

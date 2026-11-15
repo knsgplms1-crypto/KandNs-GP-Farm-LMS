@@ -852,10 +852,7 @@ export function checkComprehensiveLeaveOverlap(options: {
     }
   });
 
-  // Evaluate overlaps across unified records using original Leave End Date
-  let latestRecEnd = '';
-  let latestConflictingRecord: any = null;
-
+  // Evaluate direct date-range overlaps across unified records using actual Leave Start and End Dates
   for (const unified of unifiedMap.values()) {
     const st = String(unified.status || '').toLowerCase();
     if (st === 'cancelled' || st === 'rejected' || st === 'deleted') continue;
@@ -884,11 +881,6 @@ export function checkComprehensiveLeaveOverlap(options: {
       recEnd = recStart;
     }
 
-    if (!latestRecEnd || recEnd > latestRecEnd) {
-      latestRecEnd = recEnd;
-      latestConflictingRecord = unified;
-    }
-
     // Direct interval overlap check: proposedStart <= recEnd && proposedEnd >= recStart
     if (proposedStart <= recEnd && proposedEnd >= recStart) {
       const ltDisplay = unified.leaveTypeDisplay || extractLeaveTypeDisplay(unified) || 'AL';
@@ -904,26 +896,6 @@ export function checkComprehensiveLeaveOverlap(options: {
         errorMessage: `Selected Leave Start Date overlaps with an existing leave record (Leave Type: ${ltDisplay}, Existing Period: ${startDisplay} to ${endDisplay}). Earliest permitted Leave Start Date is ${earliestDisplay}.`,
       };
     }
-  }
-
-  // Enforce Validation Rule: New Leave Start Date >= Latest Existing Leave End Date + 1 Calendar Day
-  if (latestRecEnd && proposedStart <= latestRecEnd) {
-    const ltDisplay = latestConflictingRecord
-      ? latestConflictingRecord.leaveTypeDisplay || extractLeaveTypeDisplay(latestConflictingRecord)
-      : 'Leave';
-    const recStart = latestConflictingRecord?.leaveStartDate ? parseDateToISO(latestConflictingRecord.leaveStartDate) : '';
-    const startDisplay = recStart ? formatPeriodDate(recStart) : '';
-    const endDisplay = formatPeriodDate(latestRecEnd);
-    const earliestPermitted = getNextCalendarDay(latestRecEnd);
-    const earliestDisplay = formatPeriodDate(earliestPermitted);
-
-    return {
-      conflictingRecord: latestConflictingRecord,
-      leaveTypeDisplay: ltDisplay,
-      actualStartDate: recStart,
-      actualEndDate: latestRecEnd,
-      errorMessage: `Selected Leave Start Date overlaps with an existing leave record (${ltDisplay}: ${startDisplay ? startDisplay + ' to ' : ''}${endDisplay}). Earliest permitted Leave Start Date is ${earliestDisplay}.`,
-    };
   }
 
   return null;

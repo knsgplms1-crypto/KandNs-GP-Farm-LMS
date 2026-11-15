@@ -65,9 +65,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
   const canDeleteLeaves = hasPermission(userProfile, 'leaves', 'delete');
   const canManageIslamic = hasPermission(userProfile, 'leaves', 'manage_islamic_holidays');
-  const canManageMonthlyOff =
-    hasPermission(userProfile, 'leaves', 'manage_monthly_off') ||
-    hasPermission(userProfile, 'designations', 'manage');
+  const canManageMonthlyOff = hasPermission(userProfile, 'leaves', 'manage_monthly_off');
 
   const [activeTab, setActiveTab] = useState<
     'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events' | 'monthly_off_config'
@@ -161,7 +159,14 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
       // 3. Employees
       const empList = filterByAccessibleFarm(
-        empSnap.docs.map((d) => d.data() as Employee),
+        empSnap.docs.map((d) => {
+          const data = d.data() as any;
+          return {
+            ...data,
+            docId: d.id,
+            farm: data.farm || data.farmId || '',
+          } as Employee;
+        }),
         userProfile,
         (e) => e.farm
       );

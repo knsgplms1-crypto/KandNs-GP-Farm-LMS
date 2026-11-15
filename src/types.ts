@@ -47,6 +47,7 @@ export type UserPermissionsMap = Record<
 >;
 
 export interface UserProfile {
+  docId?: string; // Actual Firestore document ID in Users collection
   userId: string; // Immutable technical primary key: Firebase Auth UID
   uid?: string; // Backward compatibility alias
   fullName: string;
@@ -140,11 +141,13 @@ export interface LeaveType {
 export type PayrollStatus = 'Permanent' | 'Casual' | 'Daily Wager';
 
 export interface Employee {
+  docId?: string; // Actual Firestore document ID when distinct from employeeId
   employeeId: string; // Required, immutable, unique
   employeeName: string;
   fatherName?: string; // Optional Father Name
   designation: string;
   farm: string; // Farm ID
+  farmId?: string; // Legacy compatibility alias
   joiningDate: string; // YYYY-MM-DD
   dateOfBirth?: string; // Optional YYYY-MM-DD
   dailyWagesHireDate?: string; // Optional YYYY-MM-DD

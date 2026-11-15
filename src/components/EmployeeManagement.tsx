@@ -437,64 +437,81 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       setLeaveTypes(ltList.filter((lt) => lt.status === 'Active'));
 
       // 4. Employees & data migration (obsolete registrationType removal & missing payrollStatus backfill)
-      let empQuery = collection(db, 'Employees');
+      const empQuery = collection(db, 'Employees');
       const empSnap = await getDocs(empQuery);
       let cleanupCount = 0;
       let payrollMigratedCount = 0;
-      let empList = await Promise.all(
-        empSnap.docs.map(async (d) => {
-          const data = d.data() as any;
-          const updatePayload: any = {};
-          let needsUpdate = false;
+      const pendingMigrationUpdates: Array<{ docId: string; farm: string; payload: Record<string, any> }> = [];
 
-          if (data.registrationType !== undefined) {
-            updatePayload.registrationType = deleteField();
-            needsUpdate = true;
-            cleanupCount++;
-          }
+      let empList = empSnap.docs.map((d) => {
+        const data = d.data() as any;
+        const updatePayload: any = {};
+        let needsUpdate = false;
 
-          const existingPs = data.payrollStatus ? String(data.payrollStatus).trim() : '';
-          const validPs = ['Permanent', 'Casual', 'Daily Wager'];
-          let finalPs: PayrollStatus = 'Permanent';
+        if (data.registrationType !== undefined) {
+          updatePayload.registrationType = deleteField();
+          needsUpdate = true;
+          cleanupCount++;
+        }
 
-          if (existingPs && validPs.includes(existingPs)) {
-            finalPs = existingPs as PayrollStatus;
-          } else {
-            updatePayload.payrollStatus = 'Permanent';
-            needsUpdate = true;
-            payrollMigratedCount++;
-          }
+        const existingPs = data.payrollStatus ? String(data.payrollStatus).trim() : '';
+        const validPs = ['Permanent', 'Casual', 'Daily Wager'];
+        let finalPs: PayrollStatus = 'Permanent';
 
-          if (needsUpdate) {
-            try {
-              await updateDoc(doc(db, 'Employees', d.id), updatePayload);
-            } catch (cleanErr) {
-              console.warn(`[EMPLOYEE MIGRATION] Failed to update document ${d.id}:`, cleanErr);
-            }
-          }
+        if (existingPs && validPs.includes(existingPs)) {
+          finalPs = existingPs as PayrollStatus;
+        } else {
+          updatePayload.payrollStatus = 'Permanent';
+          needsUpdate = true;
+          payrollMigratedCount++;
+        }
 
-          const tfDate = data.lastTransferDate || data.transferDate || '';
-          const prov = data.province || data.provinceRegion || '';
-          const cleanedData = { ...data };
-          delete cleanedData.registrationType;
-          return {
-            ...cleanedData,
-            payrollStatus: finalPs,
-            lastTransferDate: tfDate,
-            transferDate: tfDate,
-            province: prov,
-            provinceRegion: prov,
-          } as Employee;
-        })
-      );
+        if (needsUpdate) {
+          pendingMigrationUpdates.push({
+            docId: d.id,
+            farm: String(data.farm || ''),
+            payload: updatePayload,
+          });
+        }
 
-      if (cleanupCount > 0 || payrollMigratedCount > 0) {
-        console.log(`[EMPLOYEE MIGRATION] Processed employee records: removed registrationType from ${cleanupCount}, backfilled Permanent payrollStatus for ${payrollMigratedCount}.`);
-      }
+        const tfDate = data.lastTransferDate || data.transferDate || '';
+        const prov = data.province || data.provinceRegion || '';
+        const cleanedData = { ...data };
+        delete cleanedData.registrationType;
+        return {
+          ...cleanedData,
+          payrollStatus: finalPs,
+          lastTransferDate: tfDate,
+          transferDate: tfDate,
+          province: prov,
+          provinceRegion: prov,
+        } as Employee;
+      });
 
-      // Enforce farm-based access strictly across all roles (All Farms vs Selected Farms)
+      // Enforce farm-based access strictly across all roles (All Farms vs Selected Farms) before any writes
       empList = filterByAccessibleFarm(empList, userProfile, (e) => e.farm);
       setEmployees(empList);
+
+      // Persist legacy cleanup ONLY for records in accessible farms when caller holds employees.edit permission
+      if (canEditEmployee && pendingMigrationUpdates.length > 0) {
+        const authorizedMigrations = pendingMigrationUpdates.filter((m) =>
+          canAccessFarm(userProfile, m.farm)
+        );
+        await Promise.all(
+          authorizedMigrations.map(async (m) => {
+            try {
+              await updateDoc(doc(db, 'Employees', m.docId), m.payload);
+            } catch (cleanErr) {
+              console.warn(`[EMPLOYEE MIGRATION] Failed to update document ${m.docId}:`, cleanErr);
+            }
+          })
+        );
+        if (cleanupCount > 0 || payrollMigratedCount > 0) {
+          console.log(
+            `[EMPLOYEE MIGRATION] Processed employee records: removed registrationType from ${cleanupCount}, backfilled Permanent payrollStatus for ${payrollMigratedCount}.`
+          );
+        }
+      }
 
       // 5. Farm Transfer History
       try {
