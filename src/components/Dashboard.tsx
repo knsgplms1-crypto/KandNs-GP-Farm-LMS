@@ -4,7 +4,12 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Farm, LeaveRecord, LeaveClosure, MainNavModule } from '../types';
 import { formatDate } from '../utils/dateUtils';
-import { hasAllFarmsAccess, canAccessFarm, getAccessibleFarms, filterByAccessibleFarm } from '../utils/permissionUtils';
+import {
+  getAccessibleFarms,
+  filterByActiveFarmScope,
+  isInActiveFarmScope,
+} from '../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
 import {
   calculateDashboardSummaryCounts,
   getAuthoritativeEmployeeCategory,
@@ -26,8 +31,7 @@ interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
-  const { userProfile } = useAuth();
-  const allFarmsScope = hasAllFarmsAccess(userProfile);
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
 
   const [farms, setFarms] = useState<Farm[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -45,37 +49,39 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       const fList = farmSnap.docs.map((d) => d.data() as Farm);
       setFarms(fList);
 
-      // 2. Employees
-      const empSnap = await getDocs(collection(db, 'Employees'));
-      let eList = empSnap.docs.map((d) => d.data() as Employee);
-      eList = filterByAccessibleFarm(eList, userProfile, (e) => e.farm);
+      // 2. Employees (farm-scoped at query layer + active farm selection filter)
+      let eList = await queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId);
+      eList = filterByActiveFarmScope(eList, userProfile, selectedFarmId, (e) => e.farm);
       setEmployees(eList);
 
-      // 3. Leave Records
-      const recSnap = await getDocs(collection(db, 'LeaveRecords'));
-      let rList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-      rList = filterByAccessibleFarm(
+      // 3. Leave Records (farm-scoped at query layer + active farm selection filter)
+      let rList = await queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId);
+      rList = filterByActiveFarmScope(
         rList,
         userProfile,
+        selectedFarmId,
         (r) => r.farmId || eList.find((e) => e.employeeId === r.employeeId)?.farm
       );
       setLeaveRecords(rList);
 
-      // 4. Closures
-      const clsSnap = await getDocs(collection(db, 'LeaveClosures'));
-      let cList = clsSnap.docs.map((d) => d.data() as LeaveClosure);
-      if (!allFarmsScope) {
-        cList = cList.filter((c) => {
-          const directFarm = (c as any).farmId || (c as any).farm;
-          if (directFarm) {
-            return canAccessFarm(userProfile, directFarm);
-          }
-          const matchedRec = rList.find((r) => r.leaveId === c.leaveId);
-          if (matchedRec) return true;
-          const matchedEmp = eList.find((e) => e.employeeId === c.employeeId);
-          return Boolean(matchedEmp);
-        });
+      // 4. Closures (filtered strictly against active farm scope or matched scoped records/employees)
+      let cList: LeaveClosure[] = [];
+      try {
+        const clsSnap = await getDocs(collection(db, 'LeaveClosures'));
+        cList = clsSnap.docs.map((d) => d.data() as LeaveClosure);
+      } catch (clsErr) {
+        console.warn('Notice loading leave closures in dashboard:', clsErr);
       }
+      cList = cList.filter((c) => {
+        const directFarm = (c as any).farmId || (c as any).farm;
+        if (directFarm) {
+          return isInActiveFarmScope(userProfile, selectedFarmId, directFarm);
+        }
+        const matchedRec = rList.find((r) => r.leaveId === c.leaveId);
+        if (matchedRec) return true;
+        const matchedEmp = eList.find((e) => e.employeeId === c.employeeId);
+        return Boolean(matchedEmp);
+      });
       cList.sort(
         (a, b) =>
           new Date(b.closureDate || b.actualReturnDate || 0).getTime() -
@@ -95,8 +101,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   };
 
   useEffect(() => {
+    if (!userProfile) return;
     fetchData();
-  }, [userProfile]);
+  }, [userProfile, selectedFarmId, farmContextVersion]);
 
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -249,7 +256,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {getAccessibleFarms(userProfile, farms).map((farm) => {
+          {filterByActiveFarmScope(
+            getAccessibleFarms(userProfile, farms),
+            userProfile,
+            selectedFarmId,
+            (f) => f.farmId
+          ).map((farm) => {
             const farmActiveEmployees = activeEmployees.filter((e) => e.farm === farm.farmId);
             const farmCounts = farmActiveEmployees.reduce(
               (acc, emp) => {

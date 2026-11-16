@@ -148,15 +148,23 @@ export const LoginPage: React.FC = () => {
       const cleanInput = input.toLowerCase();
       const usersRef = collection(db, 'Users');
 
-      // 1. Verify if the input matches any registered user in Firestore
+      // 1. Verify if the input matches any registered user in Firestore using limit(1) indexed queries
       let snap = await getDocs(query(usersRef, where('recoveryEmail', '==', cleanInput), limit(1)));
 
       if (snap.empty) {
         snap = await getDocs(query(usersRef, where('email', '==', cleanInput), limit(1)));
       }
 
-      if (snap.empty && !cleanInput.includes('@')) {
+      if (snap.empty) {
         snap = await getDocs(query(usersRef, where('loginId', '==', input), limit(1)));
+      }
+
+      if (snap.empty && input !== cleanInput) {
+        snap = await getDocs(query(usersRef, where('loginId', '==', cleanInput), limit(1)));
+      }
+
+      if (snap.empty && input.toUpperCase() !== input) {
+        snap = await getDocs(query(usersRef, where('loginId', '==', input.toUpperCase()), limit(1)));
       }
 
       let targetEmail = '';
@@ -166,26 +174,9 @@ export const LoginPage: React.FC = () => {
         const registeredAuthEmail = userData.email ? String(userData.email).trim().toLowerCase() : '';
         const registeredRecoveryEmail = userData.recoveryEmail ? String(userData.recoveryEmail).trim().toLowerCase() : '';
         targetEmail = registeredRecoveryEmail || registeredAuthEmail;
-      } else {
-        // Scan all users in case of whitespace/case mismatch
-        const allSnap = await getDocs(usersRef);
-        let foundDoc: any = null;
-        allSnap.forEach((d) => {
-          const data = d.data();
-          const eStr = String(data.email || '').trim().toLowerCase();
-          const rStr = String(data.recoveryEmail || '').trim().toLowerCase();
-          const lStr = String(data.loginId || '').trim().toLowerCase();
-          if (eStr === cleanInput || rStr === cleanInput || (lStr && lStr === cleanInput)) {
-            foundDoc = data;
-          }
-        });
-
-        if (foundDoc) {
-          targetEmail = foundDoc.recoveryEmail || foundDoc.email;
-        } else if (cleanInput.includes('@')) {
-          // Fallback to directly provided email
-          targetEmail = cleanInput;
-        }
+      } else if (cleanInput.includes('@')) {
+        // Fallback to directly provided email
+        targetEmail = cleanInput;
       }
 
       // If still no valid target email and input is not an email format, show error
@@ -282,10 +273,10 @@ export const LoginPage: React.FC = () => {
     try {
       const usersRef = collection(db, 'Users');
 
-      // Query by recoveryEmail OR email for registered accounts
-      let snap = await getDocs(query(usersRef, where('recoveryEmail', '==', input), limit(5)));
+      // Query by recoveryEmail OR email for registered accounts (strict limit(1) to comply with Firestore rules)
+      let snap = await getDocs(query(usersRef, where('recoveryEmail', '==', input), limit(1)));
       if (snap.empty) {
-        snap = await getDocs(query(usersRef, where('email', '==', input), limit(5)));
+        snap = await getDocs(query(usersRef, where('email', '==', input), limit(1)));
       }
 
       if (snap.empty) {
@@ -437,13 +428,16 @@ export const LoginPage: React.FC = () => {
         loginId: cleanEmail,
         recoveryEmail: cleanRecovery, // Securely stored recovery email
         role: 'Production Manager',
-        assignedFarmId: '', // PM has company-wide access
+        farmScope: 'ALL',
+        assignedFarmId: 'ALL',
+        assignedFarmIds: [],
         farmId: '',
         farmName: 'Company-wide (All Farms)',
         designation: 'Production Manager',
         accountStatus: 'Active',
         status: 'Active',
         permissions: getDefaultRolePermissions('Production Manager'),
+        permissionVersion: 2,
         createdBy: 'First Admin Self-Registration',
         createdDate: now,
         createdAt: now,

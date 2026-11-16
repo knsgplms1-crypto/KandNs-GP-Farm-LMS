@@ -27,7 +27,11 @@ import { collection, getDocs } from 'firebase/firestore';
 import { db } from './firebase';
 import { ensureCurrentHijriYearEventsInitialized } from './utils/islamicHolidaySync';
 import { IslamicHolidayEvent, LeaveType } from './types';
-import { hasPermission } from './utils/permissionUtils';
+import {
+  hasPermission,
+  hasAnyModulePermission,
+  hasSubModulePermission,
+} from './utils/permissionUtils';
 import { Shield } from 'lucide-react';
 
 const ORDERED_MODULES: MainNavModule[] = [
@@ -54,40 +58,50 @@ const canAccessNavModule = (userProfile: ReturnType<typeof useAuth>['userProfile
     case 'Dashboard':
       return hasPermission(userProfile, 'dashboard', 'view');
     case 'Employee Management':
-      return hasPermission(userProfile, 'employees', 'view');
+      return (
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'view') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'add') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'edit') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'delete') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'export') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'import')
+      );
     case 'Employee Transfer':
-      return hasPermission(userProfile, 'employees', 'transfer');
+      return (
+        hasSubModulePermission(userProfile, 'employees', 'farm_transfer', 'transfer') ||
+        hasSubModulePermission(userProfile, 'employees', 'farm_transfer', 'view')
+      );
     case 'Leave Management':
-      return hasPermission(userProfile, 'leaves', 'view');
+      return hasAnyModulePermission(userProfile, 'leaves');
     case 'Quota Management':
-      return hasPermission(userProfile, 'quotas', 'view');
+      return hasAnyModulePermission(userProfile, 'quotas');
     case 'Annual Leave Encashment':
-      return hasPermission(userProfile, 'annual_leave_encashment', 'view');
+      return hasAnyModulePermission(userProfile, 'annual_leave_encashment');
     case 'Leave Types':
-      return hasPermission(userProfile, 'leave_types', 'view') || hasPermission(userProfile, 'leave_types', 'manage');
+      return hasAnyModulePermission(userProfile, 'leave_types');
     case 'Calculators':
-      return hasPermission(userProfile, 'calculators', 'view');
+      return hasAnyModulePermission(userProfile, 'calculators');
     case 'Farm Management':
-      return hasPermission(userProfile, 'farms', 'view');
+      return hasAnyModulePermission(userProfile, 'farms');
     case 'User Management':
       return userProfile.role === 'Production Manager' && hasPermission(userProfile, 'user_management', 'view');
     case 'Backup & Restore':
-      return hasPermission(userProfile, 'backup_restore', 'export') || hasPermission(userProfile, 'backup_restore', 'restore');
+      return hasAnyModulePermission(userProfile, 'backup_restore');
     case 'Designations':
-      return hasPermission(userProfile, 'designations', 'view') || hasPermission(userProfile, 'designations', 'manage');
+      return hasAnyModulePermission(userProfile, 'designations');
     case 'Attendance Management':
-      return hasPermission(userProfile, 'attendance', 'view');
+      return hasAnyModulePermission(userProfile, 'attendance');
     case 'Website Settings':
-      return hasPermission(userProfile, 'website_settings', 'manage');
+      return hasAnyModulePermission(userProfile, 'website_settings');
     case 'User Settings':
-      return hasPermission(userProfile, 'user_settings', 'view');
+      return hasAnyModulePermission(userProfile, 'user_settings');
     default:
       return false;
   }
 };
 
 const MainApp: React.FC = () => {
-  const { currentUser, userProfile, loading } = useAuth();
+  const { currentUser, userProfile, loading, selectedFarmId, farmContextVersion } = useAuth();
   const [currentModule, setCurrentModule] = useState<MainNavModule>('Dashboard');
   const [leaveInitialTab, setLeaveInitialTab] = useState<'duty_status' | 'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'>('duty_status');
   const [employeeInitialStatus, setEmployeeInitialStatus] = useState<string>('ALL');
@@ -107,10 +121,9 @@ const MainApp: React.FC = () => {
   // Automatically detects current Hijri year and initializes missing event cards in Firestore
   // for users authorized to manage Islamic holiday events.
   useEffect(() => {
-    if (userProfile) {
+    if (userProfile && hasPermission(userProfile, 'leaves', 'manage_islamic_holidays')) {
       const runStartupCheck = async () => {
         try {
-          const canInitIslamic = hasPermission(userProfile, 'leaves', 'manage_islamic_holidays');
           const [evSnap, ltSnap] = await Promise.all([
             getDocs(collection(db, 'IslamicHolidayEvents')),
             getDocs(collection(db, 'LeaveTypes')),
@@ -120,7 +133,7 @@ const MainApp: React.FC = () => {
           await ensureCurrentHijriYearEventsInitialized({
             existingEvents,
             leaveTypes,
-            isProductionManager: canInitIslamic,
+            isProductionManager: true,
             userFullName: userProfile.fullName,
           });
         } catch (err) {
@@ -129,7 +142,7 @@ const MainApp: React.FC = () => {
       };
       runStartupCheck();
     }
-  }, [userProfile?.uid, userProfile?.role, userProfile?.accountStatus, userProfile?.permissions]);
+  }, [userProfile?.uid, userProfile?.role, userProfile?.accountStatus, farmContextVersion]);
 
   const handleNavigate = (mod: MainNavModule, param?: string) => {
     if (!canAccessNavModule(userProfile, mod)) {
@@ -161,6 +174,8 @@ const MainApp: React.FC = () => {
 
   const currentModuleAuthorized = canAccessNavModule(userProfile, currentModule);
 
+  const contextKey = `${selectedFarmId || 'none'}-${farmContextVersion}`;
+
   return (
     <AppLayout currentModule={currentModule} onNavigate={(mod) => handleNavigate(mod)}>
       {!currentModuleAuthorized ? (
@@ -168,11 +183,11 @@ const MainApp: React.FC = () => {
           <Shield className="w-10 h-10 text-rose-500 mx-auto" />
           <h2 className="text-base font-bold text-slate-900">Access Denied</h2>
           <p className="text-xs text-slate-500">
-            You do not have permission to access {currentModule}. Please contact the Production Manager.
+            No modules are currently enabled for your account, or you lack permission for {currentModule}. Please contact the Production Manager.
           </p>
         </div>
       ) : (
-        <>
+        <React.Fragment key={contextKey}>
           {currentModule === 'Dashboard' && <Dashboard onNavigate={(mod, param) => handleNavigate(mod, param)} />}
           {currentModule === 'Employee Management' && <EmployeeManagement initialStatusFilter={employeeInitialStatus} />}
           {currentModule === 'Employee Transfer' && <EmployeeTransferModule />}
@@ -201,7 +216,7 @@ const MainApp: React.FC = () => {
           )}
           {currentModule === 'Website Settings' && <WebsiteSettings />}
           {currentModule === 'User Settings' && <SettingsModule />}
-        </>
+        </React.Fragment>
       )}
     </AppLayout>
   );

@@ -6,11 +6,11 @@ import {
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import {
-  hasPermission,
-  hasAllFarmsAccess,
+  hasSubModulePermission,
+  getEffectiveFarmScopeIds,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
-  canAccessFarm,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
 import {
   Employee,
@@ -100,15 +100,22 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   initialStep,
   onClose,
 }) => {
-  const { userProfile } = useAuth();
-  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
-  const assignedFarmIds = getUserAssignedFarmIds(userProfile);
-  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const { userProfile, selectedFarmId } = useAuth();
+  const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
+  const effectiveAllFarms = effectiveScope === 'ALL';
+  const defaultFarmFilter =
+    effectiveAllFarms || effectiveScope.length !== 1 ? 'ALL' : effectiveScope[0];
   const accessibleFarms = useMemo(
-    () => getAccessibleFarms(userProfile, farms),
-    [userProfile, farms]
+    () =>
+      filterByActiveFarmScope(
+        getAccessibleFarms(userProfile, farms),
+        userProfile,
+        selectedFarmId,
+        (f) => f.farmId
+      ),
+    [userProfile, farms, selectedFarmId]
   );
-  const canSetupQuota = hasPermission(userProfile, 'quotas', 'setup');
+  const canSetupQuota = hasSubModulePermission(userProfile, 'quotas', 'employee_quota_setup', 'setup');
 
   // Wizard active state: false = main Employee Quota Setup table view; true = dedicated wizard page
   const [isWizardActive, setIsWizardActive] = useState<boolean>(Boolean(preselectedEmpId && canSetupQuota));
@@ -163,6 +170,17 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const selectedEmployee = useMemo(() => {
     return employees.find((e) => e.employeeId === selectedEmpId) || null;
   }, [employees, selectedEmpId]);
+
+  useEffect(() => {
+    if (selectedEmployee && userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
+      setIsWizardActive(false);
+      setSelectedEmpId('');
+    }
+    if (resetTargetEmployee && userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, resetTargetEmployee.farm)) {
+      setResetModalOpen(false);
+      setResetTargetEmployee(null);
+    }
+  }, [selectedFarmId, userProfile, selectedEmployee, resetTargetEmployee]);
 
   // Card Leave Types strictly for Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL)
   const cardLeaveTypes = useMemo(() => {
@@ -368,10 +386,10 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       return;
     }
 
-    if (userProfile && !canAccessFarm(userProfile, emp.farm)) {
+    if (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, emp.farm)) {
       setValidationWarning({
         title: 'Farm Scope Restricted',
-        message: `You do not have access to configure quotas for employees in farm "${emp.farm}".`,
+        message: `You do not have access to configure quotas for employees in farm "${emp.farm}" under the active farm context.`,
       });
       return;
     }
@@ -478,7 +496,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     if (!selectedEmployee) return;
     if (saving) return; // Prevent duplicate submissions
 
-    if (!canSetupQuota || (userProfile && !canAccessFarm(userProfile, selectedEmployee.farm))) {
+    if (!canSetupQuota || (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm))) {
       setStepError('Permission Denied: You are not authorized to assign quota for this employee.');
       return;
     }
@@ -674,16 +692,20 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
   };
 
-  // Base list of active staff for PM / Farm view
+  // Base list of active staff for PM / active farm scope
   const baseEmployees = useMemo(() => {
     return employees.filter((emp) => {
       if ((emp.employmentStatus as string) === 'Inactive') return false;
-      if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
+      if (
+        userProfile
+          ? !isInActiveFarmScope(userProfile, selectedFarmId, emp.farm)
+          : !isPM && userFarmId && emp.farm !== userFarmId
+      ) {
         return false;
       }
       return true;
     });
-  }, [employees, userProfile, isPM, userFarmId]);
+  }, [employees, userProfile, selectedFarmId, isPM, userFarmId]);
 
   // Enriched staff objects with status, carry-forward, and quotas
   const enrichedEmployees = useMemo(() => {
@@ -1220,7 +1242,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
                               {slQuotaDisplay}
                             </td>
                             <td className="py-2.5 px-3 text-center">
-                              {canSetupQuota && (!userProfile || canAccessFarm(userProfile, emp.farm)) ? (
+                              {canSetupQuota && (!userProfile || isInActiveFarmScope(userProfile, selectedFarmId, emp.farm)) ? (
                                 <button
                                   type="button"
                                   onClick={(e) => {

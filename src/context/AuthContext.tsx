@@ -22,7 +22,13 @@ import {
 } from '../constants';
 import { resolveMonthlyOffMetadata } from '../utils/monthlyOffUtils';
 import { withExponentialBackoff, commitChunkedOperations } from '../utils/firestoreUtils';
-import { hasAllFarmsAccess, getUserAssignedFarmIds, hasPermission } from '../utils/permissionUtils';
+import {
+  hasAllFarmsAccess,
+  getUserAssignedFarmIds,
+  hasPermission,
+  getAccessibleFarms,
+  normalizeSelectedFarmId,
+} from '../utils/permissionUtils';
 
 import { isSystemInitialized } from '../services/authService';
 
@@ -33,6 +39,10 @@ interface AuthContextType {
   firstAdminNeeded: boolean;
   systemSettings: WebsiteSystemSettings | null;
   assignedFarm: Farm | null;
+  accessibleFarms: Farm[];
+  selectedFarmId: string;
+  setSelectedFarmId: (farmId: string) => void;
+  farmContextVersion: number;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
   authError: string | null;
@@ -45,6 +55,8 @@ const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
 export const useAuth = () => useContext(AuthContext);
 
+const getSessionFarmKey = (uid: string) => `kns_active_farm_${uid}`;
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
@@ -52,9 +64,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [firstAdminNeeded, setFirstAdminNeeded] = useState<boolean>(false);
   const [systemSettings, setSystemSettings] = useState<WebsiteSystemSettings | null>(null);
   const [assignedFarm, setAssignedFarm] = useState<Farm | null>(null);
+  const [accessibleFarms, setAccessibleFarms] = useState<Farm[]>([]);
+  const [selectedFarmId, setSelectedFarmIdState] = useState<string>('');
+  const [farmContextVersion, setFarmContextVersion] = useState<number>(0);
   const [authError, setAuthError] = useState<string | null>(null);
+
   const profileUnsubscribeRef = useRef<(() => void) | null>(null);
   const activeAuthUidRef = useRef<string | null>(null);
+  const allFarmsCacheRef = useRef<Farm[]>([]);
+  const lastAuthSignatureRef = useRef<string>('');
+  const selectedFarmIdRef = useRef<string>('');
 
   const clearProfileListener = () => {
     if (profileUnsubscribeRef.current) {
@@ -67,7 +86,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Check if first production manager registration is needed
+  const setSelectedFarmId = (nextCandidate: string) => {
+    if (!userProfile) return;
+    const normalized = normalizeSelectedFarmId(userProfile, nextCandidate);
+    selectedFarmIdRef.current = normalized;
+    setSelectedFarmIdState(normalized);
+    setFarmContextVersion((v) => v + 1);
+
+    try {
+      const uid = userProfile.userId || userProfile.uid;
+      if (uid && normalized) {
+        window.sessionStorage.setItem(getSessionFarmKey(uid), normalized);
+      }
+    } catch {
+      // ignore storage quota/availability errors
+    }
+
+    const farmsPool = allFarmsCacheRef.current;
+    if (normalized && normalized !== 'ALL' && normalized !== 'ALL_ASSIGNED') {
+      const found = farmsPool.find((f) => f.farmId.toLowerCase() === normalized.toLowerCase()) || null;
+      setAssignedFarm(found);
+    } else if (!hasAllFarmsAccess(userProfile)) {
+      const assignedIds = getUserAssignedFarmIds(userProfile);
+      const firstMatch = assignedIds[0]
+        ? farmsPool.find((f) => f.farmId.toLowerCase() === assignedIds[0].toLowerCase()) || null
+        : null;
+      setAssignedFarm(firstMatch);
+    } else {
+      setAssignedFarm(null);
+    }
+  };
+
   const checkFirstAdminNeeded = async () => {
     try {
       const initialized = await isSystemInitialized();
@@ -81,7 +130,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Load website system settings
   const loadSystemSettings = async () => {
     try {
       const settingsDoc = await getDoc(doc(db, 'WebsiteSystemSettings', 'main'));
@@ -95,7 +143,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Seed master data if empty (28 designations, 34 leave types, default settings, default initial farm if none)
   const bootstrapMasterDataIfMissing = async () => {
     try {
       let effectiveProfile: UserProfile | null = userProfile;
@@ -117,7 +164,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const canBootLeaveTypes = isPmBoot || hasPermission(effectiveProfile, 'leave_types', 'manage');
       const canBootFarms = isPmBoot || hasPermission(effectiveProfile, 'farms', 'add');
 
-      // 1. Settings
       const settingsRef = doc(db, 'WebsiteSystemSettings', 'main');
       const settingsDoc = await getDoc(settingsRef);
       if (!settingsDoc.exists() && canBootSettings) {
@@ -129,7 +175,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
       }
 
-      // 2. Designations - verify 28 authoritative designations
       const desigSnap = await getDocs(query(collection(db, 'Designations'), limit(1)));
       if (desigSnap.empty && canBootDesig) {
         const ops: Array<(b: WriteBatch) => void> = [];
@@ -149,7 +194,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await commitChunkedOperations(db, ops, 15, 150);
       }
 
-      // 3. Leave Types - verify 34 authoritative leave types
       const leaveTypeSnap = await getDocs(query(collection(db, 'LeaveTypes'), limit(1)));
       if (leaveTypeSnap.empty && canBootLeaveTypes) {
         const ops: Array<(b: WriteBatch) => void> = [];
@@ -186,7 +230,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await commitChunkedOperations(db, ops, 15, 150);
       }
 
-      // 4. Default Farms if empty (GP Farm 01, GP Farm 02)
       const farmSnap = await getDocs(query(collection(db, 'Farms'), limit(1)));
       if (farmSnap.empty && canBootFarms) {
         const defaultFarms = [
@@ -216,7 +259,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const profile = { ...rawProfile } as any;
     const userEmail = (auth.currentUser?.email || profile.email || '').trim().toLowerCase();
 
-    // Check if this document represents a Production Manager account
     const isPmAccount =
       profile.role === 'Production Manager' ||
       String(profile.role || '').toLowerCase().trim() === 'production manager' ||
@@ -227,9 +269,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ['knsgplms1@gmail.com', 'sajjadahmad@lms.com'].includes(userEmail)
       ));
 
-    // Persist canonical "Production Manager" role into Firestore if needed
     if (isPmAccount && profile.role !== 'Production Manager') {
-      console.log(`[AUTH DEBUG] Correcting role for Users/${uid} to "Production Manager"...`);
       profile.role = 'Production Manager';
       profile.designation = 'Production Manager';
       profile.farmScope = 'ALL';
@@ -251,7 +291,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // Normalize assignedFarmIds (strip empty strings from legacy records)
     const normalizedAssignedFarmIds = getUserAssignedFarmIds(profile);
     profile.assignedFarmIds = normalizedAssignedFarmIds;
     if (profile.role !== 'Production Manager' && profile.role !== 'Administrator') {
@@ -264,45 +303,101 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const userStatus = profile.accountStatus || profile.status || 'Active';
     const userRole = (profile.role || 'Office Clerk') as SystemRole;
-    const userFarmId = profile.assignedFarmId || profile.farmId || '';
 
-    console.log(`[AUTH DEBUG] AUTH UID: ${uid}`);
-    console.log(`[AUTH DEBUG] AUTH EMAIL: ${userEmail || 'N/A'}`);
-    console.log(`[AUTH DEBUG] PROFILE PATH: Users/${uid}`);
-    console.log(`[AUTH DEBUG] PROFILE DOC FOUND: true`);
-    console.log(`[AUTH DEBUG] RETRIEVED ROLE: "${userRole}"`);
-    console.log(`[AUTH DEBUG] RETRIEVED STATUS: "${userStatus}"`);
-    console.log(`[AUTH DEBUG] FARM ID: "${userFarmId}"`);
-    console.log(`[AUTH DEBUG] FARM IDS: ${JSON.stringify(normalizedAssignedFarmIds)}`);
-    console.log(`[AUTH DEBUG] IS PRODUCTION MANAGER: ${userRole === 'Production Manager'}`);
-    console.log(`[AUTH DEBUG] AUTHORIZATION RESULT: ${userStatus === 'Inactive' ? 'DENIED (Inactive)' : 'SUCCESS'}`);
-
-    // Reject access immediately if account status is Inactive
     if (userStatus === 'Inactive') {
       setUserProfile(null);
       setAssignedFarm(null);
+      setAccessibleFarms([]);
+      setSelectedFarmIdState('');
+      selectedFarmIdRef.current = '';
       setAuthError('Your account is Inactive. Please contact the Production Manager.');
       return;
     }
 
+    // Load Farms metadata accessible to this user
+    let loadedFarms: Farm[] = [];
+    try {
+      if (hasAllFarmsAccess(profile)) {
+        const farmsSnap = await getDocs(collection(db, 'Farms'));
+        loadedFarms = farmsSnap.docs.map((d) => {
+          const fd = d.data() as Farm;
+          return { ...fd, farmId: fd.farmId || d.id };
+        });
+      } else if (normalizedAssignedFarmIds.length > 0) {
+        const fetched = await Promise.all(
+          normalizedAssignedFarmIds.map(async (fId) => {
+            try {
+              const fSnap = await getDoc(doc(db, 'Farms', fId));
+              if (fSnap.exists()) {
+                const fd = fSnap.data() as Farm;
+                return { ...fd, farmId: fd.farmId || fSnap.id };
+              }
+            } catch {
+              // ignore individual missing farm
+            }
+            return {
+              farmId: fId,
+              farmName: fId,
+              farmLocation: '',
+              farmStatus: 'Active' as const,
+              createdBy: '',
+              createdDate: '',
+            };
+          })
+        );
+        loadedFarms = fetched;
+      }
+    } catch (farmErr) {
+      console.warn('[AUTH DEBUG] Notice loading accessible farms:', farmErr);
+    }
+
+    allFarmsCacheRef.current = loadedFarms;
+    const scopedFarms = getAccessibleFarms(profile, loadedFarms);
+    setAccessibleFarms(scopedFarms);
+
+    // Restore or compute valid active farm selection
+    let savedCandidate = selectedFarmIdRef.current;
+    if (!savedCandidate) {
+      try {
+        savedCandidate = window.sessionStorage.getItem(getSessionFarmKey(uid)) || '';
+      } catch {
+        savedCandidate = '';
+      }
+    }
+    if (!savedCandidate && !hasAllFarmsAccess(profile) && normalizedAssignedFarmIds.length > 1) {
+      savedCandidate = 'ALL_ASSIGNED';
+    }
+    const nextSelectedFarmId = normalizeSelectedFarmId(profile, savedCandidate);
+    selectedFarmIdRef.current = nextSelectedFarmId;
+    setSelectedFarmIdState(nextSelectedFarmId);
+
+    // Resolve active/primary assignedFarm metadata
+    if (nextSelectedFarmId && nextSelectedFarmId !== 'ALL' && nextSelectedFarmId !== 'ALL_ASSIGNED') {
+      const matched = scopedFarms.find((f) => f.farmId.toLowerCase() === nextSelectedFarmId.toLowerCase()) || null;
+      setAssignedFarm(matched);
+    } else if (!hasAllFarmsAccess(profile) && normalizedAssignedFarmIds.length > 0) {
+      const matched = scopedFarms.find((f) => f.farmId.toLowerCase() === normalizedAssignedFarmIds[0].toLowerCase()) || null;
+      setAssignedFarm(matched);
+    } else {
+      setAssignedFarm(null);
+    }
+
+    const nextSig = JSON.stringify({
+      role: userRole,
+      status: userStatus,
+      farmScope: profile.farmScope,
+      assignedFarmIds: normalizedAssignedFarmIds,
+      permissions: profile.permissions,
+      permissionVersion: profile.permissionVersion,
+      selectedFarmId: nextSelectedFarmId,
+    });
+
     setUserProfile(profile);
     setAuthError(null);
 
-    // If user has specific assigned farm(s), fetch primary farm details
-    const primarySpecificFarmId = !hasAllFarmsAccess(profile) ? (normalizedAssignedFarmIds[0] || '') : '';
-    if (primarySpecificFarmId) {
-      try {
-        const farmDoc = await getDoc(doc(db, 'Farms', primarySpecificFarmId));
-        if (farmDoc.exists()) {
-          setAssignedFarm(farmDoc.data() as Farm);
-        } else {
-          setAssignedFarm(null);
-        }
-      } catch {
-        setAssignedFarm(null);
-      }
-    } else {
-      setAssignedFarm(null);
+    if (lastAuthSignatureRef.current !== nextSig) {
+      lastAuthSignatureRef.current = nextSig;
+      setFarmContextVersion((v) => v + 1);
     }
   };
 
@@ -311,19 +406,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     activeAuthUidRef.current = uid;
 
     try {
-      console.log(`[AUTH DEBUG] AUTH UID: ${uid}`);
-      console.log(`[AUTH DEBUG] AUTH EMAIL: ${auth.currentUser?.email || 'N/A'}`);
-      console.log(`[AUTH DEBUG] PROFILE PATH: Users/${uid}`);
-
       const userDocRef = doc(db, 'Users', uid);
       let userDoc = await getDoc(userDocRef);
 
-      // Safe migration/repair mechanism for existing users
       if (!userDoc.exists() && auth.currentUser?.email) {
         const userEmail = auth.currentUser.email.trim().toLowerCase();
-        console.log(`[AUTH DEBUG] Profile Users/${uid} missing. Checking reconciliation for ${userEmail}...`);
 
-        // 1. Prefer server-side Admin reconciliation so non-PM users do not violate Firestore create rules
         try {
           const idToken = await auth.currentUser.getIdToken();
           const res = await fetch('/api/admin/reconcile-self', {
@@ -361,7 +449,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ));
 
             if (isPmRole) {
-              console.log(`[AUTH DEBUG] Legacy PM profile found at ID: ${oldId}. Migrating to Users/${uid}...`);
               const migratedProfile = {
                 ...oldData,
                 userId: uid,
@@ -395,24 +482,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               }
               userDoc = await getDoc(userDocRef);
             } else {
-              console.warn(`[AUTH DEBUG] Non-PM profile exists under legacy ID "${oldId}" while signed-in UID is "${uid}".`);
               setUserProfile(null);
               setAssignedFarm(null);
+              setAccessibleFarms([]);
               setAuthError(
                 `Your profile exists under legacy document ID "${oldId}" and must be reconciled by a Production Manager before access is granted.`
               );
               return;
             }
           } else {
-            // Only auto-bootstrap the initial Production Manager profile if NO Users exist in Firestore at all
-            const anyUsersSnap = await getDocs(query(collection(db, 'Users'), limit(1)));
-            if (anyUsersSnap.empty) {
-              console.log(`[AUTH DEBUG] Initializing default Production Manager profile for Users/${uid}...`);
+            const isBootstrapPm = userEmail === 'knsgplms1@gmail.com';
+            if (isBootstrapPm) {
               const defaultPmProfile = {
                 userId: uid,
                 uid: uid,
-                fullName: auth.currentUser.displayName || 'Sajjad Ahmad',
-                name: auth.currentUser.displayName || 'Sajjad Ahmad',
+                fullName: auth.currentUser.displayName || 'Production Manager (knsgplms1)',
+                name: auth.currentUser.displayName || 'Production Manager (knsgplms1)',
                 email: userEmail,
                 recoveryEmail: userEmail,
                 role: 'Production Manager',
@@ -424,22 +509,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 designation: 'Production Manager',
                 accountStatus: 'Active',
                 status: 'Active',
-                createdBy: 'First Admin Self-Registration',
+                permissionVersion: 2,
+                createdBy: 'Bootstrap Admin Self-Registration',
                 createdDate: new Date().toISOString(),
                 createdAt: new Date().toISOString(),
                 lastUpdated: new Date().toISOString(),
               };
               await setDoc(userDocRef, defaultPmProfile);
               userDoc = await getDoc(userDocRef);
+            } else {
+              const anyUsersSnap = await getDocs(query(collection(db, 'Users'), limit(1)));
+              if (anyUsersSnap.empty) {
+                const defaultPmProfile = {
+                  userId: uid,
+                  uid: uid,
+                  fullName: auth.currentUser.displayName || 'Sajjad Ahmad',
+                  name: auth.currentUser.displayName || 'Sajjad Ahmad',
+                  email: userEmail,
+                  recoveryEmail: userEmail,
+                  role: 'Production Manager',
+                  farmScope: 'ALL',
+                  assignedFarmId: '',
+                  assignedFarmIds: [],
+                  farmId: '',
+                  farmName: 'Company-wide (All Farms)',
+                  designation: 'Production Manager',
+                  accountStatus: 'Active',
+                  status: 'Active',
+                  permissionVersion: 2,
+                  createdBy: 'First Admin Self-Registration',
+                  createdDate: new Date().toISOString(),
+                  createdAt: new Date().toISOString(),
+                  lastUpdated: new Date().toISOString(),
+                };
+                await setDoc(userDocRef, defaultPmProfile);
+                userDoc = await getDoc(userDocRef);
+              }
             }
           }
         }
       }
 
       if (!userDoc.exists()) {
-        console.warn(`[AUTH DEBUG] AUTHORIZATION RESULT: DENIED - Document Users/${uid} not found.`);
         setUserProfile(null);
         setAssignedFarm(null);
+        setAccessibleFarms([]);
         setAuthError(
           'Your account is authenticated, but your application profile could not be found. Please contact the Production Manager.'
         );
@@ -448,7 +562,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       await applyLoadedUserProfile(userDoc.data(), uid);
 
-      // Attach real-time profile listener so granted/revoked permissions, role, farmScope, or Inactive updates take effect immediately without logout/login
       profileUnsubscribeRef.current = onSnapshot(
         userDocRef,
         (snap) => {
@@ -456,6 +569,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (!snap.exists()) {
             setUserProfile(null);
             setAssignedFarm(null);
+            setAccessibleFarms([]);
             setAuthError('Your user profile has been removed. Please contact the Production Manager.');
             return;
           }
@@ -495,8 +609,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         activeAuthUidRef.current = null;
         clearProfileListener();
+        lastAuthSignatureRef.current = '';
+        selectedFarmIdRef.current = '';
         setUserProfile(null);
         setAssignedFarm(null);
+        setAccessibleFarms([]);
+        setSelectedFarmIdState('');
       }
       setLoading(false);
       checkFirstAdminNeeded();
@@ -511,6 +629,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async () => {
     activeAuthUidRef.current = null;
     clearProfileListener();
+    lastAuthSignatureRef.current = '';
+    selectedFarmIdRef.current = '';
     try {
       await firebaseSignOut(auth);
     } catch (e) {
@@ -519,54 +639,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUser(null);
     setUserProfile(null);
     setAssignedFarm(null);
+    setAccessibleFarms([]);
+    setSelectedFarmIdState('');
     setAuthError(null);
     await checkFirstAdminNeeded();
   };
 
-  // Safe and thorough User Account System Reset (Requirement 1, 2, 3, 17)
-  // ONLY affects Users collection and current user auth session.
-  // Preserves Employees, Farms, LeaveRecords, LeaveBalances, Reports, and System Settings 100% untouched.
   const executeUserSystemReset = async () => {
     try {
       clearProfileListener();
       activeAuthUidRef.current = null;
-      console.log('[USER RESET] Starting authoritative user system reset...');
-      // 1. Fetch all documents in the Users collection only
       const usersSnap = await getDocs(collection(db, 'Users'));
-      console.log(`[USER RESET] Found ${usersSnap.size} user profile documents to delete.`);
 
       for (const userDoc of usersSnap.docs) {
         try {
           await deleteDoc(doc(db, 'Users', userDoc.id));
-          console.log(`[USER RESET] Deleted user profile document: ${userDoc.id}`);
         } catch (delErr) {
           console.warn(`[USER RESET] Failed to delete user profile ${userDoc.id}:`, delErr);
         }
       }
 
-      // 2. Clean up current Firebase Auth user if signed in
       if (auth.currentUser) {
         try {
-          console.log(`[USER RESET] Removing current Firebase Auth account: ${auth.currentUser.uid}`);
           await deleteUser(auth.currentUser);
-        } catch (authDelErr) {
-          console.warn('[USER RESET] Could not delete current auth account directly, signing out:', authDelErr);
+        } catch {
           try {
             await firebaseSignOut(auth);
           } catch {}
         }
       }
 
-      // 3. Clear local session & state
       setCurrentUser(null);
       setUserProfile(null);
       setAssignedFarm(null);
+      setAccessibleFarms([]);
+      setSelectedFarmIdState('');
       setAuthError(null);
 
-      // 4. Force first admin mode to true
       setFirstAdminNeeded(true);
       await checkFirstAdminNeeded();
-      console.log('[USER RESET] User account system reset complete. First Admin mode enabled.');
     } catch (err) {
       console.error('[USER RESET] Error during user system reset:', err);
       throw err;
@@ -582,6 +693,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         firstAdminNeeded,
         systemSettings,
         assignedFarm,
+        accessibleFarms,
+        selectedFarmId,
+        setSelectedFarmId,
+        farmContextVersion,
         logout,
         refreshAuth,
         authError,

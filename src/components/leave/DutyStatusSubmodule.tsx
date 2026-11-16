@@ -2,10 +2,10 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import {
-  hasAllFarmsAccess,
-  canAccessFarm,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
 import { formatDate, parseDateToISO, getRecordActualLeaveEndDate, getNextCalendarDay } from '../../utils/dateUtils';
 import { isEmployeeActive, calculateOverdueDays } from '../../utils/employeeStatusUtils';
@@ -100,13 +100,14 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
     return formatDate(isoDate);
   };
 
-  const { userProfile } = useAuth();
-  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
-  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const { userProfile, selectedFarmId } = useAuth();
+  const effectiveScope = userProfile ? getEffectiveFarmScopeIds(userProfile, selectedFarmId) : (isPM ? 'ALL' : (userFarmId ? [userFarmId] : []));
+  const effectiveAllFarms = effectiveScope === 'ALL';
+  const assignedFarmIds = effectiveScope === 'ALL' ? [] : effectiveScope;
   const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
   const accessibleFarms = useMemo(
-    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
-    [userProfile, farms]
+    () => (userProfile ? filterByActiveFarmScope(getAccessibleFarms(userProfile, farms), userProfile, selectedFarmId, (f) => f.farmId) : farms),
+    [userProfile, selectedFarmId, farms]
   );
 
   // 1. Filters state
@@ -160,10 +161,10 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
 
   // Process all employees into consolidated EmployeeDutyRow records
   const allEmployeeDutyRows = useMemo<EmployeeDutyRow[]>(() => {
-    // Filter active employees matching farm scope
+    // Filter active employees matching active farm scope
     const scopedEmps = employees.filter((emp) => {
       if (!isEmployeeActive(emp)) return false;
-      if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
+      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
         return false;
       }
       return true;

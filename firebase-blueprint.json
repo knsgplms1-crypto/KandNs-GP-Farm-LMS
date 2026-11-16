@@ -34,6 +34,8 @@
       "type": "object",
       "properties": {
         "employeeId": { "type": "string" },
+        "farmId": { "type": "string" },
+        "financialYearId": { "type": "string" },
         "leaveTypeId": { "type": "string" },
         "totalQuota": { "type": "number" },
         "used": { "type": "number" },
@@ -195,21 +197,25 @@
     },
     "Users": {
       "title": "User",
-      "description": "System authorized users and roles",
+      "description": "System authorized users, roles, multi-farm scopes, and v2 permission matrices",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "fullName": { "type": "string" },
         "email": { "type": "string" },
         "loginId": { "type": "string" },
+        "recoveryEmail": { "type": "string" },
         "designation": { "type": "string" },
-        "role": { "type": "string", "enum": ["Production Manager", "Administrator", "Farm Manager", "Office Clerk", "Guest"] },
+        "role": { "type": "string", "enum": ["Production Manager", "Administrator", "Farm Manager", "Office Clerk"] },
         "farmScope": { "type": "string", "enum": ["ALL", "SELECTED"] },
         "assignedFarmId": { "type": "string" },
         "assignedFarmIds": { "type": "array" },
         "farmId": { "type": "string" },
         "farmName": { "type": "string" },
         "permissions": { "type": "object" },
+        "permissionVersion": { "type": "number" },
+        "permissionUpdatedAt": { "type": "string" },
+        "permissionUpdatedBy": { "type": "string" },
         "accountStatus": { "type": "string", "enum": ["Active", "Inactive"] },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "createdBy": { "type": "string" },
@@ -443,6 +449,25 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "designationId", "designationName", "maxMonthlyOffPerMonth", "status", "createdAt", "updatedAt"]
+    },
+    "LeavesTransactions": {
+      "title": "LeaveTransaction",
+      "description": "Farm-scoped leave transaction ledger entries",
+      "type": "object",
+      "properties": {
+        "leaveId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "farm": { "type": "string" },
+        "leaveTypeId": { "type": "string" },
+        "leaveTypeName": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "totalDays": { "type": "number" },
+        "status": { "type": "string" },
+        "createdDate": { "type": "string" }
+      },
+      "required": ["leaveId", "employeeId", "farm", "status"]
     }
   }
 }

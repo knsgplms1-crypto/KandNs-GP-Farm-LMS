@@ -1,14 +1,20 @@
 import {
   getDefaultRolePermissions,
   resolveEffectivePermissions,
+  resolveFullPermissionMatrix,
+  sanitizePermissionsForPersistence,
   hasPermission,
+  hasSubModulePermission,
   canAccessFarm,
+  hasAllFarmsAccess,
+  normalizeSelectedFarmId,
+  isInActiveFarmScope,
   CANONICAL_MODULE_REGISTRY,
 } from '../src/utils/permissionUtils';
-import { UserProfile, SystemRole } from '../src/types';
+import { UserProfile } from '../src/types';
 
 function runTestSuite() {
-  console.log('=== RUNNING ADMINISTRATOR ROLE & PERMISSION MATRIX TEST SUITE ===\n');
+  console.log('=== RUNNING ROLE & STRICT DEFAULT DENY PERMISSION MATRIX TEST SUITE ===\n');
 
   let passed = 0;
   let total = 0;
@@ -24,69 +30,120 @@ function runTestSuite() {
     }
   }
 
-  // --- SCENARIO A: ADMINISTRATOR ROLE & DEFAULT PERMISSIONS & ALL FARMS DEFAULT ---
-  console.log('--- SCENARIO A: Administrator Role Implementation & Default Access ---');
-  const defaultAdminPerms = getDefaultRolePermissions('Administrator');
-  assert(Boolean(defaultAdminPerms['employees']?.['view']), 'Administrator default has employees.view = true');
-  assert(Boolean(defaultAdminPerms['employees']?.['transfer']), 'Administrator default has employees.transfer = true');
-  assert(Boolean(defaultAdminPerms['leaves']?.['assign']), 'Administrator default has leaves.assign = true');
-  assert(Boolean(defaultAdminPerms['attendance']?.['finalize']), 'Administrator default has attendance.finalize = true');
-  assert(defaultAdminPerms['user_management']?.['view'] === false, 'Administrator default has user_management.view = false');
+  // --- SCENARIO A: STRICT DEFAULT DENY BASELINE ACROSS ALL NON-PM ROLES ---
+  console.log('--- SCENARIO A: Strict Default Deny Baseline & Farm Scope Independence ---');
+  const defaultPmPerms = getDefaultRolePermissions('Production Manager');
+  assert(defaultPmPerms['employees']?.['view'] === true, 'PM baseline has employees.view = true');
+  assert(defaultPmPerms['user_management']?.['manage_permissions'] === true, 'PM baseline has user_management.manage_permissions = true');
 
-  const defaultAdminUser: UserProfile = {
+  for (const nonPmRole of ['Administrator', 'Farm Manager', 'Office Clerk'] as const) {
+    const baseline = getDefaultRolePermissions(nonPmRole);
+    for (const mod of CANONICAL_MODULE_REGISTRY) {
+      for (const act of mod.availableActions) {
+        assert(
+          baseline[mod.moduleId]?.[act.key] === false,
+          `${nonPmRole} strict default deny baseline sets ${mod.moduleId}.${act.key} = false`
+        );
+      }
+    }
+  }
+
+  const unconfiguredAdminAllFarms: UserProfile = {
     userId: 'admin-001',
     fullName: 'System Administrator',
     email: 'admin@knsgp.com',
     role: 'Administrator',
-    assignedFarmId: '',
+    farmScope: 'ALL',
+    assignedFarmId: 'ALL',
     assignedFarmIds: [],
     accountStatus: 'Active',
     createdDate: new Date().toISOString(),
   };
 
-  assert(canAccessFarm(defaultAdminUser, 'ALL') === true, 'Default Administrator has company-wide All Farms access');
-  assert(canAccessFarm(defaultAdminUser, 'GP-01') === true, 'Default Administrator can access GP-01');
-  assert(canAccessFarm(defaultAdminUser, 'GP-02') === true, 'Default Administrator can access GP-02');
-  assert(hasPermission(defaultAdminUser, 'employees', 'transfer', { farmId: 'GP-01' }) === true, 'Default Administrator can perform Farm Transfer on GP-01');
-  assert(hasPermission(defaultAdminUser, 'user_management', 'view') === false, 'Administrator cannot access User Management module');
+  assert(hasAllFarmsAccess(unconfiguredAdminAllFarms) === true, 'Unconfigured Admin has All Farms scope');
+  assert(canAccessFarm(unconfiguredAdminAllFarms, 'ALL') === true, 'Admin All Farms accesses ALL sentinel');
+  assert(canAccessFarm(unconfiguredAdminAllFarms, 'GP-01') === true, 'Admin All Farms accesses GP-01');
+  assert(canAccessFarm(unconfiguredAdminAllFarms, 'GP-02') === true, 'Admin All Farms accesses GP-02');
+  assert(
+    hasPermission(unconfiguredAdminAllFarms, 'employees', 'view', { farmId: 'GP-01' }) === false,
+    'ALL farm scope NEVER grants module permissions without explicit grant (employees.view denied)'
+  );
+  assert(
+    hasPermission(unconfiguredAdminAllFarms, 'employees', 'transfer', { farmId: 'GP-01' }) === false,
+    'Unconfigured Administrator denied employees.transfer on GP-01'
+  );
+  assert(
+    hasPermission(unconfiguredAdminAllFarms, 'user_management', 'view') === false,
+    'Administrator denied User Management access'
+  );
 
-  // --- SCENARIO B: ADMINISTRATOR PERMISSION MODIFICATION BY PRODUCTION MANAGER ---
-  console.log('\n--- SCENARIO B: Administrator Permission Modification ---');
-  const restrictedAdminUser: UserProfile = {
-    ...defaultAdminUser,
+  // --- SCENARIO B: EXPLICIT GRANT & SELECTIVE REVOCATION ON ADMINISTRATOR ---
+  console.log('\n--- SCENARIO B: Administrator Explicit Grant & Revocation ---');
+  const grantedAdminUser: UserProfile = {
+    ...unconfiguredAdminAllFarms,
+    permissionVersion: 2,
     permissions: {
-      employees: { delete: false, transfer: false },
+      employees: {
+        actions: { view: true, add: true, edit: true, delete: false, transfer: true },
+        subModules: {
+          directory: { view: true, add: true, edit: true, delete: false, export: false, import: false },
+          farm_transfer: { view: true, transfer: true },
+        },
+      },
     },
   };
 
-  assert(hasPermission(restrictedAdminUser, 'employees', 'view') === true, 'Restricted Administrator retains non-revoked permission (employees.view)');
-  assert(hasPermission(restrictedAdminUser, 'employees', 'delete') === false, 'PM revoked permission (employees.delete) is strictly enforced as false');
-  assert(hasPermission(restrictedAdminUser, 'employees', 'transfer') === false, 'PM revoked permission (employees.transfer) is strictly enforced as false');
+  assert(hasPermission(grantedAdminUser, 'employees', 'view') === true, 'Explicitly granted employees.view = true');
+  assert(hasPermission(grantedAdminUser, 'employees', 'delete') === false, 'Explicitly denied employees.delete = false');
+  assert(
+    hasSubModulePermission(grantedAdminUser, 'employees', 'farm_transfer', 'transfer', { farmId: 'GP-01' }) === true,
+    'Granted employees.farm_transfer.transfer = true'
+  );
+  assert(
+    hasPermission(grantedAdminUser, 'leaves', 'assign') === false,
+    'Ungranted sibling module leaves.assign remains strictly false'
+  );
 
-  // Restoration
-  const restoredAdminUser: UserProfile = {
-    ...defaultAdminUser,
+  const revokedAdminUser: UserProfile = {
+    ...grantedAdminUser,
     permissions: {
-      employees: { delete: true, transfer: true },
+      employees: {
+        actions: { view: true, delete: false, transfer: false },
+        subModules: {
+          directory: { view: true, add: false, edit: false, delete: false, export: false, import: false },
+          farm_transfer: { view: true, transfer: false },
+        },
+      },
     },
   };
-  assert(hasPermission(restoredAdminUser, 'employees', 'delete') === true, 'Restored permission (employees.delete) becomes immediately available');
-  assert(hasPermission(restoredAdminUser, 'employees', 'transfer') === true, 'Restored permission (employees.transfer) becomes immediately available');
+  assert(hasPermission(revokedAdminUser, 'employees', 'view') === true, 'Retains non-revoked employees.view');
+  assert(hasPermission(revokedAdminUser, 'employees', 'transfer') === false, 'Revoked employees.transfer enforced as false');
+  assert(
+    hasSubModulePermission(revokedAdminUser, 'employees', 'farm_transfer', 'transfer') === false,
+    'Revoked submodule farm_transfer.transfer enforced as false'
+  );
 
   // --- SCENARIO C: ADMINISTRATOR FARM SCOPE RESTRICTIONS ---
   console.log('\n--- SCENARIO C: Administrator Farm Scope Restrictions ---');
   const farmRestrictedAdmin: UserProfile = {
-    ...defaultAdminUser,
+    ...grantedAdminUser,
+    farmScope: 'SELECTED',
     assignedFarmId: 'GP-01',
     assignedFarmIds: ['GP-01', 'GP-02'],
   };
 
-  assert(canAccessFarm(farmRestrictedAdmin, 'GP-01') === true, 'Farm Restricted Admin can access assigned farm GP-01');
-  assert(canAccessFarm(farmRestrictedAdmin, 'GP-02') === true, 'Farm Restricted Admin can access assigned farm GP-02');
-  assert(canAccessFarm(farmRestrictedAdmin, 'GP-03') === false, 'Farm Restricted Admin is denied access to unassigned farm GP-03');
-  assert(canAccessFarm(farmRestrictedAdmin, 'ALL') === false, 'Farm Restricted Admin is denied company-wide All Farms scope');
-  assert(hasPermission(farmRestrictedAdmin, 'employees', 'view', { farmId: 'GP-01' }) === true, 'Farm Restricted Admin has permission on assigned farm GP-01');
-  assert(hasPermission(farmRestrictedAdmin, 'employees', 'view', { farmId: 'GP-03' }) === false, 'Farm Restricted Admin is denied permission on unassigned farm GP-03');
+  assert(canAccessFarm(farmRestrictedAdmin, 'GP-01') === true, 'Farm Restricted Admin accesses GP-01');
+  assert(canAccessFarm(farmRestrictedAdmin, 'GP-02') === true, 'Farm Restricted Admin accesses GP-02');
+  assert(canAccessFarm(farmRestrictedAdmin, 'GP-03') === false, 'Farm Restricted Admin denied GP-03');
+  assert(canAccessFarm(farmRestrictedAdmin, 'ALL') === false, 'Farm Restricted Admin denied ALL scope');
+  assert(
+    hasSubModulePermission(farmRestrictedAdmin, 'employees', 'directory', 'view', { farmId: 'GP-01' }) === true,
+    'Farm Restricted Admin allowed employees.directory.view on GP-01'
+  );
+  assert(
+    hasSubModulePermission(farmRestrictedAdmin, 'employees', 'directory', 'view', { farmId: 'GP-03' }) === false,
+    'Farm Restricted Admin denied employees.directory.view on unassigned GP-03'
+  );
 
   // --- SCENARIO D: USER MANAGEMENT EXCLUSIVITY FOR PRODUCTION MANAGER ---
   console.log('\n--- SCENARIO D: User Management Exclusivity ---');
@@ -95,7 +152,9 @@ function runTestSuite() {
     fullName: 'Production Manager',
     email: 'pm@knsgp.com',
     role: 'Production Manager',
-    assignedFarmId: '',
+    farmScope: 'ALL',
+    assignedFarmId: 'ALL',
+    assignedFarmIds: [],
     accountStatus: 'Active',
     createdDate: new Date().toISOString(),
   };
@@ -105,87 +164,153 @@ function runTestSuite() {
     fullName: 'Clerk Injected',
     email: 'clerk@knsgp.com',
     role: 'Office Clerk',
+    farmScope: 'SELECTED',
     assignedFarmId: 'GP-01',
+    assignedFarmIds: ['GP-01'],
     accountStatus: 'Active',
     permissions: {
-      user_management: { view: true, create: true, edit: true, delete: true },
+      user_management: { view: true, create: true, edit: true, delete: true, manage_permissions: true },
     },
     createdDate: new Date().toISOString(),
   };
 
   assert(hasPermission(pmUser, 'user_management', 'view') === true, 'Production Manager has User Management access');
-  assert(hasPermission(defaultAdminUser, 'user_management', 'view') === false, 'Administrator denied User Management access');
-  assert(hasPermission(clerkWithInjectedUmPerms, 'user_management', 'view') === false, 'Injected User Management permission on Office Clerk is strictly overridden to false');
+  assert(hasPermission(grantedAdminUser, 'user_management', 'view') === false, 'Administrator denied User Management');
+  assert(
+    hasPermission(clerkWithInjectedUmPerms, 'user_management', 'view') === false,
+    'Injected user_management permissions on Office Clerk strictly overridden to false'
+  );
 
-  // --- SCENARIO E: OFFICE CLERK FARM TRANSFER GRANT & REVOKE (MANDATORY TEST) ---
-  console.log('\n--- SCENARIO E: Office Clerk Farm Transfer Grant & Revoke Enforcement ---');
+  // --- SCENARIO E: OFFICE CLERK FARM TRANSFER GRANT, SUBMODULE ISOLATION & REVOKE ---
+  console.log('\n--- SCENARIO E: Office Clerk Farm Transfer Grant, Submodule Isolation & Revoke ---');
   const defaultClerk: UserProfile = {
     userId: 'clerk-001',
     fullName: 'Office Clerk 1',
     email: 'clerk1@knsgp.com',
     role: 'Office Clerk',
+    farmScope: 'SELECTED',
     assignedFarmId: 'GP-01',
     assignedFarmIds: ['GP-01'],
     accountStatus: 'Active',
     createdDate: new Date().toISOString(),
   };
 
-  assert(hasPermission(defaultClerk, 'employees', 'transfer', { farmId: 'GP-01' }) === false, 'Default Office Clerk cannot execute Farm Transfer');
+  assert(
+    hasPermission(defaultClerk, 'employees', 'transfer', { farmId: 'GP-01' }) === false,
+    'Default Office Clerk cannot execute Farm Transfer'
+  );
+  assert(
+    hasSubModulePermission(defaultClerk, 'leaves', 'assign_leave', 'assign', { farmId: 'GP-01' }) === false,
+    'Default Office Clerk cannot assign leaves without explicit grant'
+  );
 
-  // PM grants Farm Transfer to Office Clerk
-  const clerkGrantedTransfer: UserProfile = {
+  const clerkGrantedTransferOnly: UserProfile = {
     ...defaultClerk,
+    permissionVersion: 2,
     permissions: {
-      employees: { transfer: true },
+      employees: {
+        actions: { transfer: true },
+        subModules: {
+          directory: { view: false, add: false, edit: false, delete: false, export: false, import: false },
+          farm_transfer: { view: true, transfer: true },
+        },
+      },
     },
   };
 
-  assert(hasPermission(clerkGrantedTransfer, 'employees', 'transfer', { farmId: 'GP-01' }) === true, 'Granted Farm Transfer permission to Office Clerk evaluates as TRUE for assigned farm GP-01');
-  assert(hasPermission(clerkGrantedTransfer, 'employees', 'transfer', { farmId: 'GP-02' }) === false, 'Granted Farm Transfer permission to Office Clerk remains strictly bound to assigned farm scope (denied on GP-02)');
+  assert(
+    hasSubModulePermission(clerkGrantedTransferOnly, 'employees', 'farm_transfer', 'transfer', { farmId: 'GP-01' }) === true,
+    'Granted employees.farm_transfer.transfer evaluates true for GP-01'
+  );
+  assert(
+    hasSubModulePermission(clerkGrantedTransferOnly, 'employees', 'farm_transfer', 'transfer', { farmId: 'GP-02' }) === false,
+    'Granted employees.farm_transfer.transfer strictly denied for unassigned GP-02'
+  );
+  assert(
+    hasSubModulePermission(clerkGrantedTransferOnly, 'employees', 'directory', 'view', { farmId: 'GP-01' }) === false,
+    'Submodule isolation: farm_transfer grant does NOT grant employees.directory.view'
+  );
 
-  // PM revokes Farm Transfer
   const clerkRevokedTransfer: UserProfile = {
-    ...defaultClerk,
+    ...clerkGrantedTransferOnly,
     permissions: {
-      employees: { transfer: false },
+      employees: {
+        actions: { transfer: false },
+        subModules: {
+          directory: { view: false, add: false, edit: false, delete: false, export: false, import: false },
+          farm_transfer: { view: true, transfer: false },
+        },
+      },
     },
   };
+  assert(
+    hasSubModulePermission(clerkRevokedTransfer, 'employees', 'farm_transfer', 'transfer', { farmId: 'GP-01' }) === false,
+    'Revoked Farm Transfer on Office Clerk evaluates false'
+  );
 
-  assert(hasPermission(clerkRevokedTransfer, 'employees', 'transfer', { farmId: 'GP-01' }) === false, 'Revoked Farm Transfer permission on Office Clerk evaluates as FALSE');
-
-  // --- SCENARIO F: FARM MANAGER PERMISSIONS ---
-  console.log('\n--- SCENARIO F: Farm Manager Custom Permission Grant & Revoke ---');
-  const defaultFarmManager: UserProfile = {
+  // --- SCENARIO F: MULTI-FARM FARM MANAGER & ACTIVE FARM SWITCHING ---
+  console.log('\n--- SCENARIO F: Multi-Farm Farm Manager & Active Farm Switching ---');
+  const fmMultiFarm: UserProfile = {
     userId: 'fm-001',
-    fullName: 'Farm Manager 1',
+    fullName: 'Farm Manager Multi',
     email: 'fm1@knsgp.com',
     role: 'Farm Manager',
+    farmScope: 'ALL' as any, // Attempted escalation; must always resolve SELECTED for Farm Manager
     assignedFarmId: 'GP-01',
-    assignedFarmIds: ['GP-01'],
+    assignedFarmIds: ['GP-01', 'GP-02', 'GP-03'],
     accountStatus: 'Active',
+    permissionVersion: 2,
+    permissions: {
+      farms: { actions: { add: true } },
+      quotas: {
+        actions: { view: true, carry_forward: true },
+        subModules: {
+          quota_dashboard: { view: false },
+          employee_quota_setup: { view: false, setup: false, adjust: false },
+          carry_forward: { view: true, carry_forward: true },
+          financial_years: { view: false, manage_fy: false },
+        },
+      },
+    },
     createdDate: new Date().toISOString(),
   };
 
-  assert(hasPermission(defaultFarmManager, 'farms', 'add') === false, 'Default Farm Manager cannot add farms');
+  assert(hasAllFarmsAccess(fmMultiFarm) === false, 'Farm Manager cannot escalate to All Farms scope');
+  assert(hasPermission(fmMultiFarm, 'farms', 'add') === true, 'Granted farms.add evaluates true');
+  assert(hasSubModulePermission(fmMultiFarm, 'quotas', 'carry_forward', 'carry_forward') === true, 'Granted quotas.carry_forward evaluates true');
+  assert(hasSubModulePermission(fmMultiFarm, 'quotas', 'employee_quota_setup', 'setup') === false, 'Ungranted sibling submodule quotas.employee_quota_setup evaluates false');
 
-  const fmGrantedAddFarm: UserProfile = {
-    ...defaultFarmManager,
+  assert(normalizeSelectedFarmId(fmMultiFarm, 'GP-02') === 'GP-02', 'Valid active farm GP-02 accepted');
+  assert(normalizeSelectedFarmId(fmMultiFarm, 'GP-99') === 'GP-01', 'Unauthorized active farm GP-99 rejected -> GP-01');
+  assert(normalizeSelectedFarmId(fmMultiFarm, 'ALL') === 'ALL_ASSIGNED', 'ALL candidate normalized to ALL_ASSIGNED for multi-farm user');
+  assert(isInActiveFarmScope(fmMultiFarm, 'GP-02', 'GP-02') === true, 'Active farm GP-02 matches GP-02 record');
+  assert(isInActiveFarmScope(fmMultiFarm, 'GP-02', 'GP-01') === false, 'Active farm GP-02 isolates GP-01 record');
+  assert(isInActiveFarmScope(fmMultiFarm, 'ALL_ASSIGNED', 'GP-03') === true, 'ALL_ASSIGNED matches assigned GP-03');
+
+  // --- SCENARIO G: MALFORMED / NON-BOOLEAN PERMISSION SANITIZATION ---
+  console.log('\n--- SCENARIO G: Malformed & Non-Boolean Permission Sanitization ---');
+  const malformedClerk: UserProfile = {
+    ...defaultClerk,
     permissions: {
-      farms: { add: true },
+      employees: { view: 'true' as any, add: 1 as any, delete: null as any, edit: {} as any },
+      user_management: { view: true, create: true },
+      unknown_mod: { hack: true } as any,
     },
   };
-  assert(hasPermission(fmGrantedAddFarm, 'farms', 'add') === true, 'Granted farms.add permission to Farm Manager evaluates as TRUE');
+  const malformedMatrix = resolveFullPermissionMatrix(malformedClerk);
+  assert(malformedMatrix.actions.employees.view === false, 'String "true" rejected under strict === true');
+  assert(malformedMatrix.actions.employees.add === false, 'Number 1 rejected under strict === true');
+  assert(malformedMatrix.actions.employees.delete === false, 'Null permission rejected');
+  assert(malformedMatrix.actions.employees.edit === false, 'Object {} permission rejected');
+  assert(malformedMatrix.actions.user_management.view === false, 'Injected user_management stripped');
 
-  const fmRevokedDeleteEmp: UserProfile = {
-    ...defaultFarmManager,
-    permissions: {
-      employees: { delete: false },
-    },
-  };
-  assert(hasPermission(fmRevokedDeleteEmp, 'employees', 'delete', { farmId: 'GP-01' }) === false, 'Explicitly revoked employees.delete on Farm Manager evaluates as FALSE');
+  const sanitized = sanitizePermissionsForPersistence(malformedClerk.permissions, 'Office Clerk') as Record<string, any>;
+  assert(sanitized.employees?.actions?.view === false, 'sanitizePermissionsForPersistence forces non-boolean to false');
+  assert(sanitized.user_management?.actions?.view === false, 'sanitizePermissionsForPersistence forces user_management to false');
+  assert(!('unknown_mod' in sanitized), 'sanitizePermissionsForPersistence drops unknown modules');
 
   console.log(`\n================================================================`);
-  console.log(`ALL ${passed}/${total} ADMINISTRATOR ROLE & PERMISSION MATRIX TESTS PASSED SUCCESSFULLY!`);
+  console.log(`ALL ${passed}/${total} ROLE & STRICT DEFAULT DENY MATRIX TESTS PASSED!`);
   console.log(`================================================================\n`);
 }
 

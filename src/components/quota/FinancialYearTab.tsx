@@ -9,7 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { hasPermission } from '../../utils/permissionUtils';
+import { hasSubModulePermission } from '../../utils/permissionUtils';
 import { FinancialYear, EmployeeQuota, LeaveRecord } from '../../types';
 import {
   Calendar,
@@ -53,7 +53,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
   onDeleteFinancialYear,
 }) => {
   const { userProfile } = useAuth();
-  const canManageFY = hasPermission(userProfile, 'quotas', 'manage_fy');
+  const canManageFY = hasSubModulePermission(userProfile, 'quotas', 'financial_years', 'manage_fy');
   const [showModal, setShowModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);

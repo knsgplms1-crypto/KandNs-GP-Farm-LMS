@@ -13,8 +13,12 @@ import {
   canAccessFarm,
   hasAllFarmsAccess,
   getUserAssignedFarmIds,
+  getEffectiveFarmScopeIds,
   getAccessibleFarms,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../../utils/farmQueryUtils';
 import { withExponentialBackoff } from '../../utils/firestoreUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import {
@@ -50,11 +54,23 @@ import {
 } from 'lucide-react';
 
 export const AnnualLeaveEncashmentModule: React.FC = () => {
-  const { userProfile } = useAuth();
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
   const effectiveAllFarms = hasAllFarmsAccess(userProfile);
   const assignedFarmIds = useMemo(() => getUserAssignedFarmIds(userProfile), [userProfile]);
-  const userFarmId = assignedFarmIds[0] || '';
-  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const effectiveScope = useMemo(
+    () => getEffectiveFarmScopeIds(userProfile, selectedFarmId),
+    [userProfile, selectedFarmId]
+  );
+  const userFarmId =
+    effectiveScope !== 'ALL' && effectiveScope.length > 0
+      ? effectiveScope[0]
+      : assignedFarmIds[0] || '';
+  const defaultFarmFilter =
+    effectiveScope === 'ALL'
+      ? 'ALL'
+      : effectiveScope.length === 1
+      ? effectiveScope[0]
+      : 'ALL';
 
   // Permissions
   const canView = hasPermission(userProfile, 'annual_leave_encashment', 'view');
@@ -146,44 +162,43 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
       setLoading(true);
 
       const [
-        empSnap,
+        loadedEmployees,
         farmsSnap,
         ltSnap,
         fySnap,
-        encashSnap,
-        quotasSnap,
-        recordsSnap,
+        rawEncashments,
+        loadedQuotas,
+        loadedRecords,
         extSnap,
         closureSnap,
       ] = await Promise.all([
-        getDocs(collection(db, 'Employees')),
+        queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
         getDocs(collection(db, 'Farms')),
         getDocs(collection(db, 'LeaveTypes')),
         getDocs(collection(db, 'FinancialYears')),
-        getDocs(collection(db, 'LeaveEncashments')),
-        getDocs(collection(db, 'EmployeeQuotas')),
-        getDocs(collection(db, 'LeaveRecords')),
+        queryByActiveFarmScope<AnnualLeaveEncashmentRecord>('LeaveEncashments', 'farmId', userProfile, selectedFarmId),
+        queryByActiveFarmScope<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId),
+        queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId),
         getDocs(collection(db, 'LeaveExtensions')),
         getDocs(collection(db, 'LeaveClosures')),
       ]);
 
-      const loadedEmployees = empSnap.docs.map((d) => d.data() as Employee);
       const loadedFarms = farmsSnap.docs.map((d) => d.data() as Farm);
       const loadedLeaveTypes = ltSnap.docs.map((d) => d.data() as LeaveType);
       const loadedFYs = fySnap.docs.map((d) => d.data() as FinancialYear);
-      const loadedEncashments = encashSnap.docs
-        .map((d) => {
-          const data = d.data() as AnnualLeaveEncashmentRecord;
-          return {
-            ...data,
-            id: d.id,
-          };
-        })
+      const loadedEncashments = rawEncashments
+        .map((data: any) => ({
+          ...data,
+          id: data.id || data.docId,
+        }))
         .filter((r) => r.status !== 'Cancelled');
-      const loadedQuotas = quotasSnap.docs.map((d) => d.data() as EmployeeQuota);
-      const loadedRecords = recordsSnap.docs.map((d) => d.data() as LeaveRecord);
-      const loadedExtensions = extSnap.docs.map((d) => d.data() as LeaveExtension);
-      const loadedClosures = closureSnap.docs.map((d) => d.data() as LeaveClosure);
+      const scopedEmpIds = new Set(loadedEmployees.map((e) => e.employeeId));
+      const loadedExtensions = extSnap.docs
+        .map((d) => d.data() as LeaveExtension)
+        .filter((ext) => !ext.farmId ? scopedEmpIds.has(ext.employeeId) : isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId));
+      const loadedClosures = closureSnap.docs
+        .map((d) => d.data() as LeaveClosure)
+        .filter((cls) => !cls.farmId ? scopedEmpIds.has(cls.employeeId) : isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId));
 
       setEmployees(loadedEmployees);
       setFarms(loadedFarms);
@@ -210,8 +225,17 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
   };
 
   useEffect(() => {
+    setSelectedEmp(null);
+    setEmpSearchInput('');
+    setEncashDaysInput('');
+    setIsAddWizardOpen(false);
+    setDeleteTarget(null);
+    if (!userProfile || !canView) {
+      setLoading(false);
+      return;
+    }
     fetchData();
-  }, []);
+  }, [userProfile, selectedFarmId, farmContextVersion, canView]);
 
   // Set default filters when currentFYId is ready
   useEffect(() => {
@@ -232,15 +256,17 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Accessible farms for dropdown filter
+  // Accessible farms for dropdown filter (also respecting active farm scope)
   const accessibleFarms = useMemo(() => {
-    return getAccessibleFarms(userProfile, farms);
-  }, [userProfile, farms]);
+    const authFarms = getAccessibleFarms(userProfile, farms);
+    if (effectiveScope === 'ALL') return authFarms;
+    return authFarms.filter((f) => effectiveScope.some((id) => id.toLowerCase() === f.farmId.toLowerCase()));
+  }, [userProfile, farms, effectiveScope]);
 
-  // Scoped Employees according to assigned farms / All Farms scope
+  // Scoped Employees according to active farm selection
   const scopedEmployees = useMemo(() => {
-    return employees.filter((emp) => canAccessFarm(userProfile, emp.farm));
-  }, [employees, userProfile]);
+    return filterByActiveFarmScope(employees, userProfile, selectedFarmId, (emp) => emp.farm);
+  }, [employees, userProfile, selectedFarmId]);
 
   // Autocomplete suggestions in Wizard
   const matchingEmployees = useMemo(() => {
@@ -538,9 +564,9 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
       return;
     }
 
-    // Verify farm access
-    if (!canAccessFarm(userProfile, selectedEmp.farm)) {
-      setWizardError('Permission Denied: You can only encash leaves for employees within your assigned farm(s).');
+    // Verify active farm scope access
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, selectedEmp.farm)) {
+      setWizardError('Permission Denied: You can only encash leaves for employees within your active farm scope.');
       return;
     }
 
@@ -674,8 +700,8 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
 
   // Open Delete Confirmation Dialog
   const handleOpenDelete = (record: AnnualLeaveEncashmentRecord) => {
-    if (!canAccessFarm(userProfile, record.farmId || record.farm)) {
-      showToast(`Permission Denied: You cannot delete encashment records for other farms.`, 'error');
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, record.farmId || record.farm)) {
+      showToast(`Permission Denied: You cannot delete encashment records outside your active farm scope.`, 'error');
       return;
     }
     if (!canDeleteGeneral) {
@@ -688,7 +714,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
   // Confirm Delete Encashment & Restore Balance
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
-    if (!canDeleteGeneral || !canAccessFarm(userProfile, deleteTarget.farmId || deleteTarget.farm)) {
+    if (!canDeleteGeneral || !isInActiveFarmScope(userProfile, selectedFarmId, deleteTarget.farmId || deleteTarget.farm)) {
       showToast('Permission Denied: You are not authorized to delete this encashment record.', 'error');
       setDeleteTarget(null);
       return;
@@ -752,8 +778,8 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
   // Filtered Encashment Records for Display Table
   const filteredRecords = useMemo(() => {
     return encashmentRecords.filter((rec) => {
-      // 1. Farm Scope check
-      if (!canAccessFarm(userProfile, rec.farmId || rec.farm)) {
+      // 1. Active Farm Scope check
+      if (!isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId || rec.farm)) {
         return false;
       }
       if (selectedFarmFilter !== 'ALL' && rec.farmId !== selectedFarmFilter && rec.farm !== selectedFarmFilter) {
@@ -779,7 +805,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
 
       return true;
     });
-  }, [encashmentRecords, userProfile, selectedFarmFilter, selectedFYFilter, searchQuery]);
+  }, [encashmentRecords, userProfile, selectedFarmId, selectedFarmFilter, selectedFYFilter, searchQuery]);
 
   if (!canView) {
     return (
@@ -874,7 +900,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
           </div>
 
           {/* Farm Filter (All Farms or Multi-Farm Scope) */}
-          {(effectiveAllFarms || accessibleFarms.length > 1) && (
+          {(effectiveScope === 'ALL' || accessibleFarms.length > 1) && (
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
               <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span className="text-slate-500 font-medium">Farm:</span>
@@ -883,7 +909,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
                 onChange={(e) => setSelectedFarmFilter(e.target.value)}
                 className="bg-transparent font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
               >
-                <option value="ALL">{effectiveAllFarms ? 'All Farms' : 'All Assigned Farms'}</option>
+                <option value="ALL">{effectiveScope === 'ALL' ? 'All Farms' : 'All Assigned Farms'}</option>
                 {accessibleFarms.map((farm) => (
                   <option key={farm.farmId} value={farm.farmId}>
                     {farm.farmName || farm.farmId}
@@ -894,10 +920,10 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
           )}
 
           {/* Single-Farm Scope Indicator */}
-          {!effectiveAllFarms && assignedFarmIds.length === 1 && userFarmId && (
+          {effectiveScope !== 'ALL' && effectiveScope.length === 1 && userFarmId && (
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 font-medium">
               <Building2 className="w-3.5 h-3.5 text-blue-600" />
-              <span>Assigned Farm: <strong className="font-bold">{userFarmId}</strong></span>
+              <span>Active Farm: <strong className="font-bold">{userFarmId}</strong></span>
             </div>
           )}
         </div>

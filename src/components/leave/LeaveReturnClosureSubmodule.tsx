@@ -11,11 +11,12 @@ import {
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import {
-  hasPermission,
+  hasSubModulePermission,
   hasAllFarmsAccess,
-  canAccessFarm,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
 import {
   Employee,
@@ -82,15 +83,19 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
   preselectedLeaveId,
   sourceTab,
 }) => {
-  const { userProfile } = useAuth();
-  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
-  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const { userProfile, selectedFarmId } = useAuth();
+  const effectiveScope = userProfile ? getEffectiveFarmScopeIds(userProfile, selectedFarmId) : (isPM ? 'ALL' : (userFarmId ? [userFarmId] : []));
+  const effectiveAllFarms = effectiveScope === 'ALL';
+  const assignedFarmIds = effectiveScope === 'ALL' ? [] : effectiveScope;
   const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
   const accessibleFarms = useMemo(
-    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
-    [userProfile, farms]
+    () => (userProfile ? filterByActiveFarmScope(getAccessibleFarms(userProfile, farms), userProfile, selectedFarmId, (f) => f.farmId) : farms),
+    [userProfile, selectedFarmId, farms]
   );
-  const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
+  const canCloseLeaves =
+    hasSubModulePermission(userProfile, 'leaves', 'leave_closure', 'close') ||
+    hasSubModulePermission(userProfile, 'leaves', 'active_leaves', 'close') ||
+    hasSubModulePermission(userProfile, 'leaves', 'leave_transactions', 'close');
 
   // Search & filter for open eligible leaves
   const [searchTerm, setSearchTerm] = useState('');
@@ -139,7 +144,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         setTargetRecord(null);
         return;
       }
-      if (userProfile ? !canAccessFarm(userProfile, match.farmId) : (!isPM && userFarmId && match.farmId !== userFarmId)) {
+      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, match.farmId) : (!isPM && userFarmId && match.farmId !== userFarmId)) {
         setPreselectError(
           `Access Denied: You do not have permission to process leave return closure for Farm "${match.farmId}".`
         );
@@ -173,7 +178,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
     } else {
       setPreselectError(null);
     }
-  }, [preselectedLeaveId, leaveRecords, allClosures, closureMap, userProfile, canCloseLeaves, isPM, userFarmId]);
+  }, [preselectedLeaveId, leaveRecords, allClosures, closureMap, userProfile, selectedFarmId, canCloseLeaves, isPM, userFarmId]);
 
   // Open eligible leave records (Not yet Returned / Closed)
   const openEligibleLeaves = useMemo(() => {
@@ -188,7 +193,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
       }
 
       // Farm scope
-      if (userProfile ? !canAccessFarm(userProfile, rec.farmId) : (!isPM && userFarmId && rec.farmId !== userFarmId)) {
+      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) : (!isPM && userFarmId && rec.farmId !== userFarmId)) {
         return false;
       }
       if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
@@ -207,7 +212,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
 
       return true;
     });
-  }, [leaveRecords, allClosures, closureMap, userProfile, isPM, userFarmId, farmFilter, searchTerm]);
+  }, [leaveRecords, allClosures, closureMap, userProfile, selectedFarmId, isPM, userFarmId, farmFilter, searchTerm]);
 
   const visibleCompletedClosures = useMemo(() => {
     const leaveMap = new Map(leaveRecords.map((r) => [r.leaveId, r]));
@@ -216,9 +221,9 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
       if (!resolvedFarm) {
         return leaveMap.has(c.leaveId) || hasAllFarmsAccess(userProfile);
       }
-      return canAccessFarm(userProfile, resolvedFarm);
+      return isInActiveFarmScope(userProfile, selectedFarmId, resolvedFarm);
     });
-  }, [allClosures, leaveRecords, userProfile]);
+  }, [allClosures, leaveRecords, userProfile, selectedFarmId]);
 
   // Extensions for selected target record
   const targetExtensions = useMemo(() => {
@@ -320,7 +325,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
       setError('Permission denied: you do not have permission to process leave return closure.');
       return;
     }
-    if (userProfile && !canAccessFarm(userProfile, targetRecord.farmId)) {
+    if (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, targetRecord.farmId)) {
       setError(`Access denied: you do not have farm-level access to close leave for Farm "${targetRecord.farmId}".`);
       return;
     }

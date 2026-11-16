@@ -1,10 +1,17 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
 import { MainNavModule } from '../types';
-import { hasPermission, hasAllFarmsAccess, getUserAssignedFarmIds } from '../utils/permissionUtils';
+import {
+  hasPermission,
+  hasAnyModulePermission,
+  hasSubModulePermission,
+  hasAllFarmsAccess,
+  getUserAssignedFarmIds,
+} from '../utils/permissionUtils';
 import {
   LayoutDashboard,
   Users,
+  ArrowLeftRight,
   CalendarCheck,
   Calculator,
   Building2,
@@ -99,7 +106,14 @@ export const NAV_CARD_GROUPS: NavCardGroup[] = [
         icon: Users,
         moduleId: 'employees',
         action: 'view',
-        description: 'Staff directory, joining dates, DOB, and transfers',
+        description: 'Staff directory, joining dates, DOB, and records',
+      },
+      {
+        label: 'Employee Transfer',
+        icon: ArrowLeftRight,
+        moduleId: 'employees',
+        action: 'transfer',
+        description: 'Transfer employees across authorized farms',
       },
       {
         label: 'Designations',
@@ -192,25 +206,44 @@ interface AppLayoutProps {
 }
 
 export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate, children }) => {
-  const { currentUser, userProfile, assignedFarm, logout } = useAuth();
+  const {
+    currentUser,
+    userProfile,
+    assignedFarm,
+    accessibleFarms,
+    selectedFarmId,
+    setSelectedFarmId,
+    logout,
+  } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
   const userRole = userProfile?.role || 'Office Clerk';
+  const assignedIds = getUserAssignedFarmIds(userProfile);
+  const isAllFarmsUser = hasAllFarmsAccess(userProfile);
+  const canSwitchFarms = isAllFarmsUser || assignedIds.length > 1;
 
-  const isNavVisible = (moduleId: string, action: string) => {
+  const isNavVisible = (label: MainNavModule, moduleId: string, action: string) => {
+    if (!userProfile) return false;
     if (moduleId === 'user_management') {
-      return userProfile?.role === 'Production Manager' && hasPermission(userProfile, 'user_management', action);
+      return userProfile.role === 'Production Manager' && hasPermission(userProfile, 'user_management', action);
     }
-    if (moduleId === 'backup_restore') {
-      return hasPermission(userProfile, 'backup_restore', 'export') || hasPermission(userProfile, 'backup_restore', 'restore');
+    if (label === 'Employee Management') {
+      return (
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'view') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'add') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'edit') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'delete') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'export') ||
+        hasSubModulePermission(userProfile, 'employees', 'directory', 'import')
+      );
     }
-    if (moduleId === 'leave_types') {
-      return hasPermission(userProfile, 'leave_types', 'view') || hasPermission(userProfile, 'leave_types', 'manage');
+    if (label === 'Employee Transfer') {
+      return (
+        hasSubModulePermission(userProfile, 'employees', 'farm_transfer', 'transfer') ||
+        hasSubModulePermission(userProfile, 'employees', 'farm_transfer', 'view')
+      );
     }
-    if (moduleId === 'designations') {
-      return hasPermission(userProfile, 'designations', 'view') || hasPermission(userProfile, 'designations', 'manage');
-    }
-    return hasPermission(userProfile, moduleId, action);
+    return hasAnyModulePermission(userProfile, moduleId);
   };
 
   const getUserScopeText = () => {
@@ -218,16 +251,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
       return 'All G.P. Farms';
     }
 
-    if (hasAllFarmsAccess(userProfile)) {
+    if (isAllFarmsUser) {
       return 'Company-wide (All Farms)';
     }
 
-    const farmList = getUserAssignedFarmIds(userProfile);
-    if (farmList.length > 1) {
-      return `Farms: ${farmList.join(', ')}`;
+    if (assignedIds.length > 1) {
+      return `Farms: ${assignedIds.join(', ')}`;
     }
-    if (farmList.length === 1) {
-      const onlyId = farmList[0];
+    if (assignedIds.length === 1) {
+      const onlyId = assignedIds[0];
       const matchedName =
         assignedFarm?.farmId?.toLowerCase() === onlyId.toLowerCase()
           ? assignedFarm.farmName
@@ -287,6 +319,32 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
                   {getUserScopeText()}
                 </span>
               </div>
+
+              {/* ACTIVE FARM SWITCHER (For Company-Wide & Multi-Farm Users) */}
+              {canSwitchFarms && (
+                <div className="pt-2">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Active Farm Context
+                  </label>
+                  <select
+                    aria-label="Active Farm Context"
+                    value={selectedFarmId}
+                    onChange={(e) => setSelectedFarmId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-red-50/70 border border-red-200 rounded-xl text-[11px] font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#E52B2B]/30 focus:border-[#E52B2B] cursor-pointer"
+                  >
+                    {isAllFarmsUser ? (
+                      <option value="ALL">All G.P. Farms (Company-Wide)</option>
+                    ) : (
+                      <option value="ALL_ASSIGNED">All My Assigned Farms ({assignedIds.length})</option>
+                    )}
+                    {accessibleFarms.map((f) => (
+                      <option key={f.farmId} value={f.farmId}>
+                        {f.farmName} ({f.farmId})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             {/* SIGN OUT BUTTON */}
@@ -303,7 +361,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
           <nav className="space-y-3">
             {NAV_CARD_GROUPS.map((group) => {
               const visibleGroupItems = group.items.filter((item) =>
-                isNavVisible(item.moduleId, item.action)
+                isNavVisible(item.label, item.moduleId, item.action)
               );
               if (visibleGroupItems.length === 0) return null;
 

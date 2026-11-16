@@ -8,12 +8,13 @@ import {
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import {
-  canAccessFarm,
-  hasAllFarmsAccess,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
-  hasPermission,
+  getEffectiveFarmScopeIds,
+  hasSubModulePermission,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
 import {
   Employee,
   LeaveType,
@@ -57,23 +58,34 @@ let staticMasterCache: StaticMasterDataCache | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 export const QuotaManagement: React.FC = () => {
-  const { userProfile } = useAuth();
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const isGuest = false;
-  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
-  const assignedFarmIds = getUserAssignedFarmIds(userProfile);
-  const userFarmId = assignedFarmIds[0] || '';
+  const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
+  const effectiveAllFarms = effectiveScope === 'ALL';
+  const userFarmId = effectiveScope === 'ALL' ? '' : (effectiveScope[0] || '');
   const userName = userProfile?.fullName || 'System User';
   const currentUserKey = userProfile
-    ? `${userProfile.userId || userProfile.uid || ''}_${userProfile.role}_${userProfile.farmScope || ''}_${assignedFarmIds.join(',')}`
+    ? `${userProfile.userId || userProfile.uid || ''}_${userProfile.role}_${userProfile.farmScope || ''}_${selectedFarmId}_${userProfile.permissionVersion || 2}_${farmContextVersion}`
     : 'anon';
 
-  const canViewQuotas = hasPermission(userProfile, 'quotas', 'view');
-  const canSetupQuota = hasPermission(userProfile, 'quotas', 'setup');
-  const canAdjustQuota = hasPermission(userProfile, 'quotas', 'adjust');
-  const canCarryForward = hasPermission(userProfile, 'quotas', 'carry_forward');
-  const canManageFY = hasPermission(userProfile, 'quotas', 'manage_fy');
-  const canAccessAnyQuotaTab = canViewQuotas || canSetupQuota || canAdjustQuota || canCarryForward || canManageFY;
+  const canViewDashboard = hasSubModulePermission(userProfile, 'quotas', 'quota_dashboard', 'view');
+  const canViewSetup = hasSubModulePermission(userProfile, 'quotas', 'employee_quota_setup', 'view');
+  const canSetupQuota = hasSubModulePermission(userProfile, 'quotas', 'employee_quota_setup', 'setup');
+  const canAdjustQuota = hasSubModulePermission(userProfile, 'quotas', 'employee_quota_setup', 'adjust');
+  const canViewCarryForward = hasSubModulePermission(userProfile, 'quotas', 'carry_forward', 'view');
+  const canCarryForward = hasSubModulePermission(userProfile, 'quotas', 'carry_forward', 'carry_forward');
+  const canViewFY = hasSubModulePermission(userProfile, 'quotas', 'financial_years', 'view');
+  const canManageFY = hasSubModulePermission(userProfile, 'quotas', 'financial_years', 'manage_fy');
+  const canAccessAnyQuotaTab =
+    canViewDashboard ||
+    canViewSetup ||
+    canSetupQuota ||
+    canAdjustQuota ||
+    canViewCarryForward ||
+    canCarryForward ||
+    canViewFY ||
+    canManageFY;
 
   // EXACT 4 Modules in exact order
   const [activeTab, setActiveTab] = useState<
@@ -348,26 +360,30 @@ export const QuotaManagement: React.FC = () => {
         staticMasterCache.userKey === currentUserKey &&
         now - staticMasterCache.cachedAt < CACHE_TTL_MS;
 
-      // Parallel query execution
+      // Parallel query execution scoped to active farm context
       if (hasValidStaticCache && staticMasterCache) {
-        setFarms(getAccessibleFarms(userProfile, staticMasterCache.farms));
+        setFarms(
+          filterByActiveFarmScope(
+            getAccessibleFarms(userProfile, staticMasterCache.farms),
+            userProfile,
+            selectedFarmId,
+            (f) => f.farmId
+          )
+        );
         setDesignations(staticMasterCache.designations);
         setLeaveTypes(staticMasterCache.leaveTypes);
 
-        const [empSnap, fySnap, setupSnap, qSnap, cfSnap, recSnap] = await Promise.all([
-          getDocs(collection(db, 'Employees')),
+        const [rawEmpList, fySnap, rawSetupsList, rawQList, rawCfList, rawRecList] = await Promise.all([
+          queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
           getDocs(collection(db, 'FinancialYears')),
-          getDocs(collection(db, 'EmployeeQuotaSetups')),
-          getDocs(collection(db, 'EmployeeQuotas')),
-          getDocs(collection(db, 'CarryForwardRecords')),
-          getDocs(collection(db, 'LeaveRecords')),
+          queryByActiveFarmScope<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId),
+          queryByActiveFarmScope<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId),
+          queryByActiveFarmScope<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId),
+          queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId),
         ]);
 
-        let empList = empSnap.docs.map((d) => d.data() as Employee);
-        empList = empList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
-        if (!effectiveAllFarms) {
-          empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
-        }
+        let empList = rawEmpList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
+        empList = filterByActiveFarmScope(empList, userProfile, selectedFarmId, (e) => e.farm);
         setEmployees(empList);
         const accessibleEmpIds = new Set(empList.map((e) => e.employeeId));
 
@@ -389,28 +405,25 @@ export const QuotaManagement: React.FC = () => {
           setSelectedFYId(currentFY.id);
         }
 
-        let recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-        if (!effectiveAllFarms) {
-          recList = recList.filter(
-            (r) => canAccessFarm(userProfile, r.farmId) || accessibleEmpIds.has(r.employeeId)
-          );
-        }
+        const recList = effectiveAllFarms
+          ? rawRecList
+          : rawRecList.filter(
+              (r) => isInActiveFarmScope(userProfile, selectedFarmId, r.farmId) || accessibleEmpIds.has(r.employeeId)
+            );
         setLeaveRecords(recList);
 
-        let setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
-        if (!effectiveAllFarms) {
-          setupsList = setupsList.filter(
-            (s) => canAccessFarm(userProfile, s.farmId) || accessibleEmpIds.has(s.employeeId)
-          );
-        }
+        const setupsList = effectiveAllFarms
+          ? rawSetupsList
+          : rawSetupsList.filter(
+              (s) => isInActiveFarmScope(userProfile, selectedFarmId, s.farmId) || accessibleEmpIds.has(s.employeeId)
+            );
         setQuotaSetups(setupsList);
 
-        let qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
-        if (!effectiveAllFarms) {
-          qList = qList.filter(
-            (q) => canAccessFarm(userProfile, q.farmId) || accessibleEmpIds.has(q.employeeId)
-          );
-        }
+        const qList = effectiveAllFarms
+          ? rawQList
+          : rawQList.filter(
+              (q) => isInActiveFarmScope(userProfile, selectedFarmId, q.farmId) || accessibleEmpIds.has(q.employeeId)
+            );
         const reconciledQuotas = reconcileEmployeeQuotasList({
           quotas: qList,
           employees: empList,
@@ -421,39 +434,45 @@ export const QuotaManagement: React.FC = () => {
         });
         setQuotas(reconciledQuotas);
 
-        let cfList = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
-        if (!effectiveAllFarms) {
-          cfList = cfList.filter(
-            (cf) => canAccessFarm(userProfile, cf.farmId) || accessibleEmpIds.has(cf.employeeId)
-          );
-        }
+        const cfList = effectiveAllFarms
+          ? rawCfList
+          : rawCfList.filter(
+              (cf) => isInActiveFarmScope(userProfile, selectedFarmId, cf.farmId) || accessibleEmpIds.has(cf.employeeId)
+            );
         setCarryForwardRecords(cfList);
       } else {
-        // Fetch all 9 collections in parallel
+        // Fetch all 9 collections in parallel scoped to active farm context
         const [
           farmSnap,
           desigSnap,
           ltSnap,
-          empSnap,
+          rawEmpList,
           fySnap,
-          setupSnap,
-          qSnap,
-          cfSnap,
-          recSnap,
+          rawSetupsList,
+          rawQList,
+          rawCfList,
+          rawRecList,
         ] = await Promise.all([
           getDocs(collection(db, 'Farms')),
           getDocs(collection(db, 'Designations')),
           getDocs(collection(db, 'LeaveTypes')),
-          getDocs(collection(db, 'Employees')),
+          queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
           getDocs(collection(db, 'FinancialYears')),
-          getDocs(collection(db, 'EmployeeQuotaSetups')),
-          getDocs(collection(db, 'EmployeeQuotas')),
-          getDocs(collection(db, 'CarryForwardRecords')),
-          getDocs(collection(db, 'LeaveRecords')),
+          queryByActiveFarmScope<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId),
+          queryByActiveFarmScope<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId),
+          queryByActiveFarmScope<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId),
+          queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId),
         ]);
 
         const farmList = farmSnap.docs.map((d) => d.data() as Farm);
-        setFarms(getAccessibleFarms(userProfile, farmList));
+        setFarms(
+          filterByActiveFarmScope(
+            getAccessibleFarms(userProfile, farmList),
+            userProfile,
+            selectedFarmId,
+            (f) => f.farmId
+          )
+        );
 
         const desigList = desigSnap.docs.map((d) => d.data() as Designation);
         setDesignations(desigList);
@@ -472,11 +491,8 @@ export const QuotaManagement: React.FC = () => {
           cachedAt: Date.now(),
         };
 
-        let empList = empSnap.docs.map((d) => d.data() as Employee);
-        empList = empList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
-        if (!effectiveAllFarms) {
-          empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
-        }
+        let empList = rawEmpList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
+        empList = filterByActiveFarmScope(empList, userProfile, selectedFarmId, (e) => e.farm);
         setEmployees(empList);
         const accessibleEmpIds = new Set(empList.map((e) => e.employeeId));
 
@@ -498,28 +514,25 @@ export const QuotaManagement: React.FC = () => {
           setSelectedFYId(currentFY.id);
         }
 
-        let recList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-        if (!effectiveAllFarms) {
-          recList = recList.filter(
-            (r) => canAccessFarm(userProfile, r.farmId) || accessibleEmpIds.has(r.employeeId)
-          );
-        }
+        const recList = effectiveAllFarms
+          ? rawRecList
+          : rawRecList.filter(
+              (r) => isInActiveFarmScope(userProfile, selectedFarmId, r.farmId) || accessibleEmpIds.has(r.employeeId)
+            );
         setLeaveRecords(recList);
 
-        let setupsList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
-        if (!effectiveAllFarms) {
-          setupsList = setupsList.filter(
-            (s) => canAccessFarm(userProfile, s.farmId) || accessibleEmpIds.has(s.employeeId)
-          );
-        }
+        const setupsList = effectiveAllFarms
+          ? rawSetupsList
+          : rawSetupsList.filter(
+              (s) => isInActiveFarmScope(userProfile, selectedFarmId, s.farmId) || accessibleEmpIds.has(s.employeeId)
+            );
         setQuotaSetups(setupsList);
 
-        let qList = qSnap.docs.map((d) => d.data() as EmployeeQuota);
-        if (!effectiveAllFarms) {
-          qList = qList.filter(
-            (q) => canAccessFarm(userProfile, q.farmId) || accessibleEmpIds.has(q.employeeId)
-          );
-        }
+        const qList = effectiveAllFarms
+          ? rawQList
+          : rawQList.filter(
+              (q) => isInActiveFarmScope(userProfile, selectedFarmId, q.farmId) || accessibleEmpIds.has(q.employeeId)
+            );
         const reconciledQuotas = reconcileEmployeeQuotasList({
           quotas: qList,
           employees: empList,
@@ -530,12 +543,11 @@ export const QuotaManagement: React.FC = () => {
         });
         setQuotas(reconciledQuotas);
 
-        let cfList = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
-        if (!effectiveAllFarms) {
-          cfList = cfList.filter(
-            (cf) => canAccessFarm(userProfile, cf.farmId) || accessibleEmpIds.has(cf.employeeId)
-          );
-        }
+        const cfList = effectiveAllFarms
+          ? rawCfList
+          : rawCfList.filter(
+              (cf) => isInActiveFarmScope(userProfile, selectedFarmId, cf.farmId) || accessibleEmpIds.has(cf.employeeId)
+            );
         setCarryForwardRecords(cfList);
       }
     } catch (err: any) {
@@ -547,22 +559,37 @@ export const QuotaManagement: React.FC = () => {
   };
 
   useEffect(() => {
+    setNavTargetFilter(null);
     loadMasterData(false);
-  }, [userProfile]);
+  }, [userProfile, selectedFarmId, farmContextVersion]);
 
   useEffect(() => {
-    if (activeTab === 'dashboard' && !canViewQuotas) {
-      if (canSetupQuota || canAdjustQuota) setActiveTab('setup');
-      else if (canCarryForward) setActiveTab('carry_forward');
-      else if (canManageFY) setActiveTab('fy');
-    } else if (activeTab === 'setup' && !canViewQuotas && !canSetupQuota && !canAdjustQuota) {
-      setActiveTab(canViewQuotas ? 'dashboard' : canCarryForward ? 'carry_forward' : 'fy');
-    } else if (activeTab === 'carry_forward' && !canViewQuotas && !canCarryForward) {
-      setActiveTab(canViewQuotas ? 'dashboard' : canSetupQuota ? 'setup' : 'fy');
-    } else if (activeTab === 'fy' && !canViewQuotas && !canManageFY) {
-      setActiveTab(canViewQuotas ? 'dashboard' : canSetupQuota ? 'setup' : 'carry_forward');
+    const canTabSetup = canViewSetup || canSetupQuota || canAdjustQuota;
+    const canTabCF = canViewCarryForward || canCarryForward;
+    const canTabFY = canViewFY || canManageFY;
+
+    if (activeTab === 'dashboard' && !canViewDashboard) {
+      if (canTabSetup) setActiveTab('setup');
+      else if (canTabCF) setActiveTab('carry_forward');
+      else if (canTabFY) setActiveTab('fy');
+    } else if (activeTab === 'setup' && !canTabSetup) {
+      setActiveTab(canViewDashboard ? 'dashboard' : canTabCF ? 'carry_forward' : 'fy');
+    } else if (activeTab === 'carry_forward' && !canTabCF) {
+      setActiveTab(canViewDashboard ? 'dashboard' : canTabSetup ? 'setup' : 'fy');
+    } else if (activeTab === 'fy' && !canTabFY) {
+      setActiveTab(canViewDashboard ? 'dashboard' : canTabSetup ? 'setup' : 'carry_forward');
     }
-  }, [activeTab, canViewQuotas, canSetupQuota, canAdjustQuota, canCarryForward, canManageFY]);
+  }, [
+    activeTab,
+    canViewDashboard,
+    canViewSetup,
+    canSetupQuota,
+    canAdjustQuota,
+    canViewCarryForward,
+    canCarryForward,
+    canViewFY,
+    canManageFY,
+  ]);
 
   const currentFY =
     financialYears.find((f) => f.id === selectedFYId) ||
@@ -676,7 +703,7 @@ export const QuotaManagement: React.FC = () => {
 
       {/* Exactly 4 Main Modules Navigation Tabs in Exact Order */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200">
-        {canViewQuotas && (
+        {canViewDashboard && (
           <button
             onClick={() => {
               setActiveTab('dashboard');
@@ -693,7 +720,7 @@ export const QuotaManagement: React.FC = () => {
           </button>
         )}
 
-        {(canViewQuotas || canSetupQuota || canAdjustQuota) && (
+        {(canViewSetup || canSetupQuota || canAdjustQuota) && (
           <button
             onClick={() => {
               setActiveTab('setup');
@@ -710,7 +737,7 @@ export const QuotaManagement: React.FC = () => {
           </button>
         )}
 
-        {(canViewQuotas || canCarryForward) && (
+        {(canViewCarryForward || canCarryForward) && (
           <button
             onClick={() => {
               setActiveTab('carry_forward');
@@ -727,7 +754,7 @@ export const QuotaManagement: React.FC = () => {
           </button>
         )}
 
-        {(canViewQuotas || canManageFY) && (
+        {(canViewFY || canManageFY) && (
           <button
             onClick={() => {
               setActiveTab('fy');
@@ -761,7 +788,7 @@ export const QuotaManagement: React.FC = () => {
       ) : (
         <>
           {/* Module 1: Dashboard */}
-          {activeTab === 'dashboard' && canViewQuotas && (
+          {activeTab === 'dashboard' && canViewDashboard && (
             <QuotaDashboardTab
               currentFY={currentFY}
               allFYs={financialYears}
@@ -776,7 +803,7 @@ export const QuotaManagement: React.FC = () => {
           )}
 
           {/* Module 2: Employee Quota Setup */}
-          {activeTab === 'setup' && (canViewQuotas || canSetupQuota || canAdjustQuota) && (
+          {activeTab === 'setup' && (canViewSetup || canSetupQuota || canAdjustQuota) && (
             <EmployeeQuotaSetupTab
               employees={employees}
               farms={farms}
@@ -802,7 +829,7 @@ export const QuotaManagement: React.FC = () => {
           )}
 
           {/* Module 3: Carry Forward Wizard */}
-          {activeTab === 'carry_forward' && (canViewQuotas || canCarryForward) && (
+          {activeTab === 'carry_forward' && (canViewCarryForward || canCarryForward) && (
             <CarryForwardTab
               employees={employees}
               farms={farms}
@@ -823,7 +850,7 @@ export const QuotaManagement: React.FC = () => {
           )}
 
           {/* Module 4: Financial Year Management */}
-          {activeTab === 'fy' && (canViewQuotas || canManageFY) && (
+          {activeTab === 'fy' && (canViewFY || canManageFY) && (
             <FinancialYearTab
               financialYears={financialYears}
               selectedFYId={selectedFYId}

@@ -6,13 +6,13 @@ import {
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import {
-  hasPermission,
-  canAccessFarm,
-  hasAllFarmsAccess,
+  hasSubModulePermission,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
-  filterByAccessibleFarm,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
 import {
   Employee,
   LeaveType,
@@ -38,13 +38,13 @@ import {
   Clock,
   History,
   Scale,
-  CheckSquare,
   RefreshCw,
   AlertCircle,
   CheckCircle2,
   Moon,
   UserCheck,
   Sliders,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface LeaveManagementProps {
@@ -52,20 +52,26 @@ interface LeaveManagementProps {
 }
 
 export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'duty_status' }) => {
-  const { userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
-  const isAllFarms = hasAllFarmsAccess(userProfile);
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
+  const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
+  const isAllFarms = effectiveScope === 'ALL';
   const isGuest = false;
-  const assignedFarmIds = getUserAssignedFarmIds(userProfile);
-  const userFarmId = assignedFarmIds[0] || '';
+  const userFarmId = effectiveScope === 'ALL' ? '' : (effectiveScope[0] || '');
 
-  const canViewLeaves = hasPermission(userProfile, 'leaves', 'view');
-  const canAssignLeaves = hasPermission(userProfile, 'leaves', 'assign');
-  const canEditLeaves = hasPermission(userProfile, 'leaves', 'edit');
-  const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
-  const canDeleteLeaves = hasPermission(userProfile, 'leaves', 'delete');
-  const canManageIslamic = hasPermission(userProfile, 'leaves', 'manage_islamic_holidays');
-  const canManageMonthlyOff = hasPermission(userProfile, 'leaves', 'manage_monthly_off');
+  const canViewDutyStatus = hasSubModulePermission(userProfile, 'leaves', 'duty_status', 'view');
+  const canAssignLeaves = hasSubModulePermission(userProfile, 'leaves', 'assign_leave', 'assign');
+  const canViewBalances = hasSubModulePermission(userProfile, 'leaves', 'leave_balances', 'view');
+  const canViewActiveLeaves = hasSubModulePermission(userProfile, 'leaves', 'active_leaves', 'view');
+  const canEditLeaves = hasSubModulePermission(userProfile, 'leaves', 'active_leaves', 'edit');
+  const canCloseActiveLeaves = hasSubModulePermission(userProfile, 'leaves', 'active_leaves', 'close');
+  const canDeleteActiveLeaves = hasSubModulePermission(userProfile, 'leaves', 'active_leaves', 'delete');
+  const canViewTransactions = hasSubModulePermission(userProfile, 'leaves', 'leave_transactions', 'view');
+  const canCloseTransactions = hasSubModulePermission(userProfile, 'leaves', 'leave_transactions', 'close');
+  const canDeleteTransactions = hasSubModulePermission(userProfile, 'leaves', 'leave_transactions', 'delete');
+  const canCloseDirect = hasSubModulePermission(userProfile, 'leaves', 'leave_closure', 'close');
+  const canCloseLeaves = canCloseDirect || canCloseActiveLeaves || canCloseTransactions;
+  const canManageIslamic = hasSubModulePermission(userProfile, 'leaves', 'islamic_holidays', 'manage_islamic_holidays');
+  const canManageMonthlyOff = hasSubModulePermission(userProfile, 'leaves', 'monthly_off_config', 'manage_monthly_off');
 
   const [activeTab, setActiveTab] = useState<
     'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events' | 'monthly_off_config'
@@ -106,19 +112,19 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   const loadData = async () => {
     setLoading(true);
     try {
-      // Execute all 6 collection queries in parallel for instant refresh and loading
-      const [fSnap, ltSnap, empSnap, recSnap, extSnap, clsSnap] = await Promise.all([
+      const [fSnap, ltSnap, rawEmps, rawRecs, extSnap, clsSnap] = await Promise.all([
         getDocs(collection(db, 'Farms')),
         getDocs(collection(db, 'LeaveTypes')),
-        getDocs(collection(db, 'Employees')),
-        getDocs(collection(db, 'LeaveRecords')),
+        queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
+        queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId),
         getDocs(collection(db, 'LeaveExtensions')),
         getDocs(collection(db, 'LeaveClosures')),
       ]);
 
-      // 1. Farms (scoped to user's accessible farms)
+      // 1. Farms (scoped to user's accessible farms + active farm selection)
       const allFarmsList = fSnap.docs.map((d) => d.data() as Farm);
-      setFarms(getAccessibleFarms(userProfile, allFarmsList));
+      const accessibleFarms = getAccessibleFarms(userProfile, allFarmsList);
+      setFarms(filterByActiveFarmScope(accessibleFarms, userProfile, selectedFarmId, (f) => f.farmId));
 
       // 2. Leave Types with guaranteed minimumServiceDays backfill
       const ltList: LeaveType[] = [];
@@ -158,35 +164,33 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       setLeaveTypes(uniqueLtList.filter((lt) => lt.status === 'Active'));
 
       // 3. Employees
-      const empList = filterByAccessibleFarm(
-        empSnap.docs.map((d) => {
-          const data = d.data() as any;
-          return {
-            ...data,
-            docId: d.id,
-            farm: data.farm || data.farmId || '',
-          } as Employee;
-        }),
+      const empList = filterByActiveFarmScope(
+        rawEmps.map((data: any) => ({
+          ...data,
+          farm: data.farm || data.farmId || '',
+        })) as Employee[],
         userProfile,
+        selectedFarmId,
         (e) => e.farm
       );
       setEmployees(empList);
       const accessibleEmpIds = new Set(empList.map((e) => (e.employeeId || '').trim().toLowerCase()));
 
       // 4. Leave Records
-      const recList = filterByAccessibleFarm(
-        recSnap.docs.map((d) => d.data() as LeaveRecord),
+      const recList = filterByActiveFarmScope(
+        rawRecs,
         userProfile,
+        selectedFarmId,
         (r) => r.farmId
       );
       recList.sort((a, b) => (b.createdDate || '').localeCompare(a.createdDate || ''));
       setLeaveRecords(recList);
       const accessibleLeaveIds = new Set(recList.map((r) => r.leaveId));
 
-      // 5. Extensions & Closures (scoped to accessible farms / records)
+      // 5. Extensions & Closures (scoped strictly to active farm selection / records)
       const extList = extSnap.docs.map((d) => d.data() as LeaveExtension).filter((ext) => {
+        if (ext.farmId) return isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId);
         if (isAllFarms) return true;
-        if (ext.farmId) return canAccessFarm(userProfile, ext.farmId);
         if (ext.leaveId && accessibleLeaveIds.has(ext.leaveId)) return true;
         if (ext.employeeId && accessibleEmpIds.has(ext.employeeId.trim().toLowerCase())) return true;
         return false;
@@ -194,8 +198,8 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       setAllExtensions(extList);
 
       const clsList = clsSnap.docs.map((d) => d.data() as LeaveClosure).filter((cls) => {
+        if (cls.farmId) return isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId);
         if (isAllFarms) return true;
-        if (cls.farmId) return canAccessFarm(userProfile, cls.farmId);
         if (cls.leaveId && accessibleLeaveIds.has(cls.leaveId)) return true;
         if (cls.employeeId && accessibleEmpIds.has(cls.employeeId.trim().toLowerCase())) return true;
         return false;
@@ -213,9 +217,15 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   };
 
   useEffect(() => {
+    setViewTarget(null);
+    setEditTarget(null);
+    setDeleteTarget(null);
+    setClosurePreselectId(undefined);
+    setClosureSourceTab(null);
+    setAssignPreselectEmpId(undefined);
     if (!userProfile) return;
     loadData();
-  }, [userProfile]);
+  }, [userProfile, selectedFarmId, farmContextVersion]);
 
   const handleSuccess = (msg: string) => {
     setNotification({ type: 'success', text: msg });
@@ -226,7 +236,11 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     rec: LeaveRecord,
     source: 'transactions' | 'active_leaves' = 'active_leaves'
   ) => {
-    if (!canCloseLeaves || !canAccessFarm(userProfile, rec.farmId)) {
+    const canCloseForSource =
+      source === 'active_leaves'
+        ? canCloseActiveLeaves || canCloseDirect
+        : canCloseTransactions || canCloseDirect;
+    if (!canCloseForSource || !isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) {
       setNotification({
         type: 'error',
         text: 'Access denied: you do not have permission to process leave return closure for this record.',
@@ -239,7 +253,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   };
 
   const handleAssignLeaveForEmployee = (employeeId: string, farmId: string) => {
-    if (!canAssignLeaves || (farmId && !canAccessFarm(userProfile, farmId))) {
+    if (!canAssignLeaves || (farmId && !isInActiveFarmScope(userProfile, selectedFarmId, farmId))) {
       setNotification({
         type: 'error',
         text: 'Access denied: you do not have permission to assign leave for this employee.',
@@ -252,11 +266,11 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
   // Submodule definitions in exact specified order, filtered by Granular Permission Matrix
   const ALL_SUBMODULES = [
-    { id: 'duty_status' as const, label: 'Duty Status', icon: UserCheck, allowed: canViewLeaves },
+    { id: 'duty_status' as const, label: 'Duty Status', icon: UserCheck, allowed: canViewDutyStatus },
     { id: 'assign' as const, label: 'Assign Leave', icon: PlusCircle, allowed: canAssignLeaves },
-    { id: 'balance' as const, label: 'Leave Balances', icon: Scale, allowed: canViewLeaves },
-    { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock, allowed: canViewLeaves },
-    { id: 'transactions' as const, label: 'Leave Transactions', icon: History, allowed: canViewLeaves },
+    { id: 'balance' as const, label: 'Leave Balances', icon: Scale, allowed: canViewBalances },
+    { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock, allowed: canViewActiveLeaves },
+    { id: 'transactions' as const, label: 'Leave Transactions', icon: History, allowed: canViewTransactions },
     { id: 'islamic_events' as const, label: 'Islamic Holiday Events', icon: Moon, allowed: canManageIslamic },
     { id: 'monthly_off_config' as const, label: 'Monthly Off Configuration', icon: Sliders, allowed: canManageMonthlyOff },
   ];
@@ -270,7 +284,17 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     if (!isTabAllowed && SUBMODULES.length > 0) {
       setActiveTab(SUBMODULES[0].id);
     }
-  }, [activeTab, canCloseLeaves, canViewLeaves, canAssignLeaves, canManageIslamic, canManageMonthlyOff]);
+  }, [
+    activeTab,
+    canCloseLeaves,
+    canViewDutyStatus,
+    canAssignLeaves,
+    canViewBalances,
+    canViewActiveLeaves,
+    canViewTransactions,
+    canManageIslamic,
+    canManageMonthlyOff,
+  ]);
 
   return (
     <div className="space-y-6">
@@ -326,39 +350,49 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       )}
 
       {/* Sub-Modules Navigation Tabs */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-1.5">
-          {SUBMODULES.map((sub) => {
-            const Icon = sub.icon;
-            const isActive = activeTab === sub.id;
-
-            return (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(sub.id);
-                  setClosurePreselectId(undefined);
-                  setClosureSourceTab(null);
-                }}
-                className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{sub.label}</span>
-              </button>
-            );
-          })}
+      {SUBMODULES.length === 0 && !canCloseLeaves ? (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-8 text-center">
+          <ShieldAlert className="w-8 h-8 text-amber-600 mx-auto mb-2" />
+          <h3 className="text-sm font-bold text-slate-900">Access Restricted</h3>
+          <p className="text-xs text-slate-600 mt-1">
+            You do not have explicit permission to view or operate any Leave Management submodules.
+          </p>
         </div>
-      </div>
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-1.5">
+            {SUBMODULES.map((sub) => {
+              const Icon = sub.icon;
+              const isActive = activeTab === sub.id;
+
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(sub.id);
+                    setClosurePreselectId(undefined);
+                    setClosureSourceTab(null);
+                  }}
+                  className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    isActive
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{sub.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* 0. SUBMODULE 0: DUTY STATUS */}
       {/* ========================================================================= */}
-      {activeTab === 'duty_status' && canViewLeaves && (
+      {activeTab === 'duty_status' && canViewDutyStatus && (
         <DutyStatusSubmodule
           employees={employees}
           farms={farms}
@@ -375,7 +409,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 1. SUBMODULE 1: LEAVE BALANCES */}
       {/* ========================================================================= */}
-      {activeTab === 'balance' && canViewLeaves && (
+      {activeTab === 'balance' && canViewBalances && (
         <LeaveBalancesModule
           employees={employees}
           farms={farms}
@@ -409,7 +443,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 3. SUBMODULE 3: ACTIVE LEAVES */}
       {/* ========================================================================= */}
-      {activeTab === 'active_leaves' && canViewLeaves && (
+      {activeTab === 'active_leaves' && canViewActiveLeaves && (
         <ActiveLeavesTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
@@ -422,11 +456,11 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
           onEdit={(rec) => {
-            if (canEditLeaves && canAccessFarm(userProfile, rec.farmId)) setEditTarget(rec);
+            if (canEditLeaves && isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) setEditTarget(rec);
           }}
           onReturn={(rec) => handleOpenReturnFromRow(rec, 'active_leaves')}
           onDelete={(rec) => {
-            if (canDeleteLeaves && canAccessFarm(userProfile, rec.farmId)) setDeleteTarget(rec);
+            if (canDeleteActiveLeaves && isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) setDeleteTarget(rec);
           }}
         />
       )}
@@ -434,7 +468,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 4. SUBMODULE 4: LEAVES TRANSACTIONS */}
       {/* ========================================================================= */}
-      {activeTab === 'transactions' && canViewLeaves && (
+      {activeTab === 'transactions' && canViewTransactions && (
         <LeavesTransactionsTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
@@ -448,7 +482,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           onView={(rec) => setViewTarget(rec)}
           onReturn={(rec) => handleOpenReturnFromRow(rec, 'transactions')}
           onDelete={(rec) => {
-            if (canDeleteLeaves && canAccessFarm(userProfile, rec.farmId)) setDeleteTarget(rec);
+            if (canDeleteTransactions && isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) setDeleteTarget(rec);
           }}
         />
       )}

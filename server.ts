@@ -10,6 +10,9 @@ import {
   handleChangePassword,
   handleChangeLoginId,
   handleUpdateUser,
+  handleUpdatePermissions,
+  handleMigrateUserPermissions,
+  handleCheckFarmDependencies,
   handleReconcileUsers,
   handleReconcileSelf,
   getAdminStatus,
@@ -218,6 +221,56 @@ async function startServer() {
 
     try {
       const result = await handleReconcileUsers(caller, req.body.action || 'check');
+      return res.json(result);
+    } catch (err: any) {
+      const status = err?.status || 500;
+      return res.status(status).json({ success: false, error: err?.message || String(err), code: err?.code });
+    }
+  });
+
+  // 5c. ATOMIC PERMISSION MATRIX & FARM SCOPE UPDATE ENDPOINT (PM Only)
+  app.post('/api/admin/update-permissions', async (req, res) => {
+    const caller = await requireAdmin(req, res);
+    if (!caller) return;
+
+    try {
+      const result = await handleUpdatePermissions(caller, req.body);
+      return res.json(result);
+    } catch (err: any) {
+      const status = err?.status || 500;
+      return res.status(status).json({ success: false, error: err?.message || String(err), code: err?.code });
+    }
+  });
+
+  // 5d. NON-DESTRUCTIVE V2 PERMISSION MIGRATION & BACKUP ENDPOINT (PM Only)
+  app.post('/api/admin/migrate-permissions', async (req, res) => {
+    const caller = await requireAdmin(req, res);
+    if (!caller) return;
+
+    try {
+      const result = await handleMigrateUserPermissions(caller, {
+        dryRun: req.body?.dryRun === true,
+        createBackup: req.body?.createBackup !== false,
+      });
+      return res.json(result);
+    } catch (err: any) {
+      const status = err?.status || 500;
+      return res.status(status).json({ success: false, error: err?.message || String(err), code: err?.code });
+    }
+  });
+
+  // 5e. SAFE FARM DEPENDENCY CHECK ENDPOINT (Farms delete permission)
+  app.post('/api/farms/check-dependencies', async (req, res) => {
+    let caller;
+    try {
+      caller = await verifyAuthenticatedUser(req.headers.authorization);
+    } catch (err: any) {
+      const status = err?.status || 401;
+      return res.status(status).json({ success: false, error: err?.message || String(err) });
+    }
+
+    try {
+      const result = await handleCheckFarmDependencies(caller, req.body?.farmId);
       return res.json(result);
     } catch (err: any) {
       const status = err?.status || 500;

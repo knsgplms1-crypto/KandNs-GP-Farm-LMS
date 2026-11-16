@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
@@ -202,13 +202,22 @@ export const SettingsModule: React.FC = () => {
 
     setSubmittingLoginId(true);
     try {
-      // 1. Uniqueness check against other users in collection
-      const usersRef = collection(db, 'Users');
-      const snapshot = await getDocs(usersRef);
-      const alreadyExists = snapshot.docs.some(doc => {
-        const data = doc.data();
-        return data.userId !== user.uid && String(data.loginId || '').toLowerCase() === cleanNew.toLowerCase();
-      });
+      // 1. Targeted uniqueness check against other users in collection (limit 1)
+      let alreadyExists = false;
+      try {
+        const candidates = Array.from(new Set([cleanNew, cleanNew.toLowerCase()]));
+        const snaps = await Promise.all(
+          candidates.map((val) => getDocs(query(collection(db, 'Users'), where('loginId', '==', val), limit(1))))
+        );
+        alreadyExists = snaps.some((s) =>
+          s.docs.some((d) => {
+            const data = d.data();
+            return d.id !== user.uid && data.userId !== user.uid && String(data.loginId || '').toLowerCase() === cleanNew.toLowerCase();
+          })
+        );
+      } catch {
+        // Server /api/admin/change-login-id also performs authoritative uniqueness verification
+      }
 
       if (alreadyExists) {
         setLoginIdMessage({

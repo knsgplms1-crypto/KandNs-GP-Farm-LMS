@@ -4,7 +4,8 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Employee } from '../types';
 import { formatDate } from '../utils/dateUtils';
-import { filterByAccessibleFarm } from '../utils/permissionUtils';
+import { filterByActiveFarmScope } from '../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
 import { DateInput } from './common/DateInput';
 import { Calculator, Calendar, Clock, UserCheck, ChevronDown, X, Check } from 'lucide-react';
 
@@ -32,7 +33,7 @@ const getDefaultQuotaCalculatorDates = (): { fromDate: string; toDate: string } 
 };
 
 export const Calculators: React.FC = () => {
-  const { userProfile } = useAuth();
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
 
   // Exactly 2 Calculators per Requirement 22:
   // 1. Service Calculator (Search Employee ID, joining date from record, as-of date past/today/future -> Y/M/D)
@@ -107,11 +108,22 @@ export const Calculators: React.FC = () => {
   } | null>(null);
 
   useEffect(() => {
-    getDocs(collection(db, 'Employees')).then((snap) => {
-      const list = snap.docs.map((d) => d.data() as Employee);
-      setEmployees(filterByAccessibleFarm(list, userProfile, (e) => e.farm));
-    });
-  }, [userProfile]);
+    setSelectedEmpId('');
+    setSelectedEmp(null);
+    setServiceResult(null);
+    setEmployeeSearchTerm('');
+    if (!userProfile) {
+      setEmployees([]);
+      return;
+    }
+    queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId)
+      .then((list) => {
+        setEmployees(filterByActiveFarmScope(list, userProfile, selectedFarmId, (e) => e.farm));
+      })
+      .catch(() => {
+        setEmployees([]);
+      });
+  }, [userProfile, selectedFarmId, farmContextVersion]);
 
   // Service Calculation Handler
   const handleCalculateService = () => {

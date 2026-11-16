@@ -12,7 +12,8 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { hasPermission, canAccessFarm } from '../../utils/permissionUtils';
+import { hasSubModulePermission, isInActiveFarmScope } from '../../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../../utils/farmQueryUtils';
 import {
   Employee,
   LeaveType,
@@ -165,8 +166,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   onSuccess,
   preselectedEmployeeId,
 }) => {
-  const { userProfile } = useAuth();
-  const canAssignLeaves = hasPermission(userProfile, 'leaves', 'assign');
+  const { userProfile, selectedFarmId } = useAuth();
+  const canAssignLeaves = hasSubModulePermission(userProfile, 'leaves', 'assign_leave', 'assign');
 
   // Wizard Step: 1 to 6
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -293,7 +294,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Handle permanent, manual forfeiture of a leave opportunity
   const handleConfirmForfeit = async (reason?: string) => {
     if (!selectedEmployee || !forfeitTarget) return;
-    if (!canAssignLeaves || !canAccessFarm(userProfile, selectedEmployee.farm)) {
+    if (!canAssignLeaves || !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
       setStepError('Access denied: you do not have permission or farm access to modify leave opportunities for this employee.');
       return;
     }
@@ -392,7 +393,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setStepError('Cannot un-forfeit: missing employee or opportunity reference.');
       return;
     }
-    if (!canAssignLeaves || !canAccessFarm(userProfile, selectedEmployee.farm)) {
+    if (!canAssignLeaves || !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
       setStepError('Access denied: you do not have permission or farm access to restore leave opportunities for this employee.');
       return;
     }
@@ -525,6 +526,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const searchContainerRef = React.useRef<HTMLDivElement>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const suggestionListRef = React.useRef<HTMLUListElement>(null);
+
+  // Clear selected employee if active farm switches away from that employee's farm
+  useEffect(() => {
+    if (selectedEmployee && userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
+      setSelectedEmpId('');
+      setSelectedEmployee(null);
+      setEmpSearchFilter('');
+      setCurrentStep(1);
+    }
+  }, [selectedFarmId, selectedEmployee, userProfile]);
 
   // Close suggestions panel on click outside
   useEffect(() => {
@@ -1700,8 +1711,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     leaveTypes,
   ]);
 
-  // Helper for sequential Leave ID generation
-  const generateNextLeaveId = (existingRecords: LeaveRecord[]): string => {
+  // Helper for sequential Leave ID generation with cross-farm collision avoidance
+  const generateNextLeaveId = async (existingRecords: LeaveRecord[]): Promise<string> => {
     const currentYear = new Date().getFullYear();
     const prefix = `LV-${currentYear}-`;
     let maxSeq = 0;
@@ -1715,8 +1726,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       }
     });
 
-    const nextSeq = maxSeq + 1;
-    return `${prefix}${String(nextSeq).padStart(6, '0')}`;
+    for (let offset = 1; offset <= 25; offset++) {
+      const candidate = `${prefix}${String(maxSeq + offset).padStart(6, '0')}`;
+      try {
+        const snap = await getDoc(doc(db, 'LeaveRecords', candidate));
+        if (!snap.exists()) {
+          return candidate;
+        }
+      } catch {
+        // Cross-farm document exists or cannot be read -> try next candidate sequence
+      }
+    }
+
+    return `${prefix}${Date.now().toString().slice(-6)}`;
   };
 
   // Authoritative Leave Pass allocations calculated directly from the NEW Architecture:
@@ -2843,7 +2865,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       return;
     }
     if (!selectedEmployee) return;
-    if (userProfile && !canAccessFarm(userProfile, selectedEmployee.farm)) {
+    if (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
       setStepError(`Access denied: you do not have farm-level access to assign leaves for Farm "${selectedEmployee.farm}".`);
       return;
     }
@@ -2864,10 +2886,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const todayStr = now.split('T')[0];
       const nowTimeStr = new Date().toLocaleTimeString('en-US', { hour12: true });
 
-      // Fetch fresh existing records to compute unique sequence
-      const latestRecSnap = await getDocs(collection(db, 'LeaveRecords'));
-      const freshExisting = latestRecSnap.docs.map((d) => d.data() as LeaveRecord);
-      const leaveId = generateNextLeaveId(freshExisting);
+      // Fetch fresh scoped records to compute collision-safe Leave ID sequence
+      const freshExisting = await queryByActiveFarmScope<LeaveRecord>(
+        'LeaveRecords',
+        'farmId',
+        userProfile,
+        selectedFarmId
+      );
+      const leaveId = await generateNextLeaveId(freshExisting);
 
       const isFuture = leaveStartDate > todayStr;
       const leaveStatus = isFuture ? 'Scheduled' : 'Active';
@@ -3478,7 +3504,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const matchingEmployees = React.useMemo(() => {
     const q = empSearchFilter.trim().toLowerCase();
     const scoped = employees.filter((e) => {
-      if (userProfile ? !canAccessFarm(userProfile, e.farm) : (!isPM && userFarmId && e.farm !== userFarmId)) {
+      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, e.farm) : (!isPM && userFarmId && e.farm !== userFarmId)) {
         return false;
       }
       const status = (e.employeeStatus || e.employmentStatus || '').trim().toLowerCase();
@@ -3495,7 +3521,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const desig = (e.designation || '').toLowerCase();
       return name.includes(q) || id.includes(q) || farm.includes(q) || desig.includes(q);
     });
-  }, [employees, userProfile, isPM, userFarmId, empSearchFilter]);
+  }, [employees, userProfile, selectedFarmId, isPM, userFarmId, empSearchFilter]);
 
   const filteredEmployees = matchingEmployees;
 

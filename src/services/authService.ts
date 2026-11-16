@@ -76,15 +76,17 @@ export async function isSystemInitialized(): Promise<boolean> {
     const snapshot = await getDocs(q);
 
     if (!snapshot.empty) {
-      // Mark system as initialized in WebsiteSystemSettings/main permanently
-      try {
-        await setDoc(
-          doc(db, 'WebsiteSystemSettings', 'main'),
-          { isInitialized: true, initializedAt: new Date().toISOString() },
-          { merge: true }
-        );
-      } catch (e) {
-        console.warn('Notice setting initial flag:', e);
+      // Mark system as initialized in WebsiteSystemSettings/main permanently if authenticated
+      if (auth.currentUser) {
+        try {
+          await setDoc(
+            doc(db, 'WebsiteSystemSettings', 'main'),
+            { isInitialized: true, initializedAt: new Date().toISOString() },
+            { merge: true }
+          );
+        } catch (e) {
+          console.warn('Notice setting initial flag:', e);
+        }
       }
       return true;
     }
@@ -119,17 +121,18 @@ export async function resolveAuthEmailFromIdentifier(identifier: string): Promis
     }
   }
 
-  // Fallback: Check all docs if whitespace/case mismatch
-  const allSnap = await getDocs(usersRef);
-  let foundEmail = '';
-  allSnap.forEach((d) => {
-    const data = d.data();
-    if (data.loginId && String(data.loginId).trim().toLowerCase() === clean.toLowerCase()) {
-      foundEmail = String(data.email || '').trim().toLowerCase();
+  // Targeted case-insensitive variant check (never scans full Users directory)
+  const lowerClean = clean.toLowerCase();
+  if (lowerClean !== clean) {
+    const qLower = query(usersRef, where('loginId', '==', lowerClean), limit(1));
+    const snapLower = await getDocs(qLower);
+    if (!snapLower.empty) {
+      const data = snapLower.docs[0].data();
+      if (data && data.email) {
+        return String(data.email).trim().toLowerCase();
+      }
     }
-  });
-
-  if (foundEmail) return foundEmail;
+  }
 
   throw new Error(`The Login ID "${clean}" does not exist in the system.`);
 }

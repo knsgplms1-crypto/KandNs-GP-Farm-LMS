@@ -2,10 +2,10 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { CombinedLeaveTransaction, Employee, Farm, LeaveType } from '../types';
 import { useAuth } from '../context/AuthContext';
 import {
-  hasAllFarmsAccess,
-  canAccessFarm,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../utils/permissionUtils';
 import { LeaveBreakdownTable } from './LeaveBreakdownTable';
 import {
@@ -65,13 +65,14 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   onRefresh,
   loading = false,
 }) => {
-  const { userProfile } = useAuth();
-  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
-  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const { userProfile, selectedFarmId } = useAuth();
+  const effectiveScope = userProfile ? getEffectiveFarmScopeIds(userProfile, selectedFarmId) : (isPM ? 'ALL' : (userFarmId ? [userFarmId] : []));
+  const effectiveAllFarms = effectiveScope === 'ALL';
+  const assignedFarmIds = effectiveScope === 'ALL' ? [] : effectiveScope;
   const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
   const accessibleFarms = useMemo(
-    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
-    [userProfile, farms]
+    () => (userProfile ? filterByActiveFarmScope(getAccessibleFarms(userProfile, farms), userProfile, selectedFarmId, (f) => f.farmId) : farms),
+    [userProfile, selectedFarmId, farms]
   );
 
   // Default Month From to July of the currently active Financial Year and Month To to current calendar month
@@ -120,8 +121,8 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
   // Filter and Sort
   const filteredTransactions = useMemo(() => {
     return transactions.filter((txn) => {
-      // 1. Farm restriction based on user role and assigned farm scope
-      if (userProfile ? !canAccessFarm(userProfile, txn.farm) : (!isPM && userFarmId && txn.farm !== userFarmId)) {
+      // 1. Farm restriction based on user role and active farm scope
+      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, txn.farm) : (!isPM && userFarmId && txn.farm !== userFarmId)) {
         return false;
       }
       if (filterFarm !== 'ALL' && txn.farm !== filterFarm) {

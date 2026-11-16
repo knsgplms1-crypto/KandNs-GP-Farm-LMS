@@ -10,7 +10,7 @@ import {
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { IslamicHolidayEvent, IslamicHolidayKey, LeaveType } from '../../types';
-import { hasPermission } from '../../utils/permissionUtils';
+import { hasSubModulePermission } from '../../utils/permissionUtils';
 import {
   ISLAMIC_HOLIDAY_KEYS,
   HOLIDAY_KEY_DEFAULTS,
@@ -41,7 +41,12 @@ import {
 
 export const IslamicHolidayEventsSubmodule: React.FC = () => {
   const { userProfile } = useAuth();
-  const canManageIslamicHolidays = hasPermission(userProfile, 'leaves', 'manage_islamic_holidays');
+  const canManageIslamicHolidays = hasSubModulePermission(
+    userProfile,
+    'leaves',
+    'islamic_holidays',
+    'manage_islamic_holidays'
+  );
 
   // Master Data
   const [events, setEvents] = useState<IslamicHolidayEvent[]>([]);

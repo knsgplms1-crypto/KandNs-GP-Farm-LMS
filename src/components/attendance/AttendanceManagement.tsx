@@ -9,12 +9,15 @@ import {
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import {
-  hasPermission,
-  canAccessFarm,
+  hasSubModulePermission,
   hasAllFarmsAccess,
   getUserAssignedFarmIds,
+  getEffectiveFarmScopeIds,
   getAccessibleFarms,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../../utils/farmQueryUtils';
 import {
   Employee,
   FinancialYear,
@@ -72,21 +75,36 @@ let attendanceCache: AttendanceCache | null = null;
 let activeTier2Promise: Promise<void> | null = null;
 
 export const AttendanceManagement: React.FC = () => {
-  const { userProfile } = useAuth();
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
   const effectiveAllFarms = hasAllFarmsAccess(userProfile);
+  const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
   const assignedFarmIds = getUserAssignedFarmIds(userProfile);
   const assignedFarmsKey = assignedFarmIds.join(',');
-  const currentUserKey = `${userProfile?.uid || ''}_${userProfile?.role || ''}_${userProfile?.farmScope || ''}_${assignedFarmsKey}`;
+  const currentUserKey = `${userProfile?.uid || ''}_${userProfile?.role || ''}_${userProfile?.farmScope || ''}_${assignedFarmsKey}_${selectedFarmId}_${userProfile?.permissionVersion || 2}_${farmContextVersion}`;
 
-  // Check if existing cache is fresh and valid for the current user
+  // Check if existing cache is fresh and valid for the current user AND active farm selection
   const hasValidCache = Boolean(
     attendanceCache &&
     attendanceCache.userKey === currentUserKey &&
     Date.now() - attendanceCache.timestamp < CACHE_TTL_MS
   );
 
+  // Granular Submodule Permissions
+  const canViewDashboard = hasSubModulePermission(userProfile, 'attendance', 'attendance_dashboard', 'view');
+  const canViewRecords = hasSubModulePermission(userProfile, 'attendance', 'create_view_attendance', 'view');
+  const canCreate = hasSubModulePermission(userProfile, 'attendance', 'create_view_attendance', 'create');
+  const canEdit = hasSubModulePermission(userProfile, 'attendance', 'create_view_attendance', 'edit');
+  const canFinalize = hasSubModulePermission(userProfile, 'attendance', 'create_view_attendance', 'finalize');
+  const canDelete = hasSubModulePermission(userProfile, 'attendance', 'create_view_attendance', 'delete');
+  const canExport = hasSubModulePermission(userProfile, 'attendance', 'create_view_attendance', 'export');
+  const canManageSettings = hasSubModulePermission(userProfile, 'attendance', 'attendance_settings', 'settings');
+  const canAccessRecordsTab = canViewRecords || canCreate || canEdit || canFinalize || canDelete || canExport;
+  const canView = canViewDashboard || canAccessRecordsTab || canManageSettings;
+
   // Tab State: 1. Attendance Dashboard, 2. Attendance Records, 3. Attendance Settings
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'create_view' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'create_view' | 'settings'>(() =>
+    canViewDashboard ? 'dashboard' : canAccessRecordsTab ? 'create_view' : 'settings'
+  );
 
   // Attendance Calendar Card Colors configuration state
   const [cardColors, setCardColors] = useState<AttendanceCalendarColors>(() =>
@@ -145,15 +163,6 @@ export const AttendanceManagement: React.FC = () => {
   const [isTier2Loading, setIsTier2Loading] = useState<boolean>(() => !(hasValidCache && attendanceCache!.tier2Loaded));
   const [error, setError] = useState<string | null>(null);
 
-  // Permissions
-  const canView = hasPermission(userProfile, 'attendance', 'view');
-  const canCreate = hasPermission(userProfile, 'attendance', 'create');
-  const canEdit = hasPermission(userProfile, 'attendance', 'edit');
-  const canFinalize = hasPermission(userProfile, 'attendance', 'finalize');
-  const canDelete = hasPermission(userProfile, 'attendance', 'delete');
-  const canExport = hasPermission(userProfile, 'attendance', 'export');
-  const canManageSettings = hasPermission(userProfile, 'attendance', 'settings');
-
   // Background loader for Tier 2 data (Leave records, transactions, holiday events, leave types, quota setups)
   const loadTier2Data = async (): Promise<void> => {
     if (activeTier2Promise) {
@@ -163,29 +172,21 @@ export const AttendanceManagement: React.FC = () => {
 
     const promise = (async () => {
       try {
-        const [ltSnap, gazSnap, islSnap, setupSnap, recSnap, txnSnap] = await Promise.all([
-          getDocs(collection(db, 'LeaveTypes')),
-          getDocs(collection(db, 'GazettedHolidayEvents')),
-          getDocs(collection(db, 'IslamicHolidayEvents')),
-          getDocs(collection(db, 'EmployeeQuotaSetups')),
-          getDocs(collection(db, 'LeaveRecords')),
-          getDocs(collection(db, 'LeavesTransactions')),
+        const [ltSnap, gazSnap, islSnap, setupList, rawLeaveRecs, rawTxns] = await Promise.all([
+          getDocs(collection(db, 'LeaveTypes')).catch(() => ({ docs: [] })),
+          getDocs(collection(db, 'GazettedHolidayEvents')).catch(() => ({ docs: [] })),
+          getDocs(collection(db, 'IslamicHolidayEvents')).catch(() => ({ docs: [] })),
+          queryByActiveFarmScope<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId).catch(() => []),
+          queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId).catch(() => []),
+          queryByActiveFarmScope<CombinedLeaveTransaction>('LeavesTransactions', 'farm', userProfile, selectedFarmId).catch(() => []),
         ]);
 
         const ltList = ltSnap.docs.map((d) => d.data() as LeaveType);
         const gazList = gazSnap.docs.map((d) => d.data() as GazettedHolidayEvent);
         const islList = islSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
-        const setupList = setupSnap.docs.map((d) => d.data() as EmployeeQuotaSetup);
 
-        let rList = recSnap.docs.map((d) => d.data() as LeaveRecord);
-        if (!effectiveAllFarms) {
-          rList = rList.filter((r) => canAccessFarm(userProfile, r.farmId));
-        }
-
-        let tList = txnSnap.docs.map((d) => d.data() as CombinedLeaveTransaction);
-        if (!effectiveAllFarms) {
-          tList = tList.filter((t) => canAccessFarm(userProfile, t.farm));
-        }
+        const rList = filterByActiveFarmScope(rawLeaveRecs, userProfile, selectedFarmId, (r) => r.farmId);
+        const tList = filterByActiveFarmScope(rawTxns, userProfile, selectedFarmId, (t) => t.farm);
 
         setLeaveTypes(ltList);
         setHolidayEvents(gazList);
@@ -194,7 +195,7 @@ export const AttendanceManagement: React.FC = () => {
         setLeaveRecords(rList);
         setCombinedTransactions(tList);
 
-        if (attendanceCache) {
+        if (attendanceCache && attendanceCache.userKey === currentUserKey) {
           attendanceCache.leaveTypes = ltList;
           attendanceCache.holidayEvents = gazList;
           attendanceCache.islamicEvents = islList;
@@ -230,36 +231,58 @@ export const AttendanceManagement: React.FC = () => {
 
   // Tier 1 Data Loader (Parallel execution of primary collections)
   const fetchTier1Data = async (forceRefresh = false) => {
-    if (!forceRefresh && hasValidCache) {
+    const cacheValidNow = Boolean(
+      !forceRefresh &&
+      attendanceCache &&
+      attendanceCache.userKey === currentUserKey &&
+      Date.now() - attendanceCache.timestamp < CACHE_TTL_MS
+    );
+
+    if (cacheValidNow && attendanceCache) {
+      setEmployees(attendanceCache.employees);
+      setFarms(attendanceCache.farms);
+      setFinancialYears(attendanceCache.financialYears);
+      setAttendanceRecords(attendanceCache.attendanceRecords);
+      setLoading(false);
       // Re-trigger background Tier 2 if not loaded
-      if (!attendanceCache!.tier2Loaded) {
+      if (!attendanceCache.tier2Loaded) {
         loadTier2Data();
+      } else {
+        setLeaveRecords(attendanceCache.leaveRecords);
+        setCombinedTransactions(attendanceCache.combinedTransactions);
+        setLeaveTypes(attendanceCache.leaveTypes);
+        setHolidayEvents(attendanceCache.holidayEvents);
+        setIslamicEvents(attendanceCache.islamicEvents);
+        setQuotaSetups(attendanceCache.quotaSetups);
       }
       return;
     }
 
+    attendanceCache = null;
+    activeTier2Promise = null;
     setLoading(true);
     setError(null);
 
     try {
       // Execute primary collections and attendance settings queries in parallel
-      const [empSnap, farmSnap, fySnap, attSnap, settingsDoc] = await Promise.all([
-        getDocs(collection(db, 'Employees')),
+      const [rawEmps, farmSnap, fySnap, rawAtt, settingsDoc] = await Promise.all([
+        queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
         getDocs(collection(db, 'Farms')),
         getDocs(collection(db, 'FinancialYears')),
-        getDocs(collection(db, 'AttendanceRecords')),
+        queryByActiveFarmScope<AttendanceRecord>('AttendanceRecords', 'farmId', userProfile, selectedFarmId),
         loadAttendanceSettingsFromDb(),
       ]);
 
       // 1. Employees
-      let eList = empSnap.docs.map((d) => d.data() as Employee);
-      if (!effectiveAllFarms) {
-        eList = eList.filter((e) => canAccessFarm(userProfile, e.farm));
-      }
+      const eList = filterByActiveFarmScope(rawEmps, userProfile, selectedFarmId, (e) => e.farm);
       setEmployees(eList);
 
       // 2. Farms
-      const fList = getAccessibleFarms(userProfile, farmSnap.docs.map((d) => d.data() as Farm));
+      const authFarms = getAccessibleFarms(userProfile, farmSnap.docs.map((d) => d.data() as Farm));
+      const fList =
+        effectiveScope === 'ALL'
+          ? authFarms
+          : authFarms.filter((f) => effectiveScope.some((id) => id.toLowerCase() === f.farmId.toLowerCase()));
       setFarms(fList);
 
       // 3. Financial Years
@@ -267,10 +290,7 @@ export const AttendanceManagement: React.FC = () => {
       setFinancialYears(fyList);
 
       // 4. Attendance Records
-      let aList = attSnap.docs.map((d) => d.data() as AttendanceRecord);
-      if (!effectiveAllFarms) {
-        aList = aList.filter((a) => canAccessFarm(userProfile, a.farmId));
-      }
+      const aList = filterByActiveFarmScope(rawAtt, userProfile, selectedFarmId, (a) => a.farmId);
       setAttendanceRecords(aList);
 
       // 5. Attendance Settings Colors
@@ -285,12 +305,12 @@ export const AttendanceManagement: React.FC = () => {
         farms: fList,
         financialYears: fyList,
         attendanceRecords: aList,
-        leaveRecords: attendanceCache?.leaveRecords || [],
-        combinedTransactions: attendanceCache?.combinedTransactions || [],
-        leaveTypes: attendanceCache?.leaveTypes || [],
-        holidayEvents: attendanceCache?.holidayEvents || [],
-        islamicEvents: attendanceCache?.islamicEvents || [],
-        quotaSetups: attendanceCache?.quotaSetups || [],
+        leaveRecords: [],
+        combinedTransactions: [],
+        leaveTypes: [],
+        holidayEvents: [],
+        islamicEvents: [],
+        quotaSetups: [],
         tier2Loaded: false,
         calendarCardColors: loadedColors,
       };
@@ -308,14 +328,22 @@ export const AttendanceManagement: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!userProfile || !canView) {
+      setLoading(false);
+      return;
+    }
     fetchTier1Data();
-  }, [userProfile?.uid, userProfile?.role, userProfile?.farmScope, assignedFarmsKey]);
+  }, [currentUserKey, canView]);
 
   useEffect(() => {
-    if (activeTab === 'settings' && !canManageSettings) {
-      setActiveTab('dashboard');
+    if (activeTab === 'dashboard' && !canViewDashboard) {
+      setActiveTab(canAccessRecordsTab ? 'create_view' : 'settings');
+    } else if (activeTab === 'create_view' && !canAccessRecordsTab) {
+      setActiveTab(canViewDashboard ? 'dashboard' : 'settings');
+    } else if (activeTab === 'settings' && !canManageSettings) {
+      setActiveTab(canViewDashboard ? 'dashboard' : 'create_view');
     }
-  }, [activeTab, canManageSettings]);
+  }, [activeTab, canViewDashboard, canAccessRecordsTab, canManageSettings]);
 
   // Current Financial Year ID determined dynamically from current date (1 July - 30 June)
   const currentFYId = useMemo(() => {
@@ -325,8 +353,8 @@ export const AttendanceManagement: React.FC = () => {
   // Persistence handler for Attendance Record
   const handleSaveAttendanceRecord = async (record: AttendanceRecord) => {
     const isExisting = attendanceRecords.some((r) => r.id === record.id);
-    if (!canAccessFarm(userProfile, record.farmId)) {
-      throw new Error('Permission Denied: You cannot modify attendance records outside your assigned farm(s).');
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, record.farmId)) {
+      throw new Error('Permission Denied: You cannot modify attendance records outside your active farm scope.');
     }
     if (isExisting) {
       if (!canEdit && !canFinalize) {
@@ -358,8 +386,8 @@ export const AttendanceManagement: React.FC = () => {
     if (!canDelete) {
       throw new Error('Permission Denied: You do not have permission to delete attendance records.');
     }
-    if (targetRecord && !canAccessFarm(userProfile, targetRecord.farmId)) {
-      throw new Error('Permission Denied: You cannot delete attendance records outside your assigned farm(s).');
+    if (targetRecord && !isInActiveFarmScope(userProfile, selectedFarmId, targetRecord.farmId)) {
+      throw new Error('Permission Denied: You cannot delete attendance records outside your active farm scope.');
     }
 
     const docRef = doc(db, 'AttendanceRecords', recordId);
@@ -432,31 +460,35 @@ export const AttendanceManagement: React.FC = () => {
       <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Navigation Tabs */}
         <div className="flex items-center gap-1.5 overflow-x-auto p-1 bg-slate-100 rounded-xl">
-          <button
-            type="button"
-            onClick={() => setActiveTab('dashboard')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-              activeTab === 'dashboard'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <LayoutDashboard className="w-4 h-4" />
-            <span>Attendance Dashboard</span>
-          </button>
+          {canViewDashboard && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+                activeTab === 'dashboard'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <LayoutDashboard className="w-4 h-4" />
+              <span>Attendance Dashboard</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('create_view')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-              activeTab === 'create_view'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Attendance Records</span>
-          </button>
+          {canAccessRecordsTab && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('create_view')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+                activeTab === 'create_view'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Attendance Records</span>
+            </button>
+          )}
 
           {canManageSettings && (
             <button
@@ -496,21 +528,21 @@ export const AttendanceManagement: React.FC = () => {
       )}
 
       {/* TAB 1: ATTENDANCE DASHBOARD */}
-      {activeTab === 'dashboard' && (
+      {activeTab === 'dashboard' && canViewDashboard && (
         <AttendanceDashboard
           employees={employees}
           financialYears={financialYears}
           attendanceRecords={attendanceRecords}
           currentFYId={currentFYId}
           canCreate={canCreate}
-          isAllFarms={effectiveAllFarms}
+          isAllFarms={effectiveScope === 'ALL'}
           onNavigateToTab={handleDashboardNavigate}
           onOpenCreateWizard={handleOpenCreateWizard}
         />
       )}
 
       {/* TAB 2: ATTENDANCE RECORDS (Code-split with fallback) */}
-      {activeTab === 'create_view' && (
+      {activeTab === 'create_view' && canAccessRecordsTab && (
         <Suspense
           fallback={
             <div className="flex flex-col items-center justify-center min-h-[350px] space-y-3 text-slate-500">

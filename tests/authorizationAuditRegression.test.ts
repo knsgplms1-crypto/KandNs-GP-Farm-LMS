@@ -2,10 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import {
   hasPermission,
-  hasAnyModulePermission,
-  hasAllFarmsAccess,
+  hasSubModulePermission,
   canAccessFarm,
-  resolveEffectivePermissions,
+  sanitizePermissionsForPersistence,
   getDefaultRolePermissions,
 } from '../src/utils/permissionUtils';
 import { syncAuthoritativeFirestoreLeaveData } from '../src/utils/leaveCalculations';
@@ -80,14 +79,13 @@ function createMockWriteBatch() {
 
 function runSuite() {
   const repoRoot = process.cwd();
-  console.log('=== PHASE 4 & 5: AUTHORIZATION AUDIT REGRESSION & PRODUCTION SAFETY SUITE ===\n');
+  console.log('=== AUTHORIZATION AUDIT REGRESSION & PRODUCTION SAFETY SUITE (v2) ===\n');
 
   // -------------------------------------------------------------------------
-  // 1. Role-wise Matrix & Live Grant/Revoke Enforcement (Assign Leave, Quota Setup, Leave Closure, Attendance)
+  // 1. Role-wise Matrix & Live Grant/Revoke Enforcement (Default Deny + Submodule Scope)
   // -------------------------------------------------------------------------
-  console.log('--- 1. Role-Wise Matrix, Null Profile Fail-Closed & Farm Scope Isolation ---');
+  console.log('--- 1. Role-Wise Matrix, Null Profile Fail-Closed & Submodule Isolation ---');
 
-  // Null userProfile must fail closed everywhere
   assert(hasPermission(null, 'leaves', 'assign') === false, 'Fail-closed: null user denied leaves.assign');
   assert(hasPermission(null, 'leaves', 'close') === false, 'Fail-closed: null user denied leaves.close');
   assert(hasPermission(null, 'leaves', 'edit') === false, 'Fail-closed: null user denied leaves.edit');
@@ -104,7 +102,7 @@ function runSuite() {
     email: 'pm.test@knsgp.com',
     role: 'Production Manager',
     farmScope: 'ALL',
-    assignedFarmId: '',
+    assignedFarmId: 'ALL',
     assignedFarmIds: [],
     accountStatus: 'Active',
     createdDate: '2026-01-01T00:00:00.000Z',
@@ -120,10 +118,30 @@ function runSuite() {
     assignedFarmId: 'GP-01',
     assignedFarmIds: ['GP-01'],
     accountStatus: 'Active',
+    permissionVersion: 2,
     permissions: {
-      ...getDefaultRolePermissions('Administrator'),
-      quotas: { view: true, setup: false, adjust: true, carry_forward: false, manage_fy: false },
-      leaves: { view: true, assign: true, edit: false, extend: true, close: true, delete: false, manage_islamic_holidays: false, manage_monthly_off: false },
+      quotas: {
+        actions: { view: true, setup: false, adjust: true, carry_forward: false, manage_fy: false },
+        subModules: {
+          quota_dashboard: { view: true },
+          employee_quota_setup: { view: true, setup: false, adjust: true },
+          carry_forward: { view: false, carry_forward: false },
+          financial_years: { view: false, manage_fy: false },
+        },
+      },
+      leaves: {
+        actions: { view: true, assign: true, edit: false, extend: true, close: true, delete: false, manage_islamic_holidays: false, manage_monthly_off: false },
+        subModules: {
+          duty_status: { view: true },
+          assign_leave: { assign: true },
+          leave_balances: { view: true },
+          active_leaves: { view: true, edit: false, extend: true, close: true, delete: false },
+          leave_transactions: { view: true, close: true, delete: false },
+          leave_closure: { close: true },
+          islamic_holidays: { manage_islamic_holidays: false },
+          monthly_off_config: { manage_monthly_off: false },
+        },
+      },
     },
     createdDate: '2026-01-01T00:00:00.000Z',
   };
@@ -138,9 +156,30 @@ function runSuite() {
     assignedFarmId: 'GP-02',
     assignedFarmIds: ['GP-02'],
     accountStatus: 'Active',
+    permissionVersion: 2,
     permissions: {
-      leaves: { assign: true, close: true, edit: true, manage_monthly_off: true },
-      quotas: { setup: true },
+      leaves: {
+        actions: { assign: true, close: true, edit: true, manage_monthly_off: true },
+        subModules: {
+          duty_status: { view: false },
+          assign_leave: { assign: true },
+          leave_balances: { view: false },
+          active_leaves: { view: false, edit: true, extend: false, close: true, delete: false },
+          leave_transactions: { view: false, close: true, delete: false },
+          leave_closure: { close: true },
+          islamic_holidays: { manage_islamic_holidays: false },
+          monthly_off_config: { manage_monthly_off: true },
+        },
+      },
+      quotas: {
+        actions: { setup: true },
+        subModules: {
+          quota_dashboard: { view: false },
+          employee_quota_setup: { view: false, setup: true, adjust: false },
+          carry_forward: { view: false, carry_forward: false },
+          financial_years: { view: false, manage_fy: false },
+        },
+      },
     },
     createdDate: '2026-01-01T00:00:00.000Z',
   };
@@ -155,48 +194,75 @@ function runSuite() {
     assignedFarmId: 'GP-01',
     assignedFarmIds: ['GP-01'],
     accountStatus: 'Active',
+    permissionVersion: 2,
     permissions: {
-      quotas: { setup: true },
-      leaves: { close: false },
+      quotas: {
+        actions: { setup: true },
+        subModules: {
+          quota_dashboard: { view: false },
+          employee_quota_setup: { view: true, setup: true, adjust: false },
+          carry_forward: { view: false, carry_forward: false },
+          financial_years: { view: false, manage_fy: false },
+        },
+      },
+      leaves: {
+        actions: { assign: true, close: false },
+        subModules: {
+          duty_status: { view: false },
+          assign_leave: { assign: true },
+          leave_balances: { view: false },
+          active_leaves: { view: false, edit: false, extend: false, close: false, delete: false },
+          leave_transactions: { view: false, close: false, delete: false },
+          leave_closure: { close: false },
+          islamic_holidays: { manage_islamic_holidays: false },
+          monthly_off_config: { manage_monthly_off: false },
+        },
+      },
     },
     createdDate: '2026-01-01T00:00:00.000Z',
   };
 
   // Production Manager
   assert(hasPermission(pm, 'user_management', 'manage_permissions') === true, 'PM holds user_management.manage_permissions');
-  assert(hasPermission(pm, 'leaves', 'assign', { farmId: 'GP-03' }) === true, 'PM holds leaves.assign across all farms');
+  assert(hasSubModulePermission(pm, 'leaves', 'assign_leave', 'assign', { farmId: 'GP-03' }) === true, 'PM holds leaves.assign across all farms');
 
-  // Selected-Farm Administrator with revoked quotas.setup and leaves.edit
-  assert(hasPermission(adminSelected, 'leaves', 'assign', { farmId: 'GP-01' }) === true, 'Admin Selected allowed leaves.assign on GP-01');
-  assert(hasPermission(adminSelected, 'leaves', 'assign', { farmId: 'gp-01' }) === true, 'Admin Selected allowed leaves.assign on case-insensitive gp-01');
-  assert(hasPermission(adminSelected, 'leaves', 'assign', { farmId: 'GP-02' }) === false, 'Admin Selected denied leaves.assign on unassigned GP-02');
-  assert(hasPermission(adminSelected, 'quotas', 'setup', { farmId: 'GP-01' }) === false, 'Admin Selected denied revoked quotas.setup on GP-01');
-  assert(hasPermission(adminSelected, 'leaves', 'edit', { farmId: 'GP-01' }) === false, 'Admin Selected denied revoked leaves.edit on GP-01');
-  assert(hasPermission(adminSelected, 'leaves', 'close', { farmId: 'GP-01' }) === true, 'Admin Selected allowed leaves.close on GP-01');
+  // Selected-Farm Administrator
+  assert(hasSubModulePermission(adminSelected, 'leaves', 'assign_leave', 'assign', { farmId: 'GP-01' }) === true, 'Admin Selected allowed leaves.assign on GP-01');
+  assert(hasSubModulePermission(adminSelected, 'leaves', 'assign_leave', 'assign', { farmId: 'gp-01' }) === true, 'Admin Selected allowed leaves.assign on case-insensitive gp-01');
+  assert(hasSubModulePermission(adminSelected, 'leaves', 'assign_leave', 'assign', { farmId: 'GP-02' }) === false, 'Admin Selected denied leaves.assign on unassigned GP-02');
+  assert(hasSubModulePermission(adminSelected, 'quotas', 'employee_quota_setup', 'setup', { farmId: 'GP-01' }) === false, 'Admin Selected denied revoked quotas.setup');
+  assert(hasSubModulePermission(adminSelected, 'leaves', 'active_leaves', 'edit', { farmId: 'GP-01' }) === false, 'Admin Selected denied revoked leaves.edit');
+  assert(hasSubModulePermission(adminSelected, 'leaves', 'leave_closure', 'close', { farmId: 'GP-01' }) === true, 'Admin Selected allowed leaves.close on GP-01');
 
-  // Farm Manager with granted manage_monthly_off on GP-02
-  assert(hasPermission(farmMgr, 'leaves', 'manage_monthly_off') === true, 'Farm Manager granted leaves.manage_monthly_off succeeds');
-  assert(hasPermission(farmMgr, 'leaves', 'close', { farmId: 'GP-02' }) === true, 'Farm Manager allowed leaves.close on GP-02');
-  assert(hasPermission(farmMgr, 'leaves', 'close', { farmId: 'GP-01' }) === false, 'Farm Manager denied leaves.close on GP-01');
-  assert(hasPermission(farmMgr, 'quotas', 'setup', { farmId: 'GP-02' }) === true, 'Farm Manager allowed quotas.setup on GP-02');
-  assert(hasPermission(farmMgr, 'quotas', 'setup', { farmId: 'GP-03' }) === false, 'Farm Manager denied quotas.setup on GP-03');
+  // Farm Manager
+  assert(hasSubModulePermission(farmMgr, 'leaves', 'monthly_off_config', 'manage_monthly_off') === true, 'FM granted monthly_off_config works');
+  assert(hasSubModulePermission(farmMgr, 'leaves', 'leave_closure', 'close', { farmId: 'GP-02' }) === true, 'FM allowed leave_closure on GP-02');
+  assert(hasSubModulePermission(farmMgr, 'leaves', 'leave_closure', 'close', { farmId: 'GP-01' }) === false, 'FM denied leave_closure on GP-01');
+  assert(hasSubModulePermission(farmMgr, 'quotas', 'employee_quota_setup', 'setup', { farmId: 'GP-02' }) === true, 'FM allowed quotas.setup on GP-02');
+  assert(hasSubModulePermission(farmMgr, 'quotas', 'employee_quota_setup', 'setup', { farmId: 'GP-03' }) === false, 'FM denied quotas.setup on GP-03');
 
-  // Office Clerk with granted quotas.setup and revoked leaves.close on GP-01
-  assert(hasPermission(clerk, 'quotas', 'setup', { farmId: 'GP-01' }) === true, 'Office Clerk granted quotas.setup succeeds on GP-01');
-  assert(hasPermission(clerk, 'quotas', 'setup', { farmId: 'GP-02' }) === false, 'Office Clerk granted quotas.setup denied on GP-02');
-  assert(hasPermission(clerk, 'leaves', 'close', { farmId: 'GP-01' }) === false, 'Office Clerk revoked leaves.close denied immediately');
-  assert(hasPermission(clerk, 'leaves', 'assign', { farmId: 'GP-01' }) === true, 'Office Clerk baseline leaves.assign succeeds on GP-01');
+  // Office Clerk
+  assert(hasSubModulePermission(clerk, 'quotas', 'employee_quota_setup', 'setup', { farmId: 'GP-01' }) === true, 'Clerk granted quotas.setup works on GP-01');
+  assert(hasSubModulePermission(clerk, 'quotas', 'employee_quota_setup', 'setup', { farmId: 'GP-02' }) === false, 'Clerk quotas.setup denied on GP-02');
+  assert(hasSubModulePermission(clerk, 'leaves', 'leave_closure', 'close', { farmId: 'GP-01' }) === false, 'Clerk revoked leaves.close denied');
+  assert(hasSubModulePermission(clerk, 'leaves', 'assign_leave', 'assign', { farmId: 'GP-01' }) === true, 'Clerk explicitly granted leaves.assign works on GP-01');
 
   // Live Permission Grant/Revoke transition without role change
   const updatedClerk: UserProfile = {
     ...clerk,
-    permissions: {
-      quotas: { setup: false },
-      leaves: { close: true },
-    },
+    permissions: sanitizePermissionsForPersistence(
+      {
+        quotas: { subModules: { employee_quota_setup: { view: true, setup: false, adjust: false } } },
+        leaves: { subModules: { leave_closure: { close: true } } },
+      },
+      'Office Clerk'
+    ),
   };
-  assert(hasPermission(updatedClerk, 'quotas', 'setup', { farmId: 'GP-01' }) === false, 'Live revoke: Office Clerk quotas.setup immediately denied');
-  assert(hasPermission(updatedClerk, 'leaves', 'close', { farmId: 'GP-01' }) === true, 'Live grant: Office Clerk leaves.close immediately granted');
+  assert(hasSubModulePermission(updatedClerk, 'quotas', 'employee_quota_setup', 'setup', { farmId: 'GP-01' }) === false, 'Live revoke: Clerk quotas.setup immediately denied');
+  assert(hasSubModulePermission(updatedClerk, 'leaves', 'leave_closure', 'close', { farmId: 'GP-01' }) === true, 'Live grant: Clerk leaves.close immediately granted');
+
+  // Ensure default PM baseline resolves all true
+  assert(getDefaultRolePermissions('Production Manager').employees.view === true, 'PM default matrix enabled');
 
   // -------------------------------------------------------------------------
   // 2. RC-02 Verification: syncAuthoritativeFirestoreLeaveData non-empty farmId
@@ -205,7 +271,6 @@ function runSuite() {
   const empGP02 = makeEmployee('EMP-TEST-1', 'GP-02');
   const ltAL = makeLeaveType('LT-001', 'AL', 37);
 
-  // Case A: employee object provided (Leave Closure / Edit / Assign flow)
   const { batch: batchA, writes: writesA } = createMockWriteBatch();
   syncAuthoritativeFirestoreLeaveData({
     batch: batchA,
@@ -222,10 +287,8 @@ function runSuite() {
     userName: 'Test Admin',
   });
   const eqWritesA = writesA.filter((w) => w.path.startsWith('EmployeeQuotas/'));
-  assert(eqWritesA.length === 1, 'syncAuthoritativeFirestoreLeaveData writes EmployeeQuotas doc when employee provided');
-  assert(eqWritesA[0].data.farmId === 'GP-02', 'EmployeeQuotas write carries employee farmId GP-02 instead of empty string');
+  assert(eqWritesA.length === 1 && eqWritesA[0].data.farmId === 'GP-02', 'EmployeeQuotas write carries employee farmId GP-02');
 
-  // Case B: explicit farmId fallback provided without full employee object
   const { batch: batchB, writes: writesB } = createMockWriteBatch();
   syncAuthoritativeFirestoreLeaveData({
     batch: batchB,
@@ -242,41 +305,39 @@ function runSuite() {
     userName: 'Test Clerk',
   });
   const eqWritesB = writesB.filter((w) => w.path.startsWith('EmployeeQuotas/'));
-  assert(eqWritesB.length === 1 && eqWritesB[0].data.farmId === 'GP-01', 'EmployeeQuotas write carries explicit fallback farmId GP-01');
+  assert(eqWritesB.length === 1 && eqWritesB[0].data.farmId === 'GP-01', 'EmployeeQuotas write carries fallback farmId GP-01');
 
-  // Verify LeaveReturnClosureSubmodule, EditLeaveModal, DeleteLeaveModal, AssignLeaveWizard pass employee/farmId
   const closureSrc = fs.readFileSync(path.join(repoRoot, 'src/components/leave/LeaveReturnClosureSubmodule.tsx'), 'utf8');
   assert(closureSrc.includes('employee: targetEmployeeObj'), 'LeaveReturnClosureSubmodule passes fetched employee to syncAuthoritativeFirestoreLeaveData');
-  assert(closureSrc.includes('farmId: targetEmployeeObj?.farm || authRecord.farmId || targetRecord.farmId'), 'LeaveReturnClosureSubmodule passes farmId fallback to syncAuthoritativeFirestoreLeaveData');
-  assert(closureSrc.includes('encashmentRecords:'), 'LeaveReturnClosureSubmodule passes encashmentRecords to syncAuthoritativeFirestoreLeaveData');
+  assert(closureSrc.includes('farmId: targetEmployeeObj?.farm || authRecord.farmId || targetRecord.farmId'), 'LeaveReturnClosureSubmodule passes farmId fallback');
+  assert(closureSrc.includes('encashmentRecords:'), 'LeaveReturnClosureSubmodule passes encashmentRecords');
 
   const editModalSrc = fs.readFileSync(path.join(repoRoot, 'src/components/leave/modals/EditLeaveModal.tsx'), 'utf8');
-  assert(editModalSrc.includes('employee: employeeData || undefined'), 'EditLeaveModal passes fetched employee to syncAuthoritativeFirestoreLeaveData');
-  assert(editModalSrc.includes('farmId: employeeData?.farm || targetFarmId'), 'EditLeaveModal passes farmId fallback to syncAuthoritativeFirestoreLeaveData');
-  assert(editModalSrc.includes("collection(db, 'LeaveExtensions')"), 'EditLeaveModal fetches LeaveExtensions for accurate sync');
+  assert(editModalSrc.includes('employee: employeeData || undefined'), 'EditLeaveModal passes fetched employee');
+  assert(editModalSrc.includes('farmId: employeeData?.farm || targetFarmId'), 'EditLeaveModal passes farmId fallback');
+  assert(editModalSrc.includes("collection(db, 'LeaveExtensions')"), 'EditLeaveModal fetches LeaveExtensions');
 
   const deleteModalSrc = fs.readFileSync(path.join(repoRoot, 'src/components/leave/modals/DeleteLeaveModal.tsx'), 'utf8');
-  assert(deleteModalSrc.includes('farmId: empData?.farm || targetFarmId'), 'DeleteLeaveModal passes farmId fallback to syncAuthoritativeFirestoreLeaveData');
+  assert(deleteModalSrc.includes('farmId: empData?.farm || targetFarmId'), 'DeleteLeaveModal passes farmId fallback');
 
   // -------------------------------------------------------------------------
-  // 3. RC-01 & Phase 4 Direct Database Security Rules Matrix Verification
+  // 3. Direct Database Security Rules Matrix Verification (Strict Default Deny v2)
   // -------------------------------------------------------------------------
-  console.log('\n--- 3. RC-01 & Direct Write Rejection Matrix (firestore.rules & firebase.json) ---');
+  console.log('\n--- 3. Hardened Firestore Security Rules Verification ---');
   const firebaseJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'firebase.json'), 'utf8'));
   assert(firebaseJson?.firestore?.rules === 'firestore.rules', 'firebase.json explicitly maps firestore.rules');
 
   const rulesSrc = fs.readFileSync(path.join(repoRoot, 'firestore.rules'), 'utf8');
-
-  // Security negatives: ensure NO open rules exist
   assert(!/allow\s+read\s*,\s*write\s*:\s*if\s+true\b/.test(rulesSrc), 'No blanket allow read, write: if true');
   assert(!/allow\s+write\s*:\s*if\s+true\b/.test(rulesSrc), 'No blanket allow write: if true');
   assert(!/allow\s+write\s*:\s*if\s+isAuthenticated\(\)\s*;/.test(rulesSrc), 'No blanket allow write: if isAuthenticated()');
+  assert(!rulesSrc.includes('function roleDefault'), 'No roleDefault permissive fallback in firestore.rules');
+  const operationalSection = rulesSrc.slice(rulesSrc.indexOf('match /Employees/{employeeDocId}'));
+  assert(!/allow\s+read\s*:\s*if\s+isActiveUser\(\)\s*;/.test(operationalSection), 'No blanket allow read: if isActiveUser() across operational collections in firestore.rules');
 
-  // Helper safety guards against null Users doc, null fields, and case-sensitivity
-  assert(rulesSrc.includes('exists(userDocPath())\n        ? getUserData()'), 'getRole() guards getUserData() with exists(userDocPath())');
   assert(
-    rulesSrc.includes("function isProductionManager()") &&
-      rulesSrc.includes("exists(userDocPath()) &&") &&
+    rulesSrc.includes('function isProductionManager()') &&
+      rulesSrc.includes('exists(userDocPath()) &&') &&
       rulesSrc.includes("getUserData().get('role', '') == 'Production Manager'"),
     'isProductionManager() guards getUserData() with exists(userDocPath())'
   );
@@ -285,14 +346,14 @@ function runSuite() {
       rulesSrc.includes("getUserData().get('assignedFarmId', '').lower() == farmId.lower()"),
     'isAssignedFarm safely checks string type and compares assignedFarmId case-insensitively'
   );
-  assert(rulesSrc.includes('function docFarmId(data)'), 'firestore.rules defines null-safe docFarmId(data) helper');
-  assert(rulesSrc.includes('function existingEmpRefFarmAllowed(data)'), 'firestore.rules defines existingEmpRefFarmAllowed(data) for legacy/transferred employee docs');
+  assert(rulesSrc.includes('function docFarmId(data)'), 'firestore.rules defines null-safe docFarmId(data)');
+  assert(rulesSrc.includes('function existingEmpRefFarmAllowed(data)'), 'firestore.rules defines existingEmpRefFarmAllowed(data)');
+  assert(rulesSrc.includes('function hasSubModulePerm(mod, sub, act)'), 'firestore.rules defines hasSubModulePerm(mod, sub, act)');
 
   const assignWizardSrc = fs.readFileSync(path.join(repoRoot, 'src/components/leave/AssignLeaveWizard.tsx'), 'utf8');
   assert(assignWizardSrc.includes('targetEmpFarm') && assignWizardSrc.includes('empDocId'), 'AssignLeaveWizard resolves farmId and employee docId fallbacks');
-  assert(assignWizardSrc.includes('logFirestoreError('), 'AssignLeaveWizard logs structured Firestore error details on permission failures');
+  assert(assignWizardSrc.includes('logFirestoreError('), 'AssignLeaveWizard logs structured Firestore error details');
 
-  // Verify every operational collection enforces isActiveUser() + module perm + farm check
   const requiredProtectedCollections = [
     'Employees',
     'LeaveBalances',
@@ -314,42 +375,48 @@ function runSuite() {
     assert(regex.test(rulesSrc), `Collection ${colName} enforces isActiveUser()`);
   }
 
-  // Verify LeaveForfeitures delete supports leaves.assign & leaves.edit (matching AssignLeaveWizard Unforfeit)
   assert(
-    /match \/LeaveForfeitures\/\{forfeitId\}[\s\S]*?allow delete:[\s\S]*?hasModulePerm\('leaves', 'assign'/.test(rulesSrc),
-    'LeaveForfeitures delete allows authorized leaves.assign users within farm scope'
+    /match \/LeaveForfeitures\/\{forfeitId\}[\s\S]*?allow delete:[\s\S]*?hasSubModulePerm\('leaves', 'assign_leave', 'assign'\)/.test(rulesSrc),
+    'LeaveForfeitures delete allows authorized leaves.assign_leave.assign users within farm scope'
   );
 
   // -------------------------------------------------------------------------
-  // 4. RC-03, RC-04, RC-05, RC-06 Live Sync, DocID, Cache & Fail-Closed UI Checks
+  // 4. Live Sync, DocID, Cache Scoping, Unscoped-Scan Removal & Fail-Closed UI Checks
   // -------------------------------------------------------------------------
-  console.log('\n--- 4. RC-03..RC-06: Live Sync, DocId, Cache Scoping & Fail-Closed UI Parity ---');
+  console.log('\n--- 4. Live Sync, DocId, Active-Farm Cache Scoping & Fail-Closed UI Parity ---');
 
   const authCtxSrc = fs.readFileSync(path.join(repoRoot, 'src/context/AuthContext.tsx'), 'utf8');
   assert(authCtxSrc.includes('onSnapshot('), 'AuthContext subscribes to real-time onSnapshot on Users/{uid}');
-  assert(authCtxSrc.includes('/api/admin/reconcile-self'), 'AuthContext invokes server /api/admin/reconcile-self when UID doc is missing');
-  assert(!authCtxSrc.includes('await setDoc(doc(db, \'Users\', uid), migratedProfile)'), 'AuthContext no longer calls unauthorized client setDoc for non-PM migration');
-  assert(authCtxSrc.includes('canBootSettings') && authCtxSrc.includes('canBootFarms'), 'AuthContext guards bootstrapMasterDataIfMissing writes by permission');
+  assert(authCtxSrc.includes('/api/admin/reconcile-self'), 'AuthContext invokes server /api/admin/reconcile-self');
+  assert(!authCtxSrc.includes("await setDoc(doc(db, 'Users', uid), migratedProfile)"), 'AuthContext never executes unauthorized client setDoc for non-PM migration');
+  assert(authCtxSrc.includes('canBootSettings') && authCtxSrc.includes('canBootFarms'), 'AuthContext guards bootstrap writes by permission');
+  assert(authCtxSrc.includes('selectedFarmId') && authCtxSrc.includes('farmContextVersion'), 'AuthContext exposes active farm switcher state');
 
   const userMgmtSrc = fs.readFileSync(path.join(repoRoot, 'src/components/UserManagement.tsx'), 'utf8');
-  assert(userMgmtSrc.includes('docId: d.id'), 'UserManagement stores actual Firestore document ID (docId)');
-  assert(userMgmtSrc.includes('targetDocId'), 'UserManagement targets targetDocId on profile/permissions/status/delete operations');
+  assert(userMgmtSrc.includes('docId: d.id'), 'UserManagement stores actual Firestore document ID');
+  assert(userMgmtSrc.includes('targetDocId'), 'UserManagement targets targetDocId on user updates/deletes');
 
   const quotaMgmtSrc = fs.readFileSync(path.join(repoRoot, 'src/components/QuotaManagement.tsx'), 'utf8');
-  assert(quotaMgmtSrc.includes('userKey: currentUserKey') && quotaMgmtSrc.includes('staticMasterCache.userKey === currentUserKey'), 'QuotaManagement scopes staticMasterCache by user UID/role/farmScope');
+  assert(quotaMgmtSrc.includes('userKey: currentUserKey') && quotaMgmtSrc.includes('staticMasterCache.userKey === currentUserKey'), 'QuotaManagement scopes cache by user & selectedFarmId');
   assert(quotaMgmtSrc.includes('if (canManageFY)'), 'QuotaManagement guards FinancialYears auto-seeding behind canManageFY');
 
   const leaveTypesSrc = fs.readFileSync(path.join(repoRoot, 'src/components/LeaveTypesModule.tsx'), 'utf8');
-  assert(leaveTypesSrc.includes('if (canManageLeaveTypes && ops.length > 0)'), 'LeaveTypesModule guards seeding writes behind canManageLeaveTypes');
-  assert(leaveTypesSrc.includes('if (canManageLeaveTypes && migrationOps.length > 0)'), 'LeaveTypesModule guards migration writes behind canManageLeaveTypes');
+  assert(leaveTypesSrc.includes('if (canManageLeaveTypes && ops.length > 0)'), 'LeaveTypesModule guards seeding writes');
+  assert(leaveTypesSrc.includes('if (canManageLeaveTypes && migrationOps.length > 0)'), 'LeaveTypesModule guards migration writes');
 
   const empMgmtSrc = fs.readFileSync(path.join(repoRoot, 'src/components/EmployeeManagement.tsx'), 'utf8');
-  assert(empMgmtSrc.includes('if (canEditEmployee && pendingMigrationUpdates.length > 0)'), 'EmployeeManagement guards migration updateDoc behind canEditEmployee & canAccessFarm');
+  assert(
+    empMgmtSrc.includes('if (canEditEmployee && pendingMigrationUpdates.length > 0)') &&
+      empMgmtSrc.includes('isInActiveFarmScope(userProfile, selectedFarmId, m.farm)'),
+    'EmployeeManagement guards migration updateDoc behind canEditEmployee & isInActiveFarmScope'
+  );
 
   const monthlyOffSrc = fs.readFileSync(path.join(repoRoot, 'src/components/leave/MonthlyOffConfigurationSubmodule.tsx'), 'utf8');
-  assert(!monthlyOffSrc.includes("hasPermission(userProfile, 'designations', 'manage')"), 'MonthlyOffConfigurationSubmodule no longer grants write UI via unrelated designations.manage');
+  assert(!monthlyOffSrc.includes("hasPermission(userProfile, 'designations', 'manage')"), 'MonthlyOffConfigurationSubmodule does not grant write via designations.manage');
 
-  // Check zero fail-open `: true` / `: !isGuest` / `: isPM` defaults remain in audited modules
+  const loginSrc = fs.readFileSync(path.join(repoRoot, 'src/components/LoginPage.tsx'), 'utf8');
+  assert(!loginSrc.includes('getDocs(usersRef)'), 'LoginPage no longer performs unscoped getDocs(usersRef) scan on Users collection');
+
   const failOpenChecks = [
     { file: 'src/components/leave/AssignLeaveWizard.tsx', forbidden: ': true;' },
     { file: 'src/components/leave/LeaveReturnClosureSubmodule.tsx', forbidden: ': !isGuest;' },
@@ -367,7 +434,8 @@ function runSuite() {
   }
 
   const serverSrc = fs.readFileSync(path.join(repoRoot, 'server.ts'), 'utf8');
-  assert(serverSrc.includes("'/api/admin/reconcile-self'"), 'server.ts registers /api/admin/reconcile-self endpoint');
+  assert(serverSrc.includes("'/api/admin/reconcile-self'"), 'server.ts registers /api/admin/reconcile-self');
+  assert(serverSrc.includes('sanitizePermissionsForPersistence') || fs.readFileSync(path.join(repoRoot, 'server/adminService.ts'), 'utf8').includes('permissionVersion'), 'Backend enforces permissionVersion & strict permission sanitization');
 
   console.log(`\n================================================================`);
   console.log(`ALL ${passed}/${total} AUTHORIZATION AUDIT REGRESSION & SAFETY CHECKS PASSED!`);

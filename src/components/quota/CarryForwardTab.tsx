@@ -1,7 +1,11 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { hasPermission, canAccessFarm, hasAllFarmsAccess } from '../../utils/permissionUtils';
+import {
+  hasSubModulePermission,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+} from '../../utils/permissionUtils';
 import {
   Employee,
   LeaveType,
@@ -120,9 +124,10 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   onRefreshData,
   onUpdateCarryForward,
 }) => {
-  const { userProfile } = useAuth();
-  const canProcessCarryForward = hasPermission(userProfile, 'quotas', 'carry_forward');
-  const effectiveAllFarms = hasAllFarmsAccess(userProfile);
+  const { userProfile, selectedFarmId } = useAuth();
+  const canProcessCarryForward = hasSubModulePermission(userProfile, 'quotas', 'carry_forward', 'carry_forward');
+  const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
+  const effectiveAllFarms = effectiveScope === 'ALL';
 
   // Wizard steps: 1: Select FYs & Employees, 2: Review Amounts, 3: Summary & Confirm, 4: History View
   const [activeView, setActiveView] = useState<'wizard' | 'history'>(canProcessCarryForward ? 'wizard' : 'history');
@@ -207,13 +212,24 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   // 1. Positive Source Annual Leave Balance (strictly > 0).
   // 2. Minimum Service of 365 Days (serviceDays >= 365 up to actual current date).
   // 3. No Previous Carry Forward Processing for the selected Source and Target FY combination (status === 'Completed').
+  useEffect(() => {
+    setSelectedEmpId('');
+    setSelectedRecordIds([]);
+    setCarryForwardAmounts({});
+    setWizardStep(1);
+  }, [selectedFarmId]);
+
   const availableEmployees = useMemo(() => {
     return employees
       .filter((emp) => {
         if ((emp.employmentStatus as string) === 'Inactive' || emp.employeeStatus === 'Inactive') return false;
         const payroll = (emp.payrollStatus || '').trim().toLowerCase();
         if (payroll === 'daily wager' || payroll === 'dailywager') return false;
-        if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
+        if (
+          userProfile
+            ? !isInActiveFarmScope(userProfile, selectedFarmId, emp.farm)
+            : !isPM && userFarmId && emp.farm !== userFarmId
+        ) {
           return false;
         }
         return isEmployeeEligibleForAnnualLeaveCarryForward({
@@ -228,15 +244,35 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         });
       })
       .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
-  }, [employees, userProfile, isPM, userFarmId, sourceFYId, targetFYId, leaveTypes, carryForwardRecords, quotas, quotaSetups, leaveRecords]);
+  }, [
+    employees,
+    userProfile,
+    selectedFarmId,
+    isPM,
+    userFarmId,
+    sourceFYId,
+    targetFYId,
+    leaveTypes,
+    carryForwardRecords,
+    quotas,
+    quotaSetups,
+    leaveRecords,
+  ]);
 
   const scopedCarryForwardRecords = useMemo(() => {
     if (effectiveAllFarms) return carryForwardRecords;
-    const accessibleIds = new Set(employees.filter((e) => !userProfile || canAccessFarm(userProfile, e.farm)).map((e) => e.employeeId));
-    return carryForwardRecords.filter(
-      (r) => (userProfile ? canAccessFarm(userProfile, r.farmId) : !userFarmId || r.farmId === userFarmId) || accessibleIds.has(r.employeeId)
+    const accessibleIds = new Set(
+      employees
+        .filter((e) => !userProfile || isInActiveFarmScope(userProfile, selectedFarmId, e.farm))
+        .map((e) => e.employeeId)
     );
-  }, [carryForwardRecords, effectiveAllFarms, employees, userProfile, userFarmId]);
+    return carryForwardRecords.filter(
+      (r) =>
+        (userProfile
+          ? isInActiveFarmScope(userProfile, selectedFarmId, r.farmId)
+          : !userFarmId || r.farmId === userFarmId) || accessibleIds.has(r.employeeId)
+    );
+  }, [carryForwardRecords, effectiveAllFarms, employees, userProfile, selectedFarmId, userFarmId]);
 
   // Dynamically filter matching employees by complete or partial ID or Name (case-insensitive)
   const matchingEmployees = useMemo(() => {
@@ -450,7 +486,11 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
   // Confirmation & Save (Atomic Firestore Transaction supporting Scenario 1 & Scenario 2 + Source FY Reset)
   const handleConfirmAndProcess = async () => {
     if (itemsToProcess.length === 0 || !selectedEmployee) return;
-    if (!canProcessCarryForward || (userProfile && itemsToProcess.some((item) => !canAccessFarm(userProfile, item.employee.farm)))) {
+    if (
+      !canProcessCarryForward ||
+      (userProfile &&
+        itemsToProcess.some((item) => !isInActiveFarmScope(userProfile, selectedFarmId, item.employee.farm)))
+    ) {
       setNotification({
         type: 'error',
         text: 'Permission Denied: You do not have carry-forward privileges for one or more selected employees.',
@@ -497,6 +537,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         leaveRecords,
         userName: userName || 'Production Manager',
         userProfile,
+        selectedFarmId,
       });
 
       setNotification({

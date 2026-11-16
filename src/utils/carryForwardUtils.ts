@@ -29,7 +29,7 @@ import {
   getFinancialYearFromDate,
   isQuotaBasedLeaveType,
 } from './leaveCalculations';
-import { canAccessFarm, hasPermission } from './permissionUtils';
+import { hasSubModulePermission, isInActiveFarmScope } from './permissionUtils';
 
 export const SCENARIO_1_SUCCESS_MESSAGE =
   'Annual Carry Forward Successfully Applied. Existing Target Financial Year Quota Updated and Source Financial Year Balances Reset Successfully.';
@@ -426,6 +426,7 @@ export interface BuildCarryForwardPlanParams {
   encashmentRecords?: any[];
   userName?: string;
   userProfile?: UserProfile | null;
+  selectedFarmId?: string | null;
   referenceDate?: string;
   nowIso?: string;
 }
@@ -452,6 +453,7 @@ export const buildCarryForwardExecutionPlan = ({
   encashmentRecords = [],
   userName = 'Production Manager',
   userProfile = null,
+  selectedFarmId = null,
   referenceDate,
   nowIso,
 }: BuildCarryForwardPlanParams): CarryForwardExecutionPlan => {
@@ -464,7 +466,10 @@ export const buildCarryForwardExecutionPlan = ({
   }
 
   if (userProfile) {
-    if (!hasPermission(userProfile, 'quotas', 'carry_forward') || !canAccessFarm(userProfile, employee.farm)) {
+    if (
+      !hasSubModulePermission(userProfile, 'quotas', 'carry_forward', 'carry_forward') ||
+      !isInActiveFarmScope(userProfile, selectedFarmId, employee.farm)
+    ) {
       throw new Error(
         `Permission Denied: You do not have carry-forward privileges for ${employee.employeeName} (${employee.employeeId}).`
       );
@@ -1164,6 +1169,7 @@ export interface ExecuteCarryForwardTransactionParams {
   encashmentRecords?: any[];
   userName?: string;
   userProfile?: UserProfile | null;
+  selectedFarmId?: string | null;
   referenceDate?: string;
 }
 
@@ -1187,6 +1193,7 @@ export const executeCarryForwardStep3Transaction = async ({
   encashmentRecords = [],
   userName = 'Production Manager',
   userProfile = null,
+  selectedFarmId = null,
   referenceDate,
 }: ExecuteCarryForwardTransactionParams): Promise<CarryForwardExecutionPlan> => {
   if (!employee) {
@@ -1277,6 +1284,7 @@ export const executeCarryForwardStep3Transaction = async ({
         encashmentRecords,
         userName,
         userProfile,
+        selectedFarmId,
         referenceDate,
       });
 

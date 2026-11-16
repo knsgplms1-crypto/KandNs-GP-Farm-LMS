@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
+import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { db, storage } from '../firebase';
+import { db, storage, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Farm } from '../types';
-import { hasPermission, canAccessFarm, getAccessibleFarms } from '../utils/permissionUtils';
+import { hasPermission, canAccessFarm, getAccessibleFarms, filterByActiveFarmScope } from '../utils/permissionUtils';
 import { Building2, Plus, Edit2, ShieldAlert, CheckCircle2, AlertTriangle, X, MapPin, Upload, Image as ImageIcon, Loader2, Trash2, RefreshCw } from 'lucide-react';
 
 export const FarmManagement: React.FC = () => {
-  const { userProfile } = useAuth();
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
   const canViewFarms = hasPermission(userProfile, 'farms', 'view');
   const canAddFarm = hasPermission(userProfile, 'farms', 'add');
   const canEditFarm = hasPermission(userProfile, 'farms', 'edit');
@@ -69,7 +69,8 @@ export const FarmManagement: React.FC = () => {
     try {
       const snap = await getDocs(collection(db, 'Farms'));
       const list = snap.docs.map((d) => d.data() as Farm);
-      setFarms(getAccessibleFarms(userProfile, list));
+      const accessible = getAccessibleFarms(userProfile, list);
+      setFarms(filterByActiveFarmScope(accessible, userProfile, selectedFarmId, (f) => f.farmId));
     } catch (err: any) {
       console.error('Failed to load farms:', err);
     } finally {
@@ -78,8 +79,9 @@ export const FarmManagement: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!userProfile) return;
     loadFarms();
-  }, [userProfile]);
+  }, [userProfile, selectedFarmId, farmContextVersion]);
 
   const handleAddFarm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,7 +94,8 @@ export const FarmManagement: React.FC = () => {
       return;
     }
 
-    if (farms.some((f) => f.farmId.toLowerCase() === fId.toLowerCase())) {
+    const existingDocSnap = await getDoc(doc(db, 'Farms', fId)).catch(() => null);
+    if ((existingDocSnap && existingDocSnap.exists()) || farms.some((f) => f.farmId.toLowerCase() === fId.toLowerCase())) {
       setNotification({ type: 'error', text: 'Farm ID already exists. Please choose a unique Farm ID.' });
       return;
     }
@@ -279,15 +282,12 @@ export const FarmManagement: React.FC = () => {
     }
   };
 
-  // Run dependency check
-  const runFarmDependencyCheck = async (farmId: string) => {
-    setDeleteCheckLoading(true);
-    setDeleteCheckResult(null);
-    try {
-      // 1. Check users (Farm Manager or Office Clerk) across both assignedFarmId and assignedFarmIds
-      const [usersPrimarySnap, usersArraySnap] = await Promise.all([
+  const checkDependenciesSafe = async (farmId: string) => {
+    if (userProfile?.role === 'Production Manager') {
+      const [usersPrimarySnap, usersArraySnap, empSnap] = await Promise.all([
         getDocs(query(collection(db, 'Users'), where('assignedFarmId', '==', farmId))),
         getDocs(query(collection(db, 'Users'), where('assignedFarmIds', 'array-contains', farmId))),
+        getDocs(query(collection(db, 'Employees'), where('farm', '==', farmId))),
       ]);
       const mergedUsers = new Map<string, any>();
       usersPrimarySnap.docs.forEach((d) => mergedUsers.set(d.id, d.data()));
@@ -295,21 +295,45 @@ export const FarmManagement: React.FC = () => {
       const userList = Array.from(mergedUsers.values());
       const farmManagerCount = userList.filter((u) => u.role === 'Farm Manager').length;
       const officeClerkCount = userList.filter((u) => u.role === 'Office Clerk').length;
-
-      // 2. Check employees
-      const empSnap = await getDocs(
-        query(collection(db, 'Employees'), where('farm', '==', farmId))
-      );
       const employeeCount = empSnap.size;
-
-      const canDelete = farmManagerCount === 0 && officeClerkCount === 0 && employeeCount === 0;
-
-      setDeleteCheckResult({
-        canDelete,
+      return {
+        canDelete: farmManagerCount === 0 && officeClerkCount === 0 && employeeCount === 0,
         farmManagerCount,
         officeClerkCount,
         employeeCount,
-      });
+      };
+    }
+
+    const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+    const res = await fetch('/api/farms/check-dependencies', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ farmId }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Failed to verify farm dependencies.');
+    }
+    const fmCount = data.hasUserDependencies ? 1 : 0;
+    const empCount = data.hasEmployeeDependencies ? 1 : 0;
+    return {
+      canDelete: !data.hasEmployeeDependencies && !data.hasUserDependencies,
+      farmManagerCount: fmCount,
+      officeClerkCount: 0,
+      employeeCount: empCount,
+    };
+  };
+
+  // Run dependency check
+  const runFarmDependencyCheck = async (farmId: string) => {
+    setDeleteCheckLoading(true);
+    setDeleteCheckResult(null);
+    try {
+      const result = await checkDependenciesSafe(farmId);
+      setDeleteCheckResult(result);
     } catch (err: any) {
       console.error('Error in farm dependency check:', err);
       setDeleteCheckResult({
@@ -332,28 +356,12 @@ export const FarmManagement: React.FC = () => {
 
     try {
       const farmId = deleteTargetFarm.farmId;
+      const depCheck = await checkDependenciesSafe(farmId);
 
-      // Double safety check across both assignedFarmId and assignedFarmIds
-      const [usersPrimarySnap, usersArraySnap] = await Promise.all([
-        getDocs(query(collection(db, 'Users'), where('assignedFarmId', '==', farmId))),
-        getDocs(query(collection(db, 'Users'), where('assignedFarmIds', 'array-contains', farmId))),
-      ]);
-      const mergedUsers = new Map<string, any>();
-      usersPrimarySnap.docs.forEach((d) => mergedUsers.set(d.id, d.data()));
-      usersArraySnap.docs.forEach((d) => mergedUsers.set(d.id, d.data()));
-      const userList = Array.from(mergedUsers.values());
-      const fmCount = userList.filter((u) => u.role === 'Farm Manager').length;
-      const ocCount = userList.filter((u) => u.role === 'Office Clerk').length;
-
-      const empSnap = await getDocs(
-        query(collection(db, 'Employees'), where('farm', '==', farmId))
-      );
-      const empCount = empSnap.size;
-
-      if (fmCount > 0 || ocCount > 0 || empCount > 0) {
+      if (!depCheck.canDelete) {
         setNotification({
           type: 'error',
-          text: `Deletion aborted. A dependency was assigned immediately before deletion. (Managers: ${fmCount}, Clerks: ${ocCount}, Employees: ${empCount})`,
+          text: `Deletion aborted. Dependencies exist for this farm (Users: ${depCheck.farmManagerCount + depCheck.officeClerkCount}, Employees: ${depCheck.employeeCount}).`,
         });
         setDeleteTargetFarm(null);
         setDeleteCheckResult(null);

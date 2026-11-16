@@ -2,7 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { collection, getDocs, doc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { hasPermission, canAccessFarm, getAccessibleFarms } from '../utils/permissionUtils';
+import {
+  hasSubModulePermission,
+  canAccessFarm,
+  getAccessibleFarms,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
+} from '../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
 import { Employee, Farm, FarmTransferRecord, Designation } from '../types';
 import { formatDate } from '../utils/validation';
 import { calculateTimeSpentAtFarm } from '../utils/serviceCalculator';
@@ -20,8 +27,9 @@ interface EmployeeTransferModuleProps {
 }
 
 export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ preselectedEmpId }) => {
-  const { userProfile } = useAuth();
-  const canTransfer = hasPermission(userProfile, 'employees', 'transfer');
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
+  const canTransfer = hasSubModulePermission(userProfile, 'employees', 'farm_transfer', 'transfer');
+  const canViewTransfer = hasSubModulePermission(userProfile, 'employees', 'farm_transfer', 'view') || canTransfer;
 
   // Master Data
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -72,16 +80,26 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       setDesignations(desigSnap.docs.map((d) => d.data() as Designation).filter(d => d.status === 'Active'));
 
       // 3. Employees
-      const empSnap = await getDocs(collection(db, 'Employees'));
-      let empList = empSnap.docs.map((d) => d.data() as Employee);
-      empList = empList.filter((e) => canAccessFarm(userProfile, e.farm));
+      const rawEmployees = await queryByActiveFarmScope<Employee>(
+        'Employees',
+        'farm',
+        userProfile,
+        selectedFarmId
+      );
+      const empList = filterByActiveFarmScope(rawEmployees, userProfile, selectedFarmId, (e) => e.farm);
       setEmployees(empList);
+      if (selectedEmpId && !empList.some((e) => e.employeeId === selectedEmpId)) {
+        setSelectedEmpId('');
+        setNewFarmId('');
+      }
 
-      // 4. FarmTransferHistory (scoped to accessible farms)
+      // 4. FarmTransferHistory (scoped to active farm selection)
       const tfSnap = await getDocs(collection(db, 'FarmTransferHistory'));
       let tfList = tfSnap.docs.map((d) => d.data() as FarmTransferRecord);
       tfList = tfList.filter(
-        (t) => canAccessFarm(userProfile, t.previousFarmId) || canAccessFarm(userProfile, t.newFarmId)
+        (t) =>
+          isInActiveFarmScope(userProfile, selectedFarmId, t.previousFarmId) ||
+          isInActiveFarmScope(userProfile, selectedFarmId, t.newFarmId)
       );
       tfList.sort((a, b) => new Date(b.createdDate || b.transferDate || 0).getTime() - new Date(a.createdDate || a.transferDate || 0).getTime());
       setAllTransfers(tfList);
@@ -95,7 +113,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
 
   useEffect(() => {
     loadData();
-  }, [userProfile]);
+  }, [userProfile, selectedFarmId, farmContextVersion]);
 
   const getFarmName = (farmId: string) => {
     const f = allFarmsList.find((x) => x.farmId?.toLowerCase() === farmId?.toLowerCase())
@@ -133,8 +151,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       return;
     }
 
-    if (!canAccessFarm(userProfile, selectedEmployee.farm)) {
-      setNotification({ type: 'error', text: `You are not authorized to transfer employees from farm "${selectedEmployee.farm}".` });
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
+      setNotification({ type: 'error', text: `You are not authorized to transfer employees from farm "${selectedEmployee.farm}" in the active farm scope.` });
       setIsProcessing(false);
       return;
     }
@@ -222,6 +240,18 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       setIsProcessing(false);
     }
   };
+
+  if (!canViewTransfer) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-md mx-auto space-y-3 my-8">
+        <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
+        <h3 className="text-base font-bold text-slate-900">Access Restricted</h3>
+        <p className="text-xs text-slate-500">
+          You do not have permission to view or execute Employee Farm Transfers. Contact your Production Manager.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">

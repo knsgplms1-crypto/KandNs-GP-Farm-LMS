@@ -9,7 +9,8 @@ import {
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { DesignationMonthlyOffConfig, Designation, Employee } from '../../types';
-import { hasPermission } from '../../utils/permissionUtils';
+import { hasSubModulePermission } from '../../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../../utils/farmQueryUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff } from '../../utils/firestoreUtils';
 import {
@@ -31,8 +32,13 @@ import {
 } from 'lucide-react';
 
 export const MonthlyOffConfigurationSubmodule: React.FC = () => {
-  const { userProfile } = useAuth();
-  const canManage = hasPermission(userProfile, 'leaves', 'manage_monthly_off');
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
+  const canManage = hasSubModulePermission(
+    userProfile,
+    'leaves',
+    'monthly_off_config',
+    'manage_monthly_off'
+  );
 
   // Master State
   const [configs, setConfigs] = useState<DesignationMonthlyOffConfig[]>([]);
@@ -71,10 +77,10 @@ export const MonthlyOffConfigurationSubmodule: React.FC = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [configSnap, desigSnap, empSnap] = await Promise.all([
+      const [configSnap, desigSnap, empList] = await Promise.all([
         getDocs(collection(db, 'DesignationMonthlyOffConfigs')),
         getDocs(collection(db, 'Designations')),
-        getDocs(collection(db, 'Employees')),
+        queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId).catch(() => []),
       ]);
 
       const configList = configSnap.docs.map((d) => {
@@ -91,7 +97,6 @@ export const MonthlyOffConfigurationSubmodule: React.FC = () => {
       desigList.sort((a, b) => a.designationName.localeCompare(b.designationName));
       setDesignations(desigList);
 
-      const empList = empSnap.docs.map((d) => d.data() as Employee);
       setEmployees(empList);
     } catch (err: any) {
       console.error('Failed to load Designation Monthly Off Configurations:', err);
@@ -106,7 +111,7 @@ export const MonthlyOffConfigurationSubmodule: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [userProfile, selectedFarmId, farmContextVersion]);
 
   // Filtered designations available for new configurations:
   // ONLY Active designations that do not already have an existing configuration

@@ -34,10 +34,11 @@ import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import {
   hasPermission,
-  canAccessFarm,
+  hasSubModulePermission,
   hasAllFarmsAccess,
-  getUserAssignedFarmIds,
+  getEffectiveFarmScopeIds,
   getAccessibleFarms,
+  isInActiveFarmScope,
 } from '../../utils/permissionUtils';
 import { ComFormulaEditorModal } from './ComFormulaEditorModal';
 import { DEFAULT_COM_FORMULA } from '../../utils/comFormulaEngine';
@@ -128,12 +129,20 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   }, [financialYears]);
 
   // Auth context and formula authorization
-  const { userProfile, systemSettings, refreshAuth } = useAuth();
+  const { userProfile, selectedFarmId, systemSettings, refreshAuth } = useAuth();
   const effectiveAllFarms = hasAllFarmsAccess(userProfile);
-  const assignedFarmIds = useMemo(() => getUserAssignedFarmIds(userProfile), [userProfile]);
-  const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
+  const effectiveScope = useMemo(
+    () => getEffectiveFarmScopeIds(userProfile, selectedFarmId),
+    [userProfile, selectedFarmId]
+  );
+  const defaultFarmFilter =
+    effectiveScope === 'ALL'
+      ? 'ALL'
+      : effectiveScope.length === 1
+      ? effectiveScope[0]
+      : 'ALL';
   const canEditFormula =
-    hasPermission(userProfile, 'attendance', 'settings') ||
+    hasSubModulePermission(userProfile, 'attendance', 'attendance_settings', 'settings') ||
     hasPermission(userProfile, 'website_settings', 'manage');
 
   // Formula Editor & Context Menu State
@@ -449,21 +458,23 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Filter Active Employees only for new attendance creation (within accessible farms)
+  // Filter Active Employees only for new attendance creation (within active farm scope)
   const activeEmployees = useMemo(() => {
     return employees.filter(
-      (e) => (e.employmentStatus || 'Active') === 'Active' && canAccessFarm(userProfile, e.farm)
+      (e) => (e.employmentStatus || 'Active') === 'Active' && isInActiveFarmScope(userProfile, selectedFarmId, e.farm)
     );
-  }, [employees, userProfile]);
+  }, [employees, userProfile, selectedFarmId]);
 
   // Available farms list for dropdown filter
   const availableFarms = useMemo(() => {
     if (farms && farms.length > 0) {
-      return getAccessibleFarms(userProfile, farms);
+      const authFarms = getAccessibleFarms(userProfile, farms);
+      if (effectiveScope === 'ALL') return authFarms;
+      return authFarms.filter((f) => effectiveScope.some((id) => id.toLowerCase() === f.farmId.toLowerCase()));
     }
     // Fallback: collect unique accessible farm names from employees list
     const uniqueFarms = Array.from(
-      new Set(employees.map((e) => e.farm).filter((f) => Boolean(f) && canAccessFarm(userProfile, f)))
+      new Set(employees.map((e) => e.farm).filter((f) => Boolean(f) && isInActiveFarmScope(userProfile, selectedFarmId, f)))
     );
     return uniqueFarms.map((f) => ({
       farmId: f,
@@ -474,7 +485,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       createdDate: '',
       lastUpdated: '',
     }));
-  }, [farms, employees, userProfile]);
+  }, [farms, employees, userProfile, selectedFarmId, effectiveScope]);
 
   // Quota configuration lookup
   const isEmployeeQuotaConfigured = (empId: string, fyId: string): boolean => {
@@ -772,8 +783,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Save attendance record and return to Attendance Records page upon completion
   const handleSaveAndExit = async () => {
     if (!activeRecord || !selectedEmployeeObj) return;
-    if (!canAccessFarm(userProfile, activeRecord.farmId)) {
-      setSaveError('Permission Denied: You cannot save attendance records outside your assigned farm(s).');
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, activeRecord.farmId)) {
+      setSaveError('Permission Denied: You cannot save attendance records outside your active farm scope.');
       return;
     }
     const isNewDocCheck = !attendanceRecords.some((r) => r.id === activeRecord.id);
@@ -889,8 +900,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       setSaveError('Permission Denied: You do not have permission to edit attendance records.');
       return;
     }
-    if (!canAccessFarm(userProfile, activeRecord.farmId)) {
-      setSaveError('Permission Denied: You cannot edit attendance records outside your assigned farm(s).');
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, activeRecord.farmId)) {
+      setSaveError('Permission Denied: You cannot edit attendance records outside your active farm scope.');
       return;
     }
     setSaveError(null);
@@ -956,8 +967,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       setSaveError('Permission Denied: You do not have permission to finalize attendance records.');
       return;
     }
-    if (preRec && !canAccessFarm(userProfile, preRec.farmId)) {
-      setSaveError('Permission Denied: You cannot finalize attendance records outside your assigned farm(s).');
+    if (preRec && !isInActiveFarmScope(userProfile, selectedFarmId, preRec.farmId)) {
+      setSaveError('Permission Denied: You cannot finalize attendance records outside your active farm scope.');
       return;
     }
     if (onEnsureTier2Data) {
@@ -1007,7 +1018,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Confirm Finalize
   const handleConfirmFinalize = async () => {
     if (!activeRecord) return;
-    if (!canFinalize || !canAccessFarm(userProfile, activeRecord.farmId)) {
+    if (!canFinalize || !isInActiveFarmScope(userProfile, selectedFarmId, activeRecord.farmId)) {
       setShowFinalizeModal(false);
       setSaveError('Permission Denied: You are not authorized to finalize this attendance record.');
       return;
@@ -1070,7 +1081,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Confirm Unfinalize Attendance Record
   const handleConfirmUnfinalize = async () => {
     if (!recordToUnfinalize) return;
-    if (!canFinalize || !canAccessFarm(userProfile, recordToUnfinalize.farmId)) {
+    if (!canFinalize || !isInActiveFarmScope(userProfile, selectedFarmId, recordToUnfinalize.farmId)) {
       setRecordToUnfinalize(null);
       setSaveError('Permission Denied: You are not authorized to unfinalize this attendance record.');
       return;
@@ -1106,7 +1117,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Confirm Delete Record
   const handleConfirmDelete = async () => {
     if (!recordToDelete) return;
-    if (!canDelete || !canAccessFarm(userProfile, recordToDelete.farmId)) {
+    if (!canDelete || !isInActiveFarmScope(userProfile, selectedFarmId, recordToDelete.farmId)) {
       setRecordToDelete(null);
       setSaveError('Permission Denied: You are not authorized to delete this attendance record.');
       return;
@@ -1139,8 +1150,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       const emp = employees.find((e) => e.employeeId === rec.employeeId);
       const recordFarm = rec.farmId || emp?.farm || '';
 
-      // 0. Enforce farm scope defensively
-      if (!canAccessFarm(userProfile, recordFarm)) {
+      // 0. Enforce active farm scope defensively
+      if (!isInActiveFarmScope(userProfile, selectedFarmId, recordFarm)) {
         return false;
       }
 
@@ -2084,11 +2095,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
             <select
               value={filterFarm}
               onChange={(e) => setFilterFarm(e.target.value)}
-              disabled={!effectiveAllFarms && availableFarms.length <= 1}
+              disabled={effectiveScope !== 'ALL' && effectiveScope.length <= 1}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer disabled:opacity-80 disabled:cursor-default"
             >
-              {(effectiveAllFarms || availableFarms.length > 1) && (
-                <option value="ALL">{effectiveAllFarms ? 'All Farms' : 'All Assigned Farms'}</option>
+              {(effectiveScope === 'ALL' || effectiveScope.length > 1) && (
+                <option value="ALL">{effectiveScope === 'ALL' ? 'All Farms' : 'All Assigned Farms'}</option>
               )}
               {availableFarms.map((f) => (
                 <option key={f.farmId} value={f.farmId}>

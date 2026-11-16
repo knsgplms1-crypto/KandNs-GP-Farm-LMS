@@ -1,0 +1,622 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Core Auth, Role, Farm Scope & Granular Permission Helpers
+    // =========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/Users/$(request.auth.uid);
+    }
+
+    function getUserData() {
+      return get(userDocPath()).data;
+    }
+
+    function isBootstrapPmEmail() {
+      return 'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'knsgplms1@gmail.com';
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() ||
+        (exists(userDocPath()) &&
+         getUserData().get('accountStatus', 'Active') != 'Inactive' &&
+         getUserData().get('status', 'Active') != 'Inactive')
+      );
+    }
+
+    function getRole() {
+      return exists(userDocPath())
+        ? getUserData().get('role', 'Office Clerk')
+        : 'Office Clerk';
+    }
+
+    function isProductionManager() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() ||
+        (exists(userDocPath()) &&
+         getUserData().get('accountStatus', 'Active') != 'Inactive' &&
+         getUserData().get('status', 'Active') != 'Inactive' &&
+         (getUserData().get('role', '') == 'Production Manager' ||
+          getUserData().get('designation', '') == 'Production Manager'))
+      );
+    }
+
+    // Production Manager always has company-wide access.
+    // Administrator has company-wide access ONLY when farmScope != 'SELECTED'
+    // and no specific farm assignment restricts them.
+    // Farm Manager and Office Clerk are strictly restricted to assigned farm(s).
+    function hasAllFarmsAccess() {
+      return isProductionManager() || (
+        exists(userDocPath()) &&
+        getUserData().get('role', '') == 'Administrator' &&
+        getUserData().get('farmScope', '') != 'SELECTED' &&
+        (
+          getUserData().get('farmScope', '') == 'ALL' ||
+          (
+            getUserData().get('assignedFarmId', '') in ['', 'ALL', null] &&
+            getUserData().get('farmId', '') in ['', 'ALL', null] &&
+            !('assignedFarmIds' in getUserData() &&
+              getUserData().assignedFarmIds is list &&
+              getUserData().assignedFarmIds.size() > 0)
+          )
+        )
+      );
+    }
+
+    function isAssignedFarm(farmId) {
+      return hasAllFarmsAccess() || (
+        exists(userDocPath()) &&
+        farmId is string &&
+        farmId != '' &&
+        (
+          (getUserData().get('assignedFarmId', '') is string &&
+           getUserData().get('assignedFarmId', '').lower() == farmId.lower()) ||
+          (getUserData().get('farmId', '') is string &&
+           getUserData().get('farmId', '').lower() == farmId.lower()) ||
+          ('assignedFarmIds' in getUserData() &&
+           getUserData().assignedFarmIds is list &&
+           getUserData().assignedFarmIds.hasAny([farmId, farmId.upper(), farmId.lower()]))
+        )
+      );
+    }
+
+    function docFarmId(data) {
+      return ('farmId' in data && data.farmId is string && data.farmId != '')
+        ? data.farmId
+        : (('farm' in data && data.farm is string && data.farm != '') ? data.farm : '');
+    }
+
+    function optionalFarmAllowed(data) {
+      return docFarmId(data) == '' || isAssignedFarm(docFarmId(data));
+    }
+
+    // For existing quota/setup/leave documents (including legacy empty-farmId docs
+    // or records created before an employee transferred to another farm),
+    // verify either the document's farm OR the referenced live employee's current farm
+    // belongs to the user's assigned farm.
+    function existingEmpRefFarmAllowed(data) {
+      return hasAllFarmsAccess() ||
+        (docFarmId(data) != '' && isAssignedFarm(docFarmId(data))) ||
+        (
+          'employeeId' in data &&
+          data.employeeId is string &&
+          data.employeeId != '' &&
+          exists(/databases/$(database)/documents/Employees/$(data.employeeId)) &&
+          isAssignedFarm(docFarmId(get(/databases/$(database)/documents/Employees/$(data.employeeId)).data))
+        );
+    }
+
+    function roleDefault(adminVal, fmVal, ocVal) {
+      return getRole() == 'Administrator'
+        ? adminVal
+        : (getRole() == 'Farm Manager' ? fmVal : ocVal);
+    }
+
+    // Evaluates user-specific overrides in Users/{uid}.permissions[mod][act]
+    // (supporting both flat boolean maps and nested { actions: { ... } } maps),
+    // falling back to roleDefault when not explicitly overridden.
+    function hasModulePerm(mod, act, defaultVal) {
+      return isProductionManager() ? (
+        !exists(userDocPath()) ||
+        !('permissions' in getUserData() &&
+          getUserData().permissions is map &&
+          mod in getUserData().permissions &&
+          getUserData().permissions[mod] is map && (
+            (act in getUserData().permissions[mod] &&
+             getUserData().permissions[mod][act] == false) ||
+            ('actions' in getUserData().permissions[mod] &&
+             getUserData().permissions[mod].actions is map &&
+             act in getUserData().permissions[mod].actions &&
+             getUserData().permissions[mod].actions[act] == false)
+          ))
+      ) : (
+        isActiveUser() && exists(userDocPath()) && (
+          ('permissions' in getUserData() &&
+           getUserData().permissions is map &&
+           mod in getUserData().permissions &&
+           getUserData().permissions[mod] is map) ? (
+            (act in getUserData().permissions[mod] &&
+             getUserData().permissions[mod][act] is bool)
+              ? getUserData().permissions[mod][act]
+              : (('actions' in getUserData().permissions[mod] &&
+                  getUserData().permissions[mod].actions is map &&
+                  act in getUserData().permissions[mod].actions &&
+                  getUserData().permissions[mod].actions[act] is bool)
+                  ? getUserData().permissions[mod].actions[act]
+                  : defaultVal)
+          ) : defaultVal
+        )
+      );
+    }
+
+    function hasRestorePerm() {
+      return hasModulePerm('backup_restore', 'restore', roleDefault(true, false, false));
+    }
+
+    // =========================================================================
+    // 11. Users Collection (Production Manager Exclusive Administration)
+    // =========================================================================
+    match /Users/{userId} {
+      allow get: if isAuthenticated() && (request.auth.uid == userId || isProductionManager());
+      // Kept list open for pre-login Login ID -> Email resolution and uniqueness checks
+      allow list: if true;
+
+      // Only Production Manager can create users; first-time bootstrap allowed ONLY for own Production Manager doc
+      allow create: if isAuthenticated() && (
+        isProductionManager() ||
+        (request.auth.uid == userId && request.resource.data.role == 'Production Manager')
+      );
+
+      // Only Production Manager can modify roles, permissions, farmScope, assignedFarmId(s), status, etc.
+      // Non-PM users (including Administrator) may ONLY update timestamp metadata on their own document.
+      allow update: if isProductionManager() || (
+        isAuthenticated() &&
+        request.auth.uid == userId &&
+        isActiveUser() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLogin', 'lastUpdated', 'lastPasswordChange']) &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.get('farmScope', '') == resource.data.get('farmScope', '') &&
+        request.resource.data.get('assignedFarmId', '') == resource.data.get('assignedFarmId', '') &&
+        request.resource.data.get('assignedFarmIds', []) == resource.data.get('assignedFarmIds', []) &&
+        request.resource.data.get('permissions', {}) == resource.data.get('permissions', {}) &&
+        request.resource.data.get('accountStatus', '') == resource.data.get('accountStatus', '') &&
+        request.resource.data.get('status', '') == resource.data.get('status', '')
+      );
+
+      // Only Production Manager can delete other users; user can delete own doc only during PM reset
+      allow delete: if isProductionManager() || (isAuthenticated() && request.auth.uid == userId);
+    }
+
+    // =========================================================================
+    // Master Configuration Collections
+    // =========================================================================
+
+    // 10. Farms Collection
+    match /Farms/{farmId} {
+      allow read: if isAuthenticated();
+      allow create: if isActiveUser() && (
+        hasModulePerm('farms', 'add', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+      allow update: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
+        hasModulePerm('farms', 'edit', roleDefault(true, false, false)) ||
+        hasModulePerm('farms', 'toggle_status', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
+        hasModulePerm('farms', 'delete', roleDefault(true, false, false))
+      );
+    }
+
+    // 7. Designations Collection
+    match /Designations/{designationId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isActiveUser() && (
+        hasModulePerm('designations', 'manage', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+    }
+
+    // 8. LeaveTypes Collection
+    match /LeaveTypes/{leaveTypeId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isActiveUser() && (
+        hasModulePerm('leave_types', 'manage', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+    }
+
+    // 9. GazettedHolidayEvents Collection
+    match /GazettedHolidayEvents/{eventId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isActiveUser() && (
+        hasModulePerm('leaves', 'manage_islamic_holidays', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+    }
+
+    // 9b. IslamicHolidayEvents Collection
+    match /IslamicHolidayEvents/{eventId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isActiveUser() && (
+        hasModulePerm('leaves', 'manage_islamic_holidays', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+    }
+
+    // 23. DesignationMonthlyOffConfigs Collection
+    match /DesignationMonthlyOffConfigs/{configId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isActiveUser() && (
+        hasModulePerm('leaves', 'manage_monthly_off', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+    }
+
+    // 14. FinancialYears Collection
+    match /FinancialYears/{yearId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isActiveUser() && (
+        hasModulePerm('quotas', 'manage_fy', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+    }
+
+    // 12. WebsiteSystemSettings Collection
+    match /WebsiteSystemSettings/{settingId} {
+      allow read: if true; // Public read for login page branding/info
+      allow create, update, delete: if isProductionManager() || (
+        isActiveUser() && (
+          (settingId == 'attendanceSettings' && hasModulePerm('attendance', 'settings', roleDefault(true, false, false))) ||
+          (settingId == 'main' && (
+            hasModulePerm('website_settings', 'manage', roleDefault(true, false, false)) ||
+            hasModulePerm('attendance', 'settings', roleDefault(true, false, false)) ||
+            hasRestorePerm()
+          ))
+        )
+      );
+    }
+
+    // 22. AttendanceSettings Collection
+    match /AttendanceSettings/{settingId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isActiveUser() && (
+        hasModulePerm('attendance', 'settings', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+    }
+
+    // =========================================================================
+    // Operational Workforce, Leave, Quota, Encashment & Attendance Collections
+    // =========================================================================
+
+    // 1. Employees Collection
+    match /Employees/{employeeDocId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+        hasModulePerm('employees', 'add', roleDefault(true, true, true)) ||
+        hasModulePerm('employees', 'import', roleDefault(true, false, false)) ||
+        hasRestorePerm()
+      );
+      allow update: if isActiveUser() && (
+        (
+          docFarmId(request.resource.data).lower() == docFarmId(resource.data).lower() &&
+          isAssignedFarm(docFarmId(resource.data)) &&
+          (
+            hasModulePerm('employees', 'edit', roleDefault(true, true, true)) ||
+            hasRestorePerm() ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated']) &&
+              (
+                hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+                hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+                hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+                hasModulePerm('leaves', 'delete', roleDefault(true, true, false))
+              )
+            )
+          )
+        ) ||
+        (
+          docFarmId(request.resource.data).lower() != docFarmId(resource.data).lower() &&
+          isAssignedFarm(docFarmId(resource.data)) &&
+          isAssignedFarm(docFarmId(request.resource.data)) &&
+          (
+            hasModulePerm('employees', 'transfer', roleDefault(true, true, false)) ||
+            hasRestorePerm()
+          )
+        )
+      );
+      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 2. LeaveBalances Collection
+    match /LeaveBalances/{balanceId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+        hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'adjust', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+        hasModulePerm('annual_leave_encashment', 'add', roleDefault(true, true, true)) ||
+        hasModulePerm('annual_leave_encashment', 'delete', roleDefault(true, true, false)) ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'setup', roleDefault(true, true, false))
+      );
+    }
+
+    // 3. LeaveRecords Collection
+    match /LeaveRecords/{leaveId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasRestorePerm()
+      );
+      allow update: if isActiveUser() &&
+        existingEmpRefFarmAllowed(resource.data) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
+          hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+          hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+          hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+          hasRestorePerm()
+        );
+      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 4. LeaveExtensions Collection
+    match /LeaveExtensions/{extensionId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+        hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 5. LeaveClosures Collection
+    match /LeaveClosures/{returnId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+        hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 6. FarmTransferHistory Collection
+    match /FarmTransferHistory/{transferId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() &&
+        isAssignedFarm(request.resource.data.get('previousFarmId', '')) &&
+        isAssignedFarm(request.resource.data.get('newFarmId', '')) && (
+          hasModulePerm('employees', 'transfer', roleDefault(true, true, false)) ||
+          hasRestorePerm()
+        );
+      allow update: if isProductionManager() || hasRestorePerm();
+      allow delete: if isActiveUser() && (
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false)) ||
+        isProductionManager()
+      );
+    }
+
+    // 13. LeaveTransactions & LeavesTransactions Collections
+    match /LeaveTransactions/{transactionId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+        hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    match /LeavesTransactions/{leaveId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+        hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 15. EmployeeQuotas Collection
+    match /EmployeeQuotas/{quotaId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+        hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'adjust', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+        hasModulePerm('annual_leave_encashment', 'add', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+        hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasRestorePerm()
+      );
+      allow update: if isActiveUser() &&
+        existingEmpRefFarmAllowed(resource.data) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
+          hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+          hasModulePerm('quotas', 'adjust', roleDefault(true, true, false)) ||
+          hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+          hasModulePerm('annual_leave_encashment', 'add', roleDefault(true, true, true)) ||
+          hasModulePerm('annual_leave_encashment', 'delete', roleDefault(true, true, false)) ||
+          hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+          hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+          hasModulePerm('leaves', 'extend', roleDefault(true, true, true)) ||
+          hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+          hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+          hasRestorePerm()
+        );
+      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
+        hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 16. QuotaAdjustments Collection (Immutable Audit Log)
+    match /QuotaAdjustments/{adjustmentId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+        hasModulePerm('quotas', 'adjust', roleDefault(true, true, false)) ||
+        hasRestorePerm()
+      );
+      allow update: if false; // Immutable log
+      allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('quotas', 'adjust', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 17. CarryForwardRecords Collection
+    match /CarryForwardRecords/{cfId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 18. EmployeeQuotaSetups & EmployeeQuotaSetup Collections
+    match /EmployeeQuotaSetups/{setupId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+        hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+        hasRestorePerm()
+      );
+      allow update: if isActiveUser() &&
+        existingEmpRefFarmAllowed(resource.data) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
+          hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+          hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+          hasRestorePerm()
+        );
+      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
+        hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    match /EmployeeQuotaSetup/{setupId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+        hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+        hasRestorePerm()
+      );
+      allow update: if isActiveUser() &&
+        existingEmpRefFarmAllowed(resource.data) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
+          hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+          hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+          hasRestorePerm()
+        );
+      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
+        hasModulePerm('quotas', 'setup', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 19. AttendanceRecords Collection
+    match /AttendanceRecords/{recordId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+        hasModulePerm('attendance', 'create', roleDefault(true, true, true)) ||
+        hasRestorePerm()
+      );
+      allow update: if isActiveUser() &&
+        isAssignedFarm(docFarmId(resource.data)) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
+          hasModulePerm('attendance', 'edit', roleDefault(true, true, true)) ||
+          hasModulePerm('attendance', 'finalize', roleDefault(true, true, true)) ||
+          hasRestorePerm()
+        );
+      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
+        hasModulePerm('attendance', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+
+    // 20. LeaveForfeitures Collection
+    match /LeaveForfeitures/{forfeitId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+        hasModulePerm('leaves', 'close', roleDefault(true, true, true)) ||
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false)) ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && optionalFarmAllowed(resource.data) && (
+        hasModulePerm('leaves', 'assign', roleDefault(true, true, true)) ||
+        hasModulePerm('leaves', 'edit', roleDefault(true, true, false)) ||
+        hasModulePerm('leaves', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('quotas', 'carry_forward', roleDefault(true, true, false))
+      );
+    }
+
+    // 21. LeaveEncashments Collection
+    match /LeaveEncashments/{encashmentId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+        hasModulePerm('annual_leave_encashment', 'add', roleDefault(true, true, true)) ||
+        hasRestorePerm()
+      );
+      allow update: if isActiveUser() &&
+        isAssignedFarm(docFarmId(resource.data)) &&
+        isAssignedFarm(docFarmId(request.resource.data)) && (
+          hasModulePerm('annual_leave_encashment', 'add', roleDefault(true, true, true)) ||
+          hasRestorePerm()
+        );
+      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
+        hasModulePerm('annual_leave_encashment', 'delete', roleDefault(true, true, false)) ||
+        hasModulePerm('employees', 'delete', roleDefault(true, true, false))
+      );
+    }
+  }
+}

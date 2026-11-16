@@ -3,11 +3,11 @@ import * as XLSX from 'xlsx';
 import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import {
-  hasAllFarmsAccess,
-  canAccessFarm,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
-  hasPermission,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
+  hasSubModulePermission,
 } from '../../utils/permissionUtils';
 import {
   formatDate,
@@ -62,16 +62,19 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   onReturn,
   onDelete,
 }) => {
-  const { userProfile } = useAuth();
-  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
-  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const { userProfile, selectedFarmId } = useAuth();
+  const effectiveScope = userProfile ? getEffectiveFarmScopeIds(userProfile, selectedFarmId) : (isPM ? 'ALL' : (userFarmId ? [userFarmId] : []));
+  const effectiveAllFarms = effectiveScope === 'ALL';
+  const assignedFarmIds = effectiveScope === 'ALL' ? [] : effectiveScope;
   const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
   const accessibleFarms = useMemo(
-    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
-    [userProfile, farms]
+    () => (userProfile ? filterByActiveFarmScope(getAccessibleFarms(userProfile, farms), userProfile, selectedFarmId, (f) => f.farmId) : farms),
+    [userProfile, selectedFarmId, farms]
   );
-  const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
-  const canDeleteLeaves = hasPermission(userProfile, 'leaves', 'delete');
+  const canCloseLeaves =
+    hasSubModulePermission(userProfile, 'leaves', 'leave_transactions', 'close') ||
+    hasSubModulePermission(userProfile, 'leaves', 'leave_closure', 'close');
+  const canDeleteLeaves = hasSubModulePermission(userProfile, 'leaves', 'leave_transactions', 'delete');
 
   // Calculate dynamic Month From (July of the currently active Financial Year)
   const defaultMonthFrom = useMemo(() => {
@@ -161,7 +164,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
   const filteredRecords = useMemo(() => {
     return leaveRecords.filter((rec) => {
       // 1. Farm scope & Farm filter
-      if (userProfile ? !canAccessFarm(userProfile, rec.farmId) : (!isPM && userFarmId && rec.farmId !== userFarmId)) return false;
+      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) : (!isPM && userFarmId && rec.farmId !== userFarmId)) return false;
       if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
 
       // 2. Leave Status Filter
@@ -1005,7 +1008,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                       canCloseLeaves &&
                       !isClosed &&
                       liveStatus !== 'Cancelled' &&
-                      (userProfile ? canAccessFarm(userProfile, rec.farmId) : (isPM || !userFarmId || rec.farmId === userFarmId));
+                      (userProfile ? isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) : (isPM || !userFarmId || rec.farmId === userFarmId));
 
                     const authoritativeEmployeeId =
                       rec.employeeId ||
@@ -1107,7 +1110,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                             </button>
                           )}
 
-                          {!isGuest && canDeleteLeaves && (!userProfile || canAccessFarm(userProfile, rec.farmId)) && (
+                          {!isGuest && canDeleteLeaves && (!userProfile || isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) && (
                             <button
                               type="button"
                               onClick={() => onDelete(rec)}

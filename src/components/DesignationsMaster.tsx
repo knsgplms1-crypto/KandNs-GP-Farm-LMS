@@ -13,6 +13,7 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { Designation, Employee } from '../types';
 import { hasPermission } from '../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
 import {
   Layers,
   Shield,
@@ -30,7 +31,7 @@ import {
 } from 'lucide-react';
 
 export const DesignationsMaster: React.FC = () => {
-  const { userProfile } = useAuth();
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
   const canManageDesignations = hasPermission(userProfile, 'designations', 'manage');
   const canViewDesignations = hasPermission(userProfile, 'designations', 'view') || canManageDesignations;
   const isPM = canManageDesignations;
@@ -74,9 +75,10 @@ export const DesignationsMaster: React.FC = () => {
       list.sort((a, b) => a.designationName.localeCompare(b.designationName));
       setDesignations(list);
 
-      // 2. Fetch Employees to calculate real-time usage counts and protect data integrity
-      const eSnap = await getDocs(collection(db, 'Employees'));
-      const empList = eSnap.docs.map((d) => d.data() as Employee);
+      // 2. Fetch Employees scoped to active farm context to calculate real-time usage counts
+      const empList = userProfile
+        ? await queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId).catch(() => [])
+        : [];
       setEmployees(empList);
     } catch (err: any) {
       console.error('Failed to load designations data:', err);
@@ -91,7 +93,7 @@ export const DesignationsMaster: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [userProfile, selectedFarmId, farmContextVersion]);
 
   // Helper to get count of employees assigned to a designation
   const getAssignedEmployeeCount = (desigName: string) => {

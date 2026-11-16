@@ -8,14 +8,19 @@ import { UserProfile, Farm, SystemRole, UserPermissionsMap } from '../types';
 import {
   CANONICAL_MODULE_REGISTRY,
   getDefaultRolePermissions,
+  buildEmptyFullPermissionMatrix,
+  buildProductionManagerFullMatrix,
   resolveEffectivePermissions,
+  resolveFullPermissionMatrix,
+  sanitizePermissionsForPersistence,
   hasPermission,
   canAccessFarm,
   getUserAssignedFarmIds,
   hasAllFarmsAccess,
   getActiveProductionManagersCount,
   canDeactivateOrDeleteUser,
-  SystemModuleDescriptor,
+  needsPermissionMigration,
+  FullPermissionMatrix,
 } from '../utils/permissionUtils';
 import { sendPasswordResetLink } from '../services/authService';
 import {
@@ -99,8 +104,14 @@ export const UserManagement: React.FC = () => {
   // Interactive Granular Permission Matrix Modal State
   const [permissionTargetUser, setPermissionTargetUser] = useState<UserProfile | null>(null);
   const [permissionCategoryFilter, setPermissionCategoryFilter] = useState<string>('ALL');
-  const [draftPermissions, setDraftPermissions] = useState<Record<string, Record<string, boolean>>>({});
+  const [draftFullMatrix, setDraftFullMatrix] = useState<FullPermissionMatrix>(() => buildEmptyFullPermissionMatrix());
+  const [draftFarmScope, setDraftFarmScope] = useState<'ALL' | 'SELECTED'>('SELECTED');
+  const [draftAssignedFarmIds, setDraftAssignedFarmIds] = useState<string[]>([]);
   const [isSavingPermissions, setIsSavingPermissions] = useState(false);
+
+  // v2 Permission Migration State
+  const [migrationLoading, setMigrationLoading] = useState(false);
+  const [migrationResult, setMigrationResult] = useState<any>(null);
 
   // Change Password Modal State
   const [passwordTargetUser, setPasswordTargetUser] = useState<UserProfile | null>(null);
@@ -233,19 +244,12 @@ export const UserManagement: React.FC = () => {
   // Open Granular Permission Matrix Modal
   const handleOpenPermissionsMatrix = (user: UserProfile) => {
     setPermissionTargetUser(user);
-    const effective = resolveEffectivePermissions(user);
-    if (user.role !== 'Production Manager') {
-      effective.user_management = {
-        view: false,
-        create: false,
-        edit: false,
-        manage_permissions: false,
-        reset_password: false,
-        toggle_status: false,
-        delete: false,
-      };
-    }
-    setDraftPermissions(JSON.parse(JSON.stringify(effective)));
+    const full = resolveFullPermissionMatrix(user);
+    setDraftFullMatrix(JSON.parse(JSON.stringify(full)));
+    const cleanFarmIds = getUserAssignedFarmIds(user);
+    const hasAll = user.role === 'Production Manager' || (user.role === 'Administrator' && hasAllFarmsAccess(user));
+    setDraftFarmScope(hasAll ? 'ALL' : 'SELECTED');
+    setDraftAssignedFarmIds(cleanFarmIds);
   };
 
   // Open Change Password Modal
@@ -341,7 +345,10 @@ export const UserManagement: React.FC = () => {
           : normalizedSelectedFarms
               .map((id) => farms.find((f) => f.farmId === id)?.farmName || id)
               .join(', ');
-      const defaultPermissions = getDefaultRolePermissions(role);
+      const defaultPermissions = sanitizePermissionsForPersistence(
+        getDefaultRolePermissions(role),
+        role
+      );
 
       if (backendStatus?.firebaseAdmin?.isConfigured && token) {
         try {
@@ -426,6 +433,9 @@ export const UserManagement: React.FC = () => {
           accountStatus,
           status: accountStatus,
           permissions: defaultPermissions,
+          permissionVersion: 2,
+          permissionUpdatedAt: now,
+          permissionUpdatedBy: userProfile?.fullName || 'Production Manager',
           createdBy: userProfile?.fullName || 'Production Manager',
           createdDate: now,
           createdAt: now,
@@ -771,38 +781,127 @@ export const UserManagement: React.FC = () => {
     }
   };
 
-  // 5. SAVE GRANULAR PERMISSIONS MATRIX HANDLER
+  // 5. SAVE GRANULAR PERMISSIONS MATRIX HANDLER (Atomic API + Direct Firestore Fallback)
   const handleSavePermissionsMatrix = async () => {
     if (!permissionTargetUser || !isPM) return;
     const targetDocId =
       permissionTargetUser.docId || permissionTargetUser.userId || permissionTargetUser.uid;
     if (!targetDocId) return;
+
+    const currentUid = userProfile?.userId || userProfile?.uid;
+    if (targetDocId === currentUid) {
+      setNotification({
+        type: 'error',
+        text: 'Security Safeguard: Self-modification of your own permission matrix or farm scope is blocked.',
+      });
+      return;
+    }
+
+    if (permissionTargetUser.role === 'Production Manager') {
+      setNotification({
+        type: 'error',
+        text: 'Production Manager accounts always hold full system authority and cannot be restricted.',
+      });
+      return;
+    }
+
+    const effectiveScope: 'ALL' | 'SELECTED' =
+      permissionTargetUser.role === 'Administrator' ? draftFarmScope : 'SELECTED';
+    const cleanFarmIds = Array.from(new Set(draftAssignedFarmIds.map((f) => f.trim()).filter(Boolean)));
+
+    if (effectiveScope === 'SELECTED' && cleanFarmIds.length === 0) {
+      setNotification({
+        type: 'error',
+        text: 'Please assign at least one farm when Farm Scope is set to Selected Farms Only.',
+      });
+      return;
+    }
+
     setIsSavingPermissions(true);
     setNotification(null);
 
     try {
-      const now = new Date().toISOString();
-      const sanitizedPermissions = JSON.parse(JSON.stringify(draftPermissions));
-      if (permissionTargetUser.role !== 'Production Manager') {
-        sanitizedPermissions.user_management = {
-          view: false,
-          create: false,
-          edit: false,
-          manage_permissions: false,
-          reset_password: false,
-          toggle_status: false,
-          delete: false,
-        };
+      const rawPermsPayload: UserPermissionsMap = {};
+      for (const mod of CANONICAL_MODULE_REGISTRY) {
+        if (mod.subModules) {
+          rawPermsPayload[mod.moduleId] = {
+            actions: { ...(draftFullMatrix.actions[mod.moduleId] || {}) },
+            subModules: { ...(draftFullMatrix.subModules[mod.moduleId] || {}) },
+          };
+        } else {
+          rawPermsPayload[mod.moduleId] = {
+            actions: { ...(draftFullMatrix.actions[mod.moduleId] || {}) },
+          };
+        }
       }
 
-      await updateDoc(doc(db, 'Users', targetDocId), {
-        permissions: sanitizedPermissions,
-        lastUpdated: now,
-      });
+      const sanitizedPermissions = sanitizePermissionsForPersistence(
+        rawPermsPayload,
+        permissionTargetUser.role
+      );
+
+      const targetAssignedFarmId = effectiveScope === 'ALL' ? 'ALL' : cleanFarmIds[0];
+      const targetAssignedFarmIds = effectiveScope === 'ALL' ? [] : cleanFarmIds;
+      const targetFarmName =
+        effectiveScope === 'ALL'
+          ? 'Company-wide (All Farms)'
+          : cleanFarmIds
+              .map((id) => farms.find((f) => f.farmId === id)?.farmName || id)
+              .join(', ');
+
+      const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
+      let savedViaServer = false;
+
+      if (token) {
+        try {
+          const res = await fetch('/api/admin/update-permissions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              targetUid: targetDocId,
+              permissions: sanitizedPermissions,
+              farmScope: effectiveScope,
+              assignedFarmId: targetAssignedFarmId,
+              assignedFarmIds: targetAssignedFarmIds,
+              farmName: targetFarmName,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.success) {
+            savedViaServer = true;
+          } else if (res.status >= 400 && res.status < 500) {
+            throw new Error(data.error || `Permission update rejected (HTTP ${res.status})`);
+          }
+        } catch (srvErr: any) {
+          if (srvErr?.message?.includes('rejected') || srvErr?.message?.includes('Self-modification')) {
+            throw srvErr;
+          }
+          console.warn('[PERMISSION MATRIX] Server API fallback to Firestore:', srvErr);
+        }
+      }
+
+      if (!savedViaServer) {
+        const now = new Date().toISOString();
+        await updateDoc(doc(db, 'Users', targetDocId), {
+          permissions: sanitizedPermissions,
+          farmScope: effectiveScope,
+          assignedFarmId: targetAssignedFarmId,
+          assignedFarmIds: targetAssignedFarmIds,
+          farmId: targetAssignedFarmId,
+          farmName: targetFarmName,
+          permissionVersion: 2,
+          permissionUpdatedAt: now,
+          permissionUpdatedBy: userProfile?.fullName || 'Production Manager',
+          lastUpdated: now,
+        });
+      }
 
       setNotification({
         type: 'success',
-        text: `Granular Permission Matrix saved for ${permissionTargetUser.fullName}.`,
+        text: `Granular v2 Permission Matrix & Farm Scope saved for ${permissionTargetUser.fullName}.`,
       });
 
       setPermissionTargetUser(null);
@@ -818,22 +917,75 @@ export const UserManagement: React.FC = () => {
     }
   };
 
-  // Reset Draft Permissions to Baseline Template
+  // Reset Draft Permissions to Strict Default Deny (or Full Access for PM)
   const handleResetDraftPermissionsToRoleBaseline = () => {
     if (!permissionTargetUser) return;
-    const baseline = getDefaultRolePermissions(permissionTargetUser.role);
-    if (permissionTargetUser.role !== 'Production Manager') {
-      baseline.user_management = {
-        view: false,
-        create: false,
-        edit: false,
-        manage_permissions: false,
-        reset_password: false,
-        toggle_status: false,
-        delete: false,
-      };
+    if (permissionTargetUser.role === 'Production Manager') {
+      setDraftFullMatrix(buildProductionManagerFullMatrix());
+    } else {
+      setDraftFullMatrix(buildEmptyFullPermissionMatrix());
     }
-    setDraftPermissions(JSON.parse(JSON.stringify(baseline)));
+  };
+
+  const handleToggleModuleGrantAll = (moduleId: string, grant: boolean) => {
+    if (!permissionTargetUser) return;
+    if (moduleId === 'user_management' && permissionTargetUser.role !== 'Production Manager') return;
+    const modDef = CANONICAL_MODULE_REGISTRY.find((m) => m.moduleId === moduleId);
+    if (!modDef) return;
+
+    setDraftFullMatrix((prev) => {
+      const next: FullPermissionMatrix = JSON.parse(JSON.stringify(prev));
+      if (!next.actions[moduleId]) next.actions[moduleId] = {};
+      for (const act of modDef.availableActions) {
+        next.actions[moduleId][act.key] = grant;
+      }
+      if (modDef.subModules) {
+        if (!next.subModules[moduleId]) next.subModules[moduleId] = {};
+        for (const sub of modDef.subModules) {
+          if (!next.subModules[moduleId][sub.key]) next.subModules[moduleId][sub.key] = {};
+          for (const sAct of sub.actions) {
+            next.subModules[moduleId][sub.key][sAct] = grant;
+          }
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleRunPermissionMigration = async (dryRun: boolean) => {
+    if (!isPM) return;
+    setMigrationLoading(true);
+    setNotification(null);
+    try {
+      const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
+      const res = await fetch('/api/admin/migrate-permissions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ dryRun, createBackup: !dryRun }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `Migration failed (HTTP ${res.status})`);
+      }
+      setMigrationResult(data);
+      if (!dryRun) {
+        setNotification({
+          type: 'success',
+          text: `Migration complete: ${data.migratedCount} user(s) upgraded to v2 Default Deny schema.${data.backupFile ? ` Backup saved: ${data.backupFile}` : ''}`,
+        });
+        await loadUsersAndFarms();
+      }
+    } catch (err: any) {
+      setNotification({
+        type: 'error',
+        text: 'Permission migration failed: ' + (err.message || String(err)),
+      });
+    } finally {
+      setMigrationLoading(false);
+    }
   };
 
   // Quick PM Account Recovery Email Save Handler
@@ -1188,7 +1340,13 @@ export const UserManagement: React.FC = () => {
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 border border-slate-200 hover:bg-slate-100 hover:border-slate-300 text-slate-700 transition cursor-pointer"
                           >
                             <Sliders className="w-3 h-3 text-blue-600" />
-                            <span>{isCustomized ? 'Custom Overrides' : 'Role Baseline'}</span>
+                            <span>
+                              {u.role === 'Production Manager'
+                                ? 'Full Authority (PM)'
+                                : isCustomized
+                                ? `Explicit Grants${u.permissionVersion === 2 ? ' (v2)' : ' (v1)'}`
+                                : 'Default Deny (0 Grants)'}
+                            </span>
                           </button>
                         </td>
                         <td className="px-4 py-3">
@@ -1461,6 +1619,15 @@ export const UserManagement: React.FC = () => {
               </div>
             )}
 
+            {role !== 'Production Manager' && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 flex items-start gap-2">
+                <Shield className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Default Deny Security Policy:</strong> Newly enrolled {role} accounts begin with <strong>all module and submodule permissions disabled</strong>. After creating the user, open their <strong>Permissions Matrix</strong> to grant exact permissions.
+                </span>
+              </div>
+            )}
+
             <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
               <button
                 type="submit"
@@ -1475,205 +1642,478 @@ export const UserManagement: React.FC = () => {
         </div>
       )}
 
-      {/* SUBMODULE 3: SYSTEM HEALTH CHECK */}
+      {/* SUBMODULE 3: SYSTEM HEALTH CHECK & V2 AUTHORIZATION MIGRATION */}
       {activeTab === 'health' && (
-        <div className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-blue-600" />
-              System Health & Authentication Diagnostics
-            </h2>
-            <button
-              onClick={checkBackendStatus}
-              disabled={checkingBackend}
-              className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${checkingBackend ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </button>
-          </div>
-
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-2">
-            <p><strong>Total Active Production Managers:</strong> <span className="font-mono font-bold text-blue-600">{activePmCount}</span></p>
-            <p><strong>Total Registered Users:</strong> <span className="font-mono font-bold">{users.length}</span></p>
-            <p><strong>Backend Status:</strong> {backendStatus?.backendOnline ? 'Online' : 'Standard Mode'}</p>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* INTERACTIVE GRANULAR PERMISSION MATRIX MODAL                              */}
-      {/* ========================================================================= */}
-      {permissionTargetUser && (
-        <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-purple-100 text-purple-700">
-                  <Sliders className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-slate-900">Granular Permission Matrix</h3>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                      {permissionTargetUser.role}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    User: <strong className="text-slate-800">{permissionTargetUser.fullName}</strong> ({permissionTargetUser.email})
-                  </p>
-                </div>
-              </div>
+        <div className="max-w-2xl mx-auto space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Activity className="w-4 h-4 text-blue-600" />
+                System Health & Authentication Diagnostics
+              </h2>
               <button
-                onClick={() => setPermissionTargetUser(null)}
-                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg cursor-pointer"
+                onClick={checkBackendStatus}
+                disabled={checkingBackend}
+                className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1"
               >
-                <X className="w-5 h-5" />
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingBackend ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
               </button>
             </div>
 
-            {/* Category Filter Tabs */}
-            <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-slate-100 text-xs shrink-0">
-              {['ALL', 'Operations', 'Administration', 'Reports', 'System', 'Future Modules'].map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setPermissionCategoryFilter(cat)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    permissionCategoryFilter === cat
-                      ? 'bg-purple-600 text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-2">
+              <p><strong>Total Active Production Managers:</strong> <span className="font-mono font-bold text-blue-600">{activePmCount}</span></p>
+              <p><strong>Total Registered Users:</strong> <span className="font-mono font-bold">{users.length}</span></p>
+              <p><strong>Users Pending v2 Authorization Normalization:</strong> <span className="font-mono font-bold text-amber-700">{users.filter((u) => needsPermissionMigration(u)).length}</span></p>
+              <p><strong>Backend Status:</strong> {backendStatus?.backendOnline ? 'Online' : 'Standard Mode'}</p>
+            </div>
+          </div>
 
-              <div className="ml-auto flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleResetDraftPermissionsToRoleBaseline}
-                  className="flex items-center gap-1 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-lg text-xs font-semibold transition cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset to Role Baseline</span>
-                </button>
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-purple-600" />
+                  Non-Destructive v2 Permission & Farm Scope Migration
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Normalizes legacy user documents into strict Default Deny v2 submodule schemas and Farm Scope fields while preserving all UIDs, Auth credentials, and business data. Always saves a pre-migration JSON snapshot to <code className="font-mono">backups/</code>.
+                </p>
               </div>
             </div>
 
-            {/* Matrix Scrollable Body */}
-            <div className="overflow-y-auto flex-1 space-y-4 pr-1">
-              {CANONICAL_MODULE_REGISTRY.filter(
-                (mod) => permissionCategoryFilter === 'ALL' || mod.category === permissionCategoryFilter
-              ).map((mod) => {
-                const baseline = getDefaultRolePermissions(permissionTargetUser.role)[mod.moduleId] || {};
-                const currentModDraft = draftPermissions[mod.moduleId] || {};
-
-                return (
-                  <div key={mod.moduleId} className="p-4 bg-slate-50/70 border border-slate-200 rounded-xl space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                          <Layers className="w-4 h-4 text-purple-600" />
-                          {mod.displayName}
-                        </h4>
-                        <p className="text-[11px] text-slate-500 mt-0.5">{mod.description}</p>
-                      </div>
-                      <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-white px-2 py-0.5 rounded border border-slate-200">
-                        {mod.category}
-                      </span>
-                    </div>
-
-                    {/* Actions Grid */}
-                    {mod.moduleId === 'user_management' && permissionTargetUser.role !== 'Production Manager' && (
-                      <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800 flex items-center gap-2 font-medium">
-                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                        <span>
-                          User Management is strictly restricted exclusively to Production Manager and cannot be granted to {permissionTargetUser.role}.
-                        </span>
-                      </div>
-                    )}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/60">
-                      {mod.availableActions.map((act) => {
-                        const isLockedUserMgmt =
-                          mod.moduleId === 'user_management' && permissionTargetUser.role !== 'Production Manager';
-                        const isGranted = isLockedUserMgmt ? false : Boolean(currentModDraft[act.key]);
-                        const baselineGranted = Boolean(baseline[act.key]);
-                        const isOverridden = !isLockedUserMgmt && isGranted !== baselineGranted;
-
-                        return (
-                          <div
-                            key={act.key}
-                            onClick={() => {
-                              if (isLockedUserMgmt) return;
-                              setDraftPermissions((prev) => {
-                                const next = JSON.parse(JSON.stringify(prev));
-                                if (!next[mod.moduleId]) next[mod.moduleId] = {};
-                                next[mod.moduleId][act.key] = !isGranted;
-                                return next;
-                              });
-                            }}
-                            className={`p-2.5 rounded-xl border transition flex items-center justify-between ${
-                              isLockedUserMgmt
-                                ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
-                                : isGranted
-                                ? 'bg-purple-50/80 border-purple-200 text-purple-950 cursor-pointer'
-                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 cursor-pointer'
-                            }`}
-                          >
-                            <div className="space-y-0.5">
-                              <span className="text-xs font-bold block">{act.label}</span>
-                              <span className="text-[10px] text-slate-500 block leading-tight">
-                                {act.description}
-                              </span>
-                              {isOverridden && (
-                                <span className="inline-block text-[9px] font-extrabold text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded border border-amber-300 mt-1">
-                                  {isGranted ? 'Custom Granted' : 'Custom Revoked'}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 ${
-                              isGranted ? 'bg-purple-600 border-purple-600 text-white' : 'bg-slate-100 border-slate-300 text-transparent'
-                            }`}>
-                              <Check className="w-3.5 h-3.5 stroke-[3]" />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={migrationLoading}
+                onClick={() => handleRunPermissionMigration(true)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-semibold border border-slate-300 cursor-pointer disabled:opacity-50"
+              >
+                {migrationLoading ? 'Running...' : 'Preview Migration (Dry Run)'}
+              </button>
+              <button
+                type="button"
+                disabled={migrationLoading}
+                onClick={() => handleRunPermissionMigration(false)}
+                className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold shadow-sm cursor-pointer disabled:opacity-50"
+              >
+                {migrationLoading ? 'Migrating...' : 'Create Backup & Migrate Users to v2'}
+              </button>
             </div>
 
-            {/* Modal Footer */}
-            <div className="flex items-center justify-between pt-3 border-t border-slate-200 shrink-0">
-              <span className="text-xs text-slate-500">
-                Custom permission overrides saved directly to <span className="font-mono">Users/{permissionTargetUser.docId || permissionTargetUser.userId || permissionTargetUser.uid}</span>.
-              </span>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setPermissionTargetUser(null)}
-                  className="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={isSavingPermissions}
-                  onClick={handleSavePermissionsMatrix}
-                  className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs rounded-xl shadow-sm cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                  <span>{isSavingPermissions ? 'Saving Matrix...' : 'Save Permission Matrix'}</span>
-                </button>
+            {migrationResult && (
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-2">
+                <div className="flex flex-wrap gap-4 font-semibold">
+                  <span>Total Users: <strong className="font-mono">{migrationResult.totalUsers}</strong></span>
+                  <span className="text-purple-700">{migrationResult.dryRun ? 'Would Migrate' : 'Migrated'}: <strong className="font-mono">{migrationResult.migratedCount}</strong></span>
+                  <span className="text-emerald-700">Already v2: <strong className="font-mono">{migrationResult.alreadyV2Count}</strong></span>
+                </div>
+                {migrationResult.backupFile && (
+                  <p className="text-[11px] text-slate-600">
+                    Snapshot Backup File: <code className="font-mono bg-white px-1.5 py-0.5 border border-slate-200 rounded">{migrationResult.backupFile}</code>
+                  </p>
+                )}
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}
+
+      {/* ========================================================================= */}
+      {/* INTERACTIVE GRANULAR PERMISSION MATRIX & FARM SCOPE MODAL                 */}
+      {/* ========================================================================= */}
+      {permissionTargetUser && (() => {
+        const currentUid = userProfile?.userId || userProfile?.uid;
+        const targetUid = permissionTargetUser.docId || permissionTargetUser.userId || permissionTargetUser.uid;
+        const isSelfTarget = Boolean(currentUid && targetUid && currentUid === targetUid);
+        const isTargetPm = permissionTargetUser.role === 'Production Manager';
+        const isMatrixLocked = isSelfTarget || isTargetPm;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="w-full max-w-5xl bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4 max-h-[92vh] flex flex-col">
+              {/* Modal Header */}
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200 shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-purple-100 text-purple-700">
+                    <Sliders className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-bold text-slate-900">Granular Permission Matrix &amp; Farm Scope</h3>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                        {permissionTargetUser.role}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      User: <strong className="text-slate-800">{permissionTargetUser.fullName}</strong> ({permissionTargetUser.email}) — Default Deny Policy Active
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setPermissionTargetUser(null)}
+                  className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {isSelfTarget && (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 flex items-center gap-2 font-semibold shrink-0">
+                  <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    Self-Modification Safeguard: You cannot edit your own permissions or farm scope. Ask another Production Manager if administrative changes are required.
+                  </span>
+                </div>
+              )}
+
+              {!isSelfTarget && isTargetPm && (
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-center gap-2 font-semibold shrink-0">
+                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+                  <span>
+                    Production Manager accounts always hold full company-wide authority and cannot be restricted.
+                  </span>
+                </div>
+              )}
+
+              {/* Category Filter Tabs */}
+              <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-slate-100 text-xs shrink-0">
+                {['ALL', 'Operations', 'Administration', 'Reports', 'System', 'Future Modules'].map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setPermissionCategoryFilter(cat)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      permissionCategoryFilter === cat
+                        ? 'bg-purple-600 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+
+                {!isMatrixLocked && (
+                  <div className="ml-auto flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleResetDraftPermissionsToRoleBaseline}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-lg text-xs font-semibold transition cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Clear All (Default Deny)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Matrix Scrollable Body */}
+              <div className="overflow-y-auto flex-1 space-y-4 pr-1">
+                {/* Inline Farm Scope & Multi-Farm Assignment Panel */}
+                {!isTargetPm && (
+                  <div className="p-4 bg-blue-50/50 border border-blue-200 rounded-xl space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                          <Building2 className="w-4 h-4 text-blue-600" />
+                          Farm Scope &amp; Multi-Farm Assignment (Evaluated Independently From Module Grants)
+                        </h4>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Setting All Farms does NOT implicitly grant any module permissions. Module permissions must still be explicitly granted below.
+                        </p>
+                      </div>
+                    </div>
+
+                    {permissionTargetUser.role === 'Administrator' && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={isMatrixLocked}
+                          onClick={() => {
+                            setDraftFarmScope('ALL');
+                            setDraftAssignedFarmIds([]);
+                          }}
+                          className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                            draftFarmScope === 'ALL'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          All Farms (Company-Wide)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isMatrixLocked}
+                          onClick={() => setDraftFarmScope('SELECTED')}
+                          className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                            draftFarmScope === 'SELECTED'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          Selected Farms Only
+                        </button>
+                      </div>
+                    )}
+
+                    {(permissionTargetUser.role !== 'Administrator' || draftFarmScope === 'SELECTED') && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                        {farms.map((f) => {
+                          const checked = draftAssignedFarmIds.some(
+                            (id) => id.toLowerCase() === f.farmId.toLowerCase()
+                          );
+                          return (
+                            <label
+                              key={f.farmId}
+                              className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs cursor-pointer transition ${
+                                checked
+                                  ? 'bg-blue-50 border-blue-300 text-blue-900 font-semibold'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  disabled={isMatrixLocked}
+                                  checked={checked}
+                                  onChange={() => {
+                                    setDraftAssignedFarmIds((prev) =>
+                                      checked
+                                        ? prev.filter((id) => id.toLowerCase() !== f.farmId.toLowerCase())
+                                        : [...prev, f.farmId]
+                                    );
+                                  }}
+                                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                                />
+                                <span>{f.farmName} ({f.farmId})</span>
+                              </div>
+                              <span className="text-[10px] text-slate-400">{f.farmStatus}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {CANONICAL_MODULE_REGISTRY.filter(
+                  (mod) => permissionCategoryFilter === 'ALL' || mod.category === permissionCategoryFilter
+                ).map((mod) => {
+                  const isLockedUserMgmt =
+                    mod.moduleId === 'user_management' && !isTargetPm;
+                  const modActionsDraft = draftFullMatrix.actions[mod.moduleId] || {};
+                  const modSubsDraft = draftFullMatrix.subModules[mod.moduleId] || {};
+
+                  return (
+                    <div key={mod.moduleId} className="p-4 bg-slate-50/70 border border-slate-200 rounded-xl space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                            <Layers className="w-4 h-4 text-purple-600" />
+                            {mod.displayName}
+                          </h4>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{mod.description}</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {!isMatrixLocked && !isLockedUserMgmt && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleModuleGrantAll(mod.moduleId, true)}
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                              >
+                                Grant All
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleModuleGrantAll(mod.moduleId, false)}
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer"
+                              >
+                                Revoke All
+                              </button>
+                            </>
+                          )}
+                          <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-white px-2 py-0.5 rounded border border-slate-200">
+                            {mod.category}
+                          </span>
+                        </div>
+                      </div>
+
+                      {isLockedUserMgmt && (
+                        <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800 flex items-center gap-2 font-medium">
+                          <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span>
+                            User Management is strictly restricted exclusively to Production Manager and cannot be granted to {permissionTargetUser.role}.
+                          </span>
+                        </div>
+                      )}
+
+                      {mod.subModules && mod.subModules.length > 0 ? (
+                        <div className="space-y-3 pt-2 border-t border-slate-200/70">
+                          {mod.subModules.map((sub) => {
+                            const subDraft = modSubsDraft[sub.key] || {};
+                            return (
+                              <div key={sub.key} className="p-3 bg-white border border-slate-200 rounded-xl space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div>
+                                    <span className="text-xs font-bold text-slate-900">{sub.label}</span>
+                                    {sub.description && (
+                                      <p className="text-[10px] text-slate-500">{sub.description}</p>
+                                    )}
+                                  </div>
+                                  <span className="text-[10px] font-mono text-slate-400">
+                                    {mod.moduleId}.{sub.key}
+                                  </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                                  {sub.actions.map((actKey) => {
+                                    const actMeta = mod.availableActions.find((a) => a.key === actKey);
+                                    const isGranted = isTargetPm
+                                      ? true
+                                      : isLockedUserMgmt
+                                      ? false
+                                      : Boolean(subDraft[actKey]);
+
+                                    return (
+                                      <div
+                                        key={`${sub.key}-${actKey}`}
+                                        onClick={() => {
+                                          if (isMatrixLocked || isLockedUserMgmt) return;
+                                          setDraftFullMatrix((prev) => {
+                                            const next: FullPermissionMatrix = JSON.parse(JSON.stringify(prev));
+                                            if (!next.subModules[mod.moduleId]) next.subModules[mod.moduleId] = {};
+                                            if (!next.subModules[mod.moduleId][sub.key]) {
+                                              next.subModules[mod.moduleId][sub.key] = {};
+                                            }
+                                            next.subModules[mod.moduleId][sub.key][actKey] = !isGranted;
+
+                                            // Recompute module-level action rollup
+                                            if (!next.actions[mod.moduleId]) next.actions[mod.moduleId] = {};
+                                            const declaringSubs = mod.subModules!.filter((s) =>
+                                              s.actions.includes(actKey)
+                                            );
+                                            next.actions[mod.moduleId][actKey] = declaringSubs.some(
+                                              (s) => next.subModules[mod.moduleId]?.[s.key]?.[actKey] === true
+                                            );
+                                            return next;
+                                          });
+                                        }}
+                                        className={`p-2.5 rounded-xl border transition flex items-center justify-between ${
+                                          isMatrixLocked || isLockedUserMgmt
+                                            ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                                            : isGranted
+                                            ? 'bg-purple-50/80 border-purple-200 text-purple-950 cursor-pointer'
+                                            : 'bg-slate-50/60 border-slate-200 text-slate-600 hover:border-slate-300 cursor-pointer'
+                                        }`}
+                                      >
+                                        <div className="space-y-0.5 pr-2">
+                                          <span className="text-xs font-bold block">{actMeta?.label || actKey}</span>
+                                          <span className="text-[10px] text-slate-500 block leading-tight">
+                                            {actMeta?.description || `${sub.label}: ${actKey}`}
+                                          </span>
+                                        </div>
+                                        <div
+                                          className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 ${
+                                            isGranted
+                                              ? 'bg-purple-600 border-purple-600 text-white'
+                                              : 'bg-slate-100 border-slate-300 text-transparent'
+                                          }`}
+                                        >
+                                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/60">
+                          {mod.availableActions.map((act) => {
+                            const isGranted = isTargetPm
+                              ? true
+                              : isLockedUserMgmt
+                              ? false
+                              : Boolean(modActionsDraft[act.key]);
+
+                            return (
+                              <div
+                                key={act.key}
+                                onClick={() => {
+                                  if (isMatrixLocked || isLockedUserMgmt) return;
+                                  setDraftFullMatrix((prev) => {
+                                    const next: FullPermissionMatrix = JSON.parse(JSON.stringify(prev));
+                                    if (!next.actions[mod.moduleId]) next.actions[mod.moduleId] = {};
+                                    next.actions[mod.moduleId][act.key] = !isGranted;
+                                    return next;
+                                  });
+                                }}
+                                className={`p-2.5 rounded-xl border transition flex items-center justify-between ${
+                                  isMatrixLocked || isLockedUserMgmt
+                                    ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                                    : isGranted
+                                    ? 'bg-purple-50/80 border-purple-200 text-purple-950 cursor-pointer'
+                                    : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 cursor-pointer'
+                                }`}
+                              >
+                                <div className="space-y-0.5 pr-2">
+                                  <span className="text-xs font-bold block">{act.label}</span>
+                                  <span className="text-[10px] text-slate-500 block leading-tight">
+                                    {act.description}
+                                  </span>
+                                </div>
+
+                                <div
+                                  className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 ${
+                                    isGranted
+                                      ? 'bg-purple-600 border-purple-600 text-white'
+                                      : 'bg-slate-100 border-slate-300 text-transparent'
+                                  }`}
+                                >
+                                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Modal Footer */}
+              <div className="flex items-center justify-between pt-3 border-t border-slate-200 shrink-0">
+                <span className="text-xs text-slate-500">
+                  Explicit permission grants saved directly to <span className="font-mono">Users/{targetUid}</span> (v2).
+                </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setPermissionTargetUser(null)}
+                    className="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  {!isMatrixLocked && (
+                    <button
+                      type="button"
+                      disabled={isSavingPermissions}
+                      onClick={handleSavePermissionsMatrix}
+                      className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs rounded-xl shadow-sm cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Sliders className="w-3.5 h-3.5" />
+                      <span>{isSavingPermissions ? 'Saving Matrix...' : 'Save Permission Matrix'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* OTHER MODALS: EDIT PROFILE / CHANGE PASSWORD / DELETE / TOGGLE STATUS      */}
@@ -1723,30 +2163,38 @@ export const UserManagement: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   System Role <span className="text-rose-500">*</span>
                 </label>
-                <select
-                  value={editRole}
-                  onChange={(e) => {
-                    const nextRole = e.target.value as SystemRole;
-                    setEditRole(nextRole);
-                    if (nextRole === 'Production Manager') {
-                      setEditFarmScope('ALL');
-                      setEditAssignedFarmId('');
-                      setEditAssignedFarmIds([]);
-                    } else if (nextRole === 'Administrator') {
-                      if (editAssignedFarmIds.length === 0) {
-                        setEditFarmScope('ALL');
-                      }
-                    } else {
-                      setEditFarmScope('SELECTED');
-                    }
-                  }}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium"
-                >
-                  <option value="Production Manager">Production Manager</option>
-                  <option value="Administrator">Administrator</option>
-                  <option value="Farm Manager">Farm Manager</option>
-                  <option value="Office Clerk">Office Clerk</option>
-                </select>
+                {(() => {
+                  const isEditingSelf =
+                    (editTargetUser.docId || editTargetUser.userId || editTargetUser.uid) ===
+                    (userProfile?.userId || userProfile?.uid);
+                  return (
+                    <select
+                      disabled={isEditingSelf}
+                      value={editRole}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as SystemRole;
+                        setEditRole(nextRole);
+                        if (nextRole === 'Production Manager') {
+                          setEditFarmScope('ALL');
+                          setEditAssignedFarmId('');
+                          setEditAssignedFarmIds([]);
+                        } else if (nextRole === 'Administrator') {
+                          if (editAssignedFarmIds.length === 0) {
+                            setEditFarmScope('ALL');
+                          }
+                        } else {
+                          setEditFarmScope('SELECTED');
+                        }
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium disabled:bg-slate-100 disabled:cursor-not-allowed"
+                    >
+                      <option value="Production Manager">Production Manager</option>
+                      <option value="Administrator">Administrator</option>
+                      <option value="Farm Manager">Farm Manager</option>
+                      <option value="Office Clerk">Office Clerk</option>
+                    </select>
+                  );
+                })()}
               </div>
 
               {editRole === 'Production Manager' && (
@@ -1853,9 +2301,13 @@ export const UserManagement: React.FC = () => {
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Account Status</label>
                 <select
+                  disabled={
+                    (editTargetUser.docId || editTargetUser.userId || editTargetUser.uid) ===
+                    (userProfile?.userId || userProfile?.uid)
+                  }
                   value={editAccountStatus}
                   onChange={(e) => setEditAccountStatus(e.target.value as any)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
                 >
                   <option value="Active">Active</option>
                   <option value="Inactive">Inactive</option>

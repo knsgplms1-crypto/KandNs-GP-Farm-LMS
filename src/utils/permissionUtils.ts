@@ -1,8 +1,21 @@
-import { UserProfile, SystemRole, UserPermissionsMap, GranularModulePermission } from '../types';
+import {
+  UserProfile,
+  SystemRole,
+  UserPermissionsMap,
+  GranularModulePermission,
+  PermissionEvaluationResult,
+} from '../types';
 
 /**
  * System Module Definition interface for dynamic UI rendering and registration.
  */
+export interface SystemModuleSubModuleDescriptor {
+  key: string;
+  label: string;
+  description?: string;
+  actions: string[];
+}
+
 export interface SystemModuleDescriptor {
   moduleId: string;
   displayName: string;
@@ -13,16 +26,16 @@ export interface SystemModuleDescriptor {
     label: string;
     description: string;
   }[];
-  subModules?: {
-    key: string;
-    label: string;
-    actions: string[];
-  }[];
+  subModules?: SystemModuleSubModuleDescriptor[];
+}
+
+export interface FullPermissionMatrix {
+  actions: Record<string, Record<string, boolean>>;
+  subModules: Record<string, Record<string, Record<string, boolean>>>;
 }
 
 /**
- * Authoritative Canonical Registry of All Modules & Granular Actions.
- * Designed to be forward-compatible with future enterprise modules (Attendance, Payroll, etc.)
+ * Authoritative Canonical Registry of All Modules, Submodules & Granular Actions.
  */
 export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
   {
@@ -48,6 +61,20 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
       { key: 'export', label: 'Export Data', description: 'Export employee spreadsheets' },
       { key: 'import', label: 'Bulk Import', description: 'Import employees from Excel' },
     ],
+    subModules: [
+      {
+        key: 'directory',
+        label: 'Employee Directory',
+        description: 'View, create, update, delete, import, and export staff records',
+        actions: ['view', 'add', 'edit', 'delete', 'export', 'import'],
+      },
+      {
+        key: 'farm_transfer',
+        label: 'Farm Transfer',
+        description: 'Transfer employees across authorized farms and view transfer history',
+        actions: ['view', 'transfer'],
+      },
+    ],
   },
   {
     moduleId: 'leaves',
@@ -64,6 +91,56 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
       { key: 'manage_islamic_holidays', label: 'Manage Islamic Holidays', description: 'Configure Islamic holiday event dates and approved days' },
       { key: 'manage_monthly_off', label: 'Manage Monthly Off Rules', description: 'Configure designation-wise monthly off limits' },
     ],
+    subModules: [
+      {
+        key: 'duty_status',
+        label: 'Duty Status',
+        description: 'View live on-duty and on-leave personnel status',
+        actions: ['view'],
+      },
+      {
+        key: 'assign_leave',
+        label: 'Assign Leave',
+        description: 'Open leave assignment wizard and record leave allocations',
+        actions: ['assign'],
+      },
+      {
+        key: 'leave_balances',
+        label: 'Leave Balances',
+        description: 'Inspect employee annual, casual, sick, and monthly off balances',
+        actions: ['view'],
+      },
+      {
+        key: 'active_leaves',
+        label: 'Active Leaves',
+        description: 'View, edit, extend, close, and delete active leave records',
+        actions: ['view', 'edit', 'extend', 'close', 'delete'],
+      },
+      {
+        key: 'leave_transactions',
+        label: 'Leave Transactions',
+        description: 'Audit complete leave history, close overdue records, or delete transactions',
+        actions: ['view', 'close', 'delete'],
+      },
+      {
+        key: 'leave_closure',
+        label: 'Return & Closure',
+        description: 'Record employee return from leave and restore unused days',
+        actions: ['close'],
+      },
+      {
+        key: 'islamic_holidays',
+        label: 'Islamic Holidays',
+        description: 'Configure Hijri event dates and approved days per fiscal year',
+        actions: ['manage_islamic_holidays'],
+      },
+      {
+        key: 'monthly_off_config',
+        label: 'Monthly Off Config',
+        description: 'Configure designation-wise monthly off allowance rules',
+        actions: ['manage_monthly_off'],
+      },
+    ],
   },
   {
     moduleId: 'quotas',
@@ -76,6 +153,32 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
       { key: 'adjust', label: 'Adjust Quota', description: 'Perform manual credit/debit adjustments' },
       { key: 'carry_forward', label: 'Process Carry Forward', description: 'Execute year-end carry forward' },
       { key: 'manage_fy', label: 'Manage Financial Years', description: 'Create and configure fiscal years' },
+    ],
+    subModules: [
+      {
+        key: 'quota_dashboard',
+        label: 'Quota Dashboard',
+        description: 'View financial year entitlement summaries across staff',
+        actions: ['view'],
+      },
+      {
+        key: 'employee_quota_setup',
+        label: 'Employee Quota Setup',
+        description: 'Initialize employee quotas and record manual adjustments',
+        actions: ['view', 'setup', 'adjust'],
+      },
+      {
+        key: 'carry_forward',
+        label: 'Carry Forward',
+        description: 'Review and process fiscal year-end Annual Leave carry forward',
+        actions: ['view', 'carry_forward'],
+      },
+      {
+        key: 'financial_years',
+        label: 'Financial Years',
+        description: 'View, create, activate, and close fiscal years',
+        actions: ['view', 'manage_fy'],
+      },
     ],
   },
   {
@@ -96,7 +199,6 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
     description: 'GP poultry farm profiles and facilities',
     availableActions: [
       { key: 'view', label: 'View Farms', description: 'View farm directories and contact details' },
-
       { key: 'add', label: 'Add Farm', description: 'Register new poultry farm facility' },
       { key: 'edit', label: 'Edit Farm', description: 'Modify farm information and location' },
       { key: 'toggle_status', label: 'Toggle Status', description: 'Activate or inactivate farm' },
@@ -177,7 +279,6 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
       { key: 'change_login_id', label: 'Change Login ID', description: 'Update account login username' },
     ],
   },
-  // Future Enterprise Modules (Forward-Compatible Declarations)
   {
     moduleId: 'attendance',
     displayName: 'Attendance Management',
@@ -191,6 +292,26 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
       { key: 'delete', label: 'Delete Attendance', description: 'Delete monthly attendance records' },
       { key: 'export', label: 'Export Attendance', description: 'Download finalized attendance Excel files' },
       { key: 'settings', label: 'Attendance Settings', description: 'Configure attendance rules and calendar card colors' },
+    ],
+    subModules: [
+      {
+        key: 'attendance_dashboard',
+        label: 'Attendance Dashboard',
+        description: 'View farm monthly attendance KPIs and analytics',
+        actions: ['view'],
+      },
+      {
+        key: 'create_view_attendance',
+        label: 'Create / View Attendance',
+        description: 'Create, mark, edit, finalize, delete, and export monthly attendance sheets',
+        actions: ['view', 'create', 'edit', 'finalize', 'delete', 'export'],
+      },
+      {
+        key: 'attendance_settings',
+        label: 'Attendance Settings',
+        description: 'Configure attendance rules and calendar color legend',
+        actions: ['settings'],
+      },
     ],
   },
   {
@@ -206,211 +327,414 @@ export const CANONICAL_MODULE_REGISTRY: SystemModuleDescriptor[] = [
   },
 ];
 
+const VALID_SYSTEM_ROLES = new Set<SystemRole>([
+  'Production Manager',
+  'Administrator',
+  'Farm Manager',
+  'Office Clerk',
+]);
+
 /**
- * Dynamically constructs default baseline permissions for the Administrator role.
- * Enables all available operational actions across all canonical modules except User Management.
+ * Constructs a flat Default Deny matrix (all module actions set strictly to false).
  */
-export function buildDefaultAdministratorPermissions(): Record<string, Record<string, boolean>> {
-  const adminPerms: Record<string, Record<string, boolean>> = {};
+export function buildEmptyPermissionMatrix(): Record<string, Record<string, boolean>> {
+  const empty: Record<string, Record<string, boolean>> = {};
   for (const mod of CANONICAL_MODULE_REGISTRY) {
-    adminPerms[mod.moduleId] = {};
-    if (mod.moduleId === 'user_management') {
-      for (const act of mod.availableActions) {
-        adminPerms[mod.moduleId][act.key] = false;
-      }
-    } else {
-      for (const act of mod.availableActions) {
-        adminPerms[mod.moduleId][act.key] = true;
-      }
-      if (mod.subModules) {
-        for (const sub of mod.subModules) {
-          for (const sAct of sub.actions) {
-            adminPerms[mod.moduleId][sAct] = true;
+    empty[mod.moduleId] = {};
+    for (const act of mod.availableActions) {
+      empty[mod.moduleId][act.key] = false;
+    }
+    if (mod.subModules) {
+      for (const sub of mod.subModules) {
+        for (const sAct of sub.actions) {
+          if (!(sAct in empty[mod.moduleId])) {
+            empty[mod.moduleId][sAct] = false;
           }
         }
       }
     }
   }
-  return adminPerms;
+  return empty;
+}
+
+/**
+ * Constructs a full Default Deny matrix including both module-level actions and submodule maps.
+ */
+export function buildEmptyFullPermissionMatrix(): FullPermissionMatrix {
+  const actions: Record<string, Record<string, boolean>> = {};
+  const subModules: Record<string, Record<string, Record<string, boolean>>> = {};
+
+  for (const mod of CANONICAL_MODULE_REGISTRY) {
+    actions[mod.moduleId] = {};
+    for (const act of mod.availableActions) {
+      actions[mod.moduleId][act.key] = false;
+    }
+    if (mod.subModules) {
+      subModules[mod.moduleId] = {};
+      for (const sub of mod.subModules) {
+        subModules[mod.moduleId][sub.key] = {};
+        for (const sAct of sub.actions) {
+          subModules[mod.moduleId][sub.key][sAct] = false;
+        }
+      }
+    }
+  }
+
+  return { actions, subModules };
+}
+
+/**
+ * Constructs a full-grant matrix exclusively for active Production Managers.
+ */
+export function buildProductionManagerFullPermissions(): Record<string, Record<string, boolean>> {
+  const full: Record<string, Record<string, boolean>> = {};
+  for (const mod of CANONICAL_MODULE_REGISTRY) {
+    full[mod.moduleId] = {};
+    for (const act of mod.availableActions) {
+      full[mod.moduleId][act.key] = true;
+    }
+    if (mod.subModules) {
+      for (const sub of mod.subModules) {
+        for (const sAct of sub.actions) {
+          full[mod.moduleId][sAct] = true;
+        }
+      }
+    }
+  }
+  return full;
+}
+
+export function buildProductionManagerFullMatrix(): FullPermissionMatrix {
+  const actions: Record<string, Record<string, boolean>> = {};
+  const subModules: Record<string, Record<string, Record<string, boolean>>> = {};
+
+  for (const mod of CANONICAL_MODULE_REGISTRY) {
+    actions[mod.moduleId] = {};
+    for (const act of mod.availableActions) {
+      actions[mod.moduleId][act.key] = true;
+    }
+    if (mod.subModules) {
+      subModules[mod.moduleId] = {};
+      for (const sub of mod.subModules) {
+        subModules[mod.moduleId][sub.key] = {};
+        for (const sAct of sub.actions) {
+          subModules[mod.moduleId][sub.key][sAct] = true;
+        }
+      }
+    }
+  }
+
+  return { actions, subModules };
+}
+
+/**
+ * Administrator default baseline under strict DEFAULT DENY + EXPLICIT GRANT.
+ * No operational or administrative permissions are implicitly enabled.
+ */
+export function buildDefaultAdministratorPermissions(): Record<string, Record<string, boolean>> {
+  return buildEmptyPermissionMatrix();
 }
 
 /**
  * Default Baseline Permission Templates for System Roles.
- * Production Managers have complete access across all modules.
- * Administrators have full operational access across all modules except User Management.
- * Farm Managers & Office Clerks have scoped operational baselines.
+ * Strict Default Deny policy: all non-Production Manager roles start with every action false.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Record<string, Record<string, boolean>>> = {
-  'Production Manager': {
-    dashboard: { view: true },
-    employees: { view: true, add: true, edit: true, delete: true, transfer: true, export: true, import: true },
-    leaves: { view: true, assign: true, edit: true, extend: true, close: true, delete: true, manage_islamic_holidays: true, manage_monthly_off: true },
-    quotas: { view: true, setup: true, adjust: true, carry_forward: true, manage_fy: true },
-    annual_leave_encashment: { view: true, add: true, delete: true },
-    farms: { view: true, add: true, edit: true, toggle_status: true, delete: true },
-    leave_types: { view: true, manage: true },
-    designations: { view: true, manage: true },
-    calculators: { view: true },
-    user_management: {
-      view: true,
-      create: true,
-      edit: true,
-      manage_permissions: true,
-      reset_password: true,
-      toggle_status: true,
-      delete: true,
-    },
-    backup_restore: { export: true, restore: true },
-    website_settings: { manage: true },
-    user_settings: { view: true, change_password: true, change_login_id: true },
-    attendance: { view: true, create: true, edit: true, finalize: true, delete: true, export: true, record: true, approve: true, settings: true },
-    payroll: { view: true, process: true, export: true },
-  },
-
-  'Administrator': buildDefaultAdministratorPermissions(),
-
-  'Farm Manager': {
-    dashboard: { view: true },
-    employees: { view: true, add: true, edit: true, delete: true, transfer: true, export: true, import: false },
-    leaves: { view: true, assign: true, edit: true, extend: true, close: true, delete: true, manage_islamic_holidays: false, manage_monthly_off: false },
-    quotas: { view: true, setup: true, adjust: true, carry_forward: true, manage_fy: false },
-    annual_leave_encashment: { view: true, add: true, delete: true },
-    farms: { view: true, add: false, edit: false, toggle_status: false, delete: false },
-    leave_types: { view: true, manage: false },
-    designations: { view: true, manage: false },
-    calculators: { view: true },
-    user_management: {
-      view: false,
-      create: false,
-      edit: false,
-      manage_permissions: false,
-      reset_password: false,
-      toggle_status: false,
-      delete: false,
-    },
-    backup_restore: { export: false, restore: false },
-    website_settings: { manage: false },
-    user_settings: { view: true, change_password: true, change_login_id: false },
-    attendance: { view: true, create: true, edit: true, finalize: true, delete: true, export: true, record: true, approve: false, settings: false },
-    payroll: { view: false, process: false, export: false },
-  },
-
-  'Office Clerk': {
-    dashboard: { view: true },
-    employees: { view: true, add: true, edit: true, delete: false, transfer: false, export: true, import: false },
-    leaves: { view: true, assign: true, edit: false, extend: true, close: true, delete: false, manage_islamic_holidays: false, manage_monthly_off: false },
-    quotas: { view: true, setup: false, adjust: false, carry_forward: false, manage_fy: false },
-    annual_leave_encashment: { view: true, add: true, delete: false },
-    farms: { view: true, add: false, edit: false, toggle_status: false, delete: false },
-
-    leave_types: { view: true, manage: false },
-    designations: { view: true, manage: false },
-    calculators: { view: true },
-    user_management: {
-      view: false,
-      create: false,
-      edit: false,
-      manage_permissions: false,
-      reset_password: false,
-      toggle_status: false,
-      delete: false,
-    },
-    backup_restore: { export: false, restore: false },
-    website_settings: { manage: false },
-    user_settings: { view: true, change_password: true, change_login_id: false },
-    attendance: { view: true, create: true, edit: true, finalize: true, delete: false, export: true, record: true, approve: false, settings: false },
-    payroll: { view: false, process: false, export: false },
-  },
+  'Production Manager': buildProductionManagerFullPermissions(),
+  'Administrator': buildEmptyPermissionMatrix(),
+  'Farm Manager': buildEmptyPermissionMatrix(),
+  'Office Clerk': buildEmptyPermissionMatrix(),
 };
 
 /**
  * Returns default baseline permissions for a given role.
  */
 export function getDefaultRolePermissions(role: SystemRole): Record<string, Record<string, boolean>> {
-  if (role === 'Administrator') {
-    return buildDefaultAdministratorPermissions();
+  if (role === 'Production Manager') {
+    return buildProductionManagerFullPermissions();
   }
-  const base = DEFAULT_ROLE_PERMISSIONS[role] || DEFAULT_ROLE_PERMISSIONS['Office Clerk'];
-  // Return a deep copy
-  return JSON.parse(JSON.stringify(base));
+  return buildEmptyPermissionMatrix();
 }
 
 /**
- * Resolves the effective granular permissions for a user profile by merging
- * their baseline role template with user-specific permission overrides.
+ * Resolves both module-level action flags and submodule-level flags under strict DEFAULT DENY.
+ * Any missing, undefined, null, non-boolean, malformed, or unknown key evaluates to `false`.
  */
-export function resolveEffectivePermissions(
+export function resolveFullPermissionMatrix(
   user: UserProfile | null | undefined
-): Record<string, Record<string, boolean>> {
-  if (!user) return {};
-
-  const role = (user.role || 'Office Clerk') as SystemRole;
-  const baseline = getDefaultRolePermissions(role);
-
-  if (!user.permissions || typeof user.permissions !== 'object') {
-    // Ensure User Management remains strictly false for non-PM roles
-    if (role !== 'Production Manager') {
-      baseline['user_management'] = {
-        view: false,
-        create: false,
-        edit: false,
-        manage_permissions: false,
-        reset_password: false,
-        toggle_status: false,
-        delete: false,
-      };
-    }
-    return baseline;
+): FullPermissionMatrix {
+  if (!user || !VALID_SYSTEM_ROLES.has(user.role)) {
+    return buildEmptyFullPermissionMatrix();
   }
 
-  const merged: Record<string, Record<string, boolean>> = { ...baseline };
+  const status = user.accountStatus || user.status || 'Active';
+  if (status === 'Inactive') {
+    return buildEmptyFullPermissionMatrix();
+  }
 
-  for (const [moduleId, modPerms] of Object.entries(user.permissions)) {
-    if (!modPerms) continue;
+  if (user.role === 'Production Manager') {
+    return buildProductionManagerFullMatrix();
+  }
 
-    if (!merged[moduleId]) {
-      merged[moduleId] = {};
+  const matrix = buildEmptyFullPermissionMatrix();
+  const rawPerms = user.permissions;
+
+  if (!rawPerms || typeof rawPerms !== 'object' || Array.isArray(rawPerms)) {
+    return matrix;
+  }
+
+  for (const mod of CANONICAL_MODULE_REGISTRY) {
+    // Hard invariant: User Management is strictly exclusive to Production Manager
+    if (mod.moduleId === 'user_management') {
+      continue;
     }
 
-    if (typeof modPerms === 'object') {
-      // Handle either GranularModulePermission object or direct Record<string, boolean>
-      const actionsObj: Record<string, boolean> =
-        'actions' in modPerms && typeof modPerms.actions === 'object'
-          ? (modPerms as GranularModulePermission).actions
-          : (modPerms as Record<string, boolean>);
+    const rawMod = (rawPerms as Record<string, any>)[mod.moduleId];
+    if (!rawMod || typeof rawMod !== 'object' || Array.isArray(rawMod)) {
+      continue;
+    }
 
-      for (const [actionKey, allowed] of Object.entries(actionsObj)) {
-        if (typeof allowed === 'boolean') {
-          merged[moduleId][actionKey] = allowed;
+    const rawActionsObj: Record<string, unknown> =
+      'actions' in rawMod &&
+      rawMod.actions &&
+      typeof rawMod.actions === 'object' &&
+      !Array.isArray(rawMod.actions)
+        ? rawMod.actions
+        : rawMod;
+
+    const rawSubModulesObj: Record<string, unknown> | null =
+      'subModules' in rawMod &&
+      rawMod.subModules &&
+      typeof rawMod.subModules === 'object' &&
+      !Array.isArray(rawMod.subModules)
+        ? rawMod.subModules
+        : null;
+
+    if (mod.subModules && mod.subModules.length > 0) {
+      if (rawSubModulesObj) {
+        // Explicit v2 submodule map is authoritative
+        for (const sub of mod.subModules) {
+          const rawSub = rawSubModulesObj[sub.key];
+          if (!rawSub || typeof rawSub !== 'object' || Array.isArray(rawSub)) {
+            continue;
+          }
+          for (const sAct of sub.actions) {
+            matrix.subModules[mod.moduleId][sub.key][sAct] =
+              (rawSub as Record<string, unknown>)[sAct] === true;
+          }
         }
+
+        // Roll up module-level action flags across submodules
+        for (const act of mod.availableActions) {
+          const declaringSubModules = mod.subModules.filter((s) => s.actions.includes(act.key));
+          if (declaringSubModules.length > 0) {
+            matrix.actions[mod.moduleId][act.key] = declaringSubModules.some(
+              (s) => matrix.subModules[mod.moduleId][s.key][act.key] === true
+            );
+          } else {
+            matrix.actions[mod.moduleId][act.key] = rawActionsObj[act.key] === true;
+          }
+        }
+      } else {
+        // Shorthand / legacy flat map (no subModules key): ONLY explicitly `=== true` actions apply
+        for (const act of mod.availableActions) {
+          matrix.actions[mod.moduleId][act.key] = rawActionsObj[act.key] === true;
+        }
+        for (const sub of mod.subModules) {
+          for (const sAct of sub.actions) {
+            matrix.subModules[mod.moduleId][sub.key][sAct] = rawActionsObj[sAct] === true;
+          }
+        }
+      }
+    } else {
+      for (const act of mod.availableActions) {
+        matrix.actions[mod.moduleId][act.key] = rawActionsObj[act.key] === true;
       }
     }
   }
 
-  // Strict Protection: User Management is EXCLUSIVELY accessible to Production Manager
-  if (role !== 'Production Manager') {
-    merged['user_management'] = {
-      view: false,
-      create: false,
-      edit: false,
-      manage_permissions: false,
-      reset_password: false,
-      toggle_status: false,
-      delete: false,
-    };
-  }
-
-  return merged;
+  return matrix;
 }
 
 /**
- * Centralized Canonical Permission Checking Helper.
- * Evaluates whether a user has permission to perform a specific action in a module.
- *
- * @param user Current UserProfile
- * @param module Target Module Identifier (e.g. 'employees', 'leaves', 'user_management')
- * @param action Target Action (e.g. 'view', 'add', 'edit', 'delete', 'export')
- * @param context Optional context containing farmId to check farm scope authorization
+ * Resolves effective module-level action permissions under strict DEFAULT DENY.
+ */
+export function resolveEffectivePermissions(
+  user: UserProfile | null | undefined
+): Record<string, Record<string, boolean>> {
+  return resolveFullPermissionMatrix(user).actions;
+}
+
+/**
+ * Normalizes and sanitizes any permission payload into strict boolean v2 `{ actions, subModules? }` format.
+ * Any missing, undefined, null, non-boolean, or unknown flags are rejected / set to false.
+ */
+export function sanitizePermissionsForPersistence(
+  rawPermissions: unknown,
+  role: SystemRole
+): UserPermissionsMap {
+  if (role === 'Production Manager') {
+    const pm = buildProductionManagerFullMatrix();
+    const out: UserPermissionsMap = {};
+    for (const mod of CANONICAL_MODULE_REGISTRY) {
+      out[mod.moduleId] = mod.subModules
+        ? { actions: { ...pm.actions[mod.moduleId] }, subModules: { ...pm.subModules[mod.moduleId] } }
+        : { actions: { ...pm.actions[mod.moduleId] } };
+    }
+    return out;
+  }
+
+  const pseudoUser: UserProfile = {
+    userId: 'sanitize-temp',
+    fullName: 'Sanitize',
+    email: '',
+    role,
+    assignedFarmId: '',
+    accountStatus: 'Active',
+    createdDate: '',
+    permissions:
+      rawPermissions && typeof rawPermissions === 'object' && !Array.isArray(rawPermissions)
+        ? (rawPermissions as UserPermissionsMap)
+        : undefined,
+  };
+
+  const resolved = resolveFullPermissionMatrix(pseudoUser);
+  const sanitized: UserPermissionsMap = {};
+
+  for (const mod of CANONICAL_MODULE_REGISTRY) {
+    if (mod.subModules) {
+      const subCopy: Record<string, Record<string, boolean>> = {};
+      for (const sub of mod.subModules) {
+        subCopy[sub.key] = { ...resolved.subModules[mod.moduleId][sub.key] };
+      }
+      sanitized[mod.moduleId] = {
+        actions: { ...resolved.actions[mod.moduleId] },
+        subModules: subCopy,
+      };
+    } else {
+      sanitized[mod.moduleId] = {
+        actions: { ...resolved.actions[mod.moduleId] },
+      };
+    }
+  }
+
+  return sanitized;
+}
+
+/**
+ * Evaluates permission with structured denial reason diagnostics.
+ */
+export function evaluatePermission(
+  user: UserProfile | null | undefined,
+  module: string,
+  action: string,
+  context?: { farmId?: string | null; subModule?: string | null }
+): PermissionEvaluationResult {
+  if (!user) {
+    return { allowed: false, reason: 'UNAUTHENTICATED', detail: 'No active user profile.' };
+  }
+
+  const status = user.accountStatus || user.status;
+  if (status === 'Inactive') {
+    return { allowed: false, reason: 'INACTIVE_ACCOUNT', detail: 'Account is Inactive.' };
+  }
+
+  if (!VALID_SYSTEM_ROLES.has(user.role)) {
+    return { allowed: false, reason: 'INVALID_ROLE', detail: `Unknown role "${String(user.role)}".` };
+  }
+
+  if (module === 'user_management') {
+    if (user.role === 'Production Manager') {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason: 'PM_EXCLUSIVE',
+      detail: 'User Management is exclusively restricted to Production Manager.',
+    };
+  }
+
+  if (user.role === 'Production Manager') {
+    const modDef = CANONICAL_MODULE_REGISTRY.find((m) => m.moduleId === module);
+    if (!modDef) {
+      return { allowed: false, reason: 'MODULE_DENIED', detail: `Unknown module "${module}".` };
+    }
+    if (context?.subModule) {
+      const subDef = modDef.subModules?.find((s) => s.key === context.subModule);
+      if (!subDef) {
+        return {
+          allowed: false,
+          reason: 'SUBMODULE_DENIED',
+          detail: `Unknown submodule "${context.subModule}".`,
+        };
+      }
+      if (!subDef.actions.includes(action)) {
+        return {
+          allowed: false,
+          reason: 'ACTION_DENIED',
+          detail: `Unknown action "${action}" in submodule "${context.subModule}".`,
+        };
+      }
+    } else if (!modDef.availableActions.some((a) => a.key === action)) {
+      return {
+        allowed: false,
+        reason: 'ACTION_DENIED',
+        detail: `Unknown action "${action}" in module "${module}".`,
+      };
+    }
+    return { allowed: true };
+  }
+
+  // Farm scope is evaluated independently from module grants
+  if (context?.farmId) {
+    if (!canAccessFarm(user, context.farmId)) {
+      return {
+        allowed: false,
+        reason: 'FARM_SCOPE_DENIED',
+        detail: `Farm "${context.farmId}" is outside authorized farm scope.`,
+      };
+    }
+  }
+
+  const matrix = resolveFullPermissionMatrix(user);
+
+  if (context?.subModule) {
+    const modSubs = matrix.subModules[module];
+    if (!modSubs || !modSubs[context.subModule]) {
+      return {
+        allowed: false,
+        reason: 'SUBMODULE_DENIED',
+        detail: `Submodule "${module}.${context.subModule}" is not granted.`,
+      };
+    }
+    if (modSubs[context.subModule][action] === true) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason: 'SUBMODULE_DENIED',
+      detail: `Submodule action "${module}.${context.subModule}.${action}" is denied.`,
+    };
+  }
+
+  const modActions = matrix.actions[module];
+  if (!modActions) {
+    return { allowed: false, reason: 'MODULE_DENIED', detail: `Module "${module}" is denied.` };
+  }
+
+  if (modActions[action] === true) {
+    return { allowed: true };
+  }
+
+  return {
+    allowed: false,
+    reason: 'ACTION_DENIED',
+    detail: `Action "${module}.${action}" is denied.`,
+  };
+}
+
+/**
+ * Centralized Canonical Permission Checking Helper (strict Default Deny).
  */
 export function hasPermission(
   user: UserProfile | null | undefined,
@@ -418,55 +742,33 @@ export function hasPermission(
   action: string,
   context?: { farmId?: string | null; subModule?: string | null }
 ): boolean {
-  if (!user) return false;
-
-  const status = user.accountStatus || user.status;
-  if (status === 'Inactive') {
-    return false;
-  }
-
-  // PART 4: User Management module is strictly EXCLUSIVE to Production Manager
-  if (module === 'user_management') {
-    return user.role === 'Production Manager';
-  }
-
-  // Production Manager with Active status has global company-wide authorization
-  if (user.role === 'Production Manager') {
-    // If the PM has an explicit override disabling something, respect it; otherwise allow by default
-    const effective = resolveEffectivePermissions(user);
-    const modActions = effective[module];
-    if (modActions && modActions[action] === false) {
-      return false;
-    }
-    return true;
-  }
-
-  // Check farm-level scope if a farmId is specified in context
-  if (context?.farmId) {
-    if (!canAccessFarm(user, context.farmId)) {
-      return false;
-    }
-  }
-
-  const effective = resolveEffectivePermissions(user);
-  const modActions = effective[module];
-
-  if (!modActions) {
-    return false;
-  }
-
-  return Boolean(modActions[action]);
+  return evaluatePermission(user, module, action, context).allowed;
 }
 
 /**
- * Checks whether a user has at least one enabled action within a module.
- * Enforces account active status and Production Manager exclusivity for user_management.
+ * Granular Submodule Permission Checking Helper (strict Default Deny).
+ */
+export function hasSubModulePermission(
+  user: UserProfile | null | undefined,
+  module: string,
+  subModule: string,
+  action: string,
+  context?: { farmId?: string | null }
+): boolean {
+  return evaluatePermission(user, module, action, {
+    farmId: context?.farmId,
+    subModule,
+  }).allowed;
+}
+
+/**
+ * Checks whether a user has at least one explicitly enabled action (or submodule action) in a module.
  */
 export function hasAnyModulePermission(
   user: UserProfile | null | undefined,
   module: string
 ): boolean {
-  if (!user) return false;
+  if (!user || !VALID_SYSTEM_ROLES.has(user.role)) return false;
 
   const status = user.accountStatus || user.status;
   if (status === 'Inactive') {
@@ -477,13 +779,20 @@ export function hasAnyModulePermission(
     return user.role === 'Production Manager';
   }
 
-  const effective = resolveEffectivePermissions(user);
-  const modActions = effective[module];
-  if (!modActions || typeof modActions !== 'object') {
-    return false;
+  const matrix = resolveFullPermissionMatrix(user);
+  const modActions = matrix.actions[module];
+  if (modActions && Object.values(modActions).some((allowed) => allowed === true)) {
+    return true;
   }
 
-  return Object.values(modActions).some((allowed) => allowed === true);
+  const modSubs = matrix.subModules[module];
+  if (modSubs) {
+    return Object.values(modSubs).some((subActions) =>
+      Object.values(subActions).some((allowed) => allowed === true)
+    );
+  }
+
+  return false;
 }
 
 const ALL_FARMS_TOKENS = new Set([
@@ -494,7 +803,7 @@ const ALL_FARMS_TOKENS = new Set([
   'COMPANY_WIDE',
 ]);
 
-function isExplicitAllFarmsToken(val?: string | null): boolean {
+export function isExplicitAllFarmsToken(val?: string | null): boolean {
   if (!val) return false;
   return ALL_FARMS_TOKENS.has(val.trim().toUpperCase());
 }
@@ -527,10 +836,10 @@ export function getUserAssignedFarmIds(user: UserProfile | null | undefined): st
  * - Production Manager always has All Farms access.
  * - Administrator has All Farms access unless explicitly restricted via farmScope === 'SELECTED'
  *   or assigned specific farm IDs.
- * - Farm Manager and Office Clerk NEVER have implicit All Farms access even if farm fields are empty.
+ * - Farm Manager and Office Clerk NEVER have All Farms access even if fields are empty or tampered.
  */
 export function hasAllFarmsAccess(user: UserProfile | null | undefined): boolean {
-  if (!user) return false;
+  if (!user || !VALID_SYSTEM_ROLES.has(user.role)) return false;
   const status = user.accountStatus || user.status;
   if (status === 'Inactive') return false;
 
@@ -550,7 +859,7 @@ export function hasAllFarmsAccess(user: UserProfile | null | undefined): boolean
   const cleanAssignedIds = getUserAssignedFarmIds(user);
 
   if (user.farmScope === 'ALL') {
-    return true;
+    return cleanAssignedIds.length === 0 || isExplicitAllFarmsToken(assignedPrimary) || assignedPrimary === '';
   }
 
   const hasExplicitAllToken =
@@ -561,8 +870,126 @@ export function hasAllFarmsAccess(user: UserProfile | null | undefined): boolean
     return true;
   }
 
-  // Backward compatibility: legacy Administrator records with no assigned farms default to All Farms
   return assignedPrimary === '' && cleanAssignedIds.length === 0;
+}
+
+/**
+ * Normalizes a requested active farm selection against the user's actual farm scope.
+ * Prevents tampered UI or stale local state from pointing to an unauthorized farm.
+ */
+export function normalizeSelectedFarmId(
+  user: UserProfile | null | undefined,
+  candidateFarmId?: string | null
+): string {
+  if (!user) return '';
+  const candidate = (candidateFarmId || '').trim();
+
+  if (hasAllFarmsAccess(user)) {
+    if (!candidate || isExplicitAllFarmsToken(candidate)) {
+      return 'ALL';
+    }
+    return candidate;
+  }
+
+  const assigned = getUserAssignedFarmIds(user);
+  if (assigned.length === 0) {
+    return '';
+  }
+
+  if (assigned.length === 1) {
+    return assigned[0];
+  }
+
+  if (candidate && isExplicitAllFarmsToken(candidate)) {
+    return 'ALL_ASSIGNED';
+  }
+
+  const matched = assigned.find((id) => id.toLowerCase() === candidate.toLowerCase());
+  return matched || assigned[0];
+}
+
+/**
+ * Resolves the effective farm IDs in play for the user's current active farm selection.
+ * Returns `'ALL'` only for Company-Wide users viewing All Farms.
+ */
+export function getEffectiveFarmScopeIds(
+  user: UserProfile | null | undefined,
+  selectedFarmId?: string | null
+): 'ALL' | string[] {
+  if (!user || !VALID_SYSTEM_ROLES.has(user.role)) return [];
+  const status = user.accountStatus || user.status;
+  if (status === 'Inactive') return [];
+
+  const candidate = (selectedFarmId || '').trim();
+
+  if (hasAllFarmsAccess(user)) {
+    if (!candidate || isExplicitAllFarmsToken(candidate)) {
+      return 'ALL';
+    }
+    return [candidate];
+  }
+
+  const assigned = getUserAssignedFarmIds(user);
+  if (assigned.length === 0) {
+    return [];
+  }
+
+  if (!candidate || candidate === 'ALL_ASSIGNED' || isExplicitAllFarmsToken(candidate)) {
+    // Multi-farm users viewing "All Assigned Farms" or default initial load
+    return assigned;
+  }
+
+  const matched = assigned.find((id) => id.toLowerCase() === candidate.toLowerCase());
+  if (!matched) {
+    // Candidate farm is outside user's assigned list -> fail closed
+    return [];
+  }
+  return [matched];
+}
+
+/**
+ * Checks whether a target farmId belongs to both the user's authorized scope AND the active farm selection.
+ */
+export function isInActiveFarmScope(
+  user: UserProfile | null | undefined,
+  selectedFarmId: string | null | undefined,
+  targetFarmId: string | null | undefined
+): boolean {
+  const cleanTarget = (targetFarmId || '').trim();
+  if (!cleanTarget || isExplicitAllFarmsToken(cleanTarget)) {
+    return hasAllFarmsAccess(user) && (!selectedFarmId || isExplicitAllFarmsToken(selectedFarmId));
+  }
+
+  if (!canAccessFarm(user, cleanTarget)) {
+    return false;
+  }
+
+  const effectiveScope = getEffectiveFarmScopeIds(user, selectedFarmId);
+  if (effectiveScope === 'ALL') {
+    return true;
+  }
+
+  return effectiveScope.some((id) => id.toLowerCase() === cleanTarget.toLowerCase());
+}
+
+/**
+ * Filters arbitrary domain records by both authorized farm scope AND currently active farm selection.
+ */
+export function filterByActiveFarmScope<T>(
+  items: T[],
+  user: UserProfile | null | undefined,
+  selectedFarmId: string | null | undefined,
+  getFarmId: (item: T) => string | null | undefined
+): T[] {
+  if (!user || !Array.isArray(items)) return [];
+  const effectiveScope = getEffectiveFarmScopeIds(user, selectedFarmId);
+  if (effectiveScope === 'ALL') return items;
+  if (effectiveScope.length === 0) return [];
+  const allowedLower = new Set(effectiveScope.map((id) => id.toLowerCase()));
+  return items.filter((item) => {
+    const fId = (getFarmId(item) || '').trim().toLowerCase();
+    return fId !== '' && allowedLower.has(fId);
+  });
 }
 
 /**
@@ -593,26 +1020,20 @@ export function filterByAccessibleFarm<T>(
 /**
  * Centralized Farm Scope Validator.
  * Determines if a user is authorized to view or modify records for a given farm.
- *
- * @param user User profile to validate
- * @param farmId Farm ID to test (e.g. 'GP-01', 'GP-02', or 'ALL')
  */
 export function canAccessFarm(
   user: UserProfile | null | undefined,
   farmId?: string | null
 ): boolean {
-  if (!user) return false;
+  if (!user || !VALID_SYSTEM_ROLES.has(user.role)) return false;
 
   const status = user.accountStatus || user.status;
   if (status === 'Inactive') return false;
 
-  // Production Managers and All-Farms Administrators have company-wide access
   if (hasAllFarmsAccess(user)) {
     return true;
   }
 
-  // User does NOT have company-wide access:
-  // A non-company-wide user cannot claim global access ('ALL' or empty target)
   const cleanTarget = (farmId || '').trim();
   if (!cleanTarget || isExplicitAllFarmsToken(cleanTarget)) {
     return false;
@@ -624,8 +1045,6 @@ export function canAccessFarm(
 
 /**
  * Calculates the number of currently active Production Managers across the user list.
- *
- * @param users List of all UserProfile documents in the system
  */
 export function getActiveProductionManagersCount(users: UserProfile[]): number {
   if (!Array.isArray(users)) return 0;
@@ -638,7 +1057,6 @@ export function getActiveProductionManagersCount(users: UserProfile[]): number {
 
 /**
  * Verifies whether the first Production Manager self-registration is required.
- * Returns true if and only if zero active Production Managers exist.
  */
 export function isFirstProductionManagerNeeded(users: UserProfile[]): boolean {
   return getActiveProductionManagersCount(users) === 0;
@@ -647,10 +1065,6 @@ export function isFirstProductionManagerNeeded(users: UserProfile[]): boolean {
 /**
  * Validates whether an administrative user action (deactivation, deletion, role change)
  * is safe against the "Last Remaining Production Manager" invariant.
- *
- * @param currentUser The Production Manager performing the operation
- * @param targetUser The user target to modify/delete/deactivate
- * @param allUsers The full list of existing users
  */
 export function canDeactivateOrDeleteUser(
   currentUser: UserProfile,
@@ -676,4 +1090,81 @@ export function canDeactivateOrDeleteUser(
   }
 
   return { allowed: true };
+}
+
+/**
+ * Determines whether a stored user document still needs v2 authorization normalization.
+ */
+export function needsPermissionMigration(rawUser: Partial<UserProfile> | null | undefined): boolean {
+  if (!rawUser) return false;
+  if (rawUser.permissionVersion !== 2) return true;
+  if (!rawUser.permissions || typeof rawUser.permissions !== 'object') return true;
+  if (rawUser.role === 'Farm Manager' || rawUser.role === 'Office Clerk') {
+    if (rawUser.farmScope !== 'SELECTED') return true;
+  }
+  return false;
+}
+
+/**
+ * Idempotent, non-destructive migrator that converts an existing UserProfile record to
+ * Authorization Schema v2 (Strict Default Deny + Explicit Submodules + Strict Farm Scope)
+ * while preserving UID, email, loginId, fullName, role, and historical metadata.
+ */
+export function migrateUserAuthorizationRecord(
+  rawUser: UserProfile,
+  actorName = 'System Migration v2'
+): UserProfile {
+  const role: SystemRole = VALID_SYSTEM_ROLES.has(rawUser.role) ? rawUser.role : 'Office Clerk';
+  const cleanAssignedIds = getUserAssignedFarmIds(rawUser);
+
+  let farmScope: 'ALL' | 'SELECTED' = 'SELECTED';
+  let assignedFarmId = cleanAssignedIds[0] || '';
+  let assignedFarmIds = [...cleanAssignedIds];
+  let farmName = rawUser.farmName || '';
+
+  if (role === 'Production Manager') {
+    farmScope = 'ALL';
+    assignedFarmId = 'ALL';
+    assignedFarmIds = [];
+    farmName = 'All G.P. Farms';
+  } else if (role === 'Administrator') {
+    const explicitlySelected =
+      rawUser.farmScope === 'SELECTED' || cleanAssignedIds.length > 0;
+    if (explicitlySelected) {
+      farmScope = 'SELECTED';
+      assignedFarmId = cleanAssignedIds[0] || '';
+      assignedFarmIds = [...cleanAssignedIds];
+    } else {
+      farmScope = 'ALL';
+      assignedFarmId = 'ALL';
+      assignedFarmIds = [];
+      farmName = 'All G.P. Farms';
+    }
+  } else {
+    // Farm Manager and Office Clerk are ALWAYS SELECTED scope
+    farmScope = 'SELECTED';
+    assignedFarmId = cleanAssignedIds[0] || '';
+    assignedFarmIds = [...cleanAssignedIds];
+    if (isExplicitAllFarmsToken(farmName)) {
+      farmName = assignedFarmId;
+    }
+  }
+
+  const normalizedPermissions = sanitizePermissionsForPersistence(rawUser.permissions, role);
+  const now = new Date().toISOString();
+
+  return {
+    ...rawUser,
+    role,
+    farmScope,
+    assignedFarmId,
+    assignedFarmIds,
+    farmId: assignedFarmId,
+    farmName,
+    permissions: normalizedPermissions,
+    permissionVersion: 2,
+    permissionUpdatedAt: rawUser.permissionUpdatedAt || now,
+    permissionUpdatedBy: rawUser.permissionUpdatedBy || actorName,
+    lastUpdated: now,
+  };
 }

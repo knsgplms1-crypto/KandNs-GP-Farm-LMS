@@ -940,6 +940,7 @@ export const syncAuthoritativeFirestoreLeaveData = ({
       balRef,
       removeUndefinedFields({
         employeeId,
+        farmId: employee?.farm || existingQ?.farmId || farmId || '',
         leaveTypeId: lt.leaveTypeId,
         totalQuota: isUnlimited ? 999999 : (revisedQuota + carryForward),
         used: usedDays,

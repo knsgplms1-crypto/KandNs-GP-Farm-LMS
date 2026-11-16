@@ -8,11 +8,12 @@ import {
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import {
-  hasAllFarmsAccess,
-  canAccessFarm,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../../utils/farmQueryUtils';
 import {
   Employee,
   Farm,
@@ -133,13 +134,14 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   userFarmId,
   onAssignLeave,
 }) => {
-  const { userProfile } = useAuth();
-  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
-  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
+  const effectiveScope = userProfile ? getEffectiveFarmScopeIds(userProfile, selectedFarmId) : (isPM ? 'ALL' : (userFarmId ? [userFarmId] : []));
+  const effectiveAllFarms = effectiveScope === 'ALL';
+  const assignedFarmIds = effectiveScope === 'ALL' ? [] : effectiveScope;
   const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
   const accessibleFarms = useMemo(
-    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
-    [userProfile, farms]
+    () => (userProfile ? filterByActiveFarmScope(getAccessibleFarms(userProfile, farms), userProfile, selectedFarmId, (f) => f.farmId) : farms),
+    [userProfile, selectedFarmId, farms]
   );
 
   // Current FY default calculated dynamically
@@ -258,47 +260,62 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   // Main Excel Export Modal State
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
+  // Clear detail view when active farm changes
+  useEffect(() => {
+    setSelectedEmployeeDetail(null);
+  }, [selectedFarmId, farmContextVersion]);
+
   // Fetch supplementary Firestore collections
   const fetchSupplementaryData = useCallback(async () => {
     setLoading(true);
     try {
-      // 1. EmployeeQuotas for selected FY
+      // 1. EmployeeQuotas for selected FY (farm-scoped)
       try {
-        const qSnap = await getDocs(
-          query(collection(db, 'EmployeeQuotas'), where('financialYearId', '==', selectedFY))
+        const qList = await queryByActiveFarmScope<EmployeeQuota>(
+          'EmployeeQuotas',
+          'farmId',
+          userProfile,
+          selectedFarmId
         );
-        setEmployeeQuotas(qSnap.docs.map((d) => d.data() as EmployeeQuota));
+        setEmployeeQuotas(qList.filter((q) => q.financialYearId === selectedFY));
       } catch (e) {
         console.warn('Error fetching EmployeeQuotas:', e);
       }
 
-      // 2. EmployeeQuotaSetups
+      // 2. EmployeeQuotaSetups (farm-scoped)
       try {
-        const qsSnap = await getDocs(
-          query(collection(db, 'EmployeeQuotaSetups'), where('financialYearId', '==', selectedFY))
+        const qsList = await queryByActiveFarmScope<EmployeeQuotaSetup>(
+          'EmployeeQuotaSetups',
+          'farmId',
+          userProfile,
+          selectedFarmId
         );
-        setQuotaSetups(qsSnap.docs.map((d) => d.data() as EmployeeQuotaSetup));
+        setQuotaSetups(qsList.filter((s) => s.financialYearId === selectedFY));
       } catch {
         try {
-          const qsSnap2 = await getDocs(
-            query(collection(db, 'EmployeeQuotaSetup'), where('financialYearId', '==', selectedFY))
+          const qsList2 = await queryByActiveFarmScope<EmployeeQuotaSetup>(
+            'EmployeeQuotaSetup',
+            'farmId',
+            userProfile,
+            selectedFarmId
           );
-          setQuotaSetups(qsSnap2.docs.map((d) => d.data() as EmployeeQuotaSetup));
+          setQuotaSetups(qsList2.filter((s) => s.financialYearId === selectedFY));
         } catch (e) {
           console.warn('Error fetching EmployeeQuotaSetup:', e);
         }
       }
 
-      // 3. CarryForwardRecords
+      // 3. CarryForwardRecords (farm-scoped)
       try {
-        const cfSnap = await getDocs(
-          query(
-            collection(db, 'CarryForwardRecords'),
-            where('newFinancialYearId', '==', selectedFY),
-            where('status', '==', 'Completed')
-          )
+        const cfList = await queryByActiveFarmScope<CarryForwardRecord>(
+          'CarryForwardRecords',
+          'farmId',
+          userProfile,
+          selectedFarmId
         );
-        setCarryForwardRecords(cfSnap.docs.map((d) => d.data() as CarryForwardRecord));
+        setCarryForwardRecords(
+          cfList.filter((cf) => cf.newFinancialYearId === selectedFY && cf.status === 'Completed')
+        );
       } catch (e) {
         console.warn('Error fetching CarryForwardRecords:', e);
       }
@@ -319,32 +336,50 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         console.warn('Error fetching IslamicHolidayEvents:', e);
       }
 
-      // 6. LeaveForfeitures
+      // 6. LeaveForfeitures (farm-scoped)
       try {
-        const fSnap = await getDocs(collection(db, 'LeaveForfeitures'));
-        setForfeitureRecords(fSnap.docs.map((d) => d.data() as LeaveForfeitureRecord));
+        const fList = await queryByActiveFarmScope<LeaveForfeitureRecord>(
+          'LeaveForfeitures',
+          'farmId',
+          userProfile,
+          selectedFarmId
+        );
+        setForfeitureRecords(fList);
       } catch (e) {
         console.warn('Error fetching LeaveForfeitures:', e);
       }
 
-      // 7. LeaveEncashments for selected FY
+      // 7. LeaveEncashments for selected FY (farm-scoped)
       try {
-        const encSnap = await getDocs(
-          query(collection(db, 'LeaveEncashments'), where('financialYearId', '==', selectedFY))
+        const encList = await queryByActiveFarmScope<LeaveEncashmentRecord>(
+          'LeaveEncashments',
+          'farmId',
+          userProfile,
+          selectedFarmId
         );
-        setEncashmentRecords(encSnap.docs.map((d) => d.data() as LeaveEncashmentRecord));
+        setEncashmentRecords(encList.filter((enc) => enc.financialYearId === selectedFY));
       } catch (e) {
         console.warn('Error fetching LeaveEncashments:', e);
       }
 
-      // 8. LeavesTransactions (with fallback to LeaveTransactions) matching AssignLeaveWizard
+      // 8. LeavesTransactions (farm-scoped on 'farm', fallback to LeaveTransactions)
       try {
-        const txSnap = await getDocs(collection(db, 'LeavesTransactions'));
-        if (!txSnap.empty) {
-          setLeavesTransactions(txSnap.docs.map((d) => d.data()));
+        const txList = await queryByActiveFarmScope<any>(
+          'LeavesTransactions',
+          'farm',
+          userProfile,
+          selectedFarmId
+        );
+        if (txList.length > 0) {
+          setLeavesTransactions(txList);
         } else {
-          const txSnap2 = await getDocs(collection(db, 'LeaveTransactions'));
-          setLeavesTransactions(txSnap2.docs.map((d) => d.data()));
+          const txList2 = await queryByActiveFarmScope<any>(
+            'LeaveTransactions',
+            'farm',
+            userProfile,
+            selectedFarmId
+          );
+          setLeavesTransactions(txList2);
         }
       } catch (e) {
         console.warn('Error fetching LeavesTransactions:', e);
@@ -362,7 +397,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [selectedFY]);
+  }, [selectedFY, userProfile, selectedFarmId, farmContextVersion]);
 
   // Combined authoritative leave records list across leaveRecords and historical leavesTransactions
   const allCombinedLeaveRecords = useMemo(() => {
@@ -400,17 +435,17 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     return Array.from(s).sort();
   }, [employees]);
 
-  // Filter ONLY active employees according to LMS rules and accessible farm scope
+  // Filter ONLY active employees according to LMS rules and active farm scope
   const activeEmployees = useMemo(() => {
     return employees.filter((emp) => {
       const status = emp.employeeStatus || emp.employmentStatus || 'Active';
       if (status !== 'Active') return false;
-      if (userProfile ? !canAccessFarm(userProfile, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
+      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, emp.farm) : (!isPM && userFarmId && emp.farm !== userFarmId)) {
         return false;
       }
       return true;
     });
-  }, [employees, userProfile, isPM, userFarmId]);
+  }, [employees, userProfile, selectedFarmId, isPM, userFarmId]);
 
   // Map of last actual return-from-leave date per employee
   const employeeLastReturnMap = useMemo(() => {

@@ -3,11 +3,12 @@ import { collection, getDocs, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { hasPermission } from '../utils/permissionUtils';
+import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
 import { withExponentialBackoff } from '../utils/firestoreUtils';
 import { Database, Download, Upload, AlertTriangle, Shield, CheckCircle2 } from 'lucide-react';
 
 export const BackupRestore: React.FC = () => {
-  const { userProfile, refreshAuth } = useAuth();
+  const { userProfile, selectedFarmId, refreshAuth } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
   const canExportBackup = hasPermission(userProfile, 'backup_restore', 'export');
   const canRestoreBackup = hasPermission(userProfile, 'backup_restore', 'restore');
@@ -44,9 +45,30 @@ export const BackupRestore: React.FC = () => {
         'LeavesTransactions',
       ];
 
+      const farmFieldMap: Record<string, string> = {
+        Employees: 'farm',
+        LeavesTransactions: 'farm',
+        LeaveRecords: 'farmId',
+        EmployeeQuotas: 'farmId',
+        EmployeeQuotaSetups: 'farmId',
+        CarryForwardRecords: 'farmId',
+        LeaveBalances: 'farmId',
+        AttendanceRecords: 'farmId',
+        LeaveEncashments: 'farmId',
+      };
+
       for (const col of colNames) {
-        const snap = await getDocs(collection(db, col));
-        backupData[col] = snap.docs.map((d) => d.data());
+        if (col === 'Users' && !isPM) {
+          backupData[col] = [];
+          continue;
+        }
+        const farmField = farmFieldMap[col];
+        if (farmField && !isPM) {
+          backupData[col] = await queryByActiveFarmScope<any>(col, farmField, userProfile, selectedFarmId).catch(() => []);
+        } else {
+          const snap = await getDocs(collection(db, col));
+          backupData[col] = snap.docs.map((d) => d.data());
+        }
       }
 
       const jsonStr = JSON.stringify(backupData, null, 2);

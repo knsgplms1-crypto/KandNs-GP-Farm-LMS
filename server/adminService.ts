@@ -1,9 +1,17 @@
 import { getAdminInstances, getAdminConfigSummary } from './firebaseAdmin';
 import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
-import { hasPermission, canAccessFarm } from '../src/utils/permissionUtils';
+import {
+  hasPermission,
+  canAccessFarm,
+  sanitizePermissionsForPersistence,
+  migrateUserAuthorizationRecord,
+  needsPermissionMigration,
+} from '../src/utils/permissionUtils';
 import { calculateTotalService, calculateCalendarDuration } from '../src/utils/serviceCalculator';
 import { SystemRole, UserProfile } from '../src/types';
 import * as XLSX from 'xlsx';
+import fs from 'fs';
+import path from 'path';
 
 export interface AdminCaller {
   uid: string;
@@ -179,19 +187,8 @@ function normalizeAssignedFarmIdsServer(rawIds: any, primaryId?: string): string
   return out;
 }
 
-function sanitizeNonPmPermissions(perms: any): Record<string, Record<string, boolean>> | undefined {
-  if (!perms || typeof perms !== 'object') return undefined;
-  const copy = JSON.parse(JSON.stringify(perms));
-  copy.user_management = {
-    view: false,
-    create: false,
-    edit: false,
-    manage_permissions: false,
-    reset_password: false,
-    toggle_status: false,
-    delete: false,
-  };
-  return copy;
+function sanitizeRolePermissionsServer(perms: any, role: SystemRole) {
+  return sanitizePermissionsForPersistence(perms, role);
 }
 
 /**
@@ -269,6 +266,7 @@ export async function verifyAuthenticatedUser(authHeader: string | undefined): P
     uid,
     fullName: userData.fullName || userData.name || 'User',
     email: email || userData.email || '',
+    loginId: userData.loginId || email || userData.email || '',
     role: resolvedRole,
     farmScope: userData.farmScope,
     assignedFarmId: userData.assignedFarmId || userData.farmId || '',
@@ -279,6 +277,9 @@ export async function verifyAuthenticatedUser(authHeader: string | undefined): P
     accountStatus: accountStatus as 'Active' | 'Inactive',
     status: accountStatus as 'Active' | 'Inactive',
     permissions: userData.permissions,
+    permissionVersion: typeof userData.permissionVersion === 'number' ? userData.permissionVersion : 1,
+    permissionUpdatedAt: userData.permissionUpdatedAt,
+    permissionUpdatedBy: userData.permissionUpdatedBy,
     createdDate: userData.createdDate || new Date().toISOString(),
   };
 
@@ -725,13 +726,16 @@ export async function handleUpdateUser(caller: AdminCaller, targetUid: string, d
     throw { status: 400, message: 'Missing targetUid parameter.' };
   }
 
-  // Self-protection: Prevent demoting or deactivating own PM account
+  // Self-protection: Prevent demoting, deactivating, or altering own farmScope / permissions
   if (targetUid === caller.uid) {
     if (data.role && data.role !== 'Production Manager') {
       throw { status: 400, message: 'Forbidden: You cannot change your own Production Manager role.' };
     }
     if (data.accountStatus === 'Inactive') {
       throw { status: 400, message: 'Forbidden: You cannot deactivate your own active Production Manager account.' };
+    }
+    if (data.farmScope === 'SELECTED' || data.permissions !== undefined) {
+      throw { status: 403, message: 'Forbidden: Self-modification of authorization scope or permission matrix is blocked.' };
     }
   }
 
@@ -910,10 +914,10 @@ export async function handleUpdateUser(caller: AdminCaller, targetUid: string, d
   }
 
   if (data.permissions !== undefined) {
-    updateData.permissions =
-      effectiveRole === 'Production Manager'
-        ? data.permissions
-        : sanitizeNonPmPermissions(data.permissions);
+    updateData.permissions = sanitizeRolePermissionsServer(data.permissions, effectiveRole);
+    updateData.permissionVersion = 2;
+    updateData.permissionUpdatedAt = now;
+    updateData.permissionUpdatedBy = caller.fullName || 'Production Manager';
   }
 
   await patchFirestoreUserDoc(targetUid, updateData, caller.token);
@@ -1043,7 +1047,10 @@ export async function handleCreateUser(caller: AdminCaller, data: any) {
     farmName: targetFarmName,
     accountStatus: accountStatus || 'Active',
     status: accountStatus || 'Active',
-    permissions: isEnrollingPm ? permissions : sanitizeNonPmPermissions(permissions),
+    permissions: sanitizeRolePermissionsServer(permissions, resolvedRole),
+    permissionVersion: 2,
+    permissionUpdatedAt: now,
+    permissionUpdatedBy: caller.fullName || 'Production Manager',
     createdBy: caller.fullName || 'Production Manager',
     createdDate: now,
     createdAt: now,
@@ -1428,6 +1435,7 @@ export async function verifyExportCaller(authHeader: string | undefined): Promis
     uid,
     fullName: userData.fullName || userData.name || 'User',
     email: email || userData.email || '',
+    loginId: userData.loginId || email || userData.email || '',
     role: (userData.role || userData.designation || 'Office Clerk') as SystemRole,
     farmScope: userData.farmScope,
     assignedFarmId: userData.assignedFarmId || userData.farmId || '',
@@ -1436,6 +1444,7 @@ export async function verifyExportCaller(authHeader: string | undefined): Promis
     accountStatus: accountStatus as 'Active' | 'Inactive',
     status: accountStatus as 'Active' | 'Inactive',
     permissions: userData.permissions,
+    permissionVersion: typeof userData.permissionVersion === 'number' ? userData.permissionVersion : 1,
     createdDate: userData.createdDate || new Date().toISOString(),
   };
 
@@ -1714,6 +1723,32 @@ export async function handleReconcileSelf(authHeader: string | undefined) {
   }
 
   if (!matchedDoc) {
+    if (cleanEmail === 'knsgplms1@gmail.com') {
+      const defaultPmProfile = {
+        userId: uid,
+        uid,
+        fullName: 'Production Manager (knsgplms1)',
+        name: 'Production Manager (knsgplms1)',
+        email: cleanEmail,
+        recoveryEmail: cleanEmail,
+        role: 'Production Manager',
+        farmScope: 'ALL',
+        assignedFarmId: '',
+        assignedFarmIds: [],
+        farmId: '',
+        farmName: 'Company-wide (All Farms)',
+        designation: 'Production Manager',
+        accountStatus: 'Active',
+        status: 'Active',
+        permissionVersion: 2,
+        createdBy: 'Bootstrap Admin Self-Registration',
+        createdDate: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        lastUpdated: new Date().toISOString(),
+      };
+      await uidRef.set(defaultPmProfile);
+      return { success: true, bootstrapped: true, uid };
+    }
     throw { status: 404, code: 'PROFILE_NOT_FOUND', message: 'No matching user profile found for this email.' };
   }
 
@@ -1762,4 +1797,312 @@ export async function handleReconcileSelf(authHeader: string | undefined) {
     oldId,
   };
 }
+
+/**
+ * Atomically updates a user's v2 granular permissions and/or farm scope.
+ * Exclusively callable by an active Production Manager. Works via Admin SDK or caller REST token.
+ */
+export async function handleUpdatePermissions(caller: AdminCaller, body: any) {
+  const targetUid = String(body?.targetUid || '').trim();
+  if (!targetUid) {
+    throw { status: 400, message: 'Missing targetUid parameter.' };
+  }
+
+  if (targetUid === caller.uid) {
+    throw {
+      status: 403,
+      message: 'Forbidden: Self-modification of your own permission matrix or farm scope is blocked.',
+    };
+  }
+
+  const currentDoc = await getFirestoreUserDoc(targetUid, caller.token);
+  if (!currentDoc) {
+    throw { status: 404, message: 'Target user document does not exist.' };
+  }
+
+  const targetRole = (currentDoc.role || currentDoc.designation || 'Office Clerk') as SystemRole;
+  if (targetRole === 'Production Manager') {
+    throw {
+      status: 403,
+      message: 'Production Manager accounts always hold full authority and cannot be restricted.',
+    };
+  }
+
+  const now = new Date().toISOString();
+  const patchData: Record<string, any> = {
+    permissionVersion: 2,
+    permissionUpdatedAt: now,
+    permissionUpdatedBy: caller.fullName || 'Production Manager',
+    lastUpdated: now,
+  };
+
+  if (body.permissions !== undefined) {
+    patchData.permissions = sanitizeRolePermissionsServer(body.permissions, targetRole);
+  }
+
+  const hasFarmChange =
+    body.farmScope !== undefined ||
+    body.assignedFarmIds !== undefined ||
+    body.assignedFarmId !== undefined;
+
+  if (hasFarmChange) {
+    const cleanFarmIds = normalizeAssignedFarmIdsServer(
+      body.assignedFarmIds !== undefined ? body.assignedFarmIds : currentDoc.assignedFarmIds,
+      body.assignedFarmId !== undefined ? body.assignedFarmId : currentDoc.assignedFarmId
+    );
+
+    if (targetRole === 'Administrator') {
+      const requestedScope = body.farmScope === 'SELECTED' || (body.farmScope !== 'ALL' && cleanFarmIds.length > 0)
+        ? 'SELECTED'
+        : 'ALL';
+      if (requestedScope === 'SELECTED') {
+        if (cleanFarmIds.length === 0) {
+          throw { status: 400, message: 'Please select at least one farm when Administrator farm scope is set to Selected Farms.' };
+        }
+        patchData.farmScope = 'SELECTED';
+        patchData.assignedFarmId = cleanFarmIds[0];
+        patchData.assignedFarmIds = cleanFarmIds;
+        patchData.farmId = cleanFarmIds[0];
+        patchData.farmName = body.farmName !== undefined ? body.farmName : cleanFarmIds.join(', ');
+      } else {
+        patchData.farmScope = 'ALL';
+        patchData.assignedFarmId = 'ALL';
+        patchData.assignedFarmIds = [];
+        patchData.farmId = 'ALL';
+        patchData.farmName = 'Company-wide (All Farms)';
+      }
+    } else {
+      if (cleanFarmIds.length === 0) {
+        throw { status: 400, message: `Please assign at least one farm for role "${targetRole}".` };
+      }
+      patchData.farmScope = 'SELECTED';
+      patchData.assignedFarmId = cleanFarmIds[0];
+      patchData.assignedFarmIds = cleanFarmIds;
+      patchData.farmId = cleanFarmIds[0];
+      patchData.farmName = body.farmName !== undefined ? body.farmName : cleanFarmIds.join(', ');
+    }
+  }
+
+  await patchFirestoreUserDoc(targetUid, patchData, caller.token);
+  const updatedDoc = await getFirestoreUserDoc(targetUid, caller.token);
+
+  return {
+    success: true,
+    message: 'User permissions and farm scope updated successfully.',
+    targetUid,
+    user: updatedDoc,
+  };
+}
+
+/**
+ * Fetches all Users documents via Admin SDK or REST API (PM caller token).
+ */
+async function getAllUsersDocsServer(token: string): Promise<Array<{ docId: string; data: Record<string, any> }>> {
+  const { db } = getAdminInstances();
+  if (db) {
+    try {
+      const snap = await db.collection('Users').get();
+      return snap.docs.map((d) => ({ docId: d.id, data: d.data() || {} }));
+    } catch (e) {
+      console.warn('[ADMIN USERS FETCH] Fallback to REST API:', e);
+    }
+  }
+
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/Users?pageSize=1000`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw { status: res.status || 500, message: err.error?.message || `Failed to read Users collection: ${res.status}` };
+  }
+  const json = await res.json();
+  const docs = json.documents || [];
+  return docs.map((d: any) => {
+    const parts = String(d.name || '').split('/');
+    const docId = parts[parts.length - 1];
+    return { docId, data: parseFirestoreFields(d.fields) };
+  });
+}
+
+/**
+ * Idempotent, non-destructive migration of all existing Users documents to v2 strict Default Deny schema.
+ * Always writes a pre-migration JSON snapshot to backups/ before mutating any Users records.
+ */
+export async function handleMigrateUserPermissions(
+  caller: AdminCaller,
+  options: { dryRun?: boolean; createBackup?: boolean } = {}
+) {
+  const dryRun = options.dryRun === true;
+  const createBackup = options.createBackup !== false;
+  const allDocs = await getAllUsersDocsServer(caller.token);
+
+  let backupFile = '';
+  if (!dryRun && createBackup) {
+    const backupsDir = path.join(process.cwd(), 'backups');
+    if (!fs.existsSync(backupsDir)) {
+      fs.mkdirSync(backupsDir, { recursive: true });
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    backupFile = `backups/user-permissions-pre-migration-${stamp}.json`;
+    const snapshotPayload = {
+      exportedAt: new Date().toISOString(),
+      exportedBy: caller.fullName,
+      exporterEmail: caller.email,
+      totalUsers: allDocs.length,
+      users: allDocs.map(({ docId, data }) => ({ docId, ...data })),
+    };
+    fs.writeFileSync(path.join(process.cwd(), backupFile), JSON.stringify(snapshotPayload, null, 2), 'utf-8');
+  }
+
+  let migratedCount = 0;
+  let alreadyV2Count = 0;
+  const results: Array<{
+    docId: string;
+    email: string;
+    role: string;
+    status: 'migrated' | 'would_migrate' | 'already_v2';
+    farmScope: string;
+  }> = [];
+
+  for (const { docId, data } of allDocs) {
+    const profileInput: UserProfile = {
+      ...(data as any),
+      docId,
+      userId: data.userId || docId,
+      fullName: data.fullName || data.name || 'User',
+      email: data.email || '',
+      role: (data.role || data.designation || 'Office Clerk') as SystemRole,
+      assignedFarmId: data.assignedFarmId || data.farmId || '',
+      accountStatus: data.accountStatus || data.status || 'Active',
+      createdDate: data.createdDate || data.createdAt || new Date().toISOString(),
+    };
+
+    const requiresMigration = needsPermissionMigration(profileInput);
+    const migrated = migrateUserAuthorizationRecord(profileInput, caller.fullName || 'PM Migration v2');
+
+    if (!requiresMigration) {
+      alreadyV2Count++;
+      results.push({
+        docId,
+        email: migrated.email,
+        role: migrated.role,
+        status: 'already_v2',
+        farmScope: migrated.farmScope || 'SELECTED',
+      });
+      continue;
+    }
+
+    if (!dryRun) {
+      await patchFirestoreUserDoc(
+        docId,
+        {
+          role: migrated.role,
+          farmScope: migrated.farmScope,
+          assignedFarmId: migrated.assignedFarmId,
+          assignedFarmIds: migrated.assignedFarmIds || [],
+          farmId: migrated.farmId,
+          farmName: migrated.farmName || '',
+          permissions: migrated.permissions,
+          permissionVersion: 2,
+          permissionUpdatedAt: migrated.permissionUpdatedAt,
+          permissionUpdatedBy: migrated.permissionUpdatedBy,
+          lastUpdated: migrated.lastUpdated,
+        },
+        caller.token
+      );
+    }
+
+    migratedCount++;
+    results.push({
+      docId,
+      email: migrated.email,
+      role: migrated.role,
+      status: dryRun ? 'would_migrate' : 'migrated',
+      farmScope: migrated.farmScope || 'SELECTED',
+    });
+  }
+
+  return {
+    success: true,
+    dryRun,
+    totalUsers: allDocs.length,
+    migratedCount,
+    alreadyV2Count,
+    backupFile: backupFile || undefined,
+    results,
+  };
+}
+
+/**
+ * Safely checks employee & user references for a target farm without exposing full Users directory
+ * to non-Production Manager accounts.
+ */
+export async function handleCheckFarmDependencies(caller: AuthenticatedCaller, farmId: string) {
+  if (!hasPermission(caller.userProfile, 'farms', 'delete')) {
+    throw { status: 403, message: 'Forbidden: Missing farms.delete permission.' };
+  }
+
+  const cleanFarmId = String(farmId || '').trim();
+  if (!cleanFarmId) {
+    throw { status: 400, message: 'Missing farmId parameter.' };
+  }
+
+  const { db } = getAdminInstances();
+  let employeeCount = 0;
+  let userCount = 0;
+
+  if (db) {
+    const [empSnap, u1, u2, u3] = await Promise.all([
+      db.collection('Employees').where('farm', '==', cleanFarmId).limit(1).get(),
+      db.collection('Users').where('assignedFarmId', '==', cleanFarmId).limit(1).get(),
+      db.collection('Users').where('farmId', '==', cleanFarmId).limit(1).get(),
+      db.collection('Users').where('assignedFarmIds', 'array-contains', cleanFarmId).limit(1).get(),
+    ]);
+    employeeCount = empSnap.size;
+    userCount = u1.size + u2.size + u3.size;
+  } else {
+    const runQuery = async (collectionId: string, fieldPath: string, op: string, value: string) => {
+      const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents:runQuery`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${caller.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath },
+                op,
+                value: { stringValue: value },
+              },
+            },
+            limit: 1,
+          },
+        }),
+      });
+      if (!res.ok) return 0;
+      const rows = await res.json();
+      return Array.isArray(rows) ? rows.filter((r: any) => Boolean(r.document)).length : 0;
+    };
+
+    const [empHit, uHit1, uHit2, uHit3] = await Promise.all([
+      runQuery('Employees', 'farm', 'EQUAL', cleanFarmId),
+      runQuery('Users', 'assignedFarmId', 'EQUAL', cleanFarmId),
+      runQuery('Users', 'farmId', 'EQUAL', cleanFarmId),
+      runQuery('Users', 'assignedFarmIds', 'ARRAY_CONTAINS', cleanFarmId),
+    ]);
+    employeeCount = empHit;
+    userCount = uHit1 + uHit2 + uHit3;
+  }
+
+  return {
+    success: true,
+    farmId: cleanFarmId,
+    hasEmployeeDependencies: employeeCount > 0,
+    hasUserDependencies: userCount > 0,
+  };
+}
+
 

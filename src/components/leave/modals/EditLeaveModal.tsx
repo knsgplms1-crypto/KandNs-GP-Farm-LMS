@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { hasPermission, canAccessFarm } from '../../../utils/permissionUtils';
+import { hasSubModulePermission, isInActiveFarmScope } from '../../../utils/permissionUtils';
 import {
   CombinedLeaveTransaction,
   LeaveBalance,
@@ -85,8 +85,8 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { userProfile } = useAuth();
-  const canEditLeaves = hasPermission(userProfile, 'leaves', 'edit');
+  const { userProfile, selectedFarmId } = useAuth();
+  const canEditLeaves = hasSubModulePermission(userProfile, 'leaves', 'active_leaves', 'edit');
 
   // Wizard Step inside Edit Studio: 1 to 6
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -416,7 +416,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       return;
     }
     const targetFarmId = 'farmId' in record ? record.farmId : record.farm;
-    if (userProfile && !canAccessFarm(userProfile, targetFarmId)) {
+    if (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, targetFarmId)) {
       setError(`Access denied: you do not have farm-level access to edit leave records for Farm "${targetFarmId}".`);
       return;
     }

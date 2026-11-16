@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
-import { hasPermission, canAccessFarm } from '../../../utils/permissionUtils';
+import { hasSubModulePermission, isInActiveFarmScope } from '../../../utils/permissionUtils';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, EmployeeQuota, LeaveClosure, CarryForwardRecord, EmployeeQuotaSetup, Employee } from '../../../types';
 import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { formatDateRange } from '../../../utils/dateUtils';
@@ -24,8 +24,10 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { userProfile } = useAuth();
-  const canDeleteLeaves = hasPermission(userProfile, 'leaves', 'delete');
+  const { userProfile, selectedFarmId } = useAuth();
+  const canDeleteLeaves =
+    hasSubModulePermission(userProfile, 'leaves', 'active_leaves', 'delete') ||
+    hasSubModulePermission(userProfile, 'leaves', 'leave_transactions', 'delete');
   const [extensions, setExtensions] = useState<LeaveExtension[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
@@ -99,7 +101,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       return;
     }
     const targetFarmId = 'farmId' in record ? record.farmId : record.farm;
-    if (userProfile && !canAccessFarm(userProfile, targetFarmId)) {
+    if (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, targetFarmId)) {
       setError(`Access denied: you do not have farm-level access to delete leave records for Farm "${targetFarmId}".`);
       return;
     }

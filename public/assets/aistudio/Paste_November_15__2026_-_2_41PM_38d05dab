@@ -1,0 +1,585 @@
+FINAL MASTER COMMAND PROMPT — COMPLETE USER AUTHORIZATION SYSTEM REBUILD, MULTI-FARM ACCESS CONTROL, SAFE PERMISSION MIGRATION & END-TO-END VALIDATION
+Application: K&N's GP Poultry Farm Leave Management System
+ Repository: knsgplms1-crypto/KandNs-GP-Farm-LMS
+ Primary Objective: Permanently rebuild and correctly integrate the complete User Authorization and Permission Management System across the frontend, backend, Firebase Authentication, Firestore, and Firestore Security Rules.
+
+1. PRIMARY EXECUTION OBJECTIVE
+Perform a complete, production-grade rebuild and correction of the existing User Authorization System.
+This is NOT an audit-only task, NOT a temporary workaround, and NOT a cosmetic Permission Matrix correction.
+The current application displays permission statuses correctly in the User Permissions Management / Granular Permission Matrix, but actual operations continue to fail with errors such as:
+Missing or insufficient permissions
+These failures affect legitimate operations across multiple modules and user roles.
+You must identify and permanently correct the underlying authorization architecture and integration problems.
+The final implementation must ensure that:
+Granted permissions actually authorize the corresponding operations.
+Revoked permissions immediately prevent the corresponding operations.
+Farm-level access is consistently enforced.
+Frontend, backend, and Firestore Security Rules use the same authorization policy.
+Existing users and newly created users follow the same authorization architecture.
+All legitimate operations work for authorized users.
+Unauthorized operations remain securely denied.
+Do not stop after identifying problems. Implement the required corrections, execute the available tests, and provide evidence of the results.
+
+2. SYSTEM ROLES AND THEIR AUTHORITY
+The application has exactly four System Roles:
+Production Manager
+Administrator
+Farm Manager
+Office Clerk
+Preserve these exact System Role names and their existing role-management architecture.
+Do not introduce duplicate role systems, alternative authorization mechanisms, or inconsistent role names.
+2.1 Production Manager
+Production Manager must retain full company-wide authority.
+Requirements:
+Access to all company Farms.
+Access to all authorized application modules and submodules.
+Authority to grant, revoke, and modify permissions for other users.
+Authority to assign and modify Farm Access for Administrator, Farm Manager, and Office Clerk.
+Authority to manage Administrator permissions.
+Ability to manage multiple Production Manager accounts if supported by the existing application.
+Preserve the existing protection against removing or disabling the last active Production Manager.
+Production Manager must not lose existing administrative authority during migration.
+Production Manager remains the highest authorization authority.
+2.2 Administrator — Company-Wide Farm Access
+Administrator must have Company-Wide Farm Access by default.
+Requirements:
+Default Farm Scope: ALL FARMS.
+Administrator must be able to select and access any company Farm.
+Administrator must not be restricted to one assigned Farm by default.
+Administrator must not be able to modify their own System Role.
+Administrator must not be able to grant themselves additional permissions.
+Administrator must not be able to modify their own Farm Scope.
+Production Manager must retain the authority to grant, revoke, or modify Administrator permissions.
+Production Manager must be able to restrict an Administrator's Farm Scope when required.
+IMPORTANT:
+Company-Wide Farm Access does NOT automatically mean unrestricted access to every application module.
+Administrator must only perform module and submodule operations that are explicitly permitted by the effective permission configuration.
+The Production Manager must control Administrator's module and submodule permissions.
+2.3 Farm Manager — Multiple Selected Farms Access
+Farm Manager must support access to MULTIPLE SELECTED FARMS through one user account and one login session.
+This is a mandatory requirement.
+Example:
+If Production Manager assigns the following Farms to a Farm Manager:
+Farm A
+Farm B
+Farm C
+The Farm Manager must be able to:
+Log in using one account.
+View all three assigned Farms.
+Select Farm A, Farm B, or Farm C using the Farm Selection control.
+Access authorized modules for the currently selected Farm.
+Switch between assigned Farms without logging out.
+View and manage data belonging to the selected Farm, subject to granted module and submodule permissions.
+Additional requirements:
+Farm Manager must never automatically receive access to all company Farms.
+Only explicitly assigned Farms must be accessible.
+Production Manager must be able to assign one or multiple Farms.
+Production Manager must be able to add or remove assigned Farms at any time.
+A Farm Manager must not be able to add Farms to their own assignment.
+A Farm Manager must not be able to bypass Farm Scope through direct URLs, API requests, modified frontend state, or manipulated document IDs.
+Farm switching must update all relevant data queries, filters, forms, dashboards, and backend authorization checks.
+Data from a previously selected Farm must not remain accessible through stale state or cached data after switching Farms.
+If a Farm is removed from a user's assignments, access to that Farm must be denied immediately or after a properly enforced authorization refresh.
+A single Farm Manager account must support multiple assigned Farms without requiring separate accounts.
+2.4 Office Clerk — Assigned Farm(s) Only
+Office Clerk must have access only to the Farm or Farms explicitly assigned by Production Manager.
+Requirements:
+Support one or multiple assigned Farms if the existing business workflow requires it.
+Show only assigned Farms in Farm Selection.
+Allow switching between assigned Farms.
+Deny access to all unassigned Farms.
+Enforce module and submodule permissions independently of Farm Scope.
+Office Clerk must not modify their own Farm assignments, System Role, or permissions.
+
+3. FINAL AUTHORIZATION POLICY — DEFAULT DENY + EXPLICIT GRANT
+Implement one consistent authorization model across the entire application.
+The default policy must be:
+DEFAULT DENY + EXPLICIT GRANT
+Requirements:
+Newly created users must initially have no module or submodule permissions unless explicitly configured by the authorized Production Manager.
+Missing permission configuration must never be interpreted as permission granted.
+Undefined, null, malformed, invalid, or unknown permissions must be denied.
+Revoked permissions must deny the associated operations.
+Granted permissions must authorize only their explicitly granted scope.
+Farm Scope and Module Permissions must be evaluated independently.
+A user must satisfy BOTH Farm Access and Module/Submodule Permission requirements before an operation is authorized.
+Backend authorization must independently validate every protected operation.
+Firestore Security Rules must enforce the same policy wherever client-side Firestore access is permitted.
+Do not use permissive fallbacks such as:
+Allowing access when a permission field is missing.
+Automatically granting all modules to a role.
+Treating an undefined permission as true.
+Allowing access merely because a user is authenticated.
+Using frontend visibility as proof of authorization.
+
+4. ESTABLISH ONE AUTHORITATIVE PERMISSION MODEL
+Inspect the existing permission data structure and establish one authoritative permission model.
+Do not create multiple competing sources of permission truth.
+The model must consistently represent:
+User UID
+System Role
+Account status
+Assigned Farm Scope
+Company-wide Farm Access, where applicable
+Module permissions
+Submodule permissions
+Operation-level permissions, where supported
+Grant/Revoke state
+Permission configuration version or update information, if appropriate
+Use the existing application schema wherever possible.
+Do not rename or restructure unrelated collections without a demonstrated technical necessity.
+Create a clear and consistent authorization evaluation process that can be reused by frontend and backend services.
+
+5. FRONTEND AUTHORIZATION REBUILD
+Inspect and correct the entire frontend authorization integration.
+Review relevant components and services, including:
+AuthContext
+User authentication state
+User profile loading
+System Role resolution
+Permission utilities
+Permission hooks
+Route protection
+Navigation visibility
+Module access
+Submodule access
+Action-level permissions
+CRUD operation checks
+Farm Selection
+Farm-dependent data queries
+Permission refresh and cache handling
+Requirements:
+Frontend authorization must use the authoritative permission model.
+Navigation visibility and actual operation authorization must agree.
+A granted user must not be incorrectly blocked by stale or incorrect frontend permission state.
+A revoked user must not retain access through cached permissions.
+Switching Farms must update the active Farm context correctly.
+Direct URL access must be checked.
+Hiding a button or menu item must never be considered sufficient security.
+Display clear permission-denied messages when an operation is genuinely unauthorized.
+Do not display misleading permission errors for legitimate authorized operations.
+Do not rewrite unrelated UI components or business workflows.
+
+6. BACKEND AUTHORIZATION REBUILD
+Inspect and correct all relevant backend authorization layers.
+Review:
+Express server endpoints
+Firebase Admin SDK operations
+Backend middleware
+Service functions
+Cloud Functions, if present
+API request validation
+Data access services
+Create, Read, Update, and Delete operations
+Every protected backend operation must independently verify:
+Valid authenticated Firebase UID.
+Active and valid user account.
+Correct System Role.
+Explicit module permission.
+Explicit submodule permission, where applicable.
+Required operation-level permission.
+Valid Farm Scope.
+Selected Farm belongs to the user's authorized Farm Scope.
+Target record belongs to the authorized Farm.
+Any relevant business-specific ownership or relationship constraints.
+IMPORTANT:
+Firebase Admin SDK bypasses Firestore Security Rules.
+Therefore, every backend operation using Admin SDK must perform its own authorization validation before accessing or modifying protected data.
+Never assume that Firestore Security Rules protect Admin SDK operations.
+Do not solve permission errors by removing backend authorization checks.
+
+7. FIRESTORE SECURITY RULES REBUILD
+Inspect the complete existing Firestore Security Rules.
+Correct the rules so that they are consistent with the authoritative authorization model.
+Requirements:
+Validate authenticated UID.
+Validate user authorization.
+Validate the appropriate System Role.
+Validate module/submodule access wherever the data model supports rule-level enforcement.
+Validate Farm Scope.
+Enforce assigned Farm restrictions.
+Enforce Company-Wide Farm Scope only for users whose effective configuration permits it.
+Prevent unauthorized reads.
+Prevent unauthorized creates.
+Prevent unauthorized updates.
+Prevent unauthorized deletes.
+Prevent self-role escalation.
+Prevent self-permission escalation.
+Prevent unauthorized Farm assignment changes.
+Prevent unauthorized changes to authorization configuration.
+Do not introduce blanket authenticated read/write rules.
+Do not weaken Firestore Security Rules to make errors disappear.
+If a legitimate application operation is blocked by a rule, correct the rule or the authorized access path without weakening unrelated protections.
+Test the final rules using the Firebase Emulator Suite wherever available.
+
+8. SAFE EXISTING USER PERMISSION MIGRATION
+Existing user accounts must continue working after the authorization rebuild.
+A controlled permission migration/reset is required for existing non-Production-Manager users.
+Affected roles:
+Administrator
+Farm Manager
+Office Clerk
+IMPORTANT: This is a permission-configuration migration, NOT an account reset.
+Preserve all existing:
+Firebase Authentication accounts
+Firebase UIDs
+User profiles
+Employee references
+Employee records
+Farm assignments, subject to validation and migration
+Historical leave records
+Leave balances
+Leave transactions
+Leave closures
+Quota configurations
+Attendance records
+Financial year data
+Other business records
+Do not delete or recreate user accounts.
+Do not delete or recreate employees.
+Do not reset the Firestore database.
+Do not delete historical data.
+Before changing permission configurations:
+Inspect the existing authorization schema.
+Identify all existing permission documents and references.
+Create a verifiable backup of the authorization configurations and relevant security rules.
+Document the current user-to-role and user-to-Farm relationships.
+Validate the migration mapping.
+Apply only the required permission configuration migration/reset.
+Verify the migrated configuration against the final authorization policy.
+Migration policy:
+Production Manager
+Preserve existing account, UID, System Role, company-wide Farm Access, and administrative authority.
+Do not reset or weaken Production Manager permissions.
+Administrator
+Preserve the account and UID.
+Set Company-Wide Farm Access by default.
+Apply Default Deny + Explicit Grant for module/submodule permissions.
+Preserve existing valid permission grants only when they are safely mapped and explicitly authorized by the final policy.
+Allow Production Manager to modify Administrator permissions and Farm Scope.
+Farm Manager
+Preserve the account and UID.
+Preserve valid existing Farm assignments after verification.
+Support multiple assigned Farms.
+Apply Default Deny + Explicit Grant for module/submodule permissions.
+Do not automatically grant all Farms.
+Office Clerk
+Preserve the account and UID.
+Preserve valid existing Farm assignments after verification.
+Support assigned Farm(s) according to the final policy.
+Apply Default Deny + Explicit Grant for module/submodule permissions.
+If an existing Farm assignment cannot be verified, do not invent or automatically expand access. Report the issue for Production Manager review.
+Do not perform an irreversible migration if the backup, mapping, or rollback strategy cannot be verified.
+
+9. USER PERMISSIONS MANAGEMENT / GRANULAR PERMISSION MATRIX REBUILD
+The Permission Matrix must become a reliable control panel for actual authorization.
+Requirements:
+Display the correct user and System Role.
+Display the effective Farm Scope.
+Display Company-Wide Farm Access where applicable.
+Display multiple assigned Farms for Farm Manager and Office Clerk.
+Allow Production Manager to assign or remove Farms.
+Display all available modules and submodules.
+Allow authorized Production Manager to grant permissions.
+Allow authorized Production Manager to revoke permissions.
+Persist changes to the authoritative permission configuration.
+Ensure changes take effect in frontend, backend, and Firestore authorization checks.
+Prevent users from modifying their own protected authorization configuration.
+Prevent Administrator from modifying their own System Role or granting themselves permissions.
+Maintain accurate Grant/Revoke status after page refresh and re-login.
+A permission displayed as Granted must actually authorize its intended operation.
+A permission displayed as Revoked must actually deny its intended operation.
+Do not implement a visual-only Permission Matrix.
+
+10. FARM SELECTION AND MULTI-FARM DATA ISOLATION
+Implement a consistent Farm Selection mechanism for roles that have access to multiple Farms.
+Requirements:
+Production Manager: All company Farms.
+Administrator: Company-Wide by default, subject to Production Manager's configured Farm Scope.
+Farm Manager: Multiple explicitly assigned Farms.
+Office Clerk: Explicitly assigned Farm(s).
+When a user selects a Farm:
+Store the selected Farm in a validated application context.
+Verify the selected Farm against the user's effective Farm Scope.
+Apply the selected Farm to all relevant data queries.
+Apply the selected Farm to all create/update operations.
+Validate the Farm again on the backend.
+Prevent access to records belonging to unassigned Farms.
+Clear or refresh Farm-dependent data when the selected Farm changes.
+Prevent stale cached data from exposing information from another Farm.
+Do not trust a Farm ID supplied by the frontend without backend verification.
+A user must not gain access to another Farm by manipulating query parameters, document IDs, API payloads, or local application state.
+
+11. NEW USER CREATION AND AUTHORIZATION INITIALIZATION
+All newly created users must follow the same authorization architecture.
+Requirements:
+Create the Firebase Authentication account using the existing supported process.
+Create or update the corresponding user profile.
+Assign the correct System Role.
+Initialize Farm Scope according to the assigned role and Production Manager's configuration.
+Initialize module/submodule permissions using Default Deny.
+Do not automatically grant all modules.
+Do not automatically grant all Farms to Farm Manager or Office Clerk.
+Administrator must receive Company-Wide Farm Access by default, subject to Production Manager's ability to restrict it.
+Ensure that the Permission Matrix displays the actual effective configuration.
+Ensure that the newly created account can perform authorized operations after permissions are explicitly granted.
+Existing and new users must use the same authorization logic.
+Do not create a separate authorization path for newly created users.
+
+12. ROOT CAUSE ELIMINATION
+Investigate and correct the actual technical causes behind the permission failures.
+Check for:
+Incorrect Firestore collection paths.
+Incorrect document IDs.
+UID mismatches.
+User profile loading failures.
+System Role mapping inconsistencies.
+Incorrect module permission keys.
+Incorrect submodule permission keys.
+Permission structure mismatches.
+Incorrect Grant/Revoke persistence.
+Incorrect backend authorization middleware.
+Firebase Admin SDK authorization omissions.
+Firestore Security Rules conflicts.
+Incorrect Farm ID comparisons.
+Missing or invalid Farm assignments.
+Incorrect selected Farm context.
+Stale authentication state.
+Stale permission caches.
+Asynchronous initialization problems.
+Incorrect frontend/backend permission interpretation.
+Missing permission checks in protected operations.
+Incorrect handling of undefined or null permission values.
+Correct the actual root causes.
+Do not suppress errors using generic catch blocks.
+Do not display success messages when an operation has failed.
+Do not remove legitimate security checks merely to make an operation work.
+
+13. PROTECT ALL EXISTING BUSINESS MODULES
+The authorization rebuild must integrate with existing modules without rebuilding their unrelated business logic.
+Preserve:
+Employee Management
+Leave Type Management
+Quota Management
+Financial Year Management
+Leave Management
+Attendance Management
+User Management
+Existing dashboards
+Existing forms
+Existing business calculations
+Existing Firestore collections
+Existing historical records
+Only update the authorization checks and integration points necessary to make the existing modules work correctly.
+Do not rename, redesign, delete, or rebuild unrelated modules.
+Do not create unnecessary collections.
+Do not create an Audit Records collection.
+Do not modify leave calculations, quota rules, attendance formulas, or other business rules as part of this task.
+
+14. MANDATORY END-TO-END TESTING
+Do not consider implementation complete until the authorization system has been tested.
+Test all four roles:
+Production Manager
+Administrator
+Farm Manager
+Office Clerk
+Test both existing accounts and newly created test accounts where possible.
+Test A — Production Manager
+Verify:
+Company-wide Farm Access.
+Access to authorized modules.
+Grant/Revoke functionality.
+Administrator permission management.
+Farm assignment management.
+Multiple Farm Manager assignments.
+Multiple Office Clerk assignments.
+Protection of the last active Production Manager.
+Test B — Administrator
+Verify:
+Default Company-Wide Farm Access.
+Ability to select different company Farms.
+Correct module/submodule authorization.
+Denial of revoked permissions.
+Prevention of self-role changes.
+Prevention of self-permission escalation.
+Prevention of self-Farm-Scope changes.
+Production Manager can restrict Administrator Farm Scope.
+Test C — Farm Manager
+Create a test configuration with at least three assigned Farms.
+Verify:
+One account can access all three assigned Farms.
+Farm Selection displays only assigned Farms.
+Switching between assigned Farms works.
+Authorized module operations work on each assigned Farm.
+Unassigned Farm access is denied.
+Direct API requests cannot bypass Farm Scope.
+Removing a Farm assignment removes access.
+Revoked module/submodule permissions deny operations.
+Test D — Office Clerk
+Verify:
+Only assigned Farm(s) are accessible.
+Multiple assigned Farms work if configured.
+Farm switching works.
+Unassigned Farm access is denied.
+Granted module/submodule operations work.
+Revoked operations are denied.
+Self-permission and Farm Scope changes are denied.
+Test E — Permission Matrix
+For every role:
+Grant a permission.
+Confirm it persists.
+Refresh the application.
+Confirm the permission remains Granted.
+Execute the corresponding real operation.
+Revoke the permission.
+Confirm it persists.
+Refresh the application.
+Attempt the operation again.
+Confirm it is denied.
+Test F — Real Module Operations
+Test representative legitimate operations across the protected modules, including:
+Create
+Read
+Update
+Delete, wherever permitted
+Test the actual backend and Firestore data access paths.
+Do not rely only on navigation visibility or button states.
+Test G — Security and Isolation
+Verify:
+Missing permissions are denied.
+Undefined permissions are denied.
+Invalid roles are denied.
+Unassigned Farm access is denied.
+Manipulated Farm IDs are denied.
+Unauthorized direct API requests are denied.
+Unauthorized direct Firestore access is denied.
+Users cannot elevate their own permissions.
+Users cannot change their own protected System Role.
+Farm data remains isolated.
+
+15. ERROR-HANDLING REQUIREMENTS
+A legitimate operation performed by a properly authorized user must not fail with:
+Missing or insufficient permissions
+Correct all underlying causes that incorrectly block legitimate authorized operations.
+However, unauthorized operations must remain denied.
+Do not remove security protections or hide permission-denied errors to achieve this requirement.
+Return clear, accurate error messages that distinguish:
+Authentication failure
+Inactive account
+Missing module permission
+Missing submodule permission
+Invalid Farm Scope
+Unassigned Farm
+Invalid or missing authorization configuration
+Genuine Firestore or backend technical failures
+Do not classify every failure as a generic permission error.
+
+16. BACKUP, ROLLBACK AND PRODUCTION SAFETY
+Before implementation and migration:
+Verify the current Git state.
+Preserve the current source-code state.
+Back up existing Firestore Security Rules.
+Back up relevant authorization configurations.
+Record the existing user-to-role and user-to-Farm relationships.
+Establish a safe rollback procedure.
+Do not claim that a backup exists unless it has actually been created and verified.
+Never:
+Delete Firebase Authentication accounts.
+Delete user profiles.
+Delete employee records.
+Delete historical business records.
+Reset the Firestore database.
+Replace production data with test data.
+Deploy untested security rules.
+Disable authentication or authorization protections.
+Perform irreversible permission migration without a verified recovery path.
+If a step could cause irreversible production data loss or account damage, stop that step and report the exact risk instead of proceeding.
+
+17. BUILD, DEPLOYMENT AND VERIFICATION
+After implementation:
+Run the available type checks.
+Run lint checks where configured.
+Run existing unit tests.
+Run authorization-specific tests.
+Run Firebase Emulator tests where available.
+Run production build.
+Correct all errors caused by the implementation.
+Review the final Git diff.
+Verify that unrelated business modules were not changed.
+Verify the final Firestore Security Rules.
+Deploy only through the existing approved Firebase Hosting workflow when the implementation and safety checks pass.
+Do not switch hosting providers.
+Do not introduce unnecessary infrastructure.
+Do not claim production verification based only on local tests or emulator results.
+Clearly distinguish between:
+Source-code verification
+Automated test verification
+Firebase Emulator verification
+Actual deployed production verification
+
+18. FINAL SUCCESS CRITERIA
+The authorization rebuild is successful ONLY when all of the following are demonstrated:
+Production Manager retains full company-wide authority.
+Administrator has Company-Wide Farm Access by default.
+Production Manager can restrict Administrator Farm Scope.
+Farm Manager can access multiple explicitly assigned Farms using one account.
+Office Clerk can access only explicitly assigned Farm(s).
+Farm Selection and data isolation work correctly.
+Module and submodule permissions are enforced consistently.
+Grant/Revoke changes actually control real operations.
+Existing users continue working without losing their accounts or business data.
+Newly created users follow the same authorization model.
+Frontend, backend, and Firestore Security Rules are aligned.
+Legitimate authorized operations work without false permission errors.
+Unauthorized operations remain denied.
+No unrelated business logic or historical data has been damaged.
+Do not declare success merely because the application builds or the Permission Matrix looks correct.
+
+19. FINAL IMPLEMENTATION REPORT
+At completion, provide a detailed report containing:
+A. Implementation Summary
+What authorization components were rebuilt.
+What frontend files were changed.
+What backend files were changed.
+What Firestore Security Rules were changed.
+B. Final Role and Farm Access Matrix
+Production Manager.
+Administrator.
+Farm Manager.
+Office Clerk.
+C. Permission Migration
+Number of existing users inspected.
+Number of permission configurations migrated.
+Number of configurations requiring manual review.
+Confirmation that accounts, UIDs, profiles, and historical business data were preserved.
+D. Testing Results
+Test cases executed.
+PASS/FAIL status.
+Actual authorized CRUD operation results.
+Multi-Farm access test results.
+Unauthorized access test results.
+Firestore Emulator results, if available.
+E. Production Verification
+Build status.
+Deployment status.
+Actual production verification status.
+Any remaining limitations.
+F. Final Classification
+Use exactly one of:
+PASS — All mandatory success criteria verified.
+PARTIAL PASS — Core implementation completed, but some verification remains outstanding.
+FAIL — Mandatory implementation or tests failed.
+BLOCKED — A safety, access, infrastructure, or production constraint prevented completion.
+Never report PASS without actual supporting evidence.
+
+20. FINAL EXECUTION INSTRUCTION
+Now begin the complete authorization system rebuild.
+First inspect the existing architecture, current Git state, authorization schema, and relevant security rules.
+Then create and verify the necessary backups.
+Next implement the unified authorization architecture, safe permission migration, role-specific Farm Scope, multiple assigned Farm support, frontend/backend integration, and Firestore Security Rules.
+Execute all available tests and correct implementation-related failures.
+Do not stop after producing an audit report or identifying root causes.
+Do not ask for repeated confirmation for ordinary, safe, reversible code corrections that are within this task's scope.
+Do not modify unrelated business modules or business rules.
+If an irreversible production action or an action that could damage existing accounts or historical data becomes necessary, stop that specific action and report the risk.
+The final objective is a fully functional, secure, consistent, and production-ready User Authorization System in which every role receives exactly its authorized Farm Scope and module permissions, and every legitimate granted operation works correctly across the entire application.

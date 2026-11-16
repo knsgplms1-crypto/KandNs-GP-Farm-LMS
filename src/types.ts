@@ -23,22 +23,57 @@ export type StandardPermissionAction =
   | 'approve'
   | 'manage'
   | 'transfer'
+  | 'assign'
   | 'close'
   | 'extend'
   | 'adjust'
   | 'setup'
+  | 'finalize'
+  | 'settings'
+  | 'manage_fy'
+  | 'carry_forward'
+  | 'manage_islamic_holidays'
+  | 'manage_monthly_off'
+  | 'manage_permissions'
   | 'reset_password'
-  | 'toggle_status';
+  | 'toggle_status'
+  | 'change_password'
+  | 'change_login_id'
+  | 'process'
+  | 'restore';
+
+export type PermissionDenialReason =
+  | 'UNAUTHENTICATED'
+  | 'INACTIVE_ACCOUNT'
+  | 'INVALID_ROLE'
+  | 'PM_EXCLUSIVE'
+  | 'FARM_SCOPE_DENIED'
+  | 'MODULE_DENIED'
+  | 'SUBMODULE_DENIED'
+  | 'ACTION_DENIED';
+
+export interface PermissionEvaluationResult {
+  allowed: boolean;
+  reason?: PermissionDenialReason;
+  detail?: string;
+}
 
 /**
  * Granular permissions per module / sub-module.
- * Supports boolean action flags and optional farm-scope controls.
+ * Supports flat boolean action flags, nested `actions`, and explicit `subModules` map.
  */
 export interface GranularModulePermission {
-  actions: Record<string, boolean>;
+  actions?: Record<string, boolean>;
   subModules?: Record<string, Record<string, boolean>>;
   farmScope?: 'ALL' | 'ASSIGNED_FARMS' | 'NONE';
   allowedFarmIds?: string[];
+  [actionOrMeta: string]:
+    | boolean
+    | Record<string, boolean>
+    | Record<string, Record<string, boolean>>
+    | string
+    | string[]
+    | undefined;
 }
 
 export type UserPermissionsMap = Record<
@@ -64,7 +99,10 @@ export interface UserProfile {
   designation?: string;
   accountStatus: 'Active' | 'Inactive';
   status?: 'Active' | 'Inactive'; // Backward compatibility alias
-  permissions?: UserPermissionsMap; // User-specific permission overrides
+  permissions?: UserPermissionsMap; // Explicit permission grants (Default Deny baseline for non-PM roles)
+  permissionVersion?: number; // Version 2 = Strict Default Deny + Submodule Matrix
+  permissionUpdatedAt?: string;
+  permissionUpdatedBy?: string;
   createdBy?: string;
   createdDate: string;
   createdAt?: string; // Backward compatibility alias

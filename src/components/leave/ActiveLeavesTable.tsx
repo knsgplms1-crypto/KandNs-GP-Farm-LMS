@@ -2,11 +2,11 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Employee, Farm, LeaveClosure, LeaveExtension, LeaveRecord, LeaveType } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import {
-  hasAllFarmsAccess,
-  canAccessFarm,
   getAccessibleFarms,
-  getUserAssignedFarmIds,
-  hasPermission,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+  filterByActiveFarmScope,
+  hasSubModulePermission,
 } from '../../utils/permissionUtils';
 import { formatDate, calculateLeaveEndDate } from '../../utils/dateUtils';
 import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
@@ -51,15 +51,18 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
   onReturn,
   onDelete,
 }) => {
-  const { userProfile } = useAuth();
-  const effectiveAllFarms = userProfile ? hasAllFarmsAccess(userProfile) : isPM;
-  const assignedFarmIds = userProfile ? getUserAssignedFarmIds(userProfile) : (userFarmId ? [userFarmId] : []);
+  const { userProfile, selectedFarmId } = useAuth();
+  const effectiveScope = userProfile ? getEffectiveFarmScopeIds(userProfile, selectedFarmId) : (isPM ? 'ALL' : (userFarmId ? [userFarmId] : []));
+  const effectiveAllFarms = effectiveScope === 'ALL';
+  const assignedFarmIds = effectiveScope === 'ALL' ? [] : effectiveScope;
   const defaultFarmFilter = effectiveAllFarms || assignedFarmIds.length !== 1 ? 'ALL' : assignedFarmIds[0];
   const accessibleFarms = useMemo(
-    () => (userProfile ? getAccessibleFarms(userProfile, farms) : farms),
-    [userProfile, farms]
+    () => (userProfile ? filterByActiveFarmScope(getAccessibleFarms(userProfile, farms), userProfile, selectedFarmId, (f) => f.farmId) : farms),
+    [userProfile, selectedFarmId, farms]
   );
-  const canCloseLeaves = hasPermission(userProfile, 'leaves', 'close');
+  const canCloseLeaves =
+    hasSubModulePermission(userProfile, 'leaves', 'active_leaves', 'close') ||
+    hasSubModulePermission(userProfile, 'leaves', 'leave_closure', 'close');
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -106,7 +109,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
       }
 
       // Farm filter
-      if (userProfile ? !canAccessFarm(userProfile, r.farmId) : (!isPM && userFarmId && r.farmId !== userFarmId)) return false;
+      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, r.farmId) : (!isPM && userFarmId && r.farmId !== userFarmId)) return false;
       if (farmFilter !== 'ALL' && r.farmId !== farmFilter) return false;
 
       // Status filter (Active, Scheduled, Overdue)
@@ -133,7 +136,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
 
       return true;
     });
-  }, [leaveRecords, allClosures, closureMap, searchTerm, farmFilter, statusFilter, leaveTypeFilter, userProfile, isPM, userFarmId]);
+  }, [leaveRecords, allClosures, closureMap, searchTerm, farmFilter, statusFilter, leaveTypeFilter, userProfile, selectedFarmId, isPM, userFarmId]);
 
   // Sorted list
   const sortedLeaves = useMemo(() => {
@@ -507,7 +510,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                             </button>
 
                             {/* Button 2: Return Closure (Green, Text Only, Natural Width) */}
-                            {!isGuest && canCloseLeaves && (!userProfile || canAccessFarm(userProfile, rec.farmId)) && (
+                            {!isGuest && canCloseLeaves && (!userProfile || isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) && (
                               <button
                                 type="button"
                                 onClick={() => onReturn(rec)}
