@@ -332,6 +332,8 @@ export interface LeaveRecord {
   expectedReturnDate: string; // YYYY-MM-DD
   actualReturnDate?: string;
   returnFromLastLeaveDate?: string; // Date of return from the previous leave
+  bookNo?: string;
+  serialNo?: string;
   totalLeaveDays: number;
   selectedLeaveTypes: SelectedLeaveTypeAllocation[];
   relief?: ReliefStatus;
@@ -387,6 +389,9 @@ export interface CombinedLeaveTransaction {
   leaveEndDate: string;
   expectedReturnDate: string;
   actualReturnDate?: string;
+  returnFromLastLeaveDate?: string;
+  bookNo?: string;
+  serialNo?: string;
   totalLeaveDays: number;
   leaveTypes: ChildLeaveDetail[];
   relief?: ReliefStatus;

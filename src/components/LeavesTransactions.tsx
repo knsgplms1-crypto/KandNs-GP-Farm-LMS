@@ -1061,6 +1061,14 @@ export const LeavesTransactions: React.FC<LeavesTransactionsProps> = ({
                   <span className="text-slate-500 block text-[10px]">Total Leave Days</span>
                   <span className="font-mono font-bold text-blue-700 text-sm">{selectedTxn.totalLeaveDays} Days</span>
                 </div>
+                <div>
+                  <span className="text-[#0F2C59] font-bold block text-[10px]">Book No</span>
+                  <span className="font-mono font-bold text-black text-xs">{selectedTxn.bookNo || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-[#0F2C59] font-bold block text-[10px]">Serial No</span>
+                  <span className="font-mono font-bold text-black text-xs">{selectedTxn.serialNo || '—'}</span>
+                </div>
               </div>
 
               {/* 1. Employee Information */}

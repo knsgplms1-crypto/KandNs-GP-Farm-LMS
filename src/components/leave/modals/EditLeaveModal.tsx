@@ -109,6 +109,8 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
   const [reliefStatus, setReliefStatus] = useState<ReliefStatus>('Relief Arranged');
   const [sanctionStatus, setSanctionStatus] = useState<SanctionStatus>('Sanctioned');
   const [remarks, setRemarks] = useState('');
+  const [bookNo, setBookNo] = useState('');
+  const [serialNo, setSerialNo] = useState('');
 
   // Day allocations for Card Leaves & Islamic Holidays
   const [allocations, setAllocations] = useState<{ [ltId: string]: number }>({});
@@ -163,6 +165,8 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
     setReliefStatus((record.relief as ReliefStatus) || 'Relief Arranged');
     setSanctionStatus((record.sanctioned as SanctionStatus) || 'Sanctioned');
     setRemarks(record.remarks || '');
+    setBookNo(record.bookNo || '');
+    setSerialNo(record.serialNo || '');
     setError(null);
 
     // Initial allocations map
@@ -587,6 +591,8 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       });
 
       // 4. Update LeaveRecords document
+      const cleanBookNo = bookNo.trim();
+      const cleanSerialNo = serialNo.trim();
       const leaveRef = doc(db, 'LeaveRecords', record.leaveId);
       batch.update(
         leaveRef,
@@ -599,6 +605,8 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
           relief: reliefStatus,
           sanctioned: sanctionStatus,
           remarks: remarks || '',
+          bookNo: cleanBookNo,
+          serialNo: cleanSerialNo,
           lastUpdated: now,
           lastUpdatedBy: userProfile?.fullName || 'Staff',
         })
@@ -624,6 +632,8 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
           relief: reliefStatus,
           sanctioned: sanctionStatus,
           remarks: remarks || '',
+          bookNo: cleanBookNo,
+          serialNo: cleanSerialNo,
         }),
         { merge: true }
       );
@@ -1300,6 +1310,34 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
                           {formatDate(expectedReturnDate)}
                         </strong>
                       </div>
+                    </div>
+                  </div>
+
+                  {/* Book No & Serial No (Optional Transaction Fields) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 border border-slate-200 rounded-2xl p-4">
+                    <div>
+                      <label className="block text-xs font-bold text-[#0F2C59] mb-1">
+                        Book No
+                      </label>
+                      <input
+                        type="text"
+                        value={bookNo}
+                        onChange={(e) => setBookNo(e.target.value)}
+                        aria-label="Book No"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-black focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#0F2C59] mb-1">
+                        Serial No
+                      </label>
+                      <input
+                        type="text"
+                        value={serialNo}
+                        onChange={(e) => setSerialNo(e.target.value)}
+                        aria-label="Serial No"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-black focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      />
                     </div>
                   </div>
 

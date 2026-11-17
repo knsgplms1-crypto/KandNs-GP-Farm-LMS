@@ -118,6 +118,12 @@ import {
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff, logFirestoreError, OperationType } from '../../utils/firestoreUtils';
+import { LeavePassDocument, LeavePassPrintPortal, LeavePassBreakdownGroup } from './LeavePassDocument';
+import {
+  buildLeavePassBalanceDetails,
+  getLatestClosureReturnDate,
+  prepareLeavePassTransactionFields,
+} from '../../utils/leavePassUtils';
 import {
   User,
   Calendar,
@@ -135,9 +141,7 @@ import {
   Check,
   X,
   Lock,
-  Ticket,
   FileText,
-  Printer,
   MoreVertical,
   Ban,
   Trash2,
@@ -242,6 +246,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [holidayEvents, setHolidayEvents] = useState<any[]>([]);
   const [islamicHolidayEvents, setIslamicHolidayEvents] = useState<IslamicHolidayEvent[]>([]);
   const [lastReturnFromLastLeaveDate, setLastReturnFromLastLeaveDate] = useState('');
+  const [bookNo, setBookNo] = useState('');
+  const [serialNo, setSerialNo] = useState('');
   const [employeeTransactions, setEmployeeTransactions] = useState<any[]>([]);
 
   // Authoritative Forfeitures & 3-dot actions menu state
@@ -711,6 +717,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         setAllocatedDays({});
         setEditingAllocatedDays({});
         setIslamicDayCounts({});
+        setBookNo('');
+        setSerialNo('');
       } else {
         // Step 1 date change only: preserve Step 5 Islamic Holiday selections
         setAllocatedDays((prev) => {
@@ -744,6 +752,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setEmployeeEncashments({});
       setQuotaSetupChecked(false);
       setLastReturnFromLastLeaveDate('');
+      setBookNo('');
+      setSerialNo('');
       setEmployeeTransactions([]);
       setAllocatedDays({});
       setEditingAllocatedDays({});
@@ -939,6 +949,17 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       isCancelled = true;
     };
   }, [selectedEmpId, employees, targetFYId, prevFYId]);
+
+  // Synchronize Last Return Date strictly from the selected employee's most recent LeaveClosure
+  useEffect(() => {
+    if (!selectedEmpId) {
+      setLastReturnFromLastLeaveDate('');
+      return;
+    }
+    setLastReturnFromLastLeaveDate(
+      getLatestClosureReturnDate(selectedEmpId, employeeClosures)
+    );
+  }, [selectedEmpId, employeeClosures]);
 
   // Authoritative dynamic Monthly Off schedule for selected employee across Previous FY and Current FY
   const monthlyOffSchedule: MonthlyOffScheduleResult | null = React.useMemo(() => {
@@ -2099,6 +2120,114 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     allLeaveRecords,
   ]);
 
+  // Step 6 Leave Pass Component Breakdown & AL/CL/SL Balance Details
+  const leavePassBreakdown: LeavePassBreakdownGroup = React.useMemo(() => {
+    const cardTotal = calculateSubtotal(cardLeaves);
+    const cardItems = cardLeaves
+      .filter((lt) => (allocatedDays[lt.leaveTypeId] || 0) > 0)
+      .map((lt, idx) => ({
+        key: `${lt.leaveTypeId}-${idx}`,
+        label: `${lt.leaveTypeName}: +${allocatedDays[lt.leaveTypeId]}d`,
+      }));
+
+    const moCounts = selectedMonthlyOffTokens.reduce((acc, token) => {
+      const tokInfo = monthlyOffSchedule?.tokens.find((t) => t.token === token);
+      const label = tokInfo?.isCarriedForward
+        ? `${tokInfo.monthName} (CF from ${tokInfo.sourceFinancialYearId || prevFYId})`
+        : getMonthTokenDisplayName(token);
+      acc[label] = (acc[label] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
+    const moItems = Object.entries(moCounts).map(([label, count]) => ({
+      key: label,
+      label: `${label} (${count}d)`,
+    }));
+
+    const gazItems = selectedGazettedTokens.map((token) => {
+      const ent = gazettedSchedule?.entitlements.find((e) => e.token === token);
+      return {
+        key: token,
+        label: `${ent?.leaveTypeName || token} — ${
+          ent?.isCarriedForward
+            ? `Carried Forward (${ent.sourceFinancialYearId || prevFYId})`
+            : `Current FY (${ent?.financialYearId || targetFYId})`
+        }${ent?.eventDate ? ` (${formatDateToDDMonYYYY(ent.eventDate)})` : ''}`,
+      };
+    });
+
+    const islTotal = calculateSubtotal(eidLeaves);
+    const islItems = leavePassAllocations
+      .filter(
+        (alloc) =>
+          alloc.category === 'Islamic Holidays' ||
+          alloc.category === 'Eid Leaves' ||
+          alloc.ltId.includes('ISL') ||
+          alloc.ltId.includes('EID')
+      )
+      .map((alloc, idx) => {
+        const isCF = alloc.isCarriedForward;
+        const ev = !isCF
+          ? (islamicHolidayEvents || []).find(
+              (e) =>
+                e.eventId === alloc.ltId ||
+                (alloc.leaveCode && e.holidayKey === alloc.leaveCode.toUpperCase()) ||
+                (alloc.ltId && alloc.ltId.toUpperCase().includes(e.holidayKey?.toUpperCase() || '___')) ||
+                (e.eventName && e.eventName.toLowerCase().includes(alloc.leaveTypeName.toLowerCase()))
+            )
+          : null;
+        return {
+          key: `${alloc.ltId}-${idx}`,
+          isCarriedForward: isCF,
+          label: `${alloc.leaveTypeName}: +${alloc.requestedDays}d${
+            isCF
+              ? ` (Carried Forward from ${alloc.sourceFinancialYearId || prevFYId})`
+              : ev?.startDate
+              ? ` (${formatDateToDDMonYYYY(ev.startDate)})`
+              : ''
+          }`,
+        };
+      });
+
+    return {
+      cardLeaves: { totalDays: cardTotal, items: cardItems },
+      monthlyOff: { totalDays: selectedMonthlyOffTokens.length, items: moItems },
+      gazetted: { totalDays: selectedGazettedTokens.length, items: gazItems },
+      islamic: { totalDays: islTotal, items: islItems },
+    };
+  }, [
+    cardLeaves,
+    eidLeaves,
+    allocatedDays,
+    selectedMonthlyOffTokens,
+    selectedGazettedTokens,
+    monthlyOffSchedule,
+    gazettedSchedule,
+    leavePassAllocations,
+    islamicHolidayEvents,
+    prevFYId,
+    targetFYId,
+  ]);
+
+  const leavePassBalanceDetails = React.useMemo(() => {
+    return buildLeavePassBalanceDetails({
+      leaveTypes,
+      allocatedDays,
+      getRemainingBalance: getCardLeaveRemainingBalance,
+    });
+  }, [
+    leaveTypes,
+    allocatedDays,
+    selectedEmployee,
+    targetFYId,
+    employeeFYQuotas,
+    employeeQuotaSetup,
+    employeeBalances,
+    employeeEncashments,
+    allLeaveRecords,
+    employeeExtensions,
+    employeeClosures,
+  ]);
+
   // Toggle Monthly Off token selection and sync allocatedDays (for allowance = 1)
   const toggleMonthlyOffToken = (token: string) => {
     const current = new Set(selectedMonthlyOffTokens);
@@ -2820,6 +2949,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
         const empLeaveRecords = recsSnap.docs.map((d) => d.data() as LeaveRecord);
         const empClosures = closuresSnap.docs.map((d) => d.data() as LeaveClosure);
+        setEmployeeClosures(empClosures);
 
         const closedLeaveIds = new Set<string>();
         empClosures.forEach((c) => {
@@ -3419,6 +3549,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const empDocId = await resolveEmployeeDocId(db, selectedEmployee.employeeId, selectedEmployee.docId);
 
       const batch = writeBatch(db);
+      const passFields = prepareLeavePassTransactionFields(bookNo, serialNo);
 
       // 1. LeaveRecord document
       const leaveRef = doc(db, 'LeaveRecords', leaveId);
@@ -3436,6 +3567,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         status: leaveStatus,
         remarks: remarks || '',
         returnFromLastLeaveDate: lastReturnFromLastLeaveDate || undefined,
+        ...passFields,
         createdBy: userProfile?.fullName || 'Authorized Staff',
         createdDate: now,
         transactionTime: nowTimeStr,
@@ -3453,6 +3585,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         leaveStartDate,
         leaveEndDate,
         expectedReturnDate,
+        returnFromLastLeaveDate: lastReturnFromLastLeaveDate || undefined,
+        ...passFields,
         totalLeaveDays: totalAssignedDays,
         leaveTypes: childLeaveDetails,
         status: leaveStatus,
@@ -3508,6 +3642,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setSelectedMonthlyOffTokens([]);
       setSelectedGazettedTokens([]);
       setRemarks('');
+      setBookNo('');
+      setSerialNo('');
       setEmpSearchFilter('');
       setIsSuggestionsOpen(false);
       setHighlightedIndex(-1);
@@ -6655,367 +6791,76 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       {/* STEP 6: LEAVE PASS — FINAL REVIEW & CONFIRMATION */}
       {/* ========================================================================= */}
       {currentStep === 6 && (
-        <div className="space-y-5">
-          {/* Main Leave Pass Document Container */}
-          <div className="bg-white border border-slate-300 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
-            {/* Official Pass Header (Slim, Compact & Professional) */}
-            <div className="border-b border-slate-200 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                  <Ticket className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-extrabold text-slate-900 tracking-tight">LEAVE PASS</h3>
-                    <span className="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-bold uppercase rounded border border-blue-200 tracking-wider">
-                      Official Pass
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
-                    K&N's Poultry Leave Management System • Final Authorization & Assignment Pass
-                  </p>
-                </div>
-              </div>
+        <div className="space-y-4">
+          <LeavePassDocument
+            variant="screen"
+            employeeId={selectedEmployee?.employeeId || ''}
+            employeeName={selectedEmployee?.employeeName || ''}
+            farm={selectedEmployee?.farm || ''}
+            designation={selectedEmployee?.designation || ''}
+            financialYearId={targetFYId}
+            lastReturnDate={lastReturnFromLastLeaveDate}
+            leaveStartDate={leaveStartDate}
+            leaveEndDate={leaveEndDate}
+            expectedReturnDate={expectedReturnDate}
+            totalDurationDays={totalAssignedDays}
+            remarks={remarks}
+            bookNo={bookNo}
+            serialNo={serialNo}
+            onBookNoChange={setBookNo}
+            onSerialNoChange={setSerialNo}
+            onPrint={() => window.print()}
+            breakdown={leavePassBreakdown}
+            balanceDetails={leavePassBalanceDetails}
+          />
 
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="px-3 py-1 bg-slate-50 border border-slate-200 rounded-lg text-right">
-                  <span className="text-[9px] text-slate-400 block font-bold uppercase font-mono leading-none">Financial Year</span>
-                  <span className="text-xs font-mono font-extrabold text-blue-900 leading-tight">{targetFYId}</span>
-                </div>
-                <div className="px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-right">
-                  <span className="text-[9px] text-emerald-600 block font-bold uppercase font-mono leading-none">Total Duration</span>
-                  <span className="text-xs font-mono font-extrabold text-emerald-800 leading-tight">{totalAssignedDays} Days</span>
-                </div>
-              </div>
-            </div>
+          {/* A4 Two-Copy Print Sheet Portal */}
+          <LeavePassPrintPortal
+            active={Boolean(selectedEmployee)}
+            employeeId={selectedEmployee?.employeeId || ''}
+            employeeName={selectedEmployee?.employeeName || ''}
+            farm={selectedEmployee?.farm || ''}
+            designation={selectedEmployee?.designation || ''}
+            financialYearId={targetFYId}
+            lastReturnDate={lastReturnFromLastLeaveDate}
+            leaveStartDate={leaveStartDate}
+            leaveEndDate={leaveEndDate}
+            expectedReturnDate={expectedReturnDate}
+            totalDurationDays={totalAssignedDays}
+            remarks={remarks}
+            bookNo={bookNo}
+            serialNo={serialNo}
+            breakdown={leavePassBreakdown}
+            balanceDetails={leavePassBalanceDetails}
+          />
 
-            {/* 1. EMPLOYEE INFORMATION */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
-                <User className="w-3.5 h-3.5 text-blue-600" />
-                <span>Employee Information</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50/90 border border-slate-200 rounded-2xl p-4 text-xs">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Employee ID</span>
-                  <span className="font-mono font-bold text-slate-900 text-sm mt-0.5 block">{selectedEmployee?.employeeId || '—'}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Employee Name</span>
-                  <span className="font-bold text-slate-900 text-sm mt-0.5 block">{selectedEmployee?.employeeName || '—'}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Farm</span>
-                  <span className="font-semibold text-slate-800 mt-0.5 block">{selectedEmployee?.farm || '—'}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Designation</span>
-                  <span className="font-semibold text-slate-800 mt-0.5 block">{selectedEmployee?.designation || '—'}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* 2. LEAVE DETAILS */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
-                <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                <span>Leave Details</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 bg-blue-50/40 border border-blue-200/80 rounded-2xl p-4 text-xs">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Financial Year</span>
-                  <span className="font-mono font-bold text-blue-900 mt-0.5 block">{targetFYId}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Return From Last Leave</span>
-                  <span className="font-mono text-slate-700 mt-0.5 block">
-                    {lastReturnFromLastLeaveDate ? formatDateToDDMonYYYY(lastReturnFromLastLeaveDate) : '—'}
+          {/* Final Validation Status (Screen-only feedback) */}
+          <div className="print:hidden">
+            {leavePassValidation.valid ? (
+              <div className="px-3.5 py-2.5 bg-emerald-50 border border-emerald-300 rounded-xl flex items-center gap-2.5 text-xs text-emerald-900 shadow-2xs">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                  <span className="font-bold text-xs text-emerald-950">
+                    Leave Pass Validated & Approved for Assignment
+                  </span>
+                  <span className="text-[11px] font-medium text-emerald-900">
+                    Entitlement, balance, request limits, tenure, and conflict checks verified.
                   </span>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase font-extrabold text-blue-800 block tracking-wider">Leave Start Date</span>
-                  <span className="font-mono font-extrabold text-sm text-blue-900 bg-blue-100/90 px-2.5 py-1 rounded-lg border-2 border-blue-300 mt-1 inline-block shadow-2xs">
-                    {formatDateToDDMonYYYY(leaveStartDate)}
+              </div>
+            ) : (
+              <div className="px-3.5 py-2.5 bg-rose-50 border border-rose-300 rounded-xl flex items-center gap-2.5 text-xs text-rose-900 shadow-2xs">
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+                <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                  <span className="font-bold text-xs text-rose-950">
+                    Validation Block: Cannot Proceed With Assignment
+                  </span>
+                  <span className="text-[11px] font-medium text-rose-900">
+                    {leavePassValidation.error || 'One or more leave validation constraints are not satisfied.'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase font-extrabold text-indigo-800 block tracking-wider">Leave End Date</span>
-                  <span className="font-mono font-extrabold text-sm text-indigo-900 bg-indigo-100/90 px-2.5 py-1 rounded-lg border-2 border-indigo-300 mt-1 inline-block shadow-2xs">
-                    {formatDateToDDMonYYYY(leaveEndDate)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-emerald-700 block tracking-wider">Expected Return Date</span>
-                  <span className="font-mono font-bold text-emerald-800 bg-emerald-100/70 px-2 py-0.5 rounded-md border border-emerald-200 mt-0.5 inline-block">
-                    {formatDateToDDMonYYYY(expectedReturnDate)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Total Duration</span>
-                  <span className="font-mono font-bold text-emerald-700 text-sm mt-0.5 block">{totalAssignedDays} Day(s)</span>
-                </div>
-                {remarks && (
-                  <div className="sm:col-span-2 lg:col-span-6 pt-2 border-t border-blue-200/60">
-                    <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">Remarks</span>
-                    <span className="text-slate-700 italic mt-0.5 block">{remarks}</span>
-                  </div>
-                )}
               </div>
-            </div>
-
-            {/* 3. QUOTA / BALANCE INFORMATION */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
-                  <Layers className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Quota & Balance Information</span>
-                </div>
-                <span className="text-[10px] text-slate-500 font-mono">
-                  Authoritative Data: New Quota Management Architecture
-                </span>
-              </div>
-
-              <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-2xs">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold">
-                      <tr>
-                        <th className="px-4 py-3">Leave Type</th>
-                        <th className="px-3 py-3">Category</th>
-                        <th className="px-3 py-3 text-right">Assigned Entitlement</th>
-                        <th className="px-3 py-3 text-right text-slate-600">Previously Used</th>
-                        <th className="px-3 py-3 text-right text-slate-700">Available Balance Before</th>
-                        <th className="px-3 py-3 text-right text-blue-700 font-bold">Requested Days</th>
-                        <th className="px-4 py-3 text-right text-emerald-700 font-bold">Remaining Balance After</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 font-sans">
-                      {leavePassAllocations.map((item, idx) => (
-                        <tr key={`${item.ltId}-${idx}`} className="hover:bg-slate-50/80 transition">
-                          <td className="px-4 py-3 font-bold text-slate-900">
-                            <div>{item.leaveTypeName}</div>
-                            <span className="text-[10px] text-slate-400 font-mono font-normal">{item.leaveCode}</span>
-                          </td>
-                          <td className="px-3 py-3 text-slate-500 text-[11px]">{item.category}</td>
-                          <td className="px-3 py-3 text-right font-mono text-slate-700">
-                            {item.isUnlimited ? 'Unlimited' : `${item.assignedEntitlement}d`}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono text-slate-600">
-                            {item.isUnlimited ? '—' : `${item.previouslyUsed}d`}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono font-semibold text-slate-800">
-                            {item.isUnlimited ? (
-                              <span className="text-emerald-700 font-bold">Unlimited</span>
-                            ) : (
-                              `${item.availableBefore}d`
-                            )}
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono font-bold text-blue-700 text-sm">
-                            +{item.requestedDays}d
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700 text-sm">
-                            {item.isUnlimited ? (
-                              <span className="text-emerald-700">Unlimited</span>
-                            ) : (
-                              `${item.remainingAfter}d`
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-
-                      {leavePassAllocations.length === 0 && (
-                        <tr>
-                          <td colSpan={7} className="py-8 text-center text-slate-400 italic">
-                            No leave days allocated. Please go back to Steps 2–5 to assign leave days.
-                          </td>
-                        </tr>
-                      )}
-
-                      {leavePassAllocations.length > 0 && (
-                        <tr className="bg-slate-50/90 font-bold border-t-2 border-slate-200">
-                          <td colSpan={5} className="px-4 py-3 text-slate-900 uppercase text-xs">
-                            Total Requested Leave Days
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono text-base text-blue-700">
-                            {totalAssignedDays} Days
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono text-emerald-700">—</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-
-            {/* 4. COMPONENT-LEVEL SCHEDULE BREAKDOWN */}
-            <div className="space-y-3 pt-2 border-t border-slate-200">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
-                <FileCheck className="w-3.5 h-3.5 text-blue-600" />
-                <span>Component-Level Schedule Breakdown</span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-                {/* Card Leaves Breakdown */}
-                {calculateSubtotal(cardLeaves) > 0 && (
-                  <div className="p-3.5 bg-blue-50/60 border border-blue-200 rounded-2xl space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-blue-950 flex items-center gap-1.5">
-                        <Layers className="w-3.5 h-3.5 text-blue-600" />
-                        Card Leaves
-                      </span>
-                      <span className="font-mono font-bold text-blue-700 px-2 py-0.5 bg-white rounded-md border border-blue-200 text-[10px]">
-                        {calculateSubtotal(cardLeaves)} Day(s)
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {cardLeaves
-                        .filter((lt) => (allocatedDays[lt.leaveTypeId] || 0) > 0)
-                        .map((lt, idx) => (
-                          <span
-                            key={`${lt.leaveTypeId}-${idx}`}
-                            className="px-2 py-0.5 bg-white border border-blue-300 rounded-md text-[11px] font-semibold text-blue-900"
-                          >
-                            {lt.leaveTypeName}: +{allocatedDays[lt.leaveTypeId]}d
-                          </span>
-                        ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Monthly Off Selection */}
-                {selectedMonthlyOffTokens.length > 0 && (
-                  <div className="p-3.5 bg-blue-50/60 border border-blue-200 rounded-2xl space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-blue-950 flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                        Monthly Off Leaves
-                      </span>
-                      <span className="font-mono font-bold text-blue-700 px-2 py-0.5 bg-white rounded-md border border-blue-200 text-[10px]">
-                        {selectedMonthlyOffTokens.length} Day(s)
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {Object.entries(
-                        selectedMonthlyOffTokens.reduce((acc, token) => {
-                          const tokInfo = monthlyOffSchedule?.tokens.find((t) => t.token === token);
-                          const label = tokInfo?.isCarriedForward
-                            ? `${tokInfo.monthName} (CF from ${tokInfo.sourceFinancialYearId || prevFYId})`
-                            : getMonthTokenDisplayName(token);
-                          acc[label] = (acc[label] || 0) + 1;
-                          return acc;
-                        }, {} as Record<string, number>)
-                      ).map(([label, count]) => (
-                        <span
-                          key={label}
-                          className="px-2 py-0.5 bg-white border border-blue-300 rounded-md text-[11px] font-mono font-semibold text-blue-800"
-                        >
-                          {label} ({count}d)
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Gazetted Holiday Selection */}
-                {selectedGazettedTokens.length > 0 && (
-                  <div className="p-3.5 bg-indigo-50/60 border border-indigo-200 rounded-2xl space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-indigo-950 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600" />
-                        Gazetted Leaves
-                      </span>
-                      <span className="font-mono font-bold text-indigo-700 px-2 py-0.5 bg-white rounded-md border border-indigo-200 text-[10px]">
-                        {selectedGazettedTokens.length} Day(s)
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {selectedGazettedTokens.map((token) => {
-                        const ent = gazettedSchedule?.entitlements.find((e) => e.token === token);
-                        return (
-                          <span
-                            key={token}
-                            className="px-2 py-0.5 bg-white border border-indigo-300 rounded-md text-[11px] font-medium text-indigo-800"
-                          >
-                            {ent?.leaveTypeName || token} — {ent?.isCarriedForward ? `Carried Forward (${ent.sourceFinancialYearId || prevFYId})` : `Current FY (${ent?.financialYearId || targetFYId})`} {ent?.eventDate ? `(${formatDateToDDMonYYYY(ent.eventDate)})` : ''}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Islamic Holiday Selection */}
-                {calculateSubtotal(eidLeaves) > 0 && (
-                  <div className="p-3.5 bg-purple-50/60 border border-purple-200 rounded-2xl space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-purple-950 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-                        Islamic Holidays
-                      </span>
-                      <span className="font-mono font-bold text-purple-700 px-2 py-0.5 bg-white rounded-md border border-purple-200 text-[10px]">
-                        {calculateSubtotal(eidLeaves)} Day(s)
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {leavePassAllocations
-                        .filter((alloc) => alloc.category === 'Islamic Holidays' || alloc.category === 'Eid Leaves' || alloc.ltId.includes('ISL') || alloc.ltId.includes('EID'))
-                        .map((alloc, idx) => {
-                          const isCF = alloc.isCarriedForward;
-                          const ev = !isCF ? (islamicHolidayEvents || []).find(
-                            (e) =>
-                              e.eventId === alloc.ltId ||
-                              (alloc.leaveCode && e.holidayKey === alloc.leaveCode.toUpperCase()) ||
-                              (alloc.ltId && alloc.ltId.toUpperCase().includes(e.holidayKey?.toUpperCase() || '___')) ||
-                              (e.eventName && e.eventName.toLowerCase().includes(alloc.leaveTypeName.toLowerCase()))
-                          ) : null;
-                          return (
-                            <span
-                              key={`${alloc.ltId}-${idx}`}
-                              className={`px-2 py-0.5 bg-white border rounded-md text-[11px] font-medium ${
-                                isCF
-                                  ? 'border-amber-300 text-amber-800'
-                                  : 'border-purple-300 text-purple-800'
-                              }`}
-                            >
-                              {alloc.leaveTypeName}: +{alloc.requestedDays}d {isCF ? `(Carried Forward from ${alloc.sourceFinancialYearId || prevFYId})` : ev?.startDate ? `(${formatDateToDDMonYYYY(ev.startDate)})` : ''}
-                            </span>
-                          );
-                        })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* 5. FINAL VALIDATION STATUS */}
-            <div className="pt-2 border-t border-slate-200">
-              {leavePassValidation.valid ? (
-                <div className="px-3.5 py-2.5 bg-emerald-50 border border-emerald-300 rounded-xl flex items-center gap-2.5 text-xs text-emerald-900 shadow-2xs">
-                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                    <span className="font-bold text-xs text-emerald-950">
-                      Leave Pass Validated & Approved for Assignment
-                    </span>
-                    <span className="text-[11px] text-emerald-700">
-                      Entitlement, balance, request limits, tenure, and conflict checks verified.
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="px-3.5 py-2.5 bg-rose-50 border border-rose-300 rounded-xl flex items-center gap-2.5 text-xs text-rose-900 shadow-2xs">
-                  <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
-                  <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                    <span className="font-bold text-xs text-rose-950">
-                      Validation Block: Cannot Proceed With Assignment
-                    </span>
-                    <span className="text-[11px] text-rose-700">
-                      {leavePassValidation.error || 'One or more leave validation constraints are not satisfied.'}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </div>
       )}
