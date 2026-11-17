@@ -17,13 +17,15 @@ import {
   buildSavedRecordBreakdownGroup,
   getLastReturnDateForSavedRecord,
 } from '../../../utils/leavePassUtils';
-import { LeavePassDocument, LeavePassPrintPortal } from '../LeavePassDocument';
+import { LeavePassDocument } from '../LeavePassDocument';
+import { downloadLeavePassPdf } from '../../../utils/leavePassPdf';
 import {
   X,
   FileText,
-  Printer,
+  Download,
   Copy,
   Check,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface ViewLeaveModalProps {
@@ -44,6 +46,7 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
   const [employeeBalances, setEmployeeBalances] = useState<Record<string, LeaveBalance>>({});
   const [employeeClosures, setEmployeeClosures] = useState<LeaveClosure[]>([]);
   const [loadingBalances, setLoadingBalances] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!record?.employeeId) return;
@@ -119,6 +122,36 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
   const resolvedBookNo = record.bookNo || '';
   const resolvedSerialNo = record.serialNo || '';
 
+  const handleDownloadPdf = () => {
+    try {
+      setPdfError(null);
+      downloadLeavePassPdf({
+        employeeId: record.employeeId,
+        employeeName: record.employeeName,
+        farm: farmValue,
+        designation: record.designation || emp?.designation || '',
+        financialYearId: resolvedFinancialYear,
+        lastReturnDate: resolvedLastReturnDate,
+        leaveStartDate: record.leaveStartDate,
+        leaveEndDate: resolvedLeaveEndDate,
+        expectedReturnDate: record.expectedReturnDate,
+        totalDurationDays: record.totalLeaveDays,
+        remarks: record.remarks,
+        bookNo: resolvedBookNo,
+        serialNo: resolvedSerialNo,
+        breakdown: savedBreakdown,
+        balanceDetails: savedBalanceDetails,
+      });
+    } catch (err: any) {
+      console.error('Failed to download Leave Pass PDF:', err);
+      setPdfError(
+        err?.message
+          ? `Failed to generate Leave Pass PDF: ${err.message}`
+          : 'Failed to generate Leave Pass PDF. Please try again.'
+      );
+    }
+  };
+
   // Extract allocations
   const allocationsList =
     'selectedLeaveTypes' in record && record.selectedLeaveTypes
@@ -177,11 +210,12 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => window.print()}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition cursor-pointer"
-              title="Print Leave Pass"
+              onClick={handleDownloadPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition cursor-pointer"
+              title="Download Leave Pass PDF"
             >
-              <Printer className="w-4 h-4" />
+              <Download className="w-4 h-4" />
+              <span>Download PDF</span>
             </button>
             <button
               type="button"
@@ -195,9 +229,15 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
 
         {/* Content */}
         <div className="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
+          {pdfError && (
+            <div className="px-4 py-3 bg-rose-50 border border-rose-300 rounded-xl flex items-center gap-2.5 text-xs text-rose-900">
+              <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+              <span className="font-semibold">{pdfError}</span>
+            </div>
+          )}
+
           {/* Reopened Leave Pass Document (Includes Book No, Serial No, Last Return Date, Balance Details) */}
           <LeavePassDocument
-            variant="screen"
             employeeId={record.employeeId}
             employeeName={record.employeeName}
             farm={farmValue}
@@ -212,27 +252,7 @@ export const ViewLeaveModal: React.FC<ViewLeaveModalProps> = ({
             bookNo={resolvedBookNo}
             serialNo={resolvedSerialNo}
             readOnlyBookSerial
-            onPrint={() => window.print()}
-            breakdown={savedBreakdown}
-            balanceDetails={savedBalanceDetails}
-          />
-
-          {/* A4 Two-Copy Print Sheet Portal */}
-          <LeavePassPrintPortal
-            active={Boolean(record)}
-            employeeId={record.employeeId}
-            employeeName={record.employeeName}
-            farm={farmValue}
-            designation={record.designation || emp?.designation || ''}
-            financialYearId={resolvedFinancialYear}
-            lastReturnDate={resolvedLastReturnDate}
-            leaveStartDate={record.leaveStartDate}
-            leaveEndDate={resolvedLeaveEndDate}
-            expectedReturnDate={record.expectedReturnDate}
-            totalDurationDays={record.totalLeaveDays}
-            remarks={record.remarks}
-            bookNo={resolvedBookNo}
-            serialNo={resolvedSerialNo}
+            onDownloadPdf={handleDownloadPdf}
             breakdown={savedBreakdown}
             balanceDetails={savedBalanceDetails}
           />

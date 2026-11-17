@@ -9,6 +9,11 @@ import {
   buildSavedRecordBreakdownGroup,
   prepareLeavePassTransactionFields,
 } from '../src/utils/leavePassUtils';
+import {
+  buildLeavePassPdfFilename,
+  generateLeavePassPdfDocument,
+  LEAVE_PASS_BREAKDOWN_COLORS,
+} from '../src/utils/leavePassPdf';
 import { LeaveClosure, LeaveRecord, LeaveType, LeaveBalance } from '../src/types';
 
 function runSuite() {
@@ -240,7 +245,7 @@ function runSuite() {
   const passDocSrc = readFileSync(resolve(process.cwd(), 'src/components/leave/LeavePassDocument.tsx'), 'utf-8');
   const viewModalSrc = readFileSync(resolve(process.cwd(), 'src/components/leave/modals/ViewLeaveModal.tsx'), 'utf-8');
   const editModalSrc = readFileSync(resolve(process.cwd(), 'src/components/leave/modals/EditLeaveModal.tsx'), 'utf-8');
-  const cssSrc = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf-8');
+  const pdfUtilSrc = readFileSync(resolve(process.cwd(), 'src/utils/leavePassPdf.ts'), 'utf-8');
 
   // Step 1 must NOT contain Book No or Serial No
   const step1Start = wizardSrc.indexOf('currentStep === 1 &&');
@@ -261,7 +266,7 @@ function runSuite() {
     'AssignLeaveWizard must resolve Last Return Date strictly via getLatestClosureReturnDate'
   );
 
-  // LeavePassDocument checks
+  // LeavePassDocument checks (on-screen only, standardized breakdown colors + #000000 borders, Download PDF button)
   assert(!passDocSrc.includes('Employee Information'), 'Employee Information heading must be removed');
   assert(!passDocSrc.includes('Quota & Balance Information'), 'Quota & Balance Information must be removed');
   assert(!passDocSrc.includes('Official Pass'), 'Official Pass badge must be removed');
@@ -274,10 +279,19 @@ function runSuite() {
   assert(passDocSrc.includes('#075C32'), 'Special Start/End Date text #075C32 present');
   assert(passDocSrc.includes('2px solid #168044'), 'Special Start/End Date 2px #168044 border present');
   assert(passDocSrc.includes('Balance Details'), 'Balance Details section present');
-  assert(passDocSrc.includes('Signature of Individual'), 'Print-only Signature of Individual present');
-  assert(passDocSrc.includes('Signature of Supervisor'), 'Print-only Signature of Supervisor present');
-  assert(passDocSrc.includes('Signature of Incharge'), 'Print-only Signature of Incharge present');
-  assert(passDocSrc.includes('{isPrint && ('), 'Signature section strictly gated to print variant');
+  assert(passDocSrc.includes('Download PDF'), 'LeavePassDocument renders Download PDF button');
+  assert(!passDocSrc.includes('window.print'), 'LeavePassDocument must not call window.print()');
+  assert(!passDocSrc.includes('LeavePassPrintPortal'), 'Two-copy print portal must be removed');
+  assert(
+    !passDocSrc.includes('Signature of Individual') &&
+      !passDocSrc.includes('Signature of Supervisor') &&
+      !passDocSrc.includes('Signature of Incharge'),
+    'Signature section must NOT be rendered in on-screen UI'
+  );
+  assert(
+    passDocSrc.includes('LEAVE_PASS_BREAKDOWN_COLORS'),
+    'LeavePassDocument must use shared LEAVE_PASS_BREAKDOWN_COLORS'
+  );
   assert(
     !passDocSrc.includes('text-slate-400') &&
       !passDocSrc.includes('text-slate-500') &&
@@ -286,17 +300,150 @@ function runSuite() {
     'No light grey text utility classes in LeavePassDocument'
   );
 
-  // ViewLeaveModal & EditLeaveModal checks
-  assert(viewModalSrc.includes('LeavePassDocument'), 'ViewLeaveModal renders LeavePassDocument for reopened records');
-  assert(viewModalSrc.includes('LeavePassPrintPortal'), 'ViewLeaveModal mounts A4 two-copy print portal');
+  // Exact standardized breakdown palette & #000000 borders
+  assert.equal(LEAVE_PASS_BREAKDOWN_COLORS.cardLeaves.background, '#E3F2FD');
+  assert.equal(LEAVE_PASS_BREAKDOWN_COLORS.monthlyOff.background, '#FFF8D6');
+  assert.equal(LEAVE_PASS_BREAKDOWN_COLORS.gazetted.background, '#E8F5E9');
+  assert.equal(LEAVE_PASS_BREAKDOWN_COLORS.islamic.background, '#FDE8E7');
+  assert.equal(LEAVE_PASS_BREAKDOWN_COLORS.cardLeaves.border, '#000000');
+  assert.equal(LEAVE_PASS_BREAKDOWN_COLORS.monthlyOff.border, '#000000');
+  assert.equal(LEAVE_PASS_BREAKDOWN_COLORS.gazetted.border, '#000000');
+  assert.equal(LEAVE_PASS_BREAKDOWN_COLORS.islamic.border, '#000000');
+
+  // All 3 preview locations wired to direct PDF download without window.print()
+  assert(wizardSrc.includes('downloadLeavePassPdf'), 'Wizard Step 6 uses downloadLeavePassPdf');
+  assert(!wizardSrc.includes('window.print'), 'Wizard Step 6 must not call window.print()');
+  assert(!wizardSrc.includes('LeavePassPrintPortal'), 'Wizard Step 6 must not mount print portal');
+
+  assert(viewModalSrc.includes('LeavePassDocument'), 'ViewLeaveModal renders LeavePassDocument for Leave Without Closure & Leave Transactions');
+  assert(viewModalSrc.includes('downloadLeavePassPdf'), 'ViewLeaveModal uses downloadLeavePassPdf');
+  assert(viewModalSrc.includes('Download PDF'), 'ViewLeaveModal header displays Download PDF button');
+  assert(!viewModalSrc.includes('window.print'), 'ViewLeaveModal must not call window.print()');
+  assert(!viewModalSrc.includes('LeavePassPrintPortal'), 'ViewLeaveModal must not mount print portal');
+
   assert(editModalSrc.includes('bookNo: cleanBookNo'), 'EditLeaveModal preserves/updates bookNo on edit');
   assert(editModalSrc.includes('serialNo: cleanSerialNo'), 'EditLeaveModal preserves/updates serialNo on edit');
 
-  // A4 Two-Copy Print CSS checks
-  assert(cssSrc.includes('size: A4 portrait;'), 'index.css configures A4 portrait @page');
-  assert(cssSrc.includes('2px dotted #0f172a'), 'index.css configures horizontal dotted cutting line');
-  assert(cssSrc.includes('.leave-pass-print-only'), 'index.css hides print-only block on screen and displays on print');
-  console.log('✓ PASSED: All Step 6 UI, reopening, and A4 Two-Copy Print checks verified');
+  // PDF utility signature & formatting checks
+  assert(pdfUtilSrc.includes('Signature of Individual'), 'PDF generator includes Signature of Individual');
+  assert(pdfUtilSrc.includes('Signature of Supervisor'), 'PDF generator includes Signature of Supervisor');
+  assert(pdfUtilSrc.includes('Signature of Incharge'), 'PDF generator includes Signature of Incharge');
+  console.log('✓ PASSED: Breakdown colors/borders, screen absence of signatures, and Direct PDF wiring verified');
+
+  // 5. PDF Filename Formatting & Sanitization Tests
+  assert.equal(
+    buildLeavePassPdfFilename('EMP001', '2026-11-20', '2026-11-25'),
+    'EMP001_2026-11-20_to_2026-11-25.pdf'
+  );
+  assert.equal(
+    buildLeavePassPdfFilename('EMP/01:A*', '20/11/2026', '25/11/2026'),
+    'EMP-01-A_2026-11-20_to_2026-11-25.pdf'
+  );
+  const filenameWithNoBookSerial = buildLeavePassPdfFilename('EMP-101', '2026-05-01', '2026-05-11');
+  assert(!filenameWithNoBookSerial.includes('BK-42') && !filenameWithNoBookSerial.includes('SN-108'));
+  console.log('✓ PASSED: Automatic PDF filename generation & sanitization verified');
+
+  // 6. Single-Copy A4 Portrait Vector PDF Generation Tests
+  const doc = generateLeavePassPdfDocument({
+    employeeId: 'EMP-101',
+    employeeName: 'Ali Khan',
+    farm: 'GP-01',
+    designation: 'Supervisor',
+    financialYearId: '2026-2027',
+    lastReturnDate: '2026-01-09',
+    leaveStartDate: '2026-11-20',
+    leaveEndDate: '2026-11-25',
+    expectedReturnDate: '2026-11-26',
+    totalDurationDays: 6,
+    remarks: 'Approved family visit leave',
+    bookNo: 'BK-42',
+    serialNo: 'SN-108',
+    breakdown: {
+      cardLeaves: { totalDays: 2, items: [{ key: 'al', label: 'AL (2)' }] },
+      monthlyOff: { totalDays: 2, items: [{ key: 'mo-1', label: 'November 2026 (2)' }] },
+      gazetted: { totalDays: 1, items: [{ key: 'gaz-1', label: 'Iqbal Day (1)' }] },
+      islamic: { totalDays: 1, items: [{ key: 'isl-1', label: 'Eid-ul-Fitr (1)' }] },
+    },
+    balanceDetails: [
+      { code: 'AL', leaveTypeName: 'Annual Leave', opening: 18, assigned: 2, closing: 16 },
+      { code: 'CL', leaveTypeName: 'Casual Leave', opening: 7, assigned: 0, closing: 7 },
+      { code: 'SL', leaveTypeName: 'Sick Leave', opening: 10, assigned: 0, closing: 10 },
+    ],
+  });
+
+  assert.equal(doc.getNumberOfPages(), 1, 'Generated PDF must be strictly single-page (1 copy)');
+  assert(Math.abs(doc.internal.pageSize.getWidth() - 210) < 0.5, 'PDF width must be A4 Portrait (210mm)');
+  assert(Math.abs(doc.internal.pageSize.getHeight() - 297) < 0.5, 'PDF height must be A4 Portrait (297mm)');
+
+  const rawPage1: unknown = doc.internal.pages[1];
+  const pageStream = Array.isArray(rawPage1) ? rawPage1.join('\n') : String(rawPage1 || '');
+  for (const expectedText of [
+    'Leave Pass',
+    'BK-42',
+    'SN-108',
+    'EMP-101',
+    'Ali Khan',
+    'Card Leaves',
+    'Monthly Off Leaves',
+    'Gazetted Leaves',
+    'Islamic Holidays',
+    'BALANCE DETAILS',
+    'Signature of Individual',
+    'Signature of Supervisor',
+    'Signature of Incharge',
+  ]) {
+    assert(pageStream.includes(expectedText), `PDF stream must include "${expectedText}"`);
+  }
+
+  const pdfBytes = doc.output('arraybuffer');
+  const headerStr = Buffer.from(pdfBytes.slice(0, 5)).toString('ascii');
+  assert.equal(headerStr, '%PDF-', 'PDF binary output must start with %PDF- signature');
+
+  // Extreme payload stress test (many items + long remarks still fits on 1 A4 page)
+  const heavyDoc = generateLeavePassPdfDocument({
+    employeeId: 'EMP-999',
+    employeeName: 'Muhammad Abdullah Khan',
+    farm: 'GP-05',
+    designation: 'Senior Farm Supervisor',
+    financialYearId: '2026-2027',
+    lastReturnDate: '2026-01-15',
+    leaveStartDate: '2026-11-01',
+    leaveEndDate: '2026-11-30',
+    expectedReturnDate: '2026-12-01',
+    totalDurationDays: 30,
+    remarks: 'Extended annual leave combined with accumulated monthly offs, gazetted public holidays, and Islamic holiday credits.',
+    bookNo: 'BK-999',
+    serialNo: 'SN-8888',
+    breakdown: {
+      cardLeaves: {
+        totalDays: 18,
+        items: [
+          { key: 'al', label: 'AL (12)' },
+          { key: 'cl', label: 'CL (4)' },
+          { key: 'sl', label: 'SL (2)' },
+        ],
+      },
+      monthlyOff: {
+        totalDays: 6,
+        items: Array.from({ length: 6 }, (_, i) => ({ key: `mo-${i}`, label: `Month ${i + 1} 2026 (1)` })),
+      },
+      gazetted: {
+        totalDays: 3,
+        items: Array.from({ length: 3 }, (_, i) => ({ key: `gz-${i}`, label: `National Holiday ${i + 1} (1)` })),
+      },
+      islamic: {
+        totalDays: 3,
+        items: Array.from({ length: 3 }, (_, i) => ({ key: `is-${i}`, label: `Islamic Event ${i + 1} (1)` })),
+      },
+    },
+    balanceDetails: [
+      { code: 'AL', leaveTypeName: 'Annual Leave', opening: 20, assigned: 12, closing: 8 },
+      { code: 'CL', leaveTypeName: 'Casual Leave', opening: 10, assigned: 4, closing: 6 },
+      { code: 'SL', leaveTypeName: 'Sick Leave', opening: 12, assigned: 2, closing: 10 },
+    ],
+  });
+  assert.equal(heavyDoc.getNumberOfPages(), 1, 'Heavy payload PDF must still fit on strictly 1 A4 Portrait page');
+  console.log('✓ PASSED: Single-copy A4 Portrait vector PDF generation & content verified');
 
   console.log('=== ALL STEP 6 LEAVE PASS ENHANCEMENT TESTS PASSED! ===');
 }

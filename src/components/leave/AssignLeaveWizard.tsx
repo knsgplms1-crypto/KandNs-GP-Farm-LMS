@@ -118,7 +118,8 @@ import {
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff, logFirestoreError, OperationType } from '../../utils/firestoreUtils';
-import { LeavePassDocument, LeavePassPrintPortal, LeavePassBreakdownGroup } from './LeavePassDocument';
+import { LeavePassDocument, LeavePassBreakdownGroup } from './LeavePassDocument';
+import { downloadLeavePassPdf } from '../../utils/leavePassPdf';
 import {
   buildLeavePassBalanceDetails,
   getLatestClosureReturnDate,
@@ -6793,7 +6794,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       {currentStep === 6 && (
         <div className="space-y-4">
           <LeavePassDocument
-            variant="screen"
             employeeId={selectedEmployee?.employeeId || ''}
             employeeName={selectedEmployee?.employeeName || ''}
             farm={selectedEmployee?.farm || ''}
@@ -6809,27 +6809,35 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             serialNo={serialNo}
             onBookNoChange={setBookNo}
             onSerialNoChange={setSerialNo}
-            onPrint={() => window.print()}
-            breakdown={leavePassBreakdown}
-            balanceDetails={leavePassBalanceDetails}
-          />
-
-          {/* A4 Two-Copy Print Sheet Portal */}
-          <LeavePassPrintPortal
-            active={Boolean(selectedEmployee)}
-            employeeId={selectedEmployee?.employeeId || ''}
-            employeeName={selectedEmployee?.employeeName || ''}
-            farm={selectedEmployee?.farm || ''}
-            designation={selectedEmployee?.designation || ''}
-            financialYearId={targetFYId}
-            lastReturnDate={lastReturnFromLastLeaveDate}
-            leaveStartDate={leaveStartDate}
-            leaveEndDate={leaveEndDate}
-            expectedReturnDate={expectedReturnDate}
-            totalDurationDays={totalAssignedDays}
-            remarks={remarks}
-            bookNo={bookNo}
-            serialNo={serialNo}
+            onDownloadPdf={() => {
+              try {
+                setStepError(null);
+                downloadLeavePassPdf({
+                  employeeId: selectedEmployee?.employeeId || '',
+                  employeeName: selectedEmployee?.employeeName || '',
+                  farm: selectedEmployee?.farm || '',
+                  designation: selectedEmployee?.designation || '',
+                  financialYearId: targetFYId,
+                  lastReturnDate: lastReturnFromLastLeaveDate,
+                  leaveStartDate,
+                  leaveEndDate,
+                  expectedReturnDate,
+                  totalDurationDays: totalAssignedDays,
+                  remarks,
+                  bookNo,
+                  serialNo,
+                  breakdown: leavePassBreakdown,
+                  balanceDetails: leavePassBalanceDetails,
+                });
+              } catch (err: any) {
+                console.error('Failed to download Leave Pass PDF:', err);
+                setStepError(
+                  err?.message
+                    ? `Failed to generate Leave Pass PDF: ${err.message}`
+                    : 'Failed to generate Leave Pass PDF. Please try again.'
+                );
+              }
+            }}
             breakdown={leavePassBreakdown}
             balanceDetails={leavePassBalanceDetails}
           />
