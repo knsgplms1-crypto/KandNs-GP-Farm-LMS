@@ -23,6 +23,7 @@ import {
   FullPermissionMatrix,
 } from '../utils/permissionUtils';
 import { sendPasswordResetLink } from '../services/authService';
+import { resolveCanonicalFarmList } from '../utils/farmQueryUtils';
 import {
   UserCog,
   UserPlus,
@@ -205,6 +206,9 @@ export const UserManagement: React.FC = () => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
+        if (res.status === 503 || data?.code === 'ADMIN_CREDENTIALS_REQUIRED') {
+          throw new Error('Firebase Admin SDK credentials are not configured on the backend server. Server-side Auth reconciliation is unavailable.');
+        }
         throw new Error(data.error || `Reconciliation request failed with status ${res.status}`);
       }
 
@@ -308,11 +312,9 @@ export const UserManagement: React.FC = () => {
 
     const effectiveScope: 'ALL' | 'SELECTED' =
       role === 'Production Manager' ? 'ALL' : role === 'Administrator' ? farmScope : 'SELECTED';
-    const normalizedSelectedFarms = Array.from(
-      new Set([
-        ...assignedFarmIds.map((f) => f.trim()).filter(Boolean),
-        ...(assignedFarmId.trim() ? [assignedFarmId.trim()] : []),
-      ])
+    const normalizedSelectedFarms = resolveCanonicalFarmList(
+      [...assignedFarmIds, assignedFarmId],
+      farms
     );
 
     if (effectiveScope === 'SELECTED' && normalizedSelectedFarms.length === 0) {
@@ -673,11 +675,9 @@ export const UserManagement: React.FC = () => {
 
     const effectiveEditScope: 'ALL' | 'SELECTED' =
       editRole === 'Production Manager' ? 'ALL' : editRole === 'Administrator' ? editFarmScope : 'SELECTED';
-    const normalizedEditFarms = Array.from(
-      new Set([
-        ...editAssignedFarmIds.map((f) => f.trim()).filter(Boolean),
-        ...(editAssignedFarmId.trim() ? [editAssignedFarmId.trim()] : []),
-      ])
+    const normalizedEditFarms = resolveCanonicalFarmList(
+      [...editAssignedFarmIds, editAssignedFarmId],
+      farms
     );
 
     if (effectiveEditScope === 'SELECTED' && normalizedEditFarms.length === 0) {
@@ -807,7 +807,7 @@ export const UserManagement: React.FC = () => {
 
     const effectiveScope: 'ALL' | 'SELECTED' =
       permissionTargetUser.role === 'Administrator' ? draftFarmScope : 'SELECTED';
-    const cleanFarmIds = Array.from(new Set(draftAssignedFarmIds.map((f) => f.trim()).filter(Boolean)));
+    const cleanFarmIds = resolveCanonicalFarmList(draftAssignedFarmIds, farms);
 
     if (effectiveScope === 'SELECTED' && cleanFarmIds.length === 0) {
       setNotification({

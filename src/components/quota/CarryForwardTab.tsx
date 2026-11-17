@@ -535,7 +535,7 @@ export const CarryForwardTab: React.FC<CarryForwardTabProps> = ({
         leaveTypes,
         selectedItems: selectedItemsPayload,
         leaveRecords,
-        userName: userName || 'Production Manager',
+        userName: userName || 'Authorized User',
         userProfile,
         selectedFarmId,
       });

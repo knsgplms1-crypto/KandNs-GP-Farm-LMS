@@ -9,7 +9,7 @@ import { Globe, Shield, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
 export const WebsiteSettings: React.FC = () => {
   const { userProfile, systemSettings, refreshAuth } = useAuth();
   const canManageSettings = hasPermission(userProfile, 'website_settings', 'manage');
-  const isPM = canManageSettings;
+  const canEditSettings = canManageSettings;
 
   const [webForm, setWebForm] = useState<IWebsiteSettings>({
     companyName: systemSettings?.companyName || "K&N's GP Poultry Farm",
@@ -40,14 +40,14 @@ export const WebsiteSettings: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isPM) return;
+    if (!canEditSettings) return;
 
     setSubmitting(true);
     try {
       const now = new Date().toISOString();
       await setDoc(doc(db, 'WebsiteSystemSettings', 'main'), {
         ...webForm,
-        lastUpdatedBy: userProfile?.fullName || 'Production Manager',
+        lastUpdatedBy: userProfile?.fullName || userProfile?.email || 'Authorized User',
         lastUpdated: now,
       });
 
@@ -60,13 +60,13 @@ export const WebsiteSettings: React.FC = () => {
     }
   };
 
-  if (!isPM) {
+  if (!canEditSettings) {
     return (
       <div className="p-8 text-center bg-white border border-slate-200 rounded-2xl max-w-md mx-auto space-y-3 shadow-sm">
         <Shield className="w-10 h-10 text-rose-500 mx-auto" />
         <h2 className="text-base font-bold text-slate-900">Access Denied</h2>
         <p className="text-xs text-slate-500">
-          Website Settings management is restricted exclusively to the authorized Production Manager.
+          You do not have permission (website_settings.manage) to access or modify Website Settings.
         </p>
       </div>
     );

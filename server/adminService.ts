@@ -167,7 +167,15 @@ export interface AuthenticatedCaller {
   token: string;
 }
 
-function normalizeAssignedFarmIdsServer(rawIds: any, primaryId?: string): string[] {
+function canonicalizeFarmTokenServer(raw: string): string {
+  const clean = String(raw || '').trim();
+  if (/^gp-[a-z0-9-]+$/i.test(clean)) {
+    return clean.toUpperCase();
+  }
+  return clean;
+}
+
+function normalizeAssignedFarmIdsServer(rawIds: any, primaryId?: string, canonicalize = false): string[] {
   const list = Array.isArray(rawIds) ? rawIds : [];
   const candidates = [...list, ...(primaryId ? [primaryId] : [])];
   const seen = new Set<string>();
@@ -178,10 +186,11 @@ function normalizeAssignedFarmIdsServer(rawIds: any, primaryId?: string): string
     if (!clean || upper === 'ALL' || upper === 'ALL FARMS' || upper === 'ALL_FARMS' || upper === 'COMPANY-WIDE (ALL FARMS)') {
       continue;
     }
-    const key = clean.toLowerCase();
+    const finalVal = canonicalize ? canonicalizeFarmTokenServer(clean) : clean;
+    const key = finalVal.toLowerCase();
     if (!seen.has(key)) {
       seen.add(key);
-      out.push(clean);
+      out.push(finalVal);
     }
   }
   return out;
@@ -773,7 +782,8 @@ export async function handleUpdateUser(caller: AdminCaller, targetUid: string, d
   const effectiveRole: SystemRole = (role || currentDoc?.role || 'Farm Manager') as SystemRole;
   const cleanFarmIds = normalizeAssignedFarmIdsServer(
     data.assignedFarmIds !== undefined ? data.assignedFarmIds : currentDoc?.assignedFarmIds,
-    assignedFarmId !== undefined ? assignedFarmId : currentDoc?.assignedFarmId
+    assignedFarmId !== undefined ? assignedFarmId : currentDoc?.assignedFarmId,
+    true
   );
 
   if (effectiveRole !== 'Production Manager' && effectiveRole !== 'Administrator') {
@@ -954,7 +964,7 @@ export async function handleCreateUser(caller: AdminCaller, data: any) {
   const resolvedRole: SystemRole = (role || 'Farm Manager') as SystemRole;
   const isEnrollingPm = resolvedRole === 'Production Manager';
   const isEnrollingAdmin = resolvedRole === 'Administrator';
-  const cleanFarmIds = normalizeAssignedFarmIdsServer(assignedFarmIds, assignedFarmId);
+  const cleanFarmIds = normalizeAssignedFarmIdsServer(assignedFarmIds, assignedFarmId, true);
   const isAdminSelected =
     isEnrollingAdmin &&
     (farmScope === 'SELECTED' || (farmScope !== 'ALL' && cleanFarmIds.length > 0));
@@ -1848,7 +1858,8 @@ export async function handleUpdatePermissions(caller: AdminCaller, body: any) {
   if (hasFarmChange) {
     const cleanFarmIds = normalizeAssignedFarmIdsServer(
       body.assignedFarmIds !== undefined ? body.assignedFarmIds : currentDoc.assignedFarmIds,
-      body.assignedFarmId !== undefined ? body.assignedFarmId : currentDoc.assignedFarmId
+      body.assignedFarmId !== undefined ? body.assignedFarmId : currentDoc.assignedFarmId,
+      true
     );
 
     if (targetRole === 'Administrator') {
@@ -2082,7 +2093,13 @@ export async function handleCheckFarmDependencies(caller: AuthenticatedCaller, f
           },
         }),
       });
-      if (!res.ok) return 0;
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw {
+          status: res.status || 500,
+          message: errBody?.error?.message || `Firestore dependency query failed (${res.status})`,
+        };
+      }
       const rows = await res.json();
       return Array.isArray(rows) ? rows.filter((r: any) => Boolean(r.document)).length : 0;
     };

@@ -14,7 +14,10 @@ import {
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
+import {
+  queryByActiveFarmScope,
+  queryByFarmScopeWithTransfers,
+} from '../utils/farmQueryUtils';
 import {
   Employee,
   LeaveType,
@@ -346,13 +349,69 @@ export const QuotaManagement: React.FC = () => {
 
   // Optimized, Parallelized Master Data Fetcher with Safe In-Memory Caching
   const loadMasterData = async (isSilent = false, forceBypassCache = false) => {
-    if (!isSilent && employees.length === 0) {
+    if (!canAccessAnyQuotaTab) {
+      setIsInitialLoading(false);
+      setIsRefreshing(false);
+      return;
+    }
+
+    if (!isSilent && financialYears.length === 0 && employees.length === 0) {
       setIsInitialLoading(true);
     } else {
       setIsRefreshing(true);
     }
 
     try {
+      const needsOperationalQuotaData =
+        canViewDashboard ||
+        canViewSetup ||
+        canSetupQuota ||
+        canAdjustQuota ||
+        canViewCarryForward ||
+        canCarryForward;
+
+      // Financial-Year-only access: avoid unauthorized Employees / Quota / LeaveRecords queries
+      if (!needsOperationalQuotaData) {
+        const [farmSnap, fySnap] = await Promise.all([
+          getDocs(collection(db, 'Farms')),
+          getDocs(collection(db, 'FinancialYears')),
+        ]);
+
+        const farmList = farmSnap.docs.map((d) => d.data() as Farm);
+        setFarms(
+          filterByActiveFarmScope(
+            getAccessibleFarms(userProfile, farmList),
+            userProfile,
+            selectedFarmId,
+            (f) => f.farmId
+          )
+        );
+
+        let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
+        if (fyList.length === 0) {
+          if (canManageFY) {
+            const batch = writeBatch(db);
+            for (const defFY of INITIAL_DEFAULT_FINANCIAL_YEARS) {
+              batch.set(doc(db, 'FinancialYears', defFY.id), defFY);
+            }
+            await withExponentialBackoff(() => batch.commit());
+          }
+          fyList = [...INITIAL_DEFAULT_FINANCIAL_YEARS];
+        }
+        setFinancialYears(fyList);
+        const currentFY = fyList.find((f) => f.status === 'Current') || fyList[0];
+        if (currentFY && !selectedFYId) {
+          setSelectedFYId(currentFY.id);
+        }
+
+        setEmployees([]);
+        setLeaveRecords([]);
+        setQuotaSetups([]);
+        setQuotas([]);
+        setCarryForwardRecords([]);
+        return;
+      }
+
       const now = Date.now();
       const hasValidStaticCache =
         !forceBypassCache &&
@@ -373,19 +432,22 @@ export const QuotaManagement: React.FC = () => {
         setDesignations(staticMasterCache.designations);
         setLeaveTypes(staticMasterCache.leaveTypes);
 
-        const [rawEmpList, fySnap, rawSetupsList, rawQList, rawCfList, rawRecList] = await Promise.all([
+        const [rawEmpList, fySnap] = await Promise.all([
           queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
           getDocs(collection(db, 'FinancialYears')),
-          queryByActiveFarmScope<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId),
-          queryByActiveFarmScope<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId),
-          queryByActiveFarmScope<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId),
-          queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId),
         ]);
 
         let empList = rawEmpList.filter((e) => (e.employmentStatus as string) !== 'Inactive');
         empList = filterByActiveFarmScope(empList, userProfile, selectedFarmId, (e) => e.farm);
         setEmployees(empList);
         const accessibleEmpIds = new Set(empList.map((e) => e.employeeId));
+
+        const [rawSetupsList, rawQList, rawCfList, rawRecList] = await Promise.all([
+          queryByFarmScopeWithTransfers<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId, empList),
+          queryByFarmScopeWithTransfers<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId, empList),
+          queryByFarmScopeWithTransfers<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId, empList),
+          queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList),
+        ]);
 
         let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
         if (fyList.length === 0) {
@@ -441,27 +503,19 @@ export const QuotaManagement: React.FC = () => {
             );
         setCarryForwardRecords(cfList);
       } else {
-        // Fetch all 9 collections in parallel scoped to active farm context
+        // Fetch static & scoped employee + FY collections first, then fetch transfer-aware quota/leave history
         const [
           farmSnap,
           desigSnap,
           ltSnap,
           rawEmpList,
           fySnap,
-          rawSetupsList,
-          rawQList,
-          rawCfList,
-          rawRecList,
         ] = await Promise.all([
           getDocs(collection(db, 'Farms')),
           getDocs(collection(db, 'Designations')),
           getDocs(collection(db, 'LeaveTypes')),
           queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
           getDocs(collection(db, 'FinancialYears')),
-          queryByActiveFarmScope<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId),
-          queryByActiveFarmScope<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId),
-          queryByActiveFarmScope<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId),
-          queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId),
         ]);
 
         const farmList = farmSnap.docs.map((d) => d.data() as Farm);
@@ -495,6 +549,13 @@ export const QuotaManagement: React.FC = () => {
         empList = filterByActiveFarmScope(empList, userProfile, selectedFarmId, (e) => e.farm);
         setEmployees(empList);
         const accessibleEmpIds = new Set(empList.map((e) => e.employeeId));
+
+        const [rawSetupsList, rawQList, rawCfList, rawRecList] = await Promise.all([
+          queryByFarmScopeWithTransfers<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId, empList),
+          queryByFarmScopeWithTransfers<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId, empList),
+          queryByFarmScopeWithTransfers<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId, empList),
+          queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList),
+        ]);
 
         let fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
         if (fyList.length === 0) {

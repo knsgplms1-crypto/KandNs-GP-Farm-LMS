@@ -317,24 +317,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Load Farms metadata accessible to this user
     let loadedFarms: Farm[] = [];
     try {
-      if (hasAllFarmsAccess(profile)) {
+      if (hasAllFarmsAccess(profile) || normalizedAssignedFarmIds.length > 0) {
         const farmsSnap = await getDocs(collection(db, 'Farms'));
-        loadedFarms = farmsSnap.docs.map((d) => {
+        const allFarms = farmsSnap.docs.map((d) => {
           const fd = d.data() as Farm;
           return { ...fd, farmId: fd.farmId || d.id };
         });
-      } else if (normalizedAssignedFarmIds.length > 0) {
-        const fetched = await Promise.all(
-          normalizedAssignedFarmIds.map(async (fId) => {
-            try {
-              const fSnap = await getDoc(doc(db, 'Farms', fId));
-              if (fSnap.exists()) {
-                const fd = fSnap.data() as Farm;
-                return { ...fd, farmId: fd.farmId || fSnap.id };
-              }
-            } catch {
-              // ignore individual missing farm
-            }
+        if (hasAllFarmsAccess(profile)) {
+          loadedFarms = allFarms;
+        } else {
+          loadedFarms = normalizedAssignedFarmIds.map((fId) => {
+            const matched = allFarms.find((af) => af.farmId.toLowerCase() === fId.toLowerCase());
+            if (matched) return matched;
             return {
               farmId: fId,
               farmName: fId,
@@ -343,9 +337,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               createdBy: '',
               createdDate: '',
             };
-          })
-        );
-        loadedFarms = fetched;
+          });
+        }
       }
     } catch (farmErr) {
       console.warn('[AUTH DEBUG] Notice loading accessible farms:', farmErr);
@@ -412,6 +405,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!userDoc.exists() && auth.currentUser?.email) {
         const userEmail = auth.currentUser.email.trim().toLowerCase();
 
+        let reconcileUnavailable = false;
         try {
           const idToken = await auth.currentUser.getIdToken();
           const res = await fetch('/api/admin/reconcile-self', {
@@ -420,6 +414,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
           if (res.ok) {
             userDoc = await getDoc(userDocRef);
+          } else if (res.status === 503) {
+            const errBody = await res.json().catch(() => ({}));
+            if (errBody?.code === 'ADMIN_CREDENTIALS_REQUIRED' || String(errBody?.error || '').includes('Admin SDK')) {
+              reconcileUnavailable = true;
+            }
           }
         } catch {
           // Server endpoint unavailable; evaluate safe client fallback below
@@ -486,7 +485,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setAssignedFarm(null);
               setAccessibleFarms([]);
               setAuthError(
-                `Your profile exists under legacy document ID "${oldId}" and must be reconciled by a Production Manager before access is granted.`
+                reconcileUnavailable
+                  ? `Your profile exists under legacy document ID "${oldId}". Automatic server reconciliation is unavailable because Firebase Admin SDK credentials are not configured on the backend; please ask your Production Manager to reconcile your account in User Management.`
+                  : `Your profile exists under legacy document ID "${oldId}" and must be reconciled by a Production Manager before access is granted.`
               );
               return;
             }

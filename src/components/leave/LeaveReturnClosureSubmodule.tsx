@@ -18,6 +18,7 @@ import {
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
+import { resolveEmployeeDocId } from '../../utils/farmQueryUtils';
 import {
   Employee,
   Farm,
@@ -144,7 +145,15 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         setTargetRecord(null);
         return;
       }
-      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, match.farmId) : (!isPM && userFarmId && match.farmId !== userFarmId)) {
+      const ownerEmp = employees.find(
+        (e) => (e.employeeId || '').trim().toLowerCase() === (match.employeeId || '').trim().toLowerCase()
+      );
+      const matchAccessible = userProfile
+        ? isInActiveFarmScope(userProfile, selectedFarmId, match.farmId) ||
+          Boolean(ownerEmp && isInActiveFarmScope(userProfile, selectedFarmId, ownerEmp.farm))
+        : !(!isPM && userFarmId && match.farmId !== userFarmId && ownerEmp?.farm !== userFarmId);
+
+      if (!matchAccessible) {
         setPreselectError(
           `Access Denied: You do not have permission to process leave return closure for Farm "${match.farmId}".`
         );
@@ -178,10 +187,15 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
     } else {
       setPreselectError(null);
     }
-  }, [preselectedLeaveId, leaveRecords, allClosures, closureMap, userProfile, selectedFarmId, canCloseLeaves, isPM, userFarmId]);
+  }, [preselectedLeaveId, leaveRecords, allClosures, closureMap, userProfile, selectedFarmId, canCloseLeaves, isPM, userFarmId, employees]);
 
   // Open eligible leave records (Not yet Returned / Closed)
   const openEligibleLeaves = useMemo(() => {
+    const empFarmMap = new Map<string, string>();
+    employees.forEach((e) => {
+      if (e.employeeId) empFarmMap.set(e.employeeId.trim().toLowerCase(), e.farm || '');
+    });
+
     return leaveRecords.filter((rec) => {
       const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
       // Only include records that have not been closed or cancelled
@@ -192,11 +206,22 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         return false;
       }
 
-      // Farm scope
-      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) : (!isPM && userFarmId && rec.farmId !== userFarmId)) {
+      // Farm scope (includes historical records of transferred employees currently assigned to active farm)
+      const ownerFarm = empFarmMap.get((rec.employeeId || '').trim().toLowerCase()) || '';
+      const inScope = userProfile
+        ? isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) ||
+          Boolean(ownerFarm && isInActiveFarmScope(userProfile, selectedFarmId, ownerFarm))
+        : !(!isPM && userFarmId && rec.farmId !== userFarmId && ownerFarm !== userFarmId);
+      if (!inScope) {
         return false;
       }
-      if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
+      if (
+        farmFilter !== 'ALL' &&
+        rec.farmId !== farmFilter &&
+        ownerFarm.toLowerCase() !== farmFilter.toLowerCase()
+      ) {
+        return false;
+      }
 
       // Search term
       if (searchTerm.trim()) {
@@ -340,6 +365,8 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
       // PERFORMANCE OPTIMIZATION:
       // Execute all authoritative database queries and dependency lookups in PARALLEL via Promise.all.
       // Replaces sequential network roundtrips with a single concurrent query batch.
+      const matchedLocalEmp = employees.find((e) => e.employeeId === targetRecord.employeeId);
+      const empDocId = await resolveEmployeeDocId(db, targetRecord.employeeId, matchedLocalEmp?.docId);
       const [
         checkDoc,
         empRecordsSnap,
@@ -368,7 +395,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         ),
         getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', targetRecord.employeeId))),
         getDocs(collection(db, 'GazettedHolidayEvents')),
-        getDoc(doc(db, 'Employees', targetRecord.employeeId)),
+        getDoc(doc(db, 'Employees', empDocId)),
         getDoc(doc(db, 'EmployeeQuotaSetups', `${targetRecord.employeeId}_${targetFYId}`)),
         getDocs(
           query(
@@ -520,7 +547,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
 
       const effectiveDutyStatus = remainingActiveLeaves.length > 0 ? 'On Leave' : 'Present on Duty';
 
-      const empRef = doc(db, 'Employees', targetRecord.employeeId);
+      const empRef = doc(db, 'Employees', empDocId);
       batch.update(
         empRef,
         removeUndefinedFields({

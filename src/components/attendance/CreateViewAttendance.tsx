@@ -40,6 +40,7 @@ import {
   getAccessibleFarms,
   isInActiveFarmScope,
 } from '../../utils/permissionUtils';
+import { resolveCanonicalFarmId } from '../../utils/farmQueryUtils';
 import { ComFormulaEditorModal } from './ComFormulaEditorModal';
 import { DEFAULT_COM_FORMULA } from '../../utils/comFormulaEngine';
 import {
@@ -317,7 +318,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       {
         comFormula: newFormula,
         lastUpdated: new Date().toISOString(),
-        lastUpdatedBy: userName || userProfile?.fullName || 'Production Manager',
+        lastUpdatedBy: userName || userProfile?.fullName || 'Authorized User',
       },
       { merge: true }
     );
@@ -744,11 +745,12 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     const newRecordId = `${emp.employeeId}_${selectedFY}_${selectedMonth}`;
     const nowIso = new Date().toISOString();
 
+    const canonicalFarmId = resolveCanonicalFarmId(emp.farm, farms) || emp.farm;
     const record: AttendanceRecord = {
       id: newRecordId,
       employeeId: emp.employeeId,
       employeeName: emp.employeeName,
-      farmId: emp.farm,
+      farmId: canonicalFarmId,
       designation: emp.designation,
       financialYearId: selectedFY,
       month: selectedMonth,
@@ -1150,8 +1152,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       const emp = employees.find((e) => e.employeeId === rec.employeeId);
       const recordFarm = rec.farmId || emp?.farm || '';
 
-      // 0. Enforce active farm scope defensively
-      if (!isInActiveFarmScope(userProfile, selectedFarmId, recordFarm)) {
+      // 0. Enforce active farm scope defensively (allow current-farm employees' pre-transfer history)
+      const isTransferredEmpInScope = Boolean(
+        emp && isInActiveFarmScope(userProfile, selectedFarmId, emp.farm)
+      );
+      if (!isInActiveFarmScope(userProfile, selectedFarmId, recordFarm) && !isTransferredEmpInScope) {
         return false;
       }
 

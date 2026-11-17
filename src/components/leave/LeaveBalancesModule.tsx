@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   collection,
   getDocs,
@@ -13,7 +13,7 @@ import {
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../../utils/farmQueryUtils';
+import { queryByFarmScopeWithTransfers } from '../../utils/farmQueryUtils';
 import {
   Employee,
   Farm,
@@ -84,6 +84,7 @@ import {
   getRecordActualLeaveEndDate,
 } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
+import { LeaveCardPage } from './LeaveCardPage';
 import * as XLSX from 'xlsx';
 import {
   Scale,
@@ -209,6 +210,10 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   const [selectedEmployeeDetail, setSelectedEmployeeDetail] = useState<Employee | null>(null);
   const [detailFY, setDetailFY] = useState<string>('');
 
+  // Selected employee for standalone Leave Card full-page view
+  const [selectedLeaveCardEmployee, setSelectedLeaveCardEmployee] = useState<Employee | null>(null);
+  const savedBalancesScrollYRef = useRef<number>(0);
+
   const handleOpenBalanceDetail = useCallback((emp: Employee, fy?: string) => {
     const chosenYear = fy || selectedFY || defaultFY;
     setDetailFY(chosenYear);
@@ -223,6 +228,22 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
   const handleBackToBalances = useCallback(() => {
     setSelectedEmployeeDetail(null);
+  }, []);
+
+  const handleOpenLeaveCard = useCallback((emp: Employee) => {
+    savedBalancesScrollYRef.current = window.scrollY || 0;
+    setSelectedEmployeeDetail(null);
+    setSelectedLeaveCardEmployee(emp);
+  }, []);
+
+  const handleBackFromLeaveCard = useCallback(() => {
+    const scrollTarget = savedBalancesScrollYRef.current || 0;
+    setSelectedLeaveCardEmployee(null);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: scrollTarget, behavior: 'instant' as ScrollBehavior });
+      });
+    });
   }, []);
 
   // Main Page Filter States (Exact order 1 to 6)
@@ -260,58 +281,52 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
   // Main Excel Export Modal State
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
-  // Clear detail view when active farm changes
+  // Clear detail and leave card views when active farm changes
   useEffect(() => {
     setSelectedEmployeeDetail(null);
+    setSelectedLeaveCardEmployee(null);
   }, [selectedFarmId, farmContextVersion]);
 
-  // Fetch supplementary Firestore collections
+  // Fetch supplementary Firestore collections (with transferred-employee historical preservation)
   const fetchSupplementaryData = useCallback(async () => {
     setLoading(true);
     try {
-      // 1. EmployeeQuotas for selected FY (farm-scoped)
+      // 1. EmployeeQuotas for selected FY (farm-scoped + transferred employees)
       try {
-        const qList = await queryByActiveFarmScope<EmployeeQuota>(
+        const qList = await queryByFarmScopeWithTransfers<EmployeeQuota>(
           'EmployeeQuotas',
           'farmId',
           userProfile,
-          selectedFarmId
+          selectedFarmId,
+          employees
         );
         setEmployeeQuotas(qList.filter((q) => q.financialYearId === selectedFY));
       } catch (e) {
         console.warn('Error fetching EmployeeQuotas:', e);
       }
 
-      // 2. EmployeeQuotaSetups (farm-scoped)
+      // 2. EmployeeQuotaSetups (farm-scoped + transferred employees)
       try {
-        const qsList = await queryByActiveFarmScope<EmployeeQuotaSetup>(
+        const qsList = await queryByFarmScopeWithTransfers<EmployeeQuotaSetup>(
           'EmployeeQuotaSetups',
           'farmId',
           userProfile,
-          selectedFarmId
+          selectedFarmId,
+          employees
         );
         setQuotaSetups(qsList.filter((s) => s.financialYearId === selectedFY));
-      } catch {
-        try {
-          const qsList2 = await queryByActiveFarmScope<EmployeeQuotaSetup>(
-            'EmployeeQuotaSetup',
-            'farmId',
-            userProfile,
-            selectedFarmId
-          );
-          setQuotaSetups(qsList2.filter((s) => s.financialYearId === selectedFY));
-        } catch (e) {
-          console.warn('Error fetching EmployeeQuotaSetup:', e);
-        }
+      } catch (e) {
+        console.warn('Error fetching EmployeeQuotaSetups:', e);
       }
 
-      // 3. CarryForwardRecords (farm-scoped)
+      // 3. CarryForwardRecords (farm-scoped + transferred employees)
       try {
-        const cfList = await queryByActiveFarmScope<CarryForwardRecord>(
+        const cfList = await queryByFarmScopeWithTransfers<CarryForwardRecord>(
           'CarryForwardRecords',
           'farmId',
           userProfile,
-          selectedFarmId
+          selectedFarmId,
+          employees
         );
         setCarryForwardRecords(
           cfList.filter((cf) => cf.newFinancialYearId === selectedFY && cf.status === 'Completed')
@@ -336,48 +351,52 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
         console.warn('Error fetching IslamicHolidayEvents:', e);
       }
 
-      // 6. LeaveForfeitures (farm-scoped)
+      // 6. LeaveForfeitures (farm-scoped + transferred employees)
       try {
-        const fList = await queryByActiveFarmScope<LeaveForfeitureRecord>(
+        const fList = await queryByFarmScopeWithTransfers<LeaveForfeitureRecord>(
           'LeaveForfeitures',
           'farmId',
           userProfile,
-          selectedFarmId
+          selectedFarmId,
+          employees
         );
         setForfeitureRecords(fList);
       } catch (e) {
         console.warn('Error fetching LeaveForfeitures:', e);
       }
 
-      // 7. LeaveEncashments for selected FY (farm-scoped)
+      // 7. LeaveEncashments for selected FY (farm-scoped + transferred employees)
       try {
-        const encList = await queryByActiveFarmScope<LeaveEncashmentRecord>(
+        const encList = await queryByFarmScopeWithTransfers<LeaveEncashmentRecord>(
           'LeaveEncashments',
           'farmId',
           userProfile,
-          selectedFarmId
+          selectedFarmId,
+          employees
         );
         setEncashmentRecords(encList.filter((enc) => enc.financialYearId === selectedFY));
       } catch (e) {
         console.warn('Error fetching LeaveEncashments:', e);
       }
 
-      // 8. LeavesTransactions (farm-scoped on 'farm', fallback to LeaveTransactions)
+      // 8. LeavesTransactions (farm-scoped on 'farm' + transferred employees, fallback to LeaveTransactions)
       try {
-        const txList = await queryByActiveFarmScope<any>(
+        const txList = await queryByFarmScopeWithTransfers<any>(
           'LeavesTransactions',
           'farm',
           userProfile,
-          selectedFarmId
+          selectedFarmId,
+          employees
         );
         if (txList.length > 0) {
           setLeavesTransactions(txList);
         } else {
-          const txList2 = await queryByActiveFarmScope<any>(
+          const txList2 = await queryByFarmScopeWithTransfers<any>(
             'LeaveTransactions',
             'farm',
             userProfile,
-            selectedFarmId
+            selectedFarmId,
+            employees
           );
           setLeavesTransactions(txList2);
         }
@@ -397,7 +416,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [selectedFY, userProfile, selectedFarmId, farmContextVersion]);
+  }, [selectedFY, userProfile, selectedFarmId, farmContextVersion, employees]);
 
   // Combined authoritative leave records list across leaveRecords and historical leavesTransactions
   const allCombinedLeaveRecords = useMemo(() => {
@@ -1990,6 +2009,18 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
 
   // =========================================================================
+  // STANDALONE VIEW: EMPLOYEE LEAVE CARD FULL-PAGE VIEW
+  // =========================================================================
+  if (selectedLeaveCardEmployee) {
+    return (
+      <LeaveCardPage
+        employee={selectedLeaveCardEmployee}
+        onBack={handleBackFromLeaveCard}
+      />
+    );
+  }
+
+  // =========================================================================
   // VIEW 1: LEAVE BALANCES MAIN PAGE VIEW
   // =========================================================================
   return (
@@ -2296,7 +2327,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                             )}
                           </td>
 
-                          {/* 8. Actions (Leave Card button removed per Change 1.2) */}
+                          {/* 8. Actions */}
                           <td className="px-3.5 py-3 whitespace-nowrap text-center">
                             <div className="flex items-center justify-center gap-1.5">
                               <button
@@ -2305,6 +2336,13 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                                 className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 transition cursor-pointer text-[11px] whitespace-nowrap"
                               >
                                 Balance Detail
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenLeaveCard(emp)}
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg border border-emerald-700 transition cursor-pointer text-[11px] whitespace-nowrap shadow-2xs"
+                              >
+                                Leave Card
                               </button>
                             </div>
                           </td>

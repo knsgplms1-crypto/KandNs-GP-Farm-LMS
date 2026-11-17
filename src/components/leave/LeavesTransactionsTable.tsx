@@ -160,12 +160,31 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     return map;
   }, [allExtensions]);
 
+  const empFarmMap = useMemo(() => {
+    const map = new Map<string, string>();
+    employees.forEach((e) => {
+      if (e.employeeId) map.set(e.employeeId.trim().toLowerCase(), e.farm || '');
+    });
+    return map;
+  }, [employees]);
+
   // Filtered dataset using Farms, Leave Status, Month From, Month To, and Search
   const filteredRecords = useMemo(() => {
     return leaveRecords.filter((rec) => {
-      // 1. Farm scope & Farm filter
-      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) : (!isPM && userFarmId && rec.farmId !== userFarmId)) return false;
-      if (farmFilter !== 'ALL' && rec.farmId !== farmFilter) return false;
+      // 1. Farm scope & Farm filter (includes historical records of transferred employees)
+      const ownerFarm = empFarmMap.get((rec.employeeId || '').trim().toLowerCase()) || '';
+      const inScope = userProfile
+        ? isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) ||
+          Boolean(ownerFarm && isInActiveFarmScope(userProfile, selectedFarmId, ownerFarm))
+        : !(!isPM && userFarmId && rec.farmId !== userFarmId && ownerFarm !== userFarmId);
+      if (!inScope) return false;
+      if (
+        farmFilter !== 'ALL' &&
+        (rec.farmId || '').toLowerCase() !== farmFilter.toLowerCase() &&
+        ownerFarm.toLowerCase() !== farmFilter.toLowerCase()
+      ) {
+        return false;
+      }
 
       // 2. Leave Status Filter
       const liveStatus = getAuthoritativeLeaveStatus(rec, allClosures);
@@ -237,6 +256,8 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     monthTo,
     isInvalidMonthRange,
     searchTerm,
+    selectedFarmId,
+    empFarmMap,
   ]);
 
   // Sorted dataset - Default is Leave ID Descending

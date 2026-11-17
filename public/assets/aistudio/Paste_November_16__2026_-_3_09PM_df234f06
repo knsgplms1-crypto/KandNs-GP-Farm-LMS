@@ -1,0 +1,844 @@
+FINAL MASTER COMMAND PROMPT — TARGETED AUTHORIZATION REPAIR, ROLE-WISE MODULE FUNCTIONALITY RESTORATION & END-TO-END VALIDATION
+
+Application: K&N's GP Poultry Farm Leave Management System
+Repository: knsgplms1-crypto/KandNs-GP-Farm-LMS
+
+1. PRIMARY OBJECTIVE
+
+The complete User Authorization and Permission Management System has already been rebuilt using:
+
+- permissionVersion: 2
+- Strict Default Deny
+- Explicit Module and Submodule Permissions
+- ALL / SELECTED Farm Scope
+- Frontend, Backend and Firestore Authorization
+
+A comprehensive Diagnostic Audit has now identified multiple confirmed implementation defects.
+
+Production Manager works correctly because its authorization checks bypass many granular permission and Farm Scope checks.
+
+However, Administrator, Farm Manager and Office Clerk experience operational failures across several existing application modules.
+
+Your task is to implement a targeted, production-grade repair of the confirmed defects identified in the diagnostic report.
+
+THIS IS A TARGETED REPAIR TASK, NOT ANOTHER COMPLETE APPLICATION OR AUTHORIZATION SYSTEM REBUILD.
+
+Do not merely produce recommendations. Implement the verified source-code corrections, run available tests, and provide evidence.
+
+2. STRICT SCOPE AND PRESERVATION REQUIREMENTS
+
+Preserve the existing:
+
+- Four System Roles.
+- permissionVersion: 2 authorization architecture.
+- Default Deny + Explicit Grant policy.
+- Existing Permission Matrix.
+- Existing user accounts and Firebase UIDs.
+- Existing User Profiles.
+- Existing Farm assignments.
+- Existing module and submodule permission keys.
+- Existing Firestore collections.
+- Existing application routes and navigation.
+- Existing business calculations and workflows.
+- Existing historical business records.
+
+Do not rebuild unrelated modules.
+
+Do not replace the authorization architecture.
+
+Do not introduce another permission system.
+
+Do not automatically grant all permissions to Administrator, Farm Manager or Office Clerk.
+
+Do not grant Company-Wide Farm Access to Farm Manager or Office Clerk.
+
+Do not create an Audit Records collection.
+
+Do not delete, reset or recreate any existing user account.
+
+Do not reset the Firestore database.
+
+Do not modify unrelated business logic.
+
+3. BACKUP AND PRE-IMPLEMENTATION SAFETY
+
+Before changing anything:
+
+1. Inspect the current Git branch and working tree.
+2. Preserve all existing uncommitted changes.
+3. Create a verified backup of the current Firestore Security Rules.
+4. Preserve the current authorization configuration and relevant source files.
+5. Verify the existing backup at:
+
+"backups/pre-auth-rebuild-20261115/"
+
+6. Review the complete diagnostic findings against the current source code.
+7. Verify that the identified defects still exist before correcting them.
+
+If a backup cannot be created or verified, stop potentially destructive operations and report the limitation.
+
+Never overwrite existing user changes.
+
+4. FIRESTORE SECURITY RULES — CRITICAL REPAIR
+
+Inspect the complete "/firestore.rules" file.
+
+Correct the missing permission checks in the existing authorization helpers.
+
+Do not weaken security rules or introduce blanket authenticated access.
+
+4.1 canReadEmployees()
+
+Correct the helper to recognize the minimum required explicit permissions for legitimate employee collection reads.
+
+Investigate and appropriately include:
+
+- leaves.islamic_holidays.manage_islamic_holidays
+- leaves.active_leaves.edit
+- leaves.active_leaves.extend
+- leaves.active_leaves.close
+- leaves.active_leaves.delete
+- leaves.leave_transactions.close
+- leaves.leave_transactions.delete
+- quotas.financial_years.view
+- quotas.financial_years.manage_fy
+- attendance.attendance_settings.settings
+- attendance.create_view_attendance.delete
+- annual_leave_encashment.delete
+
+Only include permissions that genuinely require employee data access.
+
+4.2 canReadLeaves()
+
+Correct missing read authorization for:
+
+- leaves.islamic_holidays.manage_islamic_holidays
+- leaves.monthly_off_config.manage_monthly_off
+- quotas.financial_years.view
+- annual_leave_encashment.delete
+
+Preserve existing permission boundaries.
+
+4.3 canReadEncashment()
+
+Correct legitimate encashment reads needed by:
+
+- leaves.assign_leave.assign
+- leaves.active_leaves.edit
+- leaves.active_leaves.close
+- leaves.leave_transactions.close
+- leaves.leave_closure.close
+
+Preserve annual_leave_encashment-specific authorization.
+
+Do not give every user general encashment access.
+
+4.4 canReadAttendance()
+
+Allow the necessary Attendance Settings read access for:
+
+"attendance.attendance_settings.settings"
+
+Maintain independent authorization for Attendance Records and other operations.
+
+4.5 FarmTransferHistory
+
+Correct the read/list authorization for employee deletion workflows.
+
+Explicitly investigate:
+
+"employees.directory.delete"
+
+Ensure authorized employee deletion can inspect relevant transfer history without granting unauthorized access to transfer records.
+
+4.6 LeaveTransactions and LeavesTransactions
+
+Inspect the actual batch write operations in:
+
+"DeleteLeaveModal.tsx"
+
+The diagnostic report identifies that cancellation operations use batch.set() with merge rather than actual document deletion.
+
+Therefore, inspect both the create and update rules for:
+
+- LeaveTransactions
+- LeavesTransactions
+
+Allow the appropriate explicit delete/cancellation permission for those actual writes.
+
+Do not add delete permissions indiscriminately.
+
+Ensure the operation remains protected by the correct Farm Scope and employee ownership validation.
+
+4.7 EmployeeQuotas
+
+Inspect the EmployeeQuotas write rules.
+
+Correct the missing authorization for legitimate annual leave encashment deletion workflows where the diagnostic findings establish that this collection must be updated.
+
+Do not permit unrelated quota modification.
+
+4.8 FinancialYears
+
+Correct the unsafe global FinancialYears deletion behavior.
+
+FinancialYears are company-wide configuration records.
+
+A SELECTED-Farm user must not be able to delete a global Financial Year simply because they have quotas.financial_years.manage_fy.
+
+Implement appropriate company-wide authorization or a validated server-side dependency check.
+
+Preserve existing Financial Year records.
+
+5. FARM ID CASE NORMALIZATION
+
+Investigate:
+
+- firestore.rules:88-118
+- permissionUtils.ts:825, 972, 1043
+- farmQueryUtils.ts:17-30
+
+The diagnostic identifies inconsistent case handling between Firestore rules and frontend authorization helpers.
+
+Important technical requirement:
+
+Firestore Security Rules must not be assumed to support arbitrary string normalization.
+
+Implement a reliable canonical Farm ID strategy.
+
+Requirements:
+
+1. Inspect existing Farms document IDs.
+2. Inspect Users assignedFarmIds and assignedFarmId.
+3. Inspect farm and farmId fields in all relevant collections.
+4. Determine the canonical Farm ID representation.
+5. Ensure frontend farm query tokens use the same canonical IDs.
+6. Ensure newly written Farm references use canonical IDs.
+7. Maintain compatibility with existing valid records.
+8. Do not perform blind lowercasing of production document IDs.
+9. Do not modify historical Farm references without a verified mapping and backup.
+10. Never expand a user's Farm Scope during normalization.
+
+If a data migration is required, first produce a migration plan with affected document counts, mapping, backup and rollback strategy.
+
+Do not execute an irreversible production migration automatically.
+
+6. LEAVE MANAGEMENT REPAIRS
+
+Inspect and correct the confirmed issues in:
+
+- LeaveManagement.tsx
+- AssignLeaveWizard.tsx
+- EditLeaveModal.tsx
+- LeaveReturnClosureSubmodule.tsx
+- LeaveBalancesModule.tsx
+- DeleteLeaveModal.tsx
+
+6.1 Permission-Aware Data Loading
+
+Correct unconditional Promise.all queries that attempt to read collections for which the current user does not have the necessary permission.
+
+Requirements:
+
+- Load only collections required by the active operation or submodule.
+- Evaluate the effective permission before initiating protected queries.
+- Do not require unrelated directory permissions merely to close an authorized leave.
+- Do not require encashment management permissions merely to perform an authorized leave operation that needs read-only encashment information.
+- Handle optional secondary data separately.
+- Distinguish genuinely optional data from mandatory business data.
+- Do not silently suppress authorization failures that could affect leave balances or business calculations.
+
+6.2 Assign Leave
+
+Correct the unhandled LeaveBalances fetch rejection in:
+
+"AssignLeaveWizard.tsx:830-838"
+
+Inspect the LeaveEncashments read at lines 873-891.
+
+Ensure:
+
+- Authorized employees load correctly.
+- Leave balance calculations use valid data.
+- Encashment adjustments are not silently ignored.
+- Missing optional data is handled safely.
+- Genuine authorization failures are reported accurately.
+- Leave submission remains protected by existing business rules.
+
+Do not modify leave quota calculations or eligibility rules.
+
+6.3 Edit Leave and Leave Closure
+
+Correct the LeaveEncashments fetch dependency in:
+
+- EditLeaveModal.tsx:218
+- LeaveReturnClosureSubmodule.tsx:380
+
+Do not allow an unrelated secondary read failure to crash an otherwise authorized operation.
+
+However, if the data is essential to the operation, stop the operation with a clear error rather than proceeding with incorrect balances or records.
+
+6.4 Leave Deletion
+
+Ensure the actual cancellation batch writes are authorized correctly.
+
+Test both LeaveTransactions and LeavesTransactions writes.
+
+Preserve historical cancellation records and existing transaction consistency.
+
+6.5 Collection Name Typo
+
+Correct:
+
+"LeaveBalancesModule.tsx:297"
+
+The existing fallback references:
+
+"EmployeeQuotaSetup"
+
+The correct existing collection is:
+
+"EmployeeQuotaSetups"
+
+Do not create a new collection.
+
+7. QUOTA MANAGEMENT AND FINANCIAL YEAR REPAIRS
+
+Inspect:
+
+- QuotaManagement.tsx
+- FinancialYearTab.tsx
+- EmployeeQuotaSetupTab.tsx
+- CarryForwardTab.tsx
+- ResetQuotaModal.tsx
+
+Correct the unconditional Employees and LeaveRecords queries for users who possess legitimate Financial Year permissions.
+
+Ensure financial_years.view and financial_years.manage_fy are evaluated correctly.
+
+Remove unsafe assumptions that every operation must have directory or general Leave Management permissions.
+
+Review the hardcoded Production Manager role checks in:
+
+- QuotaManagement.tsx:62
+- QuotaManagement.tsx:226
+- QuotaManagement.tsx:635
+- QuotaManagement.tsx:661
+
+Replace them with appropriate explicit capability checks only where the operation is intended to be delegated by the existing authorization policy.
+
+Do not automatically grant orphan-record cleanup to every Administrator.
+
+Do not change quota calculations, carry-forward rules, encashment calculations or financial year boundaries.
+
+Review the fallback audit author strings in EmployeeQuotaSetupTab.tsx and CarryForwardTab.tsx.
+
+Do not falsely attribute Administrator, Farm Manager or Office Clerk actions to Production Manager.
+
+8. ATTENDANCE MANAGEMENT REPAIRS
+
+Inspect:
+
+- AttendanceManagement.tsx
+- CreateViewAttendance.tsx
+- Attendance Records components
+- Attendance Settings components
+
+Correct the unconditional Employees and AttendanceRecords reads in:
+
+"AttendanceManagement.tsx:268-274"
+
+Ensure that users with explicitly granted attendance_settings.settings can access the intended Settings functionality without requiring unrelated Attendance Records or Employee Directory permissions.
+
+Ensure delete-only permissions do not incorrectly require view permissions unless the actual operation requires reading protected data.
+
+Preserve:
+
+- Attendance formulas.
+- COM calculations.
+- Working Days.
+- Days Worked.
+- Existing attendance calendar behavior.
+- Finalization behavior.
+- Existing attendance records.
+
+Do not redesign Attendance Management.
+
+9. EMPLOYEE MANAGEMENT AND EMPLOYEE TRANSFER REPAIRS
+
+Inspect:
+
+- EmployeeManagement.tsx
+- EmployeeTransferModule.tsx
+- FarmTransferHistory
+- Employees collection
+- Relevant historical data collections
+
+9.1 Employee Document ID Resolution
+
+The diagnostic identifies hardcoded references:
+
+"doc(db, 'Employees', employeeId)"
+
+Inspect:
+
+- EmployeeManagement.tsx:784
+- EmployeeManagement.tsx:928
+- EmployeeManagement.tsx:2053
+- EmployeeTransferModule.tsx:214
+
+Implement a reliable document reference resolution strategy.
+
+Where the application supports different Firestore document IDs and employeeId values, resolve the actual document ID using the existing employee document data.
+
+Do not assume employeeId is always the Firestore document ID.
+
+Do not break existing employee records.
+
+9.2 Farm Transfer Authorization
+
+Correct the existing transfer workflow.
+
+Requirements:
+
+1. Validate the source Farm.
+2. Validate the destination Farm.
+3. Validate the user's transfer permission.
+4. Validate both Farms against the user's effective Farm Scope.
+5. Preserve restrictions on unassigned Farms.
+6. Support transfers between Farms explicitly accessible to the authorized user.
+7. Prevent Farm Scope escalation through manipulated document IDs or API payloads.
+8. Preserve FarmTransferHistory.
+
+Do not grant single-farm users unrestricted cross-company transfer access.
+
+If transfers outside assigned Farm Scope are required by company policy, they must use a separately authorized Production Manager or approved elevated workflow.
+
+9.3 Historical Employee Data Integrity
+
+The diagnostic identifies that historical records remain associated with the source Farm after an employee transfer.
+
+Investigate:
+
+- LeaveRecords
+- LeavesTransactions
+- LeaveTransactions
+- EmployeeQuotas
+- EmployeeQuotaSetups
+- CarryForwardRecords
+- LeaveBalances
+- AttendanceRecords
+- LeaveEncashments
+- Other employee-linked historical records.
+
+Do not blindly change every historical farmId to the destination Farm.
+
+Preserve historical ownership and the original Farm context.
+
+Implement a safe, consistent way for authorized destination Farm users to access the employee's relevant historical records without exposing unrelated source Farm data.
+
+Use FarmTransferHistory or an appropriate existing relationship model where technically suitable.
+
+Any historical data migration must be separately mapped, backed up, validated and reversible.
+
+Do not execute destructive historical migration automatically.
+
+10. ANNUAL LEAVE ENCASHMENT REPAIRS
+
+Inspect:
+
+"AnnualLeaveEncashmentModule.tsx"
+
+Correct the fetchData gating behavior.
+
+The module must not block authorized Add or Delete operations merely because the user lacks an unrelated View permission.
+
+Requirements:
+
+- Check the exact operation permission.
+- Load only required data.
+- Correct relevant employee, leave and quota read dependencies.
+- Correct the EmployeeQuotas write authorization where required.
+- Preserve existing encashment calculations.
+- Prevent unauthorized access to encashment records.
+- Display accurate errors.
+
+Do not grant general annual_leave_encashment access to users who lack the required explicit permission.
+
+11. BACKUP AND RESTORE REPAIRS
+
+Inspect:
+
+"BackupRestore.tsx"
+
+Correct the missing Farm Scope mapping for:
+
+"QuotaAdjustments"
+
+Do not allow unscoped SELECTED-Farm queries.
+
+Inspect the backup export collection list.
+
+The diagnostic identifies missing existing collections, including:
+
+- EmployeeQuotaSetups
+- AttendanceRecords
+- LeaveEncashments
+- LeaveForfeitures
+- DesignationMonthlyOffConfigs
+- AttendanceSettings
+- FinancialYears
+- LeaveTransactions
+
+Verify the complete existing collection list before making changes.
+
+Requirements:
+
+1. Include the appropriate existing collections.
+2. Apply correct Farm Scope filtering.
+3. Preserve global configuration collection handling.
+4. Prevent accidental cross-Farm data export.
+5. Maintain appropriate restore authorization.
+6. Do not bypass Users collection security restrictions.
+7. Do not give non-PM users unrestricted restore access.
+8. Do not overwrite production records without explicit authorization and safeguards.
+
+Do not claim a complete backup if any required collection is omitted.
+
+12. FIREBASE ADMIN SDK AND LEGACY USER RECONCILIATION
+
+Inspect:
+
+- server/firebaseAdmin.ts
+- server.ts
+- server/adminService.ts
+- AuthContext.tsx
+- Relevant /api/admin/* endpoints
+
+The diagnostic identified:
+
+"ADMIN_CREDENTIALS_REQUIRED"
+
+for multiple user-management and reconciliation endpoints.
+
+12.1 Admin SDK
+
+Investigate the actual runtime and deployment environment.
+
+Identify the supported secure method of supplying Firebase Admin SDK credentials.
+
+Requirements:
+
+- Never place service account private keys in frontend code.
+- Never commit service account credentials to GitHub.
+- Never expose secrets in application logs.
+- Never hardcode credentials.
+- Never request that the user paste private keys into source files.
+- Use an appropriate secure server-side secret or service-account mechanism supported by the deployment environment.
+
+If credentials are unavailable or the environment does not support the required secure configuration, report the exact configuration requirement and mark dependent operations BLOCKED.
+
+Do not fabricate credentials or claim that the Admin SDK is configured when it is not.
+
+12.2 Legacy User Reconciliation
+
+Inspect the asymmetric recovery behavior in:
+
+"AuthContext.tsx:417-492"
+
+Correct the inconsistency between Production Manager and other roles.
+
+Requirements:
+
+- Preserve existing Firebase UIDs.
+- Preserve existing user profiles.
+- Resolve legacy document ID mappings safely.
+- Do not permit arbitrary client-side role or permission escalation.
+- Do not allow users to modify another user's authorization configuration.
+- Use a properly authorized reconciliation process.
+- Ensure all four roles receive consistent treatment.
+
+Do not simply remove the existing lockout without replacing it with a secure, verified recovery mechanism.
+
+12.3 Dependency Check Error Handling
+
+Inspect:
+
+"server/adminService.ts:2063-2098"
+
+Correct the behavior that silently returns zero when "/api/farms/check-dependencies" encounters a REST authorization or technical error.
+
+Requirements:
+
+- Return accurate failure information.
+- Do not report zero dependencies when the check failed.
+- Prevent deletion when dependencies cannot be verified.
+- Preserve existing deletion safeguards.
+
+13. PERMISSION MATRIX AND LEGACY ROLE COUPLING
+
+Inspect the existing Permission Matrix and all relevant hardcoded role checks.
+
+Investigate:
+
+- isPM
+- isProductionManager
+- role === 'Production Manager'
+- isAllFarms
+- effectiveAllFarms
+
+Correct misleading UI messages such as the PM-only denial text in WebsiteSettings.tsx where the actual requirement is website_settings.manage.
+
+Do not change the intended authorization hierarchy.
+
+Do not give users additional permissions merely to remove an error message.
+
+Review registered but unimplemented permissions:
+
+- leaves.active_leaves.extend
+- quotas.employee_quota_setup.adjust
+
+If these operations do not have implemented UI and backend workflows, do not pretend that they work.
+
+Do not invent new business workflows.
+
+Report these as remaining implementation gaps unless an existing approved workflow is discovered.
+
+14. FRONTEND PERMISSION-AWARE LOADING STANDARD
+
+Across all affected modules, apply one consistent principle:
+
+A user should only need the permissions required by the actual operation being performed.
+
+Do not require unrelated module permissions merely because a component currently loads multiple collections together.
+
+Requirements:
+
+- Permission-aware data loading.
+- Correct asynchronous initialization.
+- Proper Promise rejection handling.
+- Accurate loading and error states.
+- No silent security failure masking.
+- No false success messages.
+- No unnecessary collection reads.
+- No unauthorized cached data exposure.
+- Correct Farm switching and refresh behavior.
+
+Do not use generic catch blocks that convert every failure into an empty dataset.
+
+15. ROLE-WISE END-TO-END TESTING
+
+Test all four roles.
+
+Production Manager
+
+Verify that existing functionality remains intact.
+
+Do not alter its authorization configuration.
+
+Administrator
+
+Test:
+
+- ALL Farm access.
+- SELECTED Farm access where configured.
+- Leave Assignment.
+- Leave Editing.
+- Leave Closure.
+- Leave Deletion.
+- Quota Management.
+- Financial Years.
+- Attendance Settings.
+- Employee Management.
+- Employee Transfer.
+- Annual Leave Encashment.
+- Authorized Backup operations.
+
+Farm Manager
+
+Test:
+
+- Single assigned Farm.
+- Multiple assigned Farms.
+- Switching between assigned Farms.
+- Leave Assignment.
+- Leave Editing.
+- Leave Closure.
+- Leave Deletion.
+- Employee Transfer between permitted Farms.
+- Quota Management.
+- Attendance Management.
+- Encashment operations where explicitly authorized.
+
+Office Clerk
+
+Test:
+
+- Assigned Farm access.
+- Multiple assigned Farms where configured.
+- Leave Assignment.
+- Leave Closure.
+- Leave Editing where authorized.
+- Leave Deletion where authorized.
+- Employee Management operations where authorized.
+- Attendance operations where authorized.
+
+Permission Matrix Tests
+
+For representative permissions:
+
+1. Grant permission using an authorized Production Manager.
+2. Verify persistence.
+3. Refresh and re-login.
+4. Verify the operation works.
+5. Revoke the permission.
+6. Verify persistence.
+7. Attempt the operation again.
+8. Confirm it is denied.
+
+Never grant extra production permissions just to make tests pass.
+
+Use isolated test accounts and emulator fixtures wherever possible.
+
+16. SECURITY REGRESSION TESTING
+
+Verify that:
+
+- Missing permissions remain denied.
+- Undefined permissions remain denied.
+- Invalid roles remain denied.
+- Unassigned Farm access remains denied.
+- Direct API requests cannot bypass Farm Scope.
+- Modified Farm IDs cannot bypass authorization.
+- Users cannot elevate their own permissions.
+- Users cannot modify protected System Roles.
+- Users cannot modify unauthorized Farm assignments.
+- Admin SDK operations enforce their own authorization.
+- Firestore Security Rules remain restrictive.
+- Production Manager retains existing authority.
+
+Test the final Firestore Rules using Firebase Emulator Suite wherever available.
+
+Do not treat mocked permission tests as proof of actual Firestore Rules behavior.
+
+17. BUILD AND VALIDATION
+
+After implementation:
+
+1. Run TypeScript checks.
+2. Run lint.
+3. Run existing unit tests.
+4. Run authorization-specific tests.
+5. Run Firebase Emulator tests where available.
+6. Run the production build.
+7. Correct implementation-related errors.
+8. Review the complete Git diff.
+9. Verify unrelated business logic was not changed.
+10. Verify all changes are limited to the approved repair scope.
+
+Do not deploy automatically.
+
+Do not claim production verification from local build or emulator tests.
+
+18. DEPLOYMENT AND DATA MIGRATION SAFETY
+
+Do not automatically:
+
+- Deploy Firestore Rules.
+- Deploy application code.
+- Execute production data migrations.
+- Change existing production permissions.
+- Change Firebase Authentication accounts.
+- Delete historical records.
+
+First complete source-code fixes and available testing.
+
+If a production secret, permission migration, or historical data migration is required, provide the exact steps, impact and rollback plan.
+
+Production deployment must remain subject to the existing approved Firebase Hosting workflow and explicit production safety requirements.
+
+Do not switch hosting providers.
+
+19. FINAL IMPLEMENTATION REPORT
+
+Provide a detailed report containing:
+
+A. Repair Summary
+
+List all corrected defects.
+
+B. Files Changed
+
+List exact frontend, backend, Firestore Rules and configuration file paths.
+
+C. Role-Wise Results
+
+Report results for Production Manager, Administrator, Farm Manager and Office Clerk.
+
+D. Module-Wise Results
+
+Report actual results for Leave, Employee Transfer, Quota, Attendance, Encashment, Backup & Restore and all other affected modules.
+
+E. Firestore Rules
+
+Document each corrected permission helper and rule.
+
+F. Firebase Admin SDK
+
+Report whether secure runtime configuration is available and which endpoints are functional.
+
+G. Data Integrity
+
+Confirm whether user accounts, UIDs, profiles and historical business records were preserved.
+
+H. Testing Results
+
+Provide PASS/FAIL results with actual test evidence.
+
+Clearly separate:
+
+- Static source inspection.
+- Unit tests.
+- Emulator tests.
+- Actual production verification.
+
+I. Remaining Issues
+
+List all unresolved issues, configuration requirements and unimplemented permission workflows.
+
+J. Final Classification
+
+Use exactly one:
+
+- PASS — All mandatory repair criteria verified.
+- PARTIAL PASS — Core repairs completed but some verification or configuration remains outstanding.
+- FAIL — Critical implementation or security tests failed.
+- BLOCKED — Required access, credentials, infrastructure or safety requirements prevented completion.
+
+Never claim PASS without actual supporting evidence.
+
+20. FINAL EXECUTION INSTRUCTION
+
+Begin by verifying the diagnostic findings against the current repository.
+
+Then implement the confirmed targeted repairs in a controlled sequence.
+
+Prioritize:
+
+1. Firestore permission helper and rule corrections.
+2. Farm ID canonicalization and Farm Scope consistency.
+3. Leave Assignment, Leave Editing and Leave Closure.
+4. Leave Deletion.
+5. Employee Management and Employee Transfer.
+6. Quota Management and Financial Years.
+7. Attendance Management.
+8. Annual Leave Encashment.
+9. Backup & Restore.
+10. Firebase Admin SDK and legacy user reconciliation.
+11. Remaining frontend permission integration issues.
+
+After each repair group, run the relevant tests before continuing.
+
+If a proposed correction could damage historical records, expand Farm access, weaken authorization or affect unrelated business logic, stop that specific operation and report the risk.
+
+FINAL REQUIREMENT: Restore legitimate functionality for Administrator, Farm Manager and Office Clerk while preserving the existing Production Manager functionality, the permissionVersion: 2 authorization architecture, Default Deny security policy, Farm Scope isolation, all existing accounts and all historical business data.

@@ -2,14 +2,15 @@ import React, { useState } from 'react';
 import { collection, getDocs, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { hasPermission } from '../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
+import { hasPermission, hasAllFarmsAccess, isInActiveFarmScope } from '../utils/permissionUtils';
+import { queryByActiveFarmScope, queryByFarmScopeWithTransfers } from '../utils/farmQueryUtils';
 import { withExponentialBackoff } from '../utils/firestoreUtils';
 import { Database, Download, Upload, AlertTriangle, Shield, CheckCircle2 } from 'lucide-react';
 
 export const BackupRestore: React.FC = () => {
   const { userProfile, selectedFarmId, refreshAuth } = useAuth();
   const isPM = userProfile?.role === 'Production Manager';
+  const hasAllFarms = hasAllFarmsAccess(userProfile);
   const canExportBackup = hasPermission(userProfile, 'backup_restore', 'export');
   const canRestoreBackup = hasPermission(userProfile, 'backup_restore', 'restore');
 
@@ -23,6 +24,7 @@ export const BackupRestore: React.FC = () => {
   const handleExportBackup = async () => {
     if (!canExportBackup) return;
     setLoading(true);
+    setNotification(null);
     try {
       const backupData: { [collectionName: string]: any[] } = {};
       const colNames = [
@@ -39,35 +41,93 @@ export const BackupRestore: React.FC = () => {
         'Farms',
         'Users',
         'WebsiteSystemSettings',
+        'AttendanceSettings',
+        'DesignationMonthlyOffConfigs',
+        'FinancialYears',
         'EmployeeQuotas',
+        'EmployeeQuotaSetups',
         'QuotaAdjustments',
         'CarryForwardRecords',
         'LeavesTransactions',
+        'LeaveTransactions',
+        'AttendanceRecords',
+        'LeaveEncashments',
+        'LeaveForfeitures',
       ];
 
       const farmFieldMap: Record<string, string> = {
         Employees: 'farm',
         LeavesTransactions: 'farm',
+        LeaveTransactions: 'farmId',
         LeaveRecords: 'farmId',
         EmployeeQuotas: 'farmId',
         EmployeeQuotaSetups: 'farmId',
+        QuotaAdjustments: 'farmId',
         CarryForwardRecords: 'farmId',
         LeaveBalances: 'farmId',
         AttendanceRecords: 'farmId',
         LeaveEncashments: 'farmId',
+        LeaveForfeitures: 'farmId',
       };
 
+      // Load Employees first so farm-scoped exports also include historical records of transferred staff
+      let scopedEmployees: any[] = [];
+      if (!hasAllFarms) {
+        scopedEmployees = await queryByActiveFarmScope<any>('Employees', 'farm', userProfile, selectedFarmId);
+      } else {
+        const empSnap = await getDocs(collection(db, 'Employees'));
+        scopedEmployees = empSnap.docs.map((d) => ({ ...d.data(), docId: d.id }));
+      }
+      backupData.Employees = scopedEmployees;
+      const scopedEmpIds = new Set(scopedEmployees.map((e) => e.employeeId).filter(Boolean));
+
       for (const col of colNames) {
+        if (col === 'Employees') continue;
         if (col === 'Users' && !isPM) {
           backupData[col] = [];
           continue;
         }
+
         const farmField = farmFieldMap[col];
-        if (farmField && !isPM) {
-          backupData[col] = await queryByActiveFarmScope<any>(col, farmField, userProfile, selectedFarmId).catch(() => []);
+        if (col === 'LeaveTransactions') {
+          // Legacy alias collection; preserve non-fatal handling if unused or absent
+          if (farmField && !hasAllFarms) {
+            backupData[col] = await queryByFarmScopeWithTransfers<any>(col, farmField, userProfile, selectedFarmId, scopedEmployees).catch(() => []);
+          } else {
+            const snap = await getDocs(collection(db, col)).catch(() => ({ docs: [] as any[] }));
+            backupData[col] = snap.docs.map((d) => d.data());
+          }
+          continue;
+        }
+
+        if (farmField && !hasAllFarms) {
+          backupData[col] = await queryByFarmScopeWithTransfers<any>(
+            col,
+            farmField,
+            userProfile,
+            selectedFarmId,
+            scopedEmployees
+          );
         } else {
           const snap = await getDocs(collection(db, col));
-          backupData[col] = snap.docs.map((d) => d.data());
+          let items = snap.docs.map((d) => ({ ...d.data(), docId: d.id }));
+          if (!hasAllFarms) {
+            if (col === 'LeaveExtensions' || col === 'LeaveClosures') {
+              items = items.filter((item: any) =>
+                item.farmId
+                  ? isInActiveFarmScope(userProfile, selectedFarmId, item.farmId) || scopedEmpIds.has(item.employeeId)
+                  : scopedEmpIds.has(item.employeeId)
+              );
+            } else if (col === 'FarmTransferHistory') {
+              items = items.filter(
+                (t: any) =>
+                  scopedEmpIds.has(t.employeeId) ||
+                  isInActiveFarmScope(userProfile, selectedFarmId, t.previousFarmId) ||
+                  isInActiveFarmScope(userProfile, selectedFarmId, t.newFarmId)
+              );
+            }
+          }
+          backupData[col] = items;
         }
       }
 
@@ -95,6 +155,7 @@ export const BackupRestore: React.FC = () => {
     if (!canRestoreBackup || !restoreFileContent) return;
 
     setLoading(true);
+    setNotification(null);
     try {
       const parsed = JSON.parse(restoreFileContent);
       if (!parsed.Employees || !parsed.LeaveTypes || !parsed.Farms) {
@@ -103,14 +164,50 @@ export const BackupRestore: React.FC = () => {
         return;
       }
 
+      const farmScopedCollections = new Set([
+        'Employees',
+        'LeaveBalances',
+        'LeaveRecords',
+        'EmployeeQuotas',
+        'EmployeeQuotaSetups',
+        'QuotaAdjustments',
+        'CarryForwardRecords',
+        'LeavesTransactions',
+        'LeaveTransactions',
+        'AttendanceRecords',
+        'LeaveEncashments',
+        'LeaveForfeitures',
+      ]);
+
       for (const [colName, docs] of Object.entries(parsed)) {
         // Security Safeguard: Non-Production Managers cannot overwrite Users collection via backup restore
         if (colName === 'Users' && !isPM) {
           continue;
         }
         if (Array.isArray(docs)) {
-          for (const item of docs) {
+          for (const rawItem of docs) {
+            const item = rawItem as Record<string, any>;
+            if (!hasAllFarms) {
+              if (farmScopedCollections.has(colName)) {
+                const recordFarm = item.farmId || item.farm || '';
+                if (recordFarm && !isInActiveFarmScope(userProfile, selectedFarmId, recordFarm)) {
+                  continue;
+                }
+              } else if (colName === 'FarmTransferHistory') {
+                const inScope =
+                  isInActiveFarmScope(userProfile, selectedFarmId, item.newFarmId) ||
+                  isInActiveFarmScope(userProfile, selectedFarmId, item.previousFarmId);
+                if (!inScope) continue;
+              } else if (colName === 'LeaveExtensions' || colName === 'LeaveClosures') {
+                if (item.farmId && !isInActiveFarmScope(userProfile, selectedFarmId, item.farmId)) {
+                  continue;
+                }
+              }
+            }
+
             const docId =
+              item.docId ||
+              item.id ||
               item.employeeId ||
               item.leaveId ||
               item.extensionId ||
@@ -119,11 +216,23 @@ export const BackupRestore: React.FC = () => {
               item.designationId ||
               item.leaveTypeId ||
               item.eventId ||
+              item.adjustmentId ||
+              item.quotaId ||
+              item.setupId ||
+              item.cfId ||
+              item.forfeitId ||
+              item.encashmentId ||
+              item.financialYearId ||
+              item.yearId ||
+              item.configId ||
               item.farmId ||
               item.userId ||
-              'main';
+              (colName === 'WebsiteSystemSettings' || colName === 'AttendanceSettings' ? 'main' : '');
+
             if (docId) {
-              await withExponentialBackoff(() => setDoc(doc(db, colName, docId), item, { merge: true }));
+              const payload = { ...item };
+              delete payload.docId;
+              await withExponentialBackoff(() => setDoc(doc(db, colName, String(docId)), payload, { merge: true }));
               await new Promise((res) => setTimeout(res, 50));
             }
           }
@@ -209,9 +318,9 @@ export const BackupRestore: React.FC = () => {
             </div>
 
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 space-y-2">
-              <p className="font-semibold text-slate-700">Backed Up Collections:</p>
+              <p className="font-semibold text-slate-700">Backed Up Collections (Scoped to Active Farm Access):</p>
               <p className="text-[11px] leading-relaxed">
-                Employees, LeaveBalances, LeaveRecords, LeaveExtensions, LeaveClosures, FarmTransferHistory, Designations, LeaveTypes, GazettedHolidayEvents, Farms, Users, and WebsiteSystemSettings.
+                Employees, LeaveBalances, LeaveRecords, LeaveExtensions, LeaveClosures, FarmTransferHistory, EmployeeQuotas, EmployeeQuotaSetups, QuotaAdjustments, CarryForwardRecords, LeavesTransactions, AttendanceRecords, LeaveEncashments, LeaveForfeitures, Designations, LeaveTypes, GazettedHolidayEvents, IslamicHolidayEvents, AttendanceSettings, DesignationMonthlyOffConfigs, FinancialYears, Farms, WebsiteSystemSettings{isPM ? ', and Users' : ''}.
               </p>
             </div>
 

@@ -125,7 +125,7 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
           revisedQuota,
           remaining,
           lastUpdated: now,
-          lastUpdatedBy: userName || 'Production Manager',
+          lastUpdatedBy: userName || 'Authorized User',
         };
         updatedQuotasList.push(resetDoc);
 
@@ -134,7 +134,7 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
           removeUndefinedFields({
             ...resetDoc,
             resetAt: now,
-            resetBy: userName || 'Production Manager',
+            resetBy: userName || 'Authorized User',
             resetReason: 'Explicit Quota Reset by Authorized User',
           }),
           { merge: true }
@@ -178,9 +178,9 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
         islamicHolidays: zeroIslamicConfig,
         totalEntitlementDays: 0,
         createdDate: existingSetup?.createdDate || now,
-        createdBy: existingSetup?.createdBy || (userName || 'Production Manager'),
+        createdBy: existingSetup?.createdBy || (userName || 'Authorized User'),
         lastUpdated: now,
-        lastUpdatedBy: userName || 'Production Manager',
+        lastUpdatedBy: userName || 'Authorized User',
       };
 
       batch.set(
@@ -188,7 +188,7 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
         removeUndefinedFields({
           ...updatedSetupData,
           resetAt: now,
-          resetBy: userName || 'Production Manager',
+          resetBy: userName || 'Authorized User',
           resetReason: 'Explicit Quota Reset by Authorized User',
         }),
         { merge: true }
@@ -218,7 +218,7 @@ export const ResetQuotaModal: React.FC<ResetQuotaModalProps> = ({
             revisedQuota,
             remaining,
             lastUpdated: now,
-            lastUpdatedBy: userName || 'Production Manager',
+            lastUpdatedBy: userName || 'Authorized User',
           }),
           { merge: true }
         );

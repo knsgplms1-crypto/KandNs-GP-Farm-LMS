@@ -91,6 +91,14 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
     return map;
   }, [allClosures]);
 
+  const empFarmMap = useMemo(() => {
+    const map = new Map<string, string>();
+    employees.forEach((e) => {
+      if (e.employeeId) map.set(e.employeeId.trim().toLowerCase(), e.farm || '');
+    });
+    return map;
+  }, [employees]);
+
   // Active / Open leaves list
   const activeLeavesList = useMemo(() => {
     return leaveRecords.filter((r) => {
@@ -108,9 +116,20 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
         return false;
       }
 
-      // Farm filter
-      if (userProfile ? !isInActiveFarmScope(userProfile, selectedFarmId, r.farmId) : (!isPM && userFarmId && r.farmId !== userFarmId)) return false;
-      if (farmFilter !== 'ALL' && r.farmId !== farmFilter) return false;
+      // Farm filter (includes historical leaves of transferred employees now in active farm)
+      const ownerFarm = empFarmMap.get((r.employeeId || '').trim().toLowerCase()) || '';
+      const inScope = userProfile
+        ? isInActiveFarmScope(userProfile, selectedFarmId, r.farmId) ||
+          Boolean(ownerFarm && isInActiveFarmScope(userProfile, selectedFarmId, ownerFarm))
+        : !(!isPM && userFarmId && r.farmId !== userFarmId && ownerFarm !== userFarmId);
+      if (!inScope) return false;
+      if (
+        farmFilter !== 'ALL' &&
+        (r.farmId || '').toLowerCase() !== farmFilter.toLowerCase() &&
+        ownerFarm.toLowerCase() !== farmFilter.toLowerCase()
+      ) {
+        return false;
+      }
 
       // Status filter (Active, Scheduled, Overdue)
       if (statusFilter !== 'ALL' && liveStatus !== statusFilter) return false;
@@ -136,7 +155,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
 
       return true;
     });
-  }, [leaveRecords, allClosures, closureMap, searchTerm, farmFilter, statusFilter, leaveTypeFilter, userProfile, selectedFarmId, isPM, userFarmId]);
+  }, [leaveRecords, allClosures, closureMap, searchTerm, farmFilter, statusFilter, leaveTypeFilter, userProfile, selectedFarmId, isPM, userFarmId, empFarmMap]);
 
   // Sorted list
   const sortedLeaves = useMemo(() => {

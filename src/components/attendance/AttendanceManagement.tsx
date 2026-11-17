@@ -17,7 +17,10 @@ import {
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../../utils/farmQueryUtils';
+import {
+  queryByActiveFarmScope,
+  queryByFarmScopeWithTransfers,
+} from '../../utils/farmQueryUtils';
 import {
   Employee,
   FinancialYear,
@@ -164,7 +167,7 @@ export const AttendanceManagement: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   // Background loader for Tier 2 data (Leave records, transactions, holiday events, leave types, quota setups)
-  const loadTier2Data = async (): Promise<void> => {
+  const loadTier2Data = async (scopedEmpsParam?: Employee[]): Promise<void> => {
     if (activeTier2Promise) {
       return activeTier2Promise;
     }
@@ -172,21 +175,33 @@ export const AttendanceManagement: React.FC = () => {
 
     const promise = (async () => {
       try {
+        const scopedEmps = scopedEmpsParam && scopedEmpsParam.length > 0 ? scopedEmpsParam : employees;
+        const scopedEmpIds = new Set(
+          scopedEmps.map((e) => (e.employeeId || '').trim().toLowerCase()).filter(Boolean)
+        );
         const [ltSnap, gazSnap, islSnap, setupList, rawLeaveRecs, rawTxns] = await Promise.all([
           getDocs(collection(db, 'LeaveTypes')).catch(() => ({ docs: [] })),
           getDocs(collection(db, 'GazettedHolidayEvents')).catch(() => ({ docs: [] })),
           getDocs(collection(db, 'IslamicHolidayEvents')).catch(() => ({ docs: [] })),
-          queryByActiveFarmScope<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          queryByActiveFarmScope<CombinedLeaveTransaction>('LeavesTransactions', 'farm', userProfile, selectedFarmId).catch(() => []),
+          queryByFarmScopeWithTransfers<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId, scopedEmps).catch(() => []),
+          queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, scopedEmps).catch(() => []),
+          queryByFarmScopeWithTransfers<CombinedLeaveTransaction>('LeavesTransactions', 'farm', userProfile, selectedFarmId, scopedEmps).catch(() => []),
         ]);
 
         const ltList = ltSnap.docs.map((d) => d.data() as LeaveType);
         const gazList = gazSnap.docs.map((d) => d.data() as GazettedHolidayEvent);
         const islList = islSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
 
-        const rList = filterByActiveFarmScope(rawLeaveRecs, userProfile, selectedFarmId, (r) => r.farmId);
-        const tList = filterByActiveFarmScope(rawTxns, userProfile, selectedFarmId, (t) => t.farm);
+        const rList = rawLeaveRecs.filter(
+          (r) =>
+            isInActiveFarmScope(userProfile, selectedFarmId, r.farmId) ||
+            scopedEmpIds.has((r.employeeId || '').trim().toLowerCase())
+        );
+        const tList = rawTxns.filter(
+          (t) =>
+            isInActiveFarmScope(userProfile, selectedFarmId, t.farm) ||
+            scopedEmpIds.has((t.employeeId || '').trim().toLowerCase())
+        );
 
         setLeaveTypes(ltList);
         setHolidayEvents(gazList);
@@ -231,11 +246,14 @@ export const AttendanceManagement: React.FC = () => {
 
   // Tier 1 Data Loader (Parallel execution of primary collections)
   const fetchTier1Data = async (forceRefresh = false) => {
+    const needsAttendanceData = canViewDashboard || canAccessRecordsTab;
+
     const cacheValidNow = Boolean(
       !forceRefresh &&
       attendanceCache &&
       attendanceCache.userKey === currentUserKey &&
-      Date.now() - attendanceCache.timestamp < CACHE_TTL_MS
+      Date.now() - attendanceCache.timestamp < CACHE_TTL_MS &&
+      (!needsAttendanceData || attendanceCache.employees.length > 0 || attendanceCache.attendanceRecords.length > 0 || attendanceCache.farms.length > 0)
     );
 
     if (cacheValidNow && attendanceCache) {
@@ -243,10 +261,15 @@ export const AttendanceManagement: React.FC = () => {
       setFarms(attendanceCache.farms);
       setFinancialYears(attendanceCache.financialYears);
       setAttendanceRecords(attendanceCache.attendanceRecords);
+      if (attendanceCache.calendarCardColors) {
+        setCardColors(attendanceCache.calendarCardColors);
+      }
       setLoading(false);
-      // Re-trigger background Tier 2 if not loaded
-      if (!attendanceCache.tier2Loaded) {
-        loadTier2Data();
+      // Re-trigger background Tier 2 if operational attendance tabs are accessible and not yet loaded
+      if (needsAttendanceData && !attendanceCache.tier2Loaded) {
+        loadTier2Data(attendanceCache.employees);
+      } else if (!needsAttendanceData) {
+        setIsTier2Loading(false);
       } else {
         setLeaveRecords(attendanceCache.leaveRecords);
         setCombinedTransactions(attendanceCache.combinedTransactions);
@@ -264,12 +287,43 @@ export const AttendanceManagement: React.FC = () => {
     setError(null);
 
     try {
-      // Execute primary collections and attendance settings queries in parallel
-      const [rawEmps, farmSnap, fySnap, rawAtt, settingsDoc] = await Promise.all([
+      // Settings-only users do not have permission to read Employees/AttendanceRecords/LeaveRecords;
+      // load only AttendanceSettings collections and return cleanly.
+      if (!needsAttendanceData) {
+        const settingsDoc = await loadAttendanceSettingsFromDb();
+        const loadedColors = settingsDoc.calendarCardColors;
+        setCardColors(loadedColors);
+        setEmployees([]);
+        setFarms([]);
+        setFinancialYears([]);
+        setAttendanceRecords([]);
+        setIsTier2Loading(false);
+
+        attendanceCache = {
+          userKey: currentUserKey,
+          timestamp: Date.now(),
+          employees: [],
+          farms: [],
+          financialYears: [],
+          attendanceRecords: [],
+          leaveRecords: [],
+          combinedTransactions: [],
+          leaveTypes: [],
+          holidayEvents: [],
+          islamicEvents: [],
+          quotaSetups: [],
+          tier2Loaded: true,
+          calendarCardColors: loadedColors,
+        };
+        setLoading(false);
+        return;
+      }
+
+      // Execute foundational operational collections and attendance settings queries in parallel
+      const [rawEmps, farmSnap, fySnap, settingsDoc] = await Promise.all([
         queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
         getDocs(collection(db, 'Farms')),
         getDocs(collection(db, 'FinancialYears')),
-        queryByActiveFarmScope<AttendanceRecord>('AttendanceRecords', 'farmId', userProfile, selectedFarmId),
         loadAttendanceSettingsFromDb(),
       ]);
 
@@ -289,8 +343,20 @@ export const AttendanceManagement: React.FC = () => {
       const fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
       setFinancialYears(fyList);
 
-      // 4. Attendance Records
-      const aList = filterByActiveFarmScope(rawAtt, userProfile, selectedFarmId, (a) => a.farmId);
+      // 4. Attendance Records (includes historical records for employees transferred into active farm)
+      const rawAtt = await queryByFarmScopeWithTransfers<AttendanceRecord>(
+        'AttendanceRecords',
+        'farmId',
+        userProfile,
+        selectedFarmId,
+        eList
+      );
+      const eIdSet = new Set(eList.map((e) => (e.employeeId || '').trim().toLowerCase()).filter(Boolean));
+      const aList = rawAtt.filter(
+        (a) =>
+          isInActiveFarmScope(userProfile, selectedFarmId, a.farmId) ||
+          eIdSet.has((a.employeeId || '').trim().toLowerCase())
+      );
       setAttendanceRecords(aList);
 
       // 5. Attendance Settings Colors
@@ -319,7 +385,7 @@ export const AttendanceManagement: React.FC = () => {
       setLoading(false);
 
       // Immediately launch Tier 2 in the background (non-blocking)
-      loadTier2Data();
+      loadTier2Data(eList);
     } catch (err: any) {
       console.error('Error fetching Attendance module foundational data:', err);
       setError(err?.message || 'Failed to load Attendance data from server.');
@@ -333,7 +399,7 @@ export const AttendanceManagement: React.FC = () => {
       return;
     }
     fetchTier1Data();
-  }, [currentUserKey, canView]);
+  }, [currentUserKey, canView, canViewDashboard, canAccessRecordsTab, canManageSettings]);
 
   useEffect(() => {
     if (activeTab === 'dashboard' && !canViewDashboard) {

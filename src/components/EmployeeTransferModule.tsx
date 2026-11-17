@@ -9,7 +9,11 @@ import {
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
+import {
+  queryByActiveFarmScope,
+  resolveCanonicalFarmId,
+  resolveEmployeeDocId,
+} from '../utils/farmQueryUtils';
 import { Employee, Farm, FarmTransferRecord, Designation } from '../types';
 import { formatDate } from '../utils/validation';
 import { calculateTimeSpentAtFarm } from '../utils/serviceCalculator';
@@ -67,6 +71,12 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   }, [selectedEmpId, employees]);
 
   const loadData = async () => {
+    if (!userProfile || !canViewTransfer) {
+      setEmployees([]);
+      setAllTransfers([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       // 1. Farms
@@ -88,16 +98,18 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       );
       const empList = filterByActiveFarmScope(rawEmployees, userProfile, selectedFarmId, (e) => e.farm);
       setEmployees(empList);
+      const scopedEmpIds = new Set(empList.map((e) => e.employeeId));
       if (selectedEmpId && !empList.some((e) => e.employeeId === selectedEmpId)) {
         setSelectedEmpId('');
         setNewFarmId('');
       }
 
-      // 4. FarmTransferHistory (scoped to active farm selection)
+      // 4. FarmTransferHistory (scoped to active farm selection and currently assigned employees)
       const tfSnap = await getDocs(collection(db, 'FarmTransferHistory'));
       let tfList = tfSnap.docs.map((d) => d.data() as FarmTransferRecord);
       tfList = tfList.filter(
         (t) =>
+          scopedEmpIds.has(t.employeeId) ||
           isInActiveFarmScope(userProfile, selectedFarmId, t.previousFarmId) ||
           isInActiveFarmScope(userProfile, selectedFarmId, t.newFarmId)
       );
@@ -113,7 +125,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
 
   useEffect(() => {
     loadData();
-  }, [userProfile, selectedFarmId, farmContextVersion]);
+  }, [userProfile, selectedFarmId, farmContextVersion, canViewTransfer]);
 
   const getFarmName = (farmId: string) => {
     const f = allFarmsList.find((x) => x.farmId?.toLowerCase() === farmId?.toLowerCase())
@@ -163,13 +175,16 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       return;
     }
 
-    if (!canAccessFarm(userProfile, newFarmId)) {
-      setNotification({ type: 'error', text: `You are not authorized to transfer employees to destination farm "${newFarmId}".` });
+    const canonicalDestFarmId =
+      resolveCanonicalFarmId(newFarmId, allFarmsList.length > 0 ? allFarmsList : farms) || newFarmId.trim();
+
+    if (!canAccessFarm(userProfile, canonicalDestFarmId)) {
+      setNotification({ type: 'error', text: `You are not authorized to transfer employees to destination farm "${canonicalDestFarmId}".` });
       setIsProcessing(false);
       return;
     }
 
-    if (newFarmId === selectedEmployee.farm) {
+    if (canonicalDestFarmId.toLowerCase() === (selectedEmployee.farm || '').trim().toLowerCase()) {
       setNotification({ type: 'error', text: 'Destination farm must be different from the employee\'s current farm.' });
       setIsProcessing(false);
       return;
@@ -191,6 +206,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       const now = new Date().toISOString();
       const transferId = `TF-${Date.now()}`;
       const targetDesig = newDesignation || selectedEmployee.designation;
+      const targetEmpDocId = await resolveEmployeeDocId(db, selectedEmployee.employeeId, selectedEmployee.docId);
 
       // 1. Save FarmTransferHistory record
       const transferRecord: FarmTransferRecord = {
@@ -198,7 +214,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         employeeId: selectedEmployee.employeeId,
         employeeName: selectedEmployee.employeeName,
         previousFarmId: selectedEmployee.farm,
-        newFarmId: newFarmId,
+        newFarmId: canonicalDestFarmId,
         previousDesignation: selectedEmployee.designation,
         newDesignation: targetDesig,
         transferDate: transferDate,
@@ -211,8 +227,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       await setDoc(doc(db, 'FarmTransferHistory', transferId), transferRecord);
 
       // 2. Update Employee profile (farm, designation, transferDate, onSiteAttendanceDate)
-      await updateDoc(doc(db, 'Employees', selectedEmployee.employeeId), {
-        farm: newFarmId,
+      await updateDoc(doc(db, 'Employees', targetEmpDocId), {
+        farm: canonicalDestFarmId,
         designation: targetDesig,
         transferDate: transferDate,
         lastTransferDate: transferDate,
@@ -222,7 +238,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
 
       setNotification({
         type: 'success',
-        text: `Success: Employee ${selectedEmployee.employeeId} (${selectedEmployee.employeeName}) successfully transferred from ${selectedEmployee.farm} to ${newFarmId} effective ${transferDate} (On-site Attendance: ${onSiteAttendanceDate}).`,
+        text: `Success: Employee ${selectedEmployee.employeeId} (${selectedEmployee.employeeName}) successfully transferred from ${selectedEmployee.farm} to ${canonicalDestFarmId} effective ${transferDate} (On-site Attendance: ${onSiteAttendanceDate}).`,
       });
 
       // Reset form fields
@@ -363,7 +379,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               >
                 <option value="">Select Destination GP Farm...</option>
                 {farms
-                  .filter((f) => !selectedEmployee || f.farmId !== selectedEmployee.farm)
+                  .filter((f) => !selectedEmployee || f.farmId.toLowerCase() !== (selectedEmployee.farm || '').trim().toLowerCase())
                   .map((f) => (
                     <option key={f.farmId} value={f.farmId}>
                       {f.farmName} ({f.farmId}) — {f.farmLocation}

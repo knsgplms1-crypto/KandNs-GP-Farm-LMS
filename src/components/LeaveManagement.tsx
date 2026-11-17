@@ -12,7 +12,10 @@ import {
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
+import {
+  queryByActiveFarmScope,
+  queryByFarmScopeWithTransfers,
+} from '../utils/farmQueryUtils';
 import {
   Employee,
   LeaveType,
@@ -73,6 +76,9 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   const canManageIslamic = hasSubModulePermission(userProfile, 'leaves', 'islamic_holidays', 'manage_islamic_holidays');
   const canManageMonthlyOff = hasSubModulePermission(userProfile, 'leaves', 'monthly_off_config', 'manage_monthly_off');
 
+  const canAccessActiveLeaves = canViewActiveLeaves || canEditLeaves || canCloseActiveLeaves || canDeleteActiveLeaves;
+  const canAccessTransactions = canViewTransactions || canCloseTransactions || canDeleteTransactions;
+
   const [activeTab, setActiveTab] = useState<
     'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events' | 'monthly_off_config'
   >(initialTab);
@@ -112,13 +118,31 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   const loadData = async () => {
     setLoading(true);
     try {
-      const [fSnap, ltSnap, rawEmps, rawRecs, extSnap, clsSnap] = await Promise.all([
+      const needsEmployees =
+        canViewDutyStatus ||
+        canAssignLeaves ||
+        canViewBalances ||
+        canAccessActiveLeaves ||
+        canAccessTransactions ||
+        canCloseLeaves ||
+        canManageMonthlyOff;
+
+      const needsLeaves =
+        canViewDutyStatus ||
+        canAssignLeaves ||
+        canViewBalances ||
+        canAccessActiveLeaves ||
+        canAccessTransactions ||
+        canCloseLeaves;
+
+      const needsLeaveTypes = needsLeaves || canManageIslamic || canManageMonthlyOff;
+
+      const [fSnap, ltSnap, rawEmps] = await Promise.all([
         getDocs(collection(db, 'Farms')),
-        getDocs(collection(db, 'LeaveTypes')),
-        queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
-        queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId),
-        getDocs(collection(db, 'LeaveExtensions')),
-        getDocs(collection(db, 'LeaveClosures')),
+        needsLeaveTypes ? getDocs(collection(db, 'LeaveTypes')) : Promise.resolve({ docs: [] } as any),
+        needsEmployees
+          ? queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId)
+          : Promise.resolve([] as Employee[]),
       ]);
 
       // 1. Farms (scoped to user's accessible farms + active farm selection)
@@ -164,44 +188,58 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       setLeaveTypes(uniqueLtList.filter((lt) => lt.status === 'Active'));
 
       // 3. Employees
-      const empList = filterByActiveFarmScope(
-        rawEmps.map((data: any) => ({
-          ...data,
-          farm: data.farm || data.farmId || '',
-        })) as Employee[],
-        userProfile,
-        selectedFarmId,
-        (e) => e.farm
-      );
+      const empList = needsEmployees
+        ? filterByActiveFarmScope(
+            rawEmps.map((data: any) => ({
+              ...data,
+              farm: data.farm || data.farmId || '',
+            })) as Employee[],
+            userProfile,
+            selectedFarmId,
+            (e) => e.farm
+          )
+        : [];
       setEmployees(empList);
       const accessibleEmpIds = new Set(empList.map((e) => (e.employeeId || '').trim().toLowerCase()));
 
-      // 4. Leave Records
-      const recList = filterByActiveFarmScope(
-        rawRecs,
-        userProfile,
-        selectedFarmId,
-        (r) => r.farmId
-      );
+      if (!needsLeaves) {
+        setLeaveRecords([]);
+        setAllExtensions([]);
+        setAllClosures([]);
+        return;
+      }
+
+      // 4. Leave Records (farm-scoped + historical records of transferred employees currently on active farm)
+      const [rawRecs, extSnap, clsSnap] = await Promise.all([
+        queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList),
+        getDocs(collection(db, 'LeaveExtensions')),
+        getDocs(collection(db, 'LeaveClosures')),
+      ]);
+
+      const recList = rawRecs.filter((r) => {
+        if (isInActiveFarmScope(userProfile, selectedFarmId, r.farmId)) return true;
+        if (r.employeeId && accessibleEmpIds.has(r.employeeId.trim().toLowerCase())) return true;
+        return false;
+      });
       recList.sort((a, b) => (b.createdDate || '').localeCompare(a.createdDate || ''));
       setLeaveRecords(recList);
       const accessibleLeaveIds = new Set(recList.map((r) => r.leaveId));
 
-      // 5. Extensions & Closures (scoped strictly to active farm selection / records)
+      // 5. Extensions & Closures (scoped strictly to active farm selection / records / active-farm employees)
       const extList = extSnap.docs.map((d) => d.data() as LeaveExtension).filter((ext) => {
+        if (ext.employeeId && accessibleEmpIds.has(ext.employeeId.trim().toLowerCase())) return true;
+        if (ext.leaveId && accessibleLeaveIds.has(ext.leaveId)) return true;
         if (ext.farmId) return isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId);
         if (isAllFarms) return true;
-        if (ext.leaveId && accessibleLeaveIds.has(ext.leaveId)) return true;
-        if (ext.employeeId && accessibleEmpIds.has(ext.employeeId.trim().toLowerCase())) return true;
         return false;
       });
       setAllExtensions(extList);
 
       const clsList = clsSnap.docs.map((d) => d.data() as LeaveClosure).filter((cls) => {
+        if (cls.employeeId && accessibleEmpIds.has(cls.employeeId.trim().toLowerCase())) return true;
+        if (cls.leaveId && accessibleLeaveIds.has(cls.leaveId)) return true;
         if (cls.farmId) return isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId);
         if (isAllFarms) return true;
-        if (cls.leaveId && accessibleLeaveIds.has(cls.leaveId)) return true;
-        if (cls.employeeId && accessibleEmpIds.has(cls.employeeId.trim().toLowerCase())) return true;
         return false;
       });
       setAllClosures(clsList);
@@ -232,6 +270,14 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     loadData();
   };
 
+  const isLeaveRecordAccessible = (rec: LeaveRecord) => {
+    if (isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) return true;
+    const ownerEmp = employees.find(
+      (e) => (e.employeeId || '').trim().toLowerCase() === (rec.employeeId || '').trim().toLowerCase()
+    );
+    return Boolean(ownerEmp && isInActiveFarmScope(userProfile, selectedFarmId, ownerEmp.farm));
+  };
+
   const handleOpenReturnFromRow = (
     rec: LeaveRecord,
     source: 'transactions' | 'active_leaves' = 'active_leaves'
@@ -240,7 +286,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       source === 'active_leaves'
         ? canCloseActiveLeaves || canCloseDirect
         : canCloseTransactions || canCloseDirect;
-    if (!canCloseForSource || !isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) {
+    if (!canCloseForSource || !isLeaveRecordAccessible(rec)) {
       setNotification({
         type: 'error',
         text: 'Access denied: you do not have permission to process leave return closure for this record.',
@@ -269,8 +315,8 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     { id: 'duty_status' as const, label: 'Duty Status', icon: UserCheck, allowed: canViewDutyStatus },
     { id: 'assign' as const, label: 'Assign Leave', icon: PlusCircle, allowed: canAssignLeaves },
     { id: 'balance' as const, label: 'Leave Balances', icon: Scale, allowed: canViewBalances },
-    { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock, allowed: canViewActiveLeaves },
-    { id: 'transactions' as const, label: 'Leave Transactions', icon: History, allowed: canViewTransactions },
+    { id: 'active_leaves' as const, label: 'Leave Without Closure', icon: Clock, allowed: canAccessActiveLeaves },
+    { id: 'transactions' as const, label: 'Leave Transactions', icon: History, allowed: canAccessTransactions },
     { id: 'islamic_events' as const, label: 'Islamic Holiday Events', icon: Moon, allowed: canManageIslamic },
     { id: 'monthly_off_config' as const, label: 'Monthly Off Configuration', icon: Sliders, allowed: canManageMonthlyOff },
   ];
@@ -281,8 +327,12 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       activeTab === 'closure'
         ? canCloseLeaves
         : SUBMODULES.some((s) => s.id === activeTab);
-    if (!isTabAllowed && SUBMODULES.length > 0) {
-      setActiveTab(SUBMODULES[0].id);
+    if (!isTabAllowed) {
+      if (SUBMODULES.length > 0) {
+        setActiveTab(SUBMODULES[0].id);
+      } else if (canCloseLeaves) {
+        setActiveTab('closure');
+      }
     }
   }, [
     activeTab,
@@ -290,8 +340,8 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     canViewDutyStatus,
     canAssignLeaves,
     canViewBalances,
-    canViewActiveLeaves,
-    canViewTransactions,
+    canAccessActiveLeaves,
+    canAccessTransactions,
     canManageIslamic,
     canManageMonthlyOff,
   ]);
@@ -443,7 +493,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 3. SUBMODULE 3: ACTIVE LEAVES */}
       {/* ========================================================================= */}
-      {activeTab === 'active_leaves' && canViewActiveLeaves && (
+      {activeTab === 'active_leaves' && canAccessActiveLeaves && (
         <ActiveLeavesTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
@@ -456,11 +506,11 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           userFarmId={userFarmId}
           onView={(rec) => setViewTarget(rec)}
           onEdit={(rec) => {
-            if (canEditLeaves && isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) setEditTarget(rec);
+            if (canEditLeaves && isLeaveRecordAccessible(rec)) setEditTarget(rec);
           }}
           onReturn={(rec) => handleOpenReturnFromRow(rec, 'active_leaves')}
           onDelete={(rec) => {
-            if (canDeleteActiveLeaves && isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) setDeleteTarget(rec);
+            if (canDeleteActiveLeaves && isLeaveRecordAccessible(rec)) setDeleteTarget(rec);
           }}
         />
       )}
@@ -468,7 +518,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       {/* ========================================================================= */}
       {/* 4. SUBMODULE 4: LEAVES TRANSACTIONS */}
       {/* ========================================================================= */}
-      {activeTab === 'transactions' && canViewTransactions && (
+      {activeTab === 'transactions' && canAccessTransactions && (
         <LeavesTransactionsTable
           leaveRecords={leaveRecords}
           allExtensions={allExtensions}
@@ -482,7 +532,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           onView={(rec) => setViewTarget(rec)}
           onReturn={(rec) => handleOpenReturnFromRow(rec, 'transactions')}
           onDelete={(rec) => {
-            if (canDeleteTransactions && isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) setDeleteTarget(rec);
+            if (canDeleteTransactions && isLeaveRecordAccessible(rec)) setDeleteTarget(rec);
           }}
         />
       )}

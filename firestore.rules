@@ -77,6 +77,8 @@ service cloud.firestore {
            getUserData().get('assignedFarmId', '').lower() == farmId.lower()) ||
           (getUserData().get('farmId', '') is string &&
            getUserData().get('farmId', '').lower() == farmId.lower()) ||
+          (getUserData().get('farm', '') is string &&
+           getUserData().get('farm', '').lower() == farmId.lower()) ||
           ('assignedFarmIds' in getUserData() &&
            getUserData().assignedFarmIds is list &&
            getUserData().assignedFarmIds.hasAny([farmId, farmId.upper(), farmId.lower()]))
@@ -91,12 +93,17 @@ service cloud.firestore {
         exists(userDocPath()) &&
         'farm' in resource.data &&
         resource.data.farm is string &&
+        resource.data.farm != '' &&
         (
-          resource.data.farm == getUserData().get('assignedFarmId', '__NONE__') ||
-          resource.data.farm == getUserData().get('farmId', '__NONE__') ||
+          (getUserData().get('assignedFarmId', '') is string &&
+           resource.data.farm.lower() == getUserData().get('assignedFarmId', '').lower()) ||
+          (getUserData().get('farmId', '') is string &&
+           resource.data.farm.lower() == getUserData().get('farmId', '').lower()) ||
+          (getUserData().get('farm', '') is string &&
+           resource.data.farm.lower() == getUserData().get('farm', '').lower()) ||
           ('assignedFarmIds' in getUserData() &&
            getUserData().assignedFarmIds is list &&
-           resource.data.farm in getUserData().assignedFarmIds)
+           getUserData().assignedFarmIds.hasAny([resource.data.farm, resource.data.farm.upper(), resource.data.farm.lower()]))
         )
       );
     }
@@ -107,12 +114,17 @@ service cloud.firestore {
         exists(userDocPath()) &&
         'farmId' in resource.data &&
         resource.data.farmId is string &&
+        resource.data.farmId != '' &&
         (
-          resource.data.farmId == getUserData().get('assignedFarmId', '__NONE__') ||
-          resource.data.farmId == getUserData().get('farmId', '__NONE__') ||
+          (getUserData().get('assignedFarmId', '') is string &&
+           resource.data.farmId.lower() == getUserData().get('assignedFarmId', '').lower()) ||
+          (getUserData().get('farmId', '') is string &&
+           resource.data.farmId.lower() == getUserData().get('farmId', '').lower()) ||
+          (getUserData().get('farm', '') is string &&
+           resource.data.farmId.lower() == getUserData().get('farm', '').lower()) ||
           ('assignedFarmIds' in getUserData() &&
            getUserData().assignedFarmIds is list &&
-           resource.data.farmId in getUserData().assignedFarmIds)
+           getUserData().assignedFarmIds.hasAny([resource.data.farmId, resource.data.farmId.upper(), resource.data.farmId.lower()]))
         )
       );
     }
@@ -129,7 +141,8 @@ service cloud.firestore {
 
     function existingEmpRefFarmAllowed(data) {
       return hasAllFarmsAccess() ||
-        (docFarmId(data) != '' && isAssignedFarm(docFarmId(data))) ||
+        docFarmId(data) == '' ||
+        isAssignedFarm(docFarmId(data)) ||
         (
           'employeeId' in data &&
           data.employeeId is string &&
@@ -150,18 +163,15 @@ service cloud.firestore {
 
     function rawHasSubModulePerm(p, mod, sub, act) {
       return mod in p && p[mod] is map && (
-        ('subModules' in p[mod] && p[mod].subModules is map)
-          ? (sub in p[mod].subModules &&
-             p[mod].subModules[sub] is map &&
-             act in p[mod].subModules[sub] &&
-             p[mod].subModules[sub][act] == true)
-          : (
-              (act in p[mod] && p[mod][act] == true) ||
-              ('actions' in p[mod] &&
-               p[mod].actions is map &&
-               act in p[mod].actions &&
-               p[mod].actions[act] == true)
-            )
+        (
+          'subModules' in p[mod] &&
+          p[mod].subModules is map &&
+          sub in p[mod].subModules &&
+          p[mod].subModules[sub] is map &&
+          act in p[mod].subModules[sub] &&
+          p[mod].subModules[sub][act] == true
+        ) ||
+        rawHasModulePerm(p, mod, act)
       );
     }
 
@@ -213,7 +223,13 @@ service cloud.firestore {
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'assign_leave', 'assign') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_balances', 'view') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'view') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'edit') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'extend') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'close') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'delete') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'view') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'close') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'delete') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_closure', 'close') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'monthly_off_config', 'manage_monthly_off') ||
           rawHasSubModulePerm(getUserData().permissions, 'quotas', 'quota_dashboard', 'view') ||
@@ -227,9 +243,11 @@ service cloud.firestore {
           rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'create') ||
           rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'edit') ||
           rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'finalize') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'delete') ||
           rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'export') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'add') ||
+          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'delete') ||
           rawHasModulePerm(getUserData().permissions, 'calculators', 'view') ||
           rawHasModulePerm(getUserData().permissions, 'designations', 'view') ||
           rawHasModulePerm(getUserData().permissions, 'designations', 'manage') ||
@@ -270,8 +288,12 @@ service cloud.firestore {
           rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'view') ||
           rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'create') ||
           rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'edit') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'finalize') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'delete') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'export') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'add') ||
+          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'delete') ||
           rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'view') ||
           rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'export') ||
           rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'delete') ||
@@ -298,11 +320,37 @@ service cloud.firestore {
           rawHasSubModulePerm(getUserData().permissions, 'quotas', 'financial_years', 'manage_fy') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'assign_leave', 'assign') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_balances', 'view') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'view') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'edit') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'extend') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'close') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'delete') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'view') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'close') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'delete') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'duty_status', 'view') ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_closure', 'close') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'monthly_off_config', 'manage_monthly_off') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'attendance_dashboard', 'view') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'view') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'create') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'edit') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'finalize') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'delete') ||
+          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'export') ||
+          rawHasSubModulePerm(getUserData().permissions, 'employees', 'farm_transfer', 'view') ||
+          rawHasSubModulePerm(getUserData().permissions, 'employees', 'farm_transfer', 'transfer') ||
+          rawHasModulePerm(getUserData().permissions, 'leaves', 'view') ||
+          rawHasModulePerm(getUserData().permissions, 'leaves', 'assign') ||
+          rawHasModulePerm(getUserData().permissions, 'leaves', 'edit') ||
+          rawHasModulePerm(getUserData().permissions, 'leaves', 'extend') ||
+          rawHasModulePerm(getUserData().permissions, 'leaves', 'close') ||
+          rawHasModulePerm(getUserData().permissions, 'leaves', 'delete') ||
+          rawHasModulePerm(getUserData().permissions, 'quotas', 'view') ||
+          rawHasModulePerm(getUserData().permissions, 'quotas', 'setup') ||
+          rawHasModulePerm(getUserData().permissions, 'quotas', 'adjust') ||
+          rawHasModulePerm(getUserData().permissions, 'quotas', 'carry_forward') ||
+          rawHasModulePerm(getUserData().permissions, 'dashboard', 'view') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'add') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'delete') ||
@@ -325,6 +373,12 @@ service cloud.firestore {
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'add') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'delete') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'assign_leave', 'assign') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_balances', 'view') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'edit') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'close') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'close') ||
+          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_closure', 'close') ||
           rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'view') ||
           rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'export') ||
           rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'delete') ||
@@ -464,7 +518,11 @@ service cloud.firestore {
     // 14. FinancialYears Collection
     match /FinancialYears/{yearId} {
       allow read: if isActiveUser();
-      allow create, update, delete: if isActiveUser() && (
+      allow create, update: if isActiveUser() && (
+        hasSubModulePerm('quotas', 'financial_years', 'manage_fy') ||
+        hasRestorePerm()
+      );
+      allow delete: if isActiveUser() && hasAllFarmsAccess() && (
         hasSubModulePerm('quotas', 'financial_years', 'manage_fy') ||
         hasRestorePerm()
       );
@@ -651,6 +709,7 @@ service cloud.firestore {
         hasSubModulePerm('employees', 'farm_transfer', 'view') ||
         hasSubModulePerm('employees', 'farm_transfer', 'transfer') ||
         hasSubModulePerm('employees', 'directory', 'view') ||
+        hasSubModulePerm('employees', 'directory', 'delete') ||
         hasModulePerm('backup_restore', 'export')
       ) && (
         resource == null ||
@@ -662,6 +721,7 @@ service cloud.firestore {
         hasSubModulePerm('employees', 'farm_transfer', 'view') ||
         hasSubModulePerm('employees', 'farm_transfer', 'transfer') ||
         hasSubModulePerm('employees', 'directory', 'view') ||
+        hasSubModulePerm('employees', 'directory', 'delete') ||
         hasModulePerm('backup_restore', 'export')
       );
       allow create: if isActiveUser() &&
@@ -687,15 +747,45 @@ service cloud.firestore {
         isFarmIdScoped() ||
         ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
       );
-      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-        hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-        hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-        hasRestorePerm()
+      allow create: if isActiveUser() && (
+        (
+          optionalFarmAllowed(request.resource.data) && (
+            hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+            hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
+            hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+            hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+            hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+            hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+            hasRestorePerm()
+          )
+        ) ||
+        (
+          isAssignedFarm(docFarmId(request.resource.data)) &&
+          existingEmpRefFarmAllowed(request.resource.data) &&
+          request.resource.data.get('status', '') == 'Cancelled' && (
+            hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+            hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+          )
+        )
       );
+      allow update: if isActiveUser() &&
+        existingEmpRefFarmAllowed(resource.data) &&
+        optionalFarmAllowed(request.resource.data) && (
+          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+          hasRestorePerm() ||
+          (
+            request.resource.data.get('status', '') == 'Cancelled' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'sanctioned', 'lastUpdated', 'remarks']) && (
+              hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+              hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+            )
+          )
+        );
       allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
         hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
@@ -712,15 +802,45 @@ service cloud.firestore {
         isFarmIdScoped() ||
         ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
       );
-      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-        hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-        hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-        hasRestorePerm()
+      allow create: if isActiveUser() && (
+        (
+          optionalFarmAllowed(request.resource.data) && (
+            hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+            hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
+            hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+            hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+            hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+            hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+            hasRestorePerm()
+          )
+        ) ||
+        (
+          isAssignedFarm(docFarmId(request.resource.data)) &&
+          existingEmpRefFarmAllowed(request.resource.data) &&
+          request.resource.data.get('status', '') == 'Cancelled' && (
+            hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+            hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+          )
+        )
       );
+      allow update: if isActiveUser() &&
+        existingEmpRefFarmAllowed(resource.data) &&
+        optionalFarmAllowed(request.resource.data) && (
+          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+          hasRestorePerm() ||
+          (
+            request.resource.data.get('status', '') == 'Cancelled' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'sanctioned', 'lastUpdated', 'remarks']) && (
+              hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+              hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+            )
+          )
+        );
       allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
         hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
@@ -742,6 +862,7 @@ service cloud.firestore {
         hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
         hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
         hasModulePerm('annual_leave_encashment', 'add') ||
+        hasModulePerm('annual_leave_encashment', 'delete') ||
         hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
         hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
         hasSubModulePerm('leaves', 'active_leaves', 'extend') ||

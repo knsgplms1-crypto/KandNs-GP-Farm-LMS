@@ -527,9 +527,9 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         islamicHolidays: {},
         totalEntitlementDays: totalConfiguredDays,
         createdDate: now,
-        createdBy: userName || 'Production Manager',
+        createdBy: userName || 'Authorized User',
         lastUpdated: now,
-        lastUpdatedBy: userName || 'Production Manager',
+        lastUpdatedBy: userName || 'Authorized User',
       };
 
       operations.push((b) =>
@@ -578,9 +578,9 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           used: usage.netUsedDays,
           remaining,
           createdDate: existingQ?.createdDate || now,
-          createdBy: existingQ?.createdBy || (userName || 'Production Manager'),
+          createdBy: existingQ?.createdBy || (userName || 'Authorized User'),
           lastUpdated: now,
-          lastUpdatedBy: userName || 'Production Manager',
+          lastUpdatedBy: userName || 'Authorized User',
         };
 
         savedQuotas.push(qData);

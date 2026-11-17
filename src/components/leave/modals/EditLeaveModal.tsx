@@ -11,6 +11,7 @@ import {
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
 import { hasSubModulePermission, isInActiveFarmScope } from '../../../utils/permissionUtils';
+import { resolveEmployeeDocId } from '../../../utils/farmQueryUtils';
 import {
   CombinedLeaveTransaction,
   LeaveBalance,
@@ -238,6 +239,11 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       })
       .catch((err) => {
         console.error('Error fetching edit leave dependencies:', err);
+        setError(
+          'Unable to load required leave balance dependencies (' +
+            (err?.message || 'Permission or network error') +
+            '). Editing is blocked to preserve balance integrity.'
+        );
       })
       .finally(() => {
         setFetching(false);
@@ -248,9 +254,12 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
     if (foundEmp) {
       setEmployeeData(foundEmp);
     } else {
-      getDoc(doc(db, 'Employees', record.employeeId))
+      resolveEmployeeDocId(db, record.employeeId)
+        .then((resolvedId) => getDoc(doc(db, 'Employees', resolvedId)))
         .then((snap) => {
-          if (snap.exists()) setEmployeeData(snap.data() as Employee);
+          if (snap.exists()) {
+            setEmployeeData({ ...(snap.data() as Employee), docId: snap.id });
+          }
         })
         .catch(() => {});
     }

@@ -3,6 +3,7 @@ import { doc, getDoc, getDocs, query, collection, where, writeBatch } from 'fire
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
 import { hasSubModulePermission, isInActiveFarmScope } from '../../../utils/permissionUtils';
+import { resolveEmployeeDocId } from '../../../utils/farmQueryUtils';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, EmployeeQuota, LeaveClosure, CarryForwardRecord, EmployeeQuotaSetup, Employee } from '../../../types';
 import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { formatDateRange } from '../../../utils/dateUtils';
@@ -101,16 +102,15 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       return;
     }
     const targetFarmId = 'farmId' in record ? record.farmId : record.farm;
-    if (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, targetFarmId)) {
-      setError(`Access denied: you do not have farm-level access to delete leave records for Farm "${targetFarmId}".`);
-      return;
-    }
     setLoading(true);
     setError(null);
     try {
       const cleanLeaveId = record.leaveId;
       const fyId = getFinancialYearFromDate(record.leaveStartDate);
       const recRef = doc(db, 'LeaveRecords', cleanLeaveId);
+      const txnRef = doc(db, 'LeavesTransactions', cleanLeaveId);
+      const altTxnRef = doc(db, 'LeaveTransactions', cleanLeaveId);
+      const empDocId = await resolveEmployeeDocId(db, record.employeeId);
 
       // Execute all required read queries concurrently via Promise.all to eliminate sequential waterfall
       const [
@@ -127,6 +127,8 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         setupSnap,
         empSnap,
         holidaySnap,
+        txnSnap,
+        altTxnSnap,
       ] = await Promise.all([
         getDoc(recRef),
         getDocs(query(collection(db, 'LeaveExtensions'), where('leaveId', '==', cleanLeaveId))),
@@ -139,9 +141,22 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))),
         getDocs(query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', record.employeeId))),
         getDoc(doc(db, 'EmployeeQuotaSetups', `${record.employeeId}_${fyId}`)),
-        getDoc(doc(db, 'Employees', record.employeeId)),
+        getDoc(doc(db, 'Employees', empDocId)),
         getDocs(collection(db, 'GazettedHolidayEvents')),
+        getDoc(txnRef),
+        getDoc(altTxnRef),
       ]);
+
+      const empDataCheck = empSnap.exists() ? (empSnap.data() as Employee) : undefined;
+      if (
+        userProfile &&
+        !isInActiveFarmScope(userProfile, selectedFarmId, targetFarmId) &&
+        !(empDataCheck?.farm && isInActiveFarmScope(userProfile, selectedFarmId, empDataCheck.farm))
+      ) {
+        setError(`Access denied: you do not have farm-level access to delete leave records for Farm "${targetFarmId}".`);
+        setLoading(false);
+        return;
+      }
 
       // 1. Idempotency Check
       if (!recCheck.exists()) {
@@ -217,7 +232,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
           (r.status === 'Active' || r.status === 'Overdue' || r.status === 'Scheduled')
       );
       if (otherActive.length === 0) {
-        const empRef = doc(db, 'Employees', record.employeeId);
+        const empRef = doc(db, 'Employees', empDocId);
         batch.update(empRef, {
           dutyStatus: 'Present on Duty',
           lastUpdated: new Date().toISOString(),
@@ -227,8 +242,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       // 7. Delete LeaveRecord
       batch.delete(recRef);
 
-      // 8. Update LeavesTransactions to Cancelled
-      const txnRef = doc(db, 'LeavesTransactions', cleanLeaveId);
+      // 8. Update LeavesTransactions to Cancelled (scoped by existing doc or explicit ownership on create)
       const cancellationData = {
         status: 'Cancelled',
         sanctioned: 'Cancelled',
@@ -237,11 +251,27 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
           userProfile?.fullName || 'Staff'
         } on ${new Date().toISOString().split('T')[0]}`,
       };
-      batch.set(txnRef, cancellationData, { merge: true });
+      if (txnSnap.exists()) {
+        batch.update(txnRef, cancellationData);
+      } else {
+        const effectiveFarm = empData?.farm || targetFarmId;
+        batch.set(
+          txnRef,
+          {
+            ...cancellationData,
+            leaveId: cleanLeaveId,
+            employeeId: record.employeeId,
+            farm: effectiveFarm,
+            farmId: effectiveFarm,
+          },
+          { merge: true }
+        );
+      }
 
       // Also ensure singular LeaveTransactions is cancelled if exists
-      const altTxnRef = doc(db, 'LeaveTransactions', cleanLeaveId);
-      batch.set(altTxnRef, cancellationData, { merge: true });
+      if (altTxnSnap.exists()) {
+        batch.update(altTxnRef, cancellationData);
+      }
 
       await withExponentialBackoff(() => batch.commit());
       onSuccess(

@@ -1,0 +1,449 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { ArrowLeft, Download, AlertCircle, RefreshCw, Calendar } from 'lucide-react';
+import { Employee } from '../../types';
+import {
+  buildEmployeeLeaveCardModel,
+  EmployeeLeaveCardModel,
+  fetchEmployeeLeaveCardData,
+  LeaveCardQuotaCell,
+} from '../../utils/leaveCardUtils';
+import { exportLeaveCardToExcel } from '../../utils/leaveCardExcel';
+import { formatDate } from '../../utils/dateUtils';
+
+interface LeaveCardPageProps {
+  employee: Employee;
+  onBack: () => void;
+}
+
+const QuotaTransactionCellView: React.FC<{ cell: LeaveCardQuotaCell | null }> = ({ cell }) => {
+  if (!cell) {
+    return <span className="text-slate-300 font-medium select-none">—</span>;
+  }
+
+  return (
+    <div className="inline-flex flex-col items-center justify-center py-0.5 min-w-[34px]">
+      <span className="text-emerald-700 font-extrabold text-xs leading-tight tabular-nums font-mono">
+        {cell.assigned}
+      </span>
+      <span className="w-8 border-t border-slate-300 my-1 block" />
+      <span
+        className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full border-[1.5px] border-red-500 text-red-600 font-extrabold text-xs leading-none tabular-nums font-mono bg-red-50/40"
+        title="Remaining balance immediately after this transaction"
+      >
+        {cell.remaining !== null ? cell.remaining : '—'}
+      </span>
+    </div>
+  );
+};
+
+export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }) => {
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [cardModel, setCardModel] = useState<EmployeeLeaveCardModel | null>(null);
+  const [exporting, setExporting] = useState<boolean>(false);
+
+  const loadLeaveCard = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setCardModel(null);
+
+    try {
+      const raw = await fetchEmployeeLeaveCardData(employee);
+      const model = buildEmployeeLeaveCardModel(raw);
+      setCardModel(model);
+    } catch (err: any) {
+      console.error('Failed to load employee Leave Card:', err);
+      setError(
+        err?.message ||
+          'Unable to load complete leave history and quota balances for this employee. Please try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [employee]);
+
+  useEffect(() => {
+    loadLeaveCard();
+  }, [loadLeaveCard]);
+
+  // Scroll to top cleanly when opening standalone Leave Card page
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [employee.employeeId]);
+
+  const handleDownloadExcel = () => {
+    if (loading || error || !cardModel || exporting) return;
+    setExporting(true);
+    try {
+      exportLeaveCardToExcel(cardModel);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Initial employee display directly from the clicked DB row while detailed history loads
+  const empInfo = cardModel?.employeeInfo || {
+    employeeId: employee.employeeId || '—',
+    employeeName: employee.employeeName || '—',
+    designation: employee.designation || '—',
+    joiningDateDisplay: employee.joiningDate ? formatDate(employee.joiningDate) : '—',
+  };
+
+  const canExport = !loading && !error && Boolean(cardModel) && !exporting;
+
+  return (
+    <div className="space-y-6 pb-8">
+      {/* ===================================================================== */}
+      {/* TOP HEADER: LEFT (Back) | CENTER (Leave Card) | RIGHT (Download Excel) */}
+      {/* ===================================================================== */}
+      <header className="bg-white border border-slate-300 rounded-xl px-4 py-3.5 sm:px-6 shadow-2xs">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+          {/* LEFT: Back Button */}
+          <div className="justify-self-start">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl border border-slate-300 transition cursor-pointer shadow-2xs"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>Back</span>
+            </button>
+          </div>
+
+          {/* CENTER: Page Title */}
+          <h1 className="justify-self-center text-center text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight whitespace-nowrap">
+            Leave Card
+          </h1>
+
+          {/* RIGHT: Download Excel Button */}
+          <div className="justify-self-end">
+            <button
+              type="button"
+              onClick={handleDownloadExcel}
+              disabled={!canExport}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl border border-emerald-700 disabled:border-emerald-300 transition cursor-pointer shadow-xs whitespace-nowrap"
+              title={
+                loading
+                  ? 'Please wait until Leave Card data finishes loading'
+                  : error
+                  ? 'Export disabled due to data load error'
+                  : `Download Leave_Card_${empInfo.employeeId}.xlsx`
+              }
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>{exporting ? 'Exporting...' : 'Download Excel'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* ===================================================================== */}
+      {/* SECTION ONE: EMPLOYEE INFORMATION (Compact Two-Row Side-by-Side)      */}
+      {/* ===================================================================== */}
+      <section
+        aria-label="Employee Information"
+        className="bg-white border border-slate-300 rounded-xl px-5 py-3.5 shadow-2xs"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 text-xs">
+          {/* ROW 1: Employee ID | Employee Name */}
+          <div className="flex items-baseline gap-2.5 border-b border-slate-100 pb-2">
+            <span className="font-bold text-slate-500 uppercase tracking-wider text-[11px] min-w-[115px] shrink-0">
+              Employee ID
+            </span>
+            <span className="font-mono font-extrabold text-slate-900 text-sm">
+              {empInfo.employeeId}
+            </span>
+          </div>
+
+          <div className="flex items-baseline gap-2.5 border-b border-slate-100 pb-2">
+            <span className="font-bold text-slate-500 uppercase tracking-wider text-[11px] min-w-[115px] shrink-0">
+              Employee Name
+            </span>
+            <span className="font-bold text-slate-900 text-sm">
+              {empInfo.employeeName}
+            </span>
+          </div>
+
+          {/* ROW 2: Designation | Joining Date */}
+          <div className="flex items-baseline gap-2.5 pt-0.5">
+            <span className="font-bold text-slate-500 uppercase tracking-wider text-[11px] min-w-[115px] shrink-0">
+              Designation
+            </span>
+            <span className="font-semibold text-slate-800 text-xs sm:text-sm">
+              {empInfo.designation}
+            </span>
+          </div>
+
+          <div className="flex items-baseline gap-2.5 pt-0.5">
+            <span className="font-bold text-slate-500 uppercase tracking-wider text-[11px] min-w-[115px] shrink-0">
+              Joining Date
+            </span>
+            <span className="font-mono font-bold text-slate-900 text-xs sm:text-sm">
+              {empInfo.joiningDateDisplay}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* LOADING / ERROR / EMPTY STATES                                        */}
+      {/* ===================================================================== */}
+      {loading && (
+        <div className="bg-white border border-slate-300 rounded-xl p-10 text-center space-y-3 shadow-2xs">
+          <div className="w-9 h-9 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-bold text-slate-800">Loading Leave Card History...</p>
+          <p className="text-xs text-slate-500">
+            Reconstructing Financial Year transactions, historical remaining balances, and summaries.
+          </p>
+        </div>
+      )}
+
+      {!loading && error && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-sm font-bold text-rose-900">Unable to Load Leave Card</h2>
+              <p className="text-xs text-rose-700 mt-0.5">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={loadLeaveCard}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shrink-0 self-start sm:self-center"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {!loading && !error && cardModel && cardModel.sections.length === 0 && (
+        <div className="bg-white border border-slate-300 rounded-xl p-10 text-center shadow-2xs">
+          <p className="text-sm font-bold text-slate-700">
+            No Leave Transactions Found for This Employee.
+          </p>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* FINANCIAL YEAR-WISE DYNAMIC SECTIONS (Newest FY first)                */}
+      {/* ===================================================================== */}
+      {!loading && !error && cardModel && cardModel.sections.length > 0 && (
+        <div className="space-y-6">
+          {cardModel.sections.map((section) => {
+            const alEncashedNote =
+              section.summary.find((s) => s.key === 'AL')?.encashedDays || 0;
+
+            return (
+              <section
+                key={section.financialYearId}
+                className="bg-white border border-slate-300 rounded-xl p-4 sm:p-5 shadow-2xs space-y-5"
+              >
+                {/* Bold Financial Year Heading */}
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
+                    <Calendar className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>Financial Year {section.financialYearDisplay}</span>
+                  </h2>
+                  <span className="text-xs font-semibold text-slate-500">
+                    {section.transactions.length}{' '}
+                    {section.transactions.length === 1 ? 'Transaction' : 'Transactions'}
+                  </span>
+                </div>
+
+                {/* Nine-Column Transaction Table */}
+                <div className="border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px] tracking-wider">
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200">
+                            Start Date
+                          </th>
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200">
+                            End Date
+                          </th>
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[72px]">
+                            AL
+                          </th>
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[72px]">
+                            CL
+                          </th>
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[72px]">
+                            SL
+                          </th>
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[64px]">
+                            LWP
+                          </th>
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200 min-w-[105px]">
+                            MO
+                          </th>
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200 min-w-[120px]">
+                            GL
+                          </th>
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap min-w-[200px]">
+                            Islamic Holidays
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-slate-800">
+                        {section.transactions.map((txn) => (
+                          <tr key={txn.leaveId} className="hover:bg-slate-50/80 transition align-middle">
+                            {/* 1. Start Date */}
+                            <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-slate-100">
+                              {txn.startDateDisplay}
+                            </td>
+
+                            {/* 2. End Date */}
+                            <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-slate-100">
+                              {txn.endDateDisplay}
+                            </td>
+
+                            {/* 3. AL */}
+                            <td className="px-3 py-2 text-center border-r border-slate-100">
+                              <QuotaTransactionCellView cell={txn.al} />
+                            </td>
+
+                            {/* 4. CL */}
+                            <td className="px-3 py-2 text-center border-r border-slate-100">
+                              <QuotaTransactionCellView cell={txn.cl} />
+                            </td>
+
+                            {/* 5. SL */}
+                            <td className="px-3 py-2 text-center border-r border-slate-100">
+                              <QuotaTransactionCellView cell={txn.sl} />
+                            </td>
+
+                            {/* 6. LWP */}
+                            <td className="px-3 py-2.5 text-center font-mono border-r border-slate-100">
+                              {txn.lwp !== null ? (
+                                <span className="font-bold text-slate-900 tabular-nums">
+                                  {txn.lwp}
+                                </span>
+                              ) : (
+                                <span className="text-slate-300 select-none">—</span>
+                              )}
+                            </td>
+
+                            {/* 7. MO */}
+                            <td className="px-3 py-2.5 border-r border-slate-100 align-top">
+                              {txn.mo.length > 0 ? (
+                                <div className="space-y-0.5 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                                  {txn.mo.map((line, idx) => (
+                                    <div key={`${txn.leaveId}-mo-${idx}`}>{line}</div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-slate-300 select-none">—</span>
+                              )}
+                            </td>
+
+                            {/* 8. GL */}
+                            <td className="px-3 py-2.5 border-r border-slate-100 align-top">
+                              {txn.gl.length > 0 ? (
+                                <div className="space-y-0.5 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                                  {txn.gl.map((line, idx) => (
+                                    <div key={`${txn.leaveId}-gl-${idx}`}>{line}</div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-slate-300 select-none">—</span>
+                              )}
+                            </td>
+
+                            {/* 9. Islamic Holidays */}
+                            <td className="px-3 py-2.5 align-top">
+                              {txn.islamicHolidays.length > 0 ? (
+                                <div className="space-y-0.5 font-semibold text-slate-800">
+                                  {txn.islamicHolidays.map((line, idx) => (
+                                    <div key={`${txn.leaveId}-isl-${idx}`}>{line}</div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-slate-300 select-none">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Financial Year Summary Table */}
+                <div className="space-y-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      Financial Year Summary ({section.financialYearDisplay})
+                    </h3>
+                    {alEncashedNote > 0 && (
+                      <span className="text-[11px] font-medium text-slate-500">
+                        AL Closing Balance reflects {alEncashedNote} encashed day{alEncashedNote === 1 ? '' : 's'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="border border-slate-200 rounded-lg overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px] tracking-wider">
+                            <th className="px-4 py-2.5 text-left border-r border-slate-200">
+                              Leave Type
+                            </th>
+                            <th className="px-4 py-2.5 text-right border-r border-slate-200">
+                              Opening Balance
+                            </th>
+                            <th className="px-4 py-2.5 text-right border-r border-slate-200">
+                              Total Assigned
+                            </th>
+                            <th className="px-4 py-2.5 text-right">
+                              Closing Balance
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 text-slate-800">
+                          {section.summary.map((row) => (
+                            <tr key={row.key} className="hover:bg-slate-50/70 transition">
+                              <td className="px-4 py-2.5 font-bold text-slate-900 border-r border-slate-100">
+                                {row.leaveTypeLabel}
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-mono font-semibold text-slate-900 border-r border-slate-100 tabular-nums">
+                                {row.openingBalanceDisplay}
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-mono font-semibold text-emerald-700 border-r border-slate-100 tabular-nums">
+                                {row.totalAssigned}
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-mono font-bold text-slate-900 tabular-nums">
+                                {row.closingBalanceDisplay}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* BOTTOM BACK BUTTON (Identical navigation action to Top Back Button)   */}
+      {/* ===================================================================== */}
+      <div className="pt-2 flex items-center justify-start">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl border border-slate-300 transition cursor-pointer shadow-2xs"
+        >
+          <ArrowLeft className="w-4 h-4 shrink-0" />
+          <span>Back</span>
+        </button>
+      </div>
+    </div>
+  );
+};

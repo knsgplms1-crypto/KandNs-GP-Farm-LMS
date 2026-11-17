@@ -2,14 +2,15 @@ import React, { useState } from 'react';
 import {
   collection,
   doc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
+  getDocs,
+  query,
+  where,
   writeBatch,
+  deleteDoc,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
-import { hasSubModulePermission } from '../../utils/permissionUtils';
+import { hasAllFarmsAccess, hasSubModulePermission } from '../../utils/permissionUtils';
 import { FinancialYear, EmployeeQuota, LeaveRecord } from '../../types';
 import {
   Calendar,
@@ -54,6 +55,7 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
 }) => {
   const { userProfile } = useAuth();
   const canManageFY = hasSubModulePermission(userProfile, 'quotas', 'financial_years', 'manage_fy');
+  const canDeleteGlobalFY = canManageFY && hasAllFarmsAccess(userProfile);
   const [showModal, setShowModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -231,13 +233,30 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
 
   const handleDelete = async () => {
     if (!canManageFY || !deletingFY) return;
+    if (!hasAllFarmsAccess(userProfile)) {
+      setNotification({
+        type: 'error',
+        text: 'Access denied: deleting a company-wide Financial Year requires Company-Wide (All Farms) scope.',
+      });
+      setDeletingFY(null);
+      return;
+    }
     setIsDeleting(true);
 
     try {
-      // Check if leaves exist in this FY
-      const hasLeaves = leaveRecords.some(
+      // Check if leaves exist in this FY (check preloaded leaveRecords OR query Firestore directly for FY-only views)
+      let hasLeaves = leaveRecords.some(
         (r) => r.leaveStartDate >= deletingFY.startDate && r.leaveStartDate <= deletingFY.endDate
       );
+      if (!hasLeaves && leaveRecords.length === 0) {
+        const leaveCheckSnap = await getDocs(
+          query(collection(db, 'LeaveRecords'), where('leaveStartDate', '>=', deletingFY.startDate))
+        );
+        hasLeaves = leaveCheckSnap.docs.some((d) => {
+          const dt = String(d.data()?.leaveStartDate || '');
+          return dt >= deletingFY.startDate && dt <= deletingFY.endDate;
+        });
+      }
       if (hasLeaves) {
         setNotification({
           type: 'error',
@@ -363,14 +382,25 @@ export const FinancialYearTab: React.FC<FinancialYearTabProps> = ({
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingFY(fy)}
-                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {canDeleteGlobalFY ? (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingFY(fy)}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                              title="Delete"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              className="p-1.5 text-slate-300 rounded-lg cursor-not-allowed"
+                              title="Deleting company-wide Financial Years requires Company-Wide (All Farms) access"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </>
                       )}
                     </div>

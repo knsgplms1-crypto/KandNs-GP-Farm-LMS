@@ -451,7 +451,7 @@ export const buildCarryForwardExecutionPlan = ({
   extensions = [],
   closures = [],
   encashmentRecords = [],
-  userName = 'Production Manager',
+  userName = 'Authorized User',
   userProfile = null,
   selectedFarmId = null,
   referenceDate,
@@ -704,7 +704,7 @@ export const buildCarryForwardExecutionPlan = ({
       actualCarryForward: requestedAmount,
       nonCarriedExpired,
       processingDate: now,
-      processedBy: userName || 'Production Manager',
+      processedBy: userName || 'Authorized User',
       status: 'Completed',
       remarks: `Carried forward ${requestedAmount} days from ${sourceFY.id} to ${targetFY.id}`,
     });
@@ -813,9 +813,9 @@ export const buildCarryForwardExecutionPlan = ({
         ...(isAnnualLeaveType(lt) ? { encashed } : {}),
         remaining,
         createdDate: existingTQ?.createdDate || now,
-        createdBy: existingTQ?.createdBy || userName || 'Production Manager',
+        createdBy: existingTQ?.createdBy || userName || 'Authorized User',
         lastUpdated: now,
-        lastUpdatedBy: userName || 'Production Manager',
+        lastUpdatedBy: userName || 'Authorized User',
       };
 
       targetQuotasToWrite.push(updatedTQ);
@@ -835,7 +835,7 @@ export const buildCarryForwardExecutionPlan = ({
             used,
             remaining,
             lastUpdated: now,
-            lastUpdatedBy: userName || 'Production Manager',
+            lastUpdatedBy: userName || 'Authorized User',
           },
         });
       }
@@ -890,9 +890,9 @@ export const buildCarryForwardExecutionPlan = ({
       islamicHolidays: {},
       totalEntitlementDays,
       createdDate: targetSetup?.createdDate || now,
-      createdBy: targetSetup?.createdBy || userName || 'Production Manager',
+      createdBy: targetSetup?.createdBy || userName || 'Authorized User',
       lastUpdated: now,
-      lastUpdatedBy: userName || 'Production Manager',
+      lastUpdatedBy: userName || 'Authorized User',
     };
 
     // Build full list of Target Leave Types to materialize:
@@ -959,9 +959,9 @@ export const buildCarryForwardExecutionPlan = ({
         ...(isAnnualLeaveType(lt) ? { encashed } : {}),
         remaining,
         createdDate: now,
-        createdBy: userName || 'Production Manager',
+        createdBy: userName || 'Authorized User',
         lastUpdated: now,
-        lastUpdatedBy: userName || 'Production Manager',
+        lastUpdatedBy: userName || 'Authorized User',
       };
 
       targetQuotasToWrite.push(newTQ);
@@ -981,7 +981,7 @@ export const buildCarryForwardExecutionPlan = ({
             used,
             remaining,
             lastUpdated: now,
-            lastUpdatedBy: userName || 'Production Manager',
+            lastUpdatedBy: userName || 'Authorized User',
           },
         });
       }
@@ -1036,7 +1036,7 @@ export const buildCarryForwardExecutionPlan = ({
       remaining: 0,
       isClosed: true,
       lastUpdated: now,
-      lastUpdatedBy: userName || 'Production Manager',
+      lastUpdatedBy: userName || 'Authorized User',
     });
   }
 
@@ -1085,9 +1085,9 @@ export const buildCarryForwardExecutionPlan = ({
         expiredAmount,
         isClosed: true,
         createdDate: sourceSetup.createdDate || now,
-        createdBy: sourceSetup.createdBy || userName || 'Production Manager',
+        createdBy: sourceSetup.createdBy || userName || 'Authorized User',
         lastUpdated: now,
-        lastUpdatedBy: userName || 'Production Manager',
+        lastUpdatedBy: userName || 'Authorized User',
       });
     }
   }
@@ -1191,7 +1191,7 @@ export const executeCarryForwardStep3Transaction = async ({
   extensions = [],
   closures = [],
   encashmentRecords = [],
-  userName = 'Production Manager',
+  userName = 'Authorized User',
   userProfile = null,
   selectedFarmId = null,
   referenceDate,

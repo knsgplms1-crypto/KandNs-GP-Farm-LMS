@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { hasPermission } from '../../utils/permissionUtils';
+import { hasSubModulePermission } from '../../utils/permissionUtils';
 import {
   AttendanceCalendarColors,
   CalendarCardColorConfig,
@@ -45,7 +45,7 @@ export const AttendanceSettingsSubmodule: React.FC<AttendanceSettingsSubmodulePr
 }) => {
   const { userProfile } = useAuth();
   const userName = userProfile?.fullName || 'Authorized Staff';
-  const canManage = hasPermission(userProfile, 'attendance', 'settings');
+  const canManage = hasSubModulePermission(userProfile, 'attendance', 'attendance_settings', 'settings');
 
   // Working draft state of the 13 card colors
   const [draftColors, setDraftColors] = useState<AttendanceCalendarColors>(() =>
@@ -276,7 +276,7 @@ export const AttendanceSettingsSubmodule: React.FC<AttendanceSettingsSubmodulePr
           <div>
             <strong className="block font-bold">Read-Only Mode</strong>
             <span>
-              You have view access to Attendance Settings. Saving changes requires Production Manager role or authorized settings permission.
+              You have view access to Attendance Settings. Saving changes requires Attendance Settings permission.
             </span>
           </div>
         </div>

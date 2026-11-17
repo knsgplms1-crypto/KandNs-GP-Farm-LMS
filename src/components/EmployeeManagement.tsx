@@ -13,7 +13,12 @@ import {
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
+import {
+  queryByActiveFarmScope,
+  queryByFarmScopeWithTransfers,
+  resolveCanonicalFarmId,
+  resolveEmployeeDocId,
+} from '../utils/farmQueryUtils';
 import {
   Employee,
   Farm,
@@ -140,8 +145,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const canEditEmployee = hasSubModulePermission(userProfile, 'employees', 'directory', 'edit');
   const canDeleteEmployee = hasSubModulePermission(userProfile, 'employees', 'directory', 'delete');
   const canTransferEmployee = hasSubModulePermission(userProfile, 'employees', 'farm_transfer', 'transfer');
+  const canViewTransfer = hasSubModulePermission(userProfile, 'employees', 'farm_transfer', 'view') || canTransferEmployee;
   const canExportEmployees = hasSubModulePermission(userProfile, 'employees', 'directory', 'export');
   const canImportEmployees = hasSubModulePermission(userProfile, 'employees', 'directory', 'import');
+  const canAccessEmployeesModule =
+    canViewEmployees || canAddEmployee || canImportEmployees || canDeleteEmployee || canViewTransfer;
   const isAllFarms = hasAllFarmsAccess(userProfile);
   const assignedFarmIds = getUserAssignedFarmIds(userProfile);
   const effectiveFarmScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
@@ -160,20 +168,45 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   // Tabs / Views
   const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'delete' | 'transfer'>(() =>
-    canViewEmployees ? 'list' : canAddEmployee ? 'add' : canImportEmployees ? 'bulk' : 'list'
+    canViewEmployees
+      ? 'list'
+      : canAddEmployee
+      ? 'add'
+      : canImportEmployees
+      ? 'bulk'
+      : canViewTransfer
+      ? 'transfer'
+      : canDeleteEmployee
+      ? 'delete'
+      : 'list'
   );
   const [transferEmpId, setTransferEmpId] = useState<string>('');
 
   useEffect(() => {
+    const firstAllowedTab: 'list' | 'add' | 'bulk' | 'delete' | 'transfer' = canViewEmployees
+      ? 'list'
+      : canAddEmployee
+      ? 'add'
+      : canImportEmployees
+      ? 'bulk'
+      : canViewTransfer
+      ? 'transfer'
+      : canDeleteEmployee
+      ? 'delete'
+      : 'list';
+
     if (activeSubTab === 'list' && !canViewEmployees) {
-      if (canAddEmployee) setActiveSubTab('add');
-      else if (canImportEmployees) setActiveSubTab('bulk');
+      setActiveSubTab(firstAllowedTab);
     } else if (activeSubTab === 'add' && !canAddEmployee) {
-      setActiveSubTab(canViewEmployees ? 'list' : canImportEmployees ? 'bulk' : 'list');
+      setActiveSubTab(firstAllowedTab);
     } else if (activeSubTab === 'bulk' && !canImportEmployees) {
-      setActiveSubTab(canViewEmployees ? 'list' : canAddEmployee ? 'add' : 'list');
+      setActiveSubTab(firstAllowedTab);
+    } else if (activeSubTab === 'transfer' && !canViewTransfer) {
+      setActiveSubTab(firstAllowedTab);
+    } else if (activeSubTab === 'delete' && !canDeleteEmployee) {
+      setActiveSubTab(firstAllowedTab);
     }
-  }, [activeSubTab, canViewEmployees, canAddEmployee, canImportEmployees]);
+  }, [activeSubTab, canViewEmployees, canAddEmployee, canImportEmployees, canViewTransfer, canDeleteEmployee]);
 
   // Selected Employee View State inside All Employees
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
@@ -428,6 +461,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
   // Load Data
   const loadAllData = async () => {
+    if (!userProfile || !canAccessEmployeesModule) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       // 1. Farms
@@ -530,51 +567,65 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         }
       }
 
-      // 5. Farm Transfer History
-      try {
-        const tfSnap = await getDocs(collection(db, 'FarmTransferHistory'));
-        const tfList = tfSnap.docs
-          .map((d) => d.data() as FarmTransferRecord)
-          .filter(
-            (t) =>
-              isInActiveFarmScope(userProfile, selectedFarmId, t.previousFarmId) ||
-              isInActiveFarmScope(userProfile, selectedFarmId, t.newFarmId)
-          );
-        setAllTransfers(tfList);
-      } catch (tfErr) {
-        console.warn('Notice fetching FarmTransferHistory in loadAllData:', tfErr);
+      const scopedEmpIds = new Set(empList.map((e) => e.employeeId));
+
+      // 5. Farm Transfer History (gated by explicit permission)
+      if (canViewEmployees || canViewTransfer || canDeleteEmployee) {
+        try {
+          const tfSnap = await getDocs(collection(db, 'FarmTransferHistory'));
+          const tfList = tfSnap.docs
+            .map((d) => d.data() as FarmTransferRecord)
+            .filter(
+              (t) =>
+                scopedEmpIds.has(t.employeeId) ||
+                isInActiveFarmScope(userProfile, selectedFarmId, t.previousFarmId) ||
+                isInActiveFarmScope(userProfile, selectedFarmId, t.newFarmId)
+            );
+          setAllTransfers(tfList);
+        } catch (tfErr) {
+          console.warn('Notice fetching FarmTransferHistory in loadAllData:', tfErr);
+          setAllTransfers([]);
+        }
+      } else {
         setAllTransfers([]);
       }
 
-      // 6. Supporting Leave Collections for Excel Export Balances
-      try {
-        const [qList, qsList, lrList, extSnap, clsSnap, cfList, encList] = await Promise.all([
-          queryByActiveFarmScope<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          queryByActiveFarmScope<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          getDocs(collection(db, 'LeaveExtensions')).catch(() => ({ docs: [] })),
-          getDocs(collection(db, 'LeaveClosures')).catch(() => ({ docs: [] })),
-          queryByActiveFarmScope<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          queryByActiveFarmScope<any>('LeaveEncashments', 'farmId', userProfile, selectedFarmId).catch(() => []),
-        ]);
-        const scopedEmpIds = new Set(empList.map((e) => e.employeeId));
-        setAllQuotas(qList);
-        setAllQuotaSetups(qsList);
-        setAllLeaveRecords(lrList);
-        setAllExtensions(
-          extSnap.docs
-            .map((d) => d.data() as LeaveExtension)
-            .filter((ext) => !ext.farmId ? scopedEmpIds.has(ext.employeeId) : isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId))
-        );
-        setAllClosures(
-          clsSnap.docs
-            .map((d) => d.data() as LeaveClosure)
-            .filter((cls) => !cls.farmId ? scopedEmpIds.has(cls.employeeId) : isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId))
-        );
-        setAllCarryForward(cfList);
-        setAllEncashments(encList);
-      } catch (balErr) {
-        console.warn('Notice fetching leave balance supporting collections:', balErr);
+      // 6. Supporting Leave Collections for Excel Export Balances (includes pre-transfer records for transferred employees)
+      if (canViewEmployees || canExportEmployees || canDeleteEmployee) {
+        try {
+          const [qList, qsList, lrList, extSnap, clsSnap, cfList, encList] = await Promise.all([
+            queryByFarmScopeWithTransfers<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
+            queryByFarmScopeWithTransfers<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
+            queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
+            getDocs(collection(db, 'LeaveExtensions')).catch(() => ({ docs: [] })),
+            getDocs(collection(db, 'LeaveClosures')).catch(() => ({ docs: [] })),
+            queryByFarmScopeWithTransfers<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
+            queryByFarmScopeWithTransfers<any>('LeaveEncashments', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
+          ]);
+          setAllQuotas(qList);
+          setAllQuotaSetups(qsList);
+          setAllLeaveRecords(lrList);
+          setAllExtensions(
+            extSnap.docs
+              .map((d) => d.data() as LeaveExtension)
+              .filter((ext) =>
+                scopedEmpIds.has(ext.employeeId) ||
+                (Boolean(ext.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId))
+              )
+          );
+          setAllClosures(
+            clsSnap.docs
+              .map((d) => d.data() as LeaveClosure)
+              .filter((cls) =>
+                scopedEmpIds.has(cls.employeeId) ||
+                (Boolean(cls.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId))
+              )
+          );
+          setAllCarryForward(cfList);
+          setAllEncashments(encList);
+        } catch (balErr) {
+          console.warn('Notice fetching leave balance supporting collections:', balErr);
+        }
       }
     } catch (err: any) {
       console.error('Failed to load employee management data:', err);
@@ -658,11 +709,13 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const cnicExpParsed = parseFlexibleDate(addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
       const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
 
+      const canonicalFarm = resolveCanonicalFarmId(addForm.farm, farms) || addForm.farm;
+
       const newEmp: Employee = {
         employeeId: empId,
         employeeName: addForm.employeeName.trim(),
         fatherName: addForm.fatherName ? addForm.fatherName.trim() : '',
-        farm: addForm.farm,
+        farm: canonicalFarm,
         designation: addForm.designation,
         joiningDate: addForm.joiningDate,
         payrollStatus: addForm.payrollStatus || 'Permanent',
@@ -781,7 +834,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         updatePayload.transferDate = parsedTf.isoDate || editForm.transferDate.trim();
       }
 
-      const empRef = doc(db, 'Employees', editingEmployee.employeeId);
+      const empDocId = await resolveEmployeeDocId(db, editingEmployee.employeeId, editingEmployee.docId);
+      const empRef = doc(db, 'Employees', empDocId);
       await updateDoc(empRef, removeUndefinedFields(updatePayload));
       setNotification({ type: 'success', text: 'Success: Employee profile and payroll status updated successfully.' });
       setEditingEmployee(null);
@@ -925,7 +979,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         }
       }
 
-      await addToBatch(doc(db, 'Employees', empId));
+      const empDocId = await resolveEmployeeDocId(db, empId, employeeToDelete.docId);
+      await addToBatch(doc(db, 'Employees', empDocId));
 
       if (count > 0) {
         await withExponentialBackoff(() => batch.commit());
@@ -1356,7 +1411,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             f.farmId.toLowerCase() === farmRaw.toLowerCase() ||
             f.farmName.toLowerCase() === farmRaw.toLowerCase()
         );
-        const farmId = targetFarm ? targetFarm.farmId : farmRaw;
+        const rawFarmCandidate = targetFarm ? targetFarm.farmId : farmRaw;
+        const farmId = resolveCanonicalFarmId(rawFarmCandidate, farms) || rawFarmCandidate;
         if (!isInActiveFarmScope(userProfile, selectedFarmId, farmId)) {
           failedCount++;
           importErrors.push({
@@ -1553,7 +1609,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       emp.employeeId.toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
       emp.employeeName.toLowerCase().includes(searchQuery.trim().toLowerCase());
 
-    const matchesFarm = filterFarm === 'ALL' || emp.farm === filterFarm;
+    const matchesFarm =
+      filterFarm === 'ALL' ||
+      (emp.farm || '').trim().toLowerCase() === filterFarm.trim().toLowerCase();
     const matchesDesig = filterDesignation === 'ALL' || emp.designation === filterDesignation;
 
     const matchesEmpStatus =
@@ -1711,19 +1769,34 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
       try {
         const [qList, qsList, lrList, extSnap, clsSnap, cfList, encList] = await Promise.all([
-          queryByActiveFarmScope<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          queryByActiveFarmScope<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId).catch(() => []),
+          queryByFarmScopeWithTransfers<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
+          queryByFarmScopeWithTransfers<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
+          queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
           getDocs(collection(db, 'LeaveExtensions')).catch(() => ({ docs: [] })),
           getDocs(collection(db, 'LeaveClosures')).catch(() => ({ docs: [] })),
-          queryByActiveFarmScope<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId).catch(() => []),
-          queryByActiveFarmScope<any>('LeaveEncashments', 'farmId', userProfile, selectedFarmId).catch(() => []),
+          queryByFarmScopeWithTransfers<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
+          queryByFarmScopeWithTransfers<any>('LeaveEncashments', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
         ]);
+        const scopedEmpIds = new Set(employees.map((e) => e.employeeId));
         if (qList.length > 0) currentQuotas = qList;
         if (qsList.length > 0) currentQuotaSetups = qsList;
         if (lrList.length > 0) currentLeaveRecords = lrList;
-        if (extSnap.docs.length > 0) currentExtensions = extSnap.docs.map((d) => d.data() as LeaveExtension);
-        if (clsSnap.docs.length > 0) currentClosures = clsSnap.docs.map((d) => d.data() as LeaveClosure);
+        if (extSnap.docs.length > 0) {
+          currentExtensions = extSnap.docs
+            .map((d) => d.data() as LeaveExtension)
+            .filter((ext) =>
+              scopedEmpIds.has(ext.employeeId) ||
+              (Boolean(ext.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId))
+            );
+        }
+        if (clsSnap.docs.length > 0) {
+          currentClosures = clsSnap.docs
+            .map((d) => d.data() as LeaveClosure)
+            .filter((cls) =>
+              scopedEmpIds.has(cls.employeeId) ||
+              (Boolean(cls.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId))
+            );
+        }
         if (cfList.length > 0) currentCarryForward = cfList;
         if (encList.length > 0) currentEncashments = encList;
       } catch (fetchErr) {
@@ -1997,17 +2070,19 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       return;
     }
 
-    if (!isInActiveFarmScope(userProfile, selectedFarmId, emp.farm) || !canAccessFarm(userProfile, transferDestFarm)) {
+    const canonicalDestFarm = resolveCanonicalFarmId(transferDestFarm, farms) || transferDestFarm.trim();
+
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, emp.farm) || !canAccessFarm(userProfile, canonicalDestFarm)) {
       setNotification({ type: 'error', text: 'Access denied: you can only transfer employees between your assigned farms.' });
       return;
     }
 
-    if (!transferDestFarm) {
+    if (!canonicalDestFarm) {
       setNotification({ type: 'error', text: 'Please select a destination GP Farm.' });
       return;
     }
 
-    if (transferDestFarm === emp.farm) {
+    if (canonicalDestFarm.toLowerCase() === (emp.farm || '').trim().toLowerCase()) {
       setNotification({ type: 'error', text: 'Destination farm must be different from the employee\'s current farm.' });
       return;
     }
@@ -2022,6 +2097,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const now = new Date().toISOString();
       const transferId = `TF-${Date.now()}`;
       const targetDesig = transferDestDesig || emp.designation;
+      const empDocId = await resolveEmployeeDocId(db, emp.employeeId, emp.docId);
 
       // 1. Create FarmTransferRecord
       const transferRecord: FarmTransferRecord = {
@@ -2029,7 +2105,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         employeeId: emp.employeeId,
         employeeName: emp.employeeName,
         previousFarmId: emp.farm,
-        newFarmId: transferDestFarm,
+        newFarmId: canonicalDestFarm,
         previousDesignation: emp.designation,
         newDesignation: targetDesig,
         transferDate: transferEffectiveDate,
@@ -2050,15 +2126,15 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       batch.set(doc(db, 'FarmTransferHistory', transferId), transferRecord);
 
       if (isLatestOrFuture) {
-        batch.update(doc(db, 'Employees', emp.employeeId), {
-          farm: transferDestFarm,
+        batch.update(doc(db, 'Employees', empDocId), {
+          farm: canonicalDestFarm,
           designation: targetDesig,
           transferDate: transferEffectiveDate,
           lastTransferDate: transferEffectiveDate,
           lastUpdated: now,
         });
       } else {
-        batch.update(doc(db, 'Employees', emp.employeeId), {
+        batch.update(doc(db, 'Employees', empDocId), {
           lastTransferDate: latestChronologicalTransfer.transferDate,
           transferDate: latestChronologicalTransfer.transferDate,
           lastUpdated: now,
@@ -2069,7 +2145,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
       setNotification({
         type: 'success',
-        text: `Success: Transfer recorded for ${emp.employeeName} (${emp.employeeId}) to ${getFarmDisplayName(transferDestFarm)} effective ${transferEffectiveDate}.${
+        text: `Success: Transfer recorded for ${emp.employeeName} (${emp.employeeId}) to ${getFarmDisplayName(canonicalDestFarm)} effective ${transferEffectiveDate}.${
           !isLatestOrFuture ? ' (Archived as backdated transfer in history; current farm remains unchanged)' : ''
         }`,
       });
@@ -2087,7 +2163,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     }
   };
 
-  if (!canViewEmployees && !canAddEmployee && !canImportEmployees) {
+  if (!canAccessEmployeesModule) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-md mx-auto space-y-3 my-8">
         <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
@@ -4072,18 +4148,20 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       )}
 
       {/* SUB-VIEW: TRANSFER EMPLOYEE */}
-      {activeSubTab === 'transfer' && canTransferEmployee && (
+      {activeSubTab === 'transfer' && canViewTransfer && (
         <div className="space-y-4 animate-fadeIn">
-          <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('list')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Employee List</span>
-            </button>
-          </div>
+          {canViewEmployees && (
+            <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('list')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Employee List</span>
+              </button>
+            </div>
+          )}
           <EmployeeTransferModule preselectedEmpId={transferEmpId} />
         </div>
       )}

@@ -18,7 +18,11 @@ import {
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../../utils/farmQueryUtils';
+import {
+  queryByActiveFarmScope,
+  queryByFarmScopeWithTransfers,
+  resolveCanonicalFarmId,
+} from '../../utils/farmQueryUtils';
 import { withExponentialBackoff } from '../../utils/firestoreUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import {
@@ -76,6 +80,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
   const canView = hasPermission(userProfile, 'annual_leave_encashment', 'view');
   const canAdd = hasPermission(userProfile, 'annual_leave_encashment', 'add');
   const canDeleteGeneral = hasPermission(userProfile, 'annual_leave_encashment', 'delete');
+  const canAccessEncashment = canView || canAdd || canDeleteGeneral;
 
   // Master Data
   const [loading, setLoading] = useState(true);
@@ -166,9 +171,6 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         farmsSnap,
         ltSnap,
         fySnap,
-        rawEncashments,
-        loadedQuotas,
-        loadedRecords,
         extSnap,
         closureSnap,
       ] = await Promise.all([
@@ -176,11 +178,14 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         getDocs(collection(db, 'Farms')),
         getDocs(collection(db, 'LeaveTypes')),
         getDocs(collection(db, 'FinancialYears')),
-        queryByActiveFarmScope<AnnualLeaveEncashmentRecord>('LeaveEncashments', 'farmId', userProfile, selectedFarmId),
-        queryByActiveFarmScope<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId),
-        queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId),
         getDocs(collection(db, 'LeaveExtensions')),
         getDocs(collection(db, 'LeaveClosures')),
+      ]);
+
+      const [rawEncashments, loadedQuotas, loadedRecords] = await Promise.all([
+        queryByFarmScopeWithTransfers<AnnualLeaveEncashmentRecord>('LeaveEncashments', 'farmId', userProfile, selectedFarmId, loadedEmployees),
+        queryByFarmScopeWithTransfers<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId, loadedEmployees),
+        queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, loadedEmployees),
       ]);
 
       const loadedFarms = farmsSnap.docs.map((d) => d.data() as Farm);
@@ -195,10 +200,10 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
       const scopedEmpIds = new Set(loadedEmployees.map((e) => e.employeeId));
       const loadedExtensions = extSnap.docs
         .map((d) => d.data() as LeaveExtension)
-        .filter((ext) => !ext.farmId ? scopedEmpIds.has(ext.employeeId) : isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId));
+        .filter((ext) => !ext.farmId ? scopedEmpIds.has(ext.employeeId) : (scopedEmpIds.has(ext.employeeId) || isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId)));
       const loadedClosures = closureSnap.docs
         .map((d) => d.data() as LeaveClosure)
-        .filter((cls) => !cls.farmId ? scopedEmpIds.has(cls.employeeId) : isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId));
+        .filter((cls) => !cls.farmId ? scopedEmpIds.has(cls.employeeId) : (scopedEmpIds.has(cls.employeeId) || isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId)));
 
       setEmployees(loadedEmployees);
       setFarms(loadedFarms);
@@ -230,12 +235,12 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
     setEncashDaysInput('');
     setIsAddWizardOpen(false);
     setDeleteTarget(null);
-    if (!userProfile || !canView) {
+    if (!userProfile || !canAccessEncashment) {
       setLoading(false);
       return;
     }
     fetchData();
-  }, [userProfile, selectedFarmId, farmContextVersion, canView]);
+  }, [userProfile, selectedFarmId, farmContextVersion, canAccessEncashment]);
 
   // Set default filters when currentFYId is ready
   useEffect(() => {
@@ -591,13 +596,19 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
       const nowIso = new Date().toISOString();
       const staffName = userProfile?.fullName || userProfile?.email || 'Authorized Staff';
 
+      const canonicalFarmId =
+        resolveCanonicalFarmId(selectedEmp.farm || userFarmId || '', farms) ||
+        selectedEmp.farm ||
+        userFarmId ||
+        '';
+
       const encashRecord: AnnualLeaveEncashmentRecord = {
         id: encashDocId,
         employeeId: selectedEmp.employeeId,
         employeeName: selectedEmp.employeeName,
         employeeRecordCreatedDate: selectedEmp.createdDate || '',
-        farm: selectedEmp.farm || userFarmId || '',
-        farmId: selectedEmp.farm || userFarmId || '',
+        farm: canonicalFarmId,
+        farmId: canonicalFarmId,
         designation: selectedEmp.designation || '',
         leaveTypeId: alLeaveTypeId,
         leaveTypeCode: annualLeaveType?.leaveCode || 'AL',
@@ -630,6 +641,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         const currentEncashed = qData.encashed || 0;
         const currentRemaining = qData.remaining ?? (qData.originalQuota || 0);
         batch.update(quotaRef, {
+          farmId: canonicalFarmId,
           encashed: currentEncashed + daysToEncash,
           remaining: Math.max(0, currentRemaining - daysToEncash),
           lastUpdated: nowIso,
@@ -640,7 +652,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
           id: quotaDocId,
           employeeId: selectedEmp.employeeId,
           employeeName: selectedEmp.employeeName,
-          farmId: selectedEmp.farm || userFarmId || '',
+          farmId: canonicalFarmId,
           designation: selectedEmp.designation || '',
           leaveTypeId: alLeaveTypeId,
           leaveTypeName: annualLeaveType?.leaveTypeName || 'Annual Leave',
@@ -670,6 +682,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         const bData = balSnap.data();
         const currentRem = bData.remaining ?? 0;
         batch.update(balRef, {
+          farmId: canonicalFarmId,
           remaining: Math.max(0, currentRem - daysToEncash),
           lastUpdated: nowIso,
         });
@@ -700,7 +713,11 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
 
   // Open Delete Confirmation Dialog
   const handleOpenDelete = (record: AnnualLeaveEncashmentRecord) => {
-    if (!isInActiveFarmScope(userProfile, selectedFarmId, record.farmId || record.farm)) {
+    const targetEmp = employees.find((e) => e.employeeId === record.employeeId);
+    const inScope =
+      isInActiveFarmScope(userProfile, selectedFarmId, record.farmId || record.farm) ||
+      Boolean(targetEmp && isInActiveFarmScope(userProfile, selectedFarmId, targetEmp.farm));
+    if (!inScope) {
       showToast(`Permission Denied: You cannot delete encashment records outside your active farm scope.`, 'error');
       return;
     }
@@ -714,7 +731,11 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
   // Confirm Delete Encashment & Restore Balance
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
-    if (!canDeleteGeneral || !isInActiveFarmScope(userProfile, selectedFarmId, deleteTarget.farmId || deleteTarget.farm)) {
+    const targetEmp = employees.find((e) => e.employeeId === deleteTarget.employeeId);
+    const inScope =
+      isInActiveFarmScope(userProfile, selectedFarmId, deleteTarget.farmId || deleteTarget.farm) ||
+      Boolean(targetEmp && isInActiveFarmScope(userProfile, selectedFarmId, targetEmp.farm));
+    if (!canDeleteGeneral || !inScope) {
       showToast('Permission Denied: You are not authorized to delete this encashment record.', 'error');
       setDeleteTarget(null);
       return;
@@ -725,6 +746,12 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
       const daysToRestore = deleteTarget.encashedDays || deleteTarget.annualLeaveEncash || 0;
       const empId = deleteTarget.employeeId;
       const fyId = deleteTarget.financialYearId;
+      const restoredFarmId =
+        resolveCanonicalFarmId(targetEmp?.farm || deleteTarget.farmId || deleteTarget.farm || '', farms) ||
+        targetEmp?.farm ||
+        deleteTarget.farmId ||
+        deleteTarget.farm ||
+        '';
 
       const batch = writeBatch(db);
 
@@ -741,6 +768,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         const currentEncashed = qData.encashed || daysToRestore;
         const currentRemaining = qData.remaining ?? 0;
         batch.update(quotaRef, {
+          ...(restoredFarmId ? { farmId: restoredFarmId } : {}),
           encashed: Math.max(0, currentEncashed - daysToRestore),
           remaining: currentRemaining + daysToRestore,
           lastUpdated: new Date().toISOString(),
@@ -755,6 +783,7 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         const bData = balSnap.data();
         const currentRem = bData.remaining ?? 0;
         batch.update(balRef, {
+          ...(restoredFarmId ? { farmId: restoredFarmId } : {}),
           remaining: currentRem + daysToRestore,
           lastUpdated: new Date().toISOString(),
         });
@@ -778,11 +807,22 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
   // Filtered Encashment Records for Display Table
   const filteredRecords = useMemo(() => {
     return encashmentRecords.filter((rec) => {
-      // 1. Active Farm Scope check
-      if (!isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId || rec.farm)) {
+      const emp = employees.find((e) => e.employeeId === rec.employeeId);
+      const recFarm = rec.farmId || rec.farm || '';
+      const activeEmpFarm = emp?.farm || recFarm;
+
+      // 1. Active Farm Scope check (preserve historical records for transferred employees)
+      const inScope =
+        isInActiveFarmScope(userProfile, selectedFarmId, recFarm) ||
+        Boolean(emp && isInActiveFarmScope(userProfile, selectedFarmId, emp.farm));
+      if (!inScope) {
         return false;
       }
-      if (selectedFarmFilter !== 'ALL' && rec.farmId !== selectedFarmFilter && rec.farm !== selectedFarmFilter) {
+      if (
+        selectedFarmFilter !== 'ALL' &&
+        recFarm.toLowerCase() !== selectedFarmFilter.toLowerCase() &&
+        activeEmpFarm.toLowerCase() !== selectedFarmFilter.toLowerCase()
+      ) {
         return false;
       }
 
@@ -805,15 +845,15 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
 
       return true;
     });
-  }, [encashmentRecords, userProfile, selectedFarmId, selectedFarmFilter, selectedFYFilter, searchQuery]);
+  }, [encashmentRecords, employees, userProfile, selectedFarmId, selectedFarmFilter, selectedFYFilter, searchQuery]);
 
-  if (!canView) {
+  if (!canAccessEncashment) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-md mx-auto space-y-3">
         <ShieldAlert className="w-10 h-10 text-amber-500 mx-auto" />
         <h3 className="text-base font-bold text-slate-900">Access Restricted</h3>
         <p className="text-xs text-slate-500">
-          You do not have permission to view Annual Leave Encashment records. Please contact your system administrator.
+          You do not have permission to access Annual Leave Encashment. Please contact your system administrator.
         </p>
       </div>
     );
@@ -874,200 +914,225 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         )}
       </div>
 
-      {/* Filters & Search Toolbar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Financial Year Selector */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-slate-500 font-medium">FY:</span>
-            <select
-              value={selectedFYFilter}
-              onChange={(e) => setSelectedFYFilter(e.target.value)}
-              className="bg-transparent font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
-            >
-              <option value="ALL">All Financial Years</option>
-              {financialYears.map((fy) => {
-                const fyKey = fy.id || (fy as any).financialYearId;
-                const isCur = fy.status === 'Current' || fy.isDefault;
-                return (
-                  <option key={fyKey} value={fyKey}>
-                    {formatFYLabel(fyKey)} {isCur ? '(Current)' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          {/* Farm Filter (All Farms or Multi-Farm Scope) */}
-          {(effectiveScope === 'ALL' || accessibleFarms.length > 1) && (
-            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
-              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="text-slate-500 font-medium">Farm:</span>
-              <select
-                value={selectedFarmFilter}
-                onChange={(e) => setSelectedFarmFilter(e.target.value)}
-                className="bg-transparent font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
-              >
-                <option value="ALL">{effectiveScope === 'ALL' ? 'All Farms' : 'All Assigned Farms'}</option>
-                {accessibleFarms.map((farm) => (
-                  <option key={farm.farmId} value={farm.farmId}>
-                    {farm.farmName || farm.farmId}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {/* Single-Farm Scope Indicator */}
-          {effectiveScope !== 'ALL' && effectiveScope.length === 1 && userFarmId && (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 font-medium">
-              <Building2 className="w-3.5 h-3.5 text-blue-600" />
-              <span>Active Farm: <strong className="font-bold">{userFarmId}</strong></span>
-            </div>
-          )}
-        </div>
-
-        {/* Search Input */}
-        <div className="relative min-w-[240px] max-w-sm">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search by Employee ID, Name, Farm..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-8.5 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
-          />
-          {searchQuery && (
+      {!canView && !canDeleteGeneral ? (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-10 text-center space-y-3">
+          <Banknote className="w-10 h-10 mx-auto text-blue-500" />
+          <h3 className="text-sm font-bold text-slate-900">Add Annual Leave Encashment</h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            You have permission to record new Annual Leave encashments. Encashment history table viewing is restricted to authorized view users.
+          </p>
+          {canAdd && (
             <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+              type="button"
+              onClick={handleOpenAddWizard}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer mt-2"
             >
-              <X className="w-3.5 h-3.5" />
+              <Plus className="w-4 h-4" />
+              <span>Add Employee</span>
             </button>
           )}
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Filters & Search Toolbar */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Financial Year Selector */}
+              <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
+                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="text-slate-500 font-medium">FY:</span>
+                <select
+                  value={selectedFYFilter}
+                  onChange={(e) => setSelectedFYFilter(e.target.value)}
+                  className="bg-transparent font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
+                >
+                  <option value="ALL">All Financial Years</option>
+                  {financialYears.map((fy) => {
+                    const fyKey = fy.id || (fy as any).financialYearId;
+                    const isCur = fy.status === 'Current' || fy.isDefault;
+                    return (
+                      <option key={fyKey} value={fyKey}>
+                        {formatFYLabel(fyKey)} {isCur ? '(Current)' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
 
-      {/* Encashed Employees Table - EXACT 8 COLUMNS IN EXACT ORDER */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
-                <th className="py-3.5 px-4 font-bold text-slate-700">1. Employee ID</th>
-                <th className="py-3.5 px-4 font-bold text-slate-700">2. Employee Name</th>
-                <th className="py-3.5 px-4 font-bold text-slate-700">3. Farm</th>
-                <th className="py-3.5 px-4 font-bold text-slate-700">4. Designation</th>
-                <th className="py-3.5 px-4 font-bold text-slate-700">5. Financial Year</th>
-                <th className="py-3.5 px-4 font-bold text-slate-700 text-center">6. Annual Leave Encash</th>
-                <th className="py-3.5 px-4 font-bold text-slate-700 text-center">7. Annual Leave Remaining Balance</th>
-                <th className="py-3.5 px-4 font-bold text-slate-700 text-center">8. Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
-                    <Loader2 className="w-6 h-6 animate-spin mx-auto text-blue-600 mb-2" />
-                    <span>Loading Encashed Employees...</span>
-                  </td>
-                </tr>
-              ) : filteredRecords.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500">
-                    <Banknote className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                    <p className="font-semibold text-slate-700">No Annual Leave Encashment Records Found</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {searchQuery
-                        ? 'Try modifying your search or filter criteria.'
-                        : 'Click "Add Employee" to encash Annual Leave for an employee.'}
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                filteredRecords.map((rec) => {
-                  const empBalance = getAuthoritativeALRemainingBalance(rec.employeeId, rec.financialYearId);
-                  const encDays = rec.encashedDays ?? rec.annualLeaveEncash ?? 0;
-                  const canDeleteRecord =
-                    canDeleteGeneral && canAccessFarm(userProfile, rec.farmId || rec.farm);
+              {/* Farm Filter (All Farms or Multi-Farm Scope) */}
+              {(effectiveScope === 'ALL' || accessibleFarms.length > 1) && (
+                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
+                  <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="text-slate-500 font-medium">Farm:</span>
+                  <select
+                    value={selectedFarmFilter}
+                    onChange={(e) => setSelectedFarmFilter(e.target.value)}
+                    className="bg-transparent font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
+                  >
+                    <option value="ALL">{effectiveScope === 'ALL' ? 'All Farms' : 'All Assigned Farms'}</option>
+                    {accessibleFarms.map((farm) => (
+                      <option key={farm.farmId} value={farm.farmId}>
+                        {farm.farmName || farm.farmId}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
-                  return (
-                    <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">
-                      {/* 1. Employee ID */}
-                      <td className="py-3 px-4 font-mono font-bold text-blue-700 whitespace-nowrap">
-                        {rec.employeeId}
-                      </td>
+              {/* Single-Farm Scope Indicator */}
+              {effectiveScope !== 'ALL' && effectiveScope.length === 1 && userFarmId && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 font-medium">
+                  <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Active Farm: <strong className="font-bold">{userFarmId}</strong></span>
+                </div>
+              )}
+            </div>
 
-                      {/* 2. Employee Name */}
-                      <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
-                        {rec.employeeName}
-                      </td>
+            {/* Search Input */}
+            <div className="relative min-w-[240px] max-w-sm">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search by Employee ID, Name, Farm..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-8.5 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
 
-                      {/* 3. Farm */}
-                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-800">
-                          <Building2 className="w-3 h-3 text-slate-500" />
-                          {rec.farm || rec.farmId || '—'}
-                        </span>
-                      </td>
-
-                      {/* 4. Designation */}
-                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                        {rec.designation || '—'}
-                      </td>
-
-                      {/* 5. Financial Year (Short format: e.g. FY 2025-26) */}
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span className="font-mono font-semibold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md text-[11px] border border-slate-200">
-                          {formatFYLabel(rec.financialYearId)}
-                        </span>
-                      </td>
-
-                      {/* 6. Annual Leave Encash */}
-                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-mono font-bold text-xs bg-amber-50 text-amber-900 border border-amber-300">
-                          {encDays} Days
-                        </span>
-                      </td>
-
-                      {/* 7. Annual Leave Remaining Balance */}
-                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-mono font-bold text-xs ${
-                            empBalance.remaining > 0
-                              ? 'bg-emerald-50 text-emerald-900 border border-emerald-300'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          {empBalance.remaining} Days
-                        </span>
-                      </td>
-
-                      {/* 8. Actions (ONLY Delete action) */}
-                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                        {canDeleteRecord ? (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDelete(rec)}
-                            title="Delete Annual Leave Encashment and restore balance"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-rose-700 hover:text-rose-900 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition cursor-pointer text-xs font-semibold"
-                          >
-                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                            <span>Delete</span>
-                          </button>
-                        ) : (
-                          <span className="text-slate-300 select-none text-xs">—</span>
-                        )}
+          {/* Encashed Employees Table - EXACT 8 COLUMNS IN EXACT ORDER */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
+                    <th className="py-3.5 px-4 font-bold text-slate-700">1. Employee ID</th>
+                    <th className="py-3.5 px-4 font-bold text-slate-700">2. Employee Name</th>
+                    <th className="py-3.5 px-4 font-bold text-slate-700">3. Farm</th>
+                    <th className="py-3.5 px-4 font-bold text-slate-700">4. Designation</th>
+                    <th className="py-3.5 px-4 font-bold text-slate-700">5. Financial Year</th>
+                    <th className="py-3.5 px-4 font-bold text-slate-700 text-center">6. Annual Leave Encash</th>
+                    <th className="py-3.5 px-4 font-bold text-slate-700 text-center">7. Annual Leave Remaining Balance</th>
+                    <th className="py-3.5 px-4 font-bold text-slate-700 text-center">8. Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                        <Loader2 className="w-6 h-6 animate-spin mx-auto text-blue-600 mb-2" />
+                        <span>Loading Encashed Employees...</span>
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                  ) : filteredRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-slate-500">
+                        <Banknote className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                        <p className="font-semibold text-slate-700">No Annual Leave Encashment Records Found</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          {searchQuery
+                            ? 'Try modifying your search or filter criteria.'
+                            : 'Click "Add Employee" to encash Annual Leave for an employee.'}
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredRecords.map((rec) => {
+                      const empBalance = getAuthoritativeALRemainingBalance(rec.employeeId, rec.financialYearId);
+                      const encDays = rec.encashedDays ?? rec.annualLeaveEncash ?? 0;
+                      const empObj = employees.find((e) => e.employeeId === rec.employeeId);
+                      const canDeleteRecord =
+                        canDeleteGeneral &&
+                        (isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId || rec.farm) ||
+                          Boolean(empObj && isInActiveFarmScope(userProfile, selectedFarmId, empObj.farm)));
+
+                      return (
+                        <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">
+                          {/* 1. Employee ID */}
+                          <td className="py-3 px-4 font-mono font-bold text-blue-700 whitespace-nowrap">
+                            {rec.employeeId}
+                          </td>
+
+                          {/* 2. Employee Name */}
+                          <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                            {rec.employeeName}
+                          </td>
+
+                          {/* 3. Farm */}
+                          <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-800">
+                              <Building2 className="w-3 h-3 text-slate-500" />
+                              {rec.farm || rec.farmId || '—'}
+                            </span>
+                          </td>
+
+                          {/* 4. Designation */}
+                          <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                            {rec.designation || '—'}
+                          </td>
+
+                          {/* 5. Financial Year (Short format: e.g. FY 2025-26) */}
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span className="font-mono font-semibold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md text-[11px] border border-slate-200">
+                              {formatFYLabel(rec.financialYearId)}
+                            </span>
+                          </td>
+
+                          {/* 6. Annual Leave Encash */}
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-mono font-bold text-xs bg-amber-50 text-amber-900 border border-amber-300">
+                              {encDays} Days
+                            </span>
+                          </td>
+
+                          {/* 7. Annual Leave Remaining Balance */}
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-mono font-bold text-xs ${
+                                empBalance.remaining > 0
+                                  ? 'bg-emerald-50 text-emerald-900 border border-emerald-300'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
+                              }`}
+                            >
+                              {empBalance.remaining} Days
+                            </span>
+                          </td>
+
+                          {/* 8. Actions (ONLY Delete action) */}
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            {canDeleteRecord ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDelete(rec)}
+                                title="Delete Annual Leave Encashment and restore balance"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-rose-700 hover:text-rose-900 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition cursor-pointer text-xs font-semibold"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                                <span>Delete</span>
+                              </button>
+                            ) : (
+                              <span className="text-slate-300 select-none text-xs">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* ========================================================================= */}
       {/* ADD ENCASHED EMPLOYEE WIZARD (Single Step) */}
