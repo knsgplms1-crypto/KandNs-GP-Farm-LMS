@@ -15,23 +15,64 @@ interface LeaveCardPageProps {
   onBack: () => void;
 }
 
-const QuotaTransactionCellView: React.FC<{ cell: LeaveCardQuotaCell | null }> = ({ cell }) => {
-  if (!cell) {
-    return <span className="text-slate-300 font-medium select-none">—</span>;
-  }
+const QuotaTransactionCellView: React.FC<{ cell: LeaveCardQuotaCell }> = ({ cell }) => {
+  const showOpening = cell.isAssigned && cell.opening !== null;
+  const showAssigned = cell.isAssigned && cell.assigned !== null;
 
   return (
-    <div className="inline-flex flex-col items-center justify-center py-0.5 min-w-[34px]">
-      <span className="text-emerald-700 font-extrabold text-xs leading-tight tabular-nums font-mono">
-        {cell.assigned}
-      </span>
-      <span className="w-8 border-t border-slate-300 my-1 block" />
-      <span
-        className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full border-[1.5px] border-red-500 text-red-600 font-extrabold text-xs leading-none tabular-nums font-mono bg-red-50/40"
-        title="Remaining balance immediately after this transaction"
+    <div className="inline-flex flex-col items-stretch justify-center py-0.5 min-w-[92px] w-full max-w-[116px] mx-auto">
+      {/* 1. Opening Balance — Blue (Empty in Case B, never 0/dash/placeholder) */}
+      <div
+        className="min-h-[18px] flex items-center justify-between gap-2 px-0.5"
+        title={showOpening ? 'Historical opening balance immediately before this transaction' : undefined}
       >
-        {cell.remaining !== null ? cell.remaining : '—'}
-      </span>
+        {showOpening && (
+          <>
+            <span className="text-[10px] font-semibold text-blue-600 leading-none">
+              Opening
+            </span>
+            <span className="text-blue-700 font-bold text-xs leading-none tabular-nums font-mono">
+              {cell.opening}
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* 2. First Horizontal Separator Line (Always Visible) */}
+      <span className="w-full border-t border-slate-300 my-1 block" aria-hidden="true" />
+
+      {/* 3. Assigned — Green, slightly larger font (Empty in Case B, never 0/dash/placeholder) */}
+      <div
+        className="min-h-[22px] flex items-center justify-between gap-2 px-0.5"
+        title={showAssigned ? 'Leave days assigned in this transaction' : undefined}
+      >
+        {showAssigned && (
+          <>
+            <span className="text-[10px] font-semibold text-emerald-700 leading-none">
+              Assigned
+            </span>
+            <span className="text-emerald-700 font-extrabold text-[15px] leading-none tabular-nums font-mono">
+              {cell.assigned}
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* 4. Second Horizontal Separator Line (Always Visible) */}
+      <span className="w-full border-t border-slate-300 my-1 block" aria-hidden="true" />
+
+      {/* 5. Closing Balance — Always visible inside Red circular border */}
+      <div
+        className="min-h-[26px] flex items-center justify-between gap-2 px-0.5"
+        title="Historical closing balance immediately after this transaction"
+      >
+        <span className="text-[10px] font-semibold text-red-600 leading-none">
+          Closing
+        </span>
+        <span className="inline-flex items-center justify-center min-w-[26px] h-[26px] px-1 rounded-full border-[1.5px] border-red-500 text-red-600 font-extrabold text-xs leading-none tabular-nums font-mono bg-red-50/40">
+          {cell.closing !== null ? cell.closing : ''}
+        </span>
+      </div>
     </div>
   );
 };
@@ -71,11 +112,11 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [employee.employeeId]);
 
-  const handleDownloadExcel = () => {
+  const handleDownloadExcel = async () => {
     if (loading || error || !cardModel || exporting) return;
     setExporting(true);
     try {
-      exportLeaveCardToExcel(cardModel);
+      await exportLeaveCardToExcel(cardModel);
     } finally {
       setExporting(false);
     }
@@ -264,13 +305,13 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
                           <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200">
                             End Date
                           </th>
-                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[72px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[106px]">
                             AL
                           </th>
-                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[72px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[106px]">
                             CL
                           </th>
-                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[72px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[106px]">
                             SL
                           </th>
                           <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[64px]">

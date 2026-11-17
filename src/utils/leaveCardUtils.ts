@@ -38,8 +38,10 @@ export interface LeaveCardEmployeeInfo {
 }
 
 export interface LeaveCardQuotaCell {
-  assigned: number;
-  remaining: number | null;
+  isAssigned: boolean;
+  opening: number | null;
+  assigned: number | null;
+  closing: number | null;
 }
 
 export interface LeaveCardTransactionRow {
@@ -48,9 +50,9 @@ export interface LeaveCardTransactionRow {
   endDateISO: string;
   startDateDisplay: string;
   endDateDisplay: string;
-  al: LeaveCardQuotaCell | null;
-  cl: LeaveCardQuotaCell | null;
-  sl: LeaveCardQuotaCell | null;
+  al: LeaveCardQuotaCell;
+  cl: LeaveCardQuotaCell;
+  sl: LeaveCardQuotaCell;
   lwp: number | null;
   mo: string[];
   gl: string[];
@@ -1168,37 +1170,124 @@ export function buildEmployeeLeaveCardModel(raw: LeaveCardRawData): EmployeeLeav
         });
       }
 
-      let alCell: LeaveCardQuotaCell | null = null;
+      let alCell: LeaveCardQuotaCell;
       if (t.hasAL) {
         totalALAssigned += t.alDays;
         if (runningAL !== null) {
-          runningAL = Math.max(0, runningAL - t.alDays);
-          alCell = { assigned: t.alDays, remaining: runningAL };
+          const opening = runningAL;
+          const closing = Math.max(0, opening - t.alDays);
+          runningAL = closing;
+          alCell = {
+            isAssigned: true,
+            opening,
+            assigned: t.alDays,
+            closing,
+          };
         } else {
-          alCell = { assigned: t.alDays, remaining: t.alStoredRemBal };
+          const opening = t.alStoredPrevBal;
+          const closing =
+            t.alStoredRemBal !== null
+              ? t.alStoredRemBal
+              : opening !== null
+              ? Math.max(0, opening - t.alDays)
+              : null;
+          if (closing !== null) {
+            runningAL = closing;
+          }
+          alCell = {
+            isAssigned: true,
+            opening,
+            assigned: t.alDays,
+            closing,
+          };
         }
+      } else {
+        alCell = {
+          isAssigned: false,
+          opening: null,
+          assigned: null,
+          closing: runningAL,
+        };
       }
 
-      let clCell: LeaveCardQuotaCell | null = null;
+      let clCell: LeaveCardQuotaCell;
       if (t.hasCL) {
         totalCLAssigned += t.clDays;
         if (runningCL !== null) {
-          runningCL = Math.max(0, runningCL - t.clDays);
-          clCell = { assigned: t.clDays, remaining: runningCL };
+          const opening = runningCL;
+          const closing = Math.max(0, opening - t.clDays);
+          runningCL = closing;
+          clCell = {
+            isAssigned: true,
+            opening,
+            assigned: t.clDays,
+            closing,
+          };
         } else {
-          clCell = { assigned: t.clDays, remaining: t.clStoredRemBal };
+          const opening = t.clStoredPrevBal;
+          const closing =
+            t.clStoredRemBal !== null
+              ? t.clStoredRemBal
+              : opening !== null
+              ? Math.max(0, opening - t.clDays)
+              : null;
+          if (closing !== null) {
+            runningCL = closing;
+          }
+          clCell = {
+            isAssigned: true,
+            opening,
+            assigned: t.clDays,
+            closing,
+          };
         }
+      } else {
+        clCell = {
+          isAssigned: false,
+          opening: null,
+          assigned: null,
+          closing: runningCL,
+        };
       }
 
-      let slCell: LeaveCardQuotaCell | null = null;
+      let slCell: LeaveCardQuotaCell;
       if (t.hasSL) {
         totalSLAssigned += t.slDays;
         if (runningSL !== null) {
-          runningSL = Math.max(0, runningSL - t.slDays);
-          slCell = { assigned: t.slDays, remaining: runningSL };
+          const opening = runningSL;
+          const closing = Math.max(0, opening - t.slDays);
+          runningSL = closing;
+          slCell = {
+            isAssigned: true,
+            opening,
+            assigned: t.slDays,
+            closing,
+          };
         } else {
-          slCell = { assigned: t.slDays, remaining: t.slStoredRemBal };
+          const opening = t.slStoredPrevBal;
+          const closing =
+            t.slStoredRemBal !== null
+              ? t.slStoredRemBal
+              : opening !== null
+              ? Math.max(0, opening - t.slDays)
+              : null;
+          if (closing !== null) {
+            runningSL = closing;
+          }
+          slCell = {
+            isAssigned: true,
+            opening,
+            assigned: t.slDays,
+            closing,
+          };
         }
+      } else {
+        slCell = {
+          isAssigned: false,
+          opening: null,
+          assigned: null,
+          closing: runningSL,
+        };
       }
 
       if (t.lwpDays > 0) {

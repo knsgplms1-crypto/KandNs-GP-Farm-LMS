@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import {
   buildEmployeeLeaveCardModel,
@@ -571,9 +572,44 @@ assert(
   `Got ${sec26.transactions[0].endDateDisplay}`
 );
 assert(
-  sec26.transactions[0].al?.assigned === 6 && sec26.transactions[0].al?.remaining === 13,
-  'AL txn 1 reconciles base (5) + ext (2) - restored (1) = 6 assigned, Remaining = 19 - 6 = 13',
-  `Got assigned=${sec26.transactions[0].al?.assigned}, remaining=${sec26.transactions[0].al?.remaining}`
+  sec26.transactions[0].al.isAssigned === true &&
+    sec26.transactions[0].al.opening === 19 &&
+    sec26.transactions[0].al.assigned === 6 &&
+    sec26.transactions[0].al.closing === 13,
+  'Case A (AL txn 1): Opening=19, Assigned=5+2-1=6, Closing=13',
+  `Got ${JSON.stringify(sec26.transactions[0].al)}`
+);
+assert(
+  sec26.transactions[0].cl.isAssigned === false &&
+    sec26.transactions[0].cl.opening === null &&
+    sec26.transactions[0].cl.assigned === null &&
+    sec26.transactions[0].cl.closing === 10,
+  'Case B (CL txn 1 not assigned): Opening=null, Assigned=null, Closing=10 (historical balance)',
+  `Got ${JSON.stringify(sec26.transactions[0].cl)}`
+);
+assert(
+  sec26.transactions[0].sl.isAssigned === false &&
+    sec26.transactions[0].sl.opening === null &&
+    sec26.transactions[0].sl.assigned === null &&
+    sec26.transactions[0].sl.closing === 8,
+  'Case B (SL txn 1 not assigned): Opening=null, Assigned=null, Closing=8 (historical balance)',
+  `Got ${JSON.stringify(sec26.transactions[0].sl)}`
+);
+assert(
+  sec26.transactions[1].al.isAssigned === false &&
+    sec26.transactions[1].al.opening === null &&
+    sec26.transactions[1].al.assigned === null &&
+    sec26.transactions[1].al.closing === 13,
+  'Case B (AL txn 2 not assigned): Opening=null, Assigned=null, Closing stays 13 immediately after txn 1',
+  `Got ${JSON.stringify(sec26.transactions[1].al)}`
+);
+assert(
+  sec26.transactions[1].sl.isAssigned === true &&
+    sec26.transactions[1].sl.opening === 8 &&
+    sec26.transactions[1].sl.assigned === 2 &&
+    sec26.transactions[1].sl.closing === 6,
+  'Case A (SL txn 2 assigned): Opening=8, Assigned=2, Closing=6',
+  `Got ${JSON.stringify(sec26.transactions[1].sl)}`
 );
 assert(
   sec26.transactions[0].lwp === 2,
@@ -621,12 +657,28 @@ assert(
   'Cross-year leave starting 28 June 2026 bucketed into 2025–2026 chronologically after Sep 2025'
 );
 assert(
-  sec25.transactions[0].al?.assigned === 4 &&
-    sec25.transactions[0].al?.remaining === 10 &&
-    sec25.transactions[1].al?.assigned === 3 &&
-    sec25.transactions[1].al?.remaining === 7,
-  'FY 2025–2026 AL steps down chronologically: 14 -> 10 -> 7',
-  `Got rem1=${sec25.transactions[0].al?.remaining}, rem2=${sec25.transactions[1].al?.remaining}`
+  sec25.transactions[0].al.isAssigned === true &&
+    sec25.transactions[0].al.opening === 14 &&
+    sec25.transactions[0].al.assigned === 4 &&
+    sec25.transactions[0].al.closing === 10 &&
+    sec25.transactions[1].al.isAssigned === true &&
+    sec25.transactions[1].al.opening === 10 &&
+    sec25.transactions[1].al.assigned === 3 &&
+    sec25.transactions[1].al.closing === 7,
+  'FY 2025–2026 AL steps down chronologically: (14 - 4 -> 10) then (10 - 3 -> 7)',
+  `Got txn1=${JSON.stringify(sec25.transactions[0].al)}, txn2=${JSON.stringify(sec25.transactions[1].al)}`
+);
+assert(
+  sec25.transactions[0].cl.isAssigned === true &&
+    sec25.transactions[0].cl.opening === 10 &&
+    sec25.transactions[0].cl.assigned === 1 &&
+    sec25.transactions[0].cl.closing === 9 &&
+    sec25.transactions[1].cl.isAssigned === true &&
+    sec25.transactions[1].cl.opening === 9 &&
+    sec25.transactions[1].cl.assigned === 2 &&
+    sec25.transactions[1].cl.closing === 7,
+  'FY 2025–2026 CL steps down chronologically: (10 - 1 -> 9) then (9 - 2 -> 7)',
+  `Got cl1=${JSON.stringify(sec25.transactions[0].cl)}, cl2=${JSON.stringify(sec25.transactions[1].cl)}`
 );
 const sum25AL = sec25.summary.find((s) => s.key === 'AL')!;
 const sum25CL = sec25.summary.find((s) => s.key === 'CL')!;
@@ -644,6 +696,92 @@ assert(
   'FY 2025–2026 CL Closing Balance = 7 (not overwritten by post-CF reset 0)'
 );
 
+// 2b. Unestablished historical balance test (no quotas/setup/stored balances -> must remain null, NOT invented!)
+// Also test mid-year dated AL encashment before a Case B transaction
+const unconfiguredModel = buildEmployeeLeaveCardModel({
+  ...raw,
+  quotas: [
+    {
+      id: 'EMP-101_FY-2024-25_LT-001',
+      employeeId: 'EMP-101',
+      employeeName: 'Muhammad Tariq',
+      farmId: 'FARM-01',
+      designation: 'Flock Supervisor',
+      financialYearId: 'FY-2024-25',
+      financialYearName: 'FY 2024–25',
+      leaveTypeId: 'LT-001',
+      leaveTypeName: 'Annual Leave',
+      category: 'Card Leaves',
+      quotaType: 'Fixed Quota',
+      originalQuota: 14,
+      adjustments: 0,
+      revisedQuota: 14,
+      carryForward: 0,
+      used: 0,
+      encashed: 3,
+      remaining: 11,
+      createdBy: 'PM',
+      createdDate: '2024-07-01',
+    },
+  ],
+  quotaSetups: [],
+  carryForwardRecords: [],
+  encashmentRecords: [
+    {
+      id: 'ENC-2024-1',
+      employeeId: 'EMP-101',
+      employeeName: 'Muhammad Tariq',
+      farmId: 'FARM-01',
+      leaveTypeId: 'LT-001',
+      leaveTypeName: 'Annual Leave',
+      financialYearId: 'FY-2024-25',
+      encashedDays: 3,
+      status: 'Encashed',
+      encashedDate: '2025-01-15',
+      encashedBy: 'PM',
+    },
+  ],
+  leaveRecords: [
+    {
+      leaveId: 'LV-2024-UNCONF',
+      employeeId: 'EMP-101',
+      employeeName: 'Muhammad Tariq',
+      farmId: 'FARM-01',
+      designation: 'Flock Supervisor',
+      leaveStartDate: '2025-02-01',
+      leaveEndDate: '2025-02-02',
+      expectedReturnDate: '2025-02-03',
+      totalLeaveDays: 2,
+      selectedLeaveTypes: [
+        { leaveTypeId: 'LT-003', leaveTypeName: 'Sick Leave', days: 2 },
+      ],
+      status: 'Returned',
+      createdBy: 'PM',
+      createdDate: '2025-01-25',
+    },
+  ],
+  leavesTransactions: [],
+  leaveTransactions: [],
+  extensions: [],
+  closures: [],
+});
+
+assert(
+  unconfiguredModel.sections[0].transactions[0].al.isAssigned === false &&
+    unconfiguredModel.sections[0].transactions[0].al.opening === null &&
+    unconfiguredModel.sections[0].transactions[0].al.assigned === null &&
+    unconfiguredModel.sections[0].transactions[0].al.closing === 11,
+  'Case B AL reflects mid-year dated encashment (14 - 3 = 11) before transaction start date'
+);
+assert(
+  unconfiguredModel.sections[0].transactions[0].sl.isAssigned === true &&
+    unconfiguredModel.sections[0].transactions[0].sl.opening === null &&
+    unconfiguredModel.sections[0].transactions[0].sl.assigned === 2 &&
+    unconfiguredModel.sections[0].transactions[0].sl.closing === null &&
+    unconfiguredModel.sections[0].transactions[0].cl.closing === null,
+  'Unestablished historical balances remain null instead of being invented'
+);
+
 // 3. Zero-transactions empty state test
 const emptyModel = buildEmployeeLeaveCardModel({
   ...raw,
@@ -656,55 +794,129 @@ assert(
   'Zero transactions produces empty sections with populated Employee Info'
 );
 
-// 4. Excel Workbook verification
-assert(
-  buildLeaveCardFilename('EMP-101') === 'Leave_Card_EMP-101.xlsx',
-  'Excel filename follows Leave_Card_<EmployeeID>.xlsx'
-);
-const wb = buildLeaveCardWorkbook(model);
-const ws = wb.Sheets['Leave Card'];
-const aoa = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1 });
-const flattenedText = aoa.flat().map((v) => String(v ?? '')).join(' | ');
+// 4. Styled ExcelJS .xlsx Workbook Verification (run inside async IIFE)
+(async () => {
+  assert(
+    buildLeaveCardFilename('EMP-101') === 'Leave_Card_EMP-101.xlsx',
+    'Excel filename follows Leave_Card_<EmployeeID>.xlsx'
+  );
 
-assert(
-  flattenedText.includes('Leave Card') &&
-    flattenedText.includes('EMP-101') &&
-    flattenedText.includes('Muhammad Tariq') &&
-    flattenedText.includes('Financial Year: 2026–2027') &&
-    flattenedText.includes('Financial Year: 2025–2026') &&
-    flattenedText.includes('JUL 2026\nAUG 2026') &&
-    flattenedText.includes('14 AUG 2026') &&
-    flattenedText.includes('Eid-ul-Fitr (1-3 Shawwal 1448 AH)'),
-  'Excel workbook replicates Employee Info, FY sections newest-first, multiline MO/GL/Islamic cells'
-);
+  const wb = buildLeaveCardWorkbook(model);
+  const buffer = await wb.xlsx.writeBuffer();
 
-const headerRows = aoa.filter(
-  (row) => row[0] === 'Start Date' && row[1] === 'End Date' && row[8] === 'Islamic Holidays'
-);
-assert(headerRows.length === 2, 'Excel repeats 9-column table headers for every Financial Year section');
+  // Verify round-trip readability in BOTH ExcelJS and SheetJS (Microsoft Excel standard OOXML)
+  const wbRead = new ExcelJS.Workbook();
+  await wbRead.xlsx.load(buffer);
+  const wsExcelJS = wbRead.getWorksheet('Leave Card')!;
+  assert(Boolean(wsExcelJS), 'ExcelJS reloads exported .xlsx worksheet "Leave Card" cleanly');
 
-const numericLwpCell = aoa.find((row) => row[0] === '12/08/2026')?.[5];
-assert(typeof numericLwpCell === 'number' && numericLwpCell === 2, 'Excel stores LWP as numeric cell value');
+  // Verify Red circular border PNG overlays exist for every AL/CL/SL Closing sub-cell (4 txns * 3 = 12)
+  const images = wsExcelJS.getImages();
+  assert(
+    images.length === model.totalTransactions * 3,
+    `Excel attaches Red circular border overlay to every AL/CL/SL Closing cell (${model.totalTransactions * 3})`,
+    `Got ${images.length}`
+  );
 
-const summaryRow26AL = aoa.find(
-  (row, idx) =>
-    row[0] === 'Annual Leave (AL)' &&
-    idx < aoa.findIndex((r) => String(r[0] || '').includes('2025–2026'))
-);
-assert(
-  Boolean(
-    summaryRow26AL &&
-      typeof summaryRow26AL[1] === 'number' &&
-      summaryRow26AL[1] === 19 &&
-      typeof summaryRow26AL[2] === 'number' &&
-      summaryRow26AL[2] === 6 &&
-      typeof summaryRow26AL[3] === 'number' &&
-      summaryRow26AL[3] === 13
-  ),
-  'Excel FY Summary stores Opening, Total Assigned, and Closing as numeric cell values'
-);
+  // Verify green column header styling on Transaction Table Header Row (Row 6)
+  const txnHeaderRow = wsExcelJS.getRow(6);
+  const alHeaderCell = txnHeaderRow.getCell(3);
+  assert(
+    alHeaderCell.value === 'AL' &&
+      (alHeaderCell.fill as ExcelJS.FillPattern)?.fgColor?.argb === 'FF15803D' &&
+      alHeaderCell.font?.color?.argb === 'FFFFFFFF' &&
+      alHeaderCell.font?.bold === true,
+    'Excel applies green background and bold white font to column headers'
+  );
 
-console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
-if (failed > 0) {
-  process.exit(1);
-}
+  // Verify Txn 1 (Rows 7, 8, 9): Col 3 (AL = Case A), Col 4 (CL = Case B)
+  const richTextToString = (val: any): string => {
+    if (val && typeof val === 'object' && Array.isArray(val.richText)) {
+      return val.richText.map((r: any) => r.text).join('');
+    }
+    return val === null || val === undefined ? '' : String(val);
+  };
+
+  // Case A (AL Col 3)
+  const alOpenCell = wsExcelJS.getCell(7, 3);
+  const alAssgnCell = wsExcelJS.getCell(8, 3);
+  const alCloseCell = wsExcelJS.getCell(9, 3);
+  const alOpenRich = (alOpenCell.value as ExcelJS.CellRichTextValue)?.richText || [];
+  const alAssgnRich = (alAssgnCell.value as ExcelJS.CellRichTextValue)?.richText || [];
+  const alCloseRich = (alCloseCell.value as ExcelJS.CellRichTextValue)?.richText || [];
+
+  assert(
+    richTextToString(alOpenCell.value) === 'Opening: 19' &&
+      alOpenRich[1]?.font?.color?.argb === 'FF1D4ED8' &&
+      richTextToString(alAssgnCell.value) === 'Assigned: 6' &&
+      alAssgnRich[1]?.font?.color?.argb === 'FF15803D' &&
+      (alAssgnRich[1]?.font?.size || 0) > (alOpenRich[1]?.font?.size || 0) &&
+      richTextToString(alCloseCell.value) === 'Closing: 13' &&
+      alCloseRich[1]?.font?.color?.argb === 'FFDC2626' &&
+      alOpenCell.border?.bottom?.color?.argb === 'FF94A3B8' &&
+      alAssgnCell.border?.bottom?.color?.argb === 'FF94A3B8',
+    'Excel Case A (AL): Blue Opening: 19, separator, larger Green Assigned: 6, separator, Red Closing: 13'
+  );
+
+  // Case B (CL Col 4 on Txn 1 — no CL assigned!)
+  const clOpenCell = wsExcelJS.getCell(7, 4);
+  const clAssgnCell = wsExcelJS.getCell(8, 4);
+  const clCloseCell = wsExcelJS.getCell(9, 4);
+  assert(
+    (clOpenCell.value === null || clOpenCell.value === undefined) &&
+      (clAssgnCell.value === null || clAssgnCell.value === undefined) &&
+      clOpenCell.border?.bottom?.style === 'thin' &&
+      clAssgnCell.border?.bottom?.style === 'thin' &&
+      richTextToString(clCloseCell.value) === 'Closing: 10',
+    'Excel Case B (CL): Opening & Assigned strictly empty (null), both separator lines visible, Closing: 10 shown'
+  );
+
+  // Also parse with SheetJS to verify standard spreadsheet content, 9 headers, numeric LWP & Summary values
+  const xlsxWb = XLSX.read(Buffer.from(buffer), { type: 'buffer' });
+  const xlsxWs = xlsxWb.Sheets['Leave Card'];
+  const aoa = XLSX.utils.sheet_to_json<any[]>(xlsxWs, { header: 1 });
+  const flattenedText = aoa.flat().map((v) => String(v ?? '')).join(' | ');
+
+  assert(
+    flattenedText.includes('Leave Card') &&
+      flattenedText.includes('EMP-101') &&
+      flattenedText.includes('Muhammad Tariq') &&
+      flattenedText.includes('Financial Year: 2026–2027') &&
+      flattenedText.includes('Financial Year: 2025–2026') &&
+      flattenedText.includes('JUL 2026\nAUG 2026') &&
+      flattenedText.includes('14 AUG 2026') &&
+      flattenedText.includes('Eid-ul-Fitr (1-3 Shawwal 1448 AH)'),
+    'SheetJS reads Excel workbook Employee Info, FY sections newest-first, multiline MO/GL/Islamic cells cleanly'
+  );
+
+  const headerRows = aoa.filter(
+    (row) => row[0] === 'Start Date' && row[1] === 'End Date' && row[8] === 'Islamic Holidays'
+  );
+  assert(headerRows.length === 2, 'Excel repeats 9-column table headers for every Financial Year section');
+
+  const numericLwpCell = aoa.find((row) => row[0] === '12/08/2026')?.[5];
+  assert(typeof numericLwpCell === 'number' && numericLwpCell === 2, 'Excel stores LWP as numeric cell value');
+
+  const summaryRow26AL = aoa.find(
+    (row, idx) =>
+      row[0] === 'Annual Leave (AL)' &&
+      idx < aoa.findIndex((r) => String(r[0] || '').includes('2025–2026'))
+  );
+  assert(
+    Boolean(
+      summaryRow26AL &&
+        typeof summaryRow26AL[1] === 'number' &&
+        summaryRow26AL[1] === 19 &&
+        typeof summaryRow26AL[2] === 'number' &&
+        summaryRow26AL[2] === 6 &&
+        typeof summaryRow26AL[3] === 'number' &&
+        summaryRow26AL[3] === 13
+    ),
+    'Excel FY Summary stores Opening, Total Assigned, and Closing as numeric cell values'
+  );
+
+  console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
+  if (failed > 0) {
+    process.exit(1);
+  }
+})();
