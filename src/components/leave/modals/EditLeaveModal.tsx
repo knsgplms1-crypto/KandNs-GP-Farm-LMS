@@ -219,7 +219,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))),
       getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))),
       getDocs(query(collection(db, 'LeaveClosures'), where('employeeId', '==', record.employeeId))),
-      getDoc(doc(db, 'EmployeeQuotaSetups', `${record.employeeId}_${fyId}`)),
+      getDocs(query(collection(db, 'EmployeeQuotaSetups'), where('employeeId', '==', record.employeeId))),
       getDocs(query(collection(db, 'LeaveEncashments'), where('employeeId', '==', record.employeeId))),
       getDocs(collection(db, 'GazettedHolidayEvents')),
       getDocs(collection(db, 'IslamicHolidayEvents')),
@@ -236,7 +236,10 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
         setAllEmpRecords(recSnap.docs.map((d) => d.data() as LeaveRecord));
         setAllEmpExtensions(extSnap.docs.map((d) => d.data() as LeaveExtension));
         setAllEmpClosures(clsSnap.docs.map((d) => d.data() as LeaveClosure));
-        setEmployeeQuotaSetup(setupSnap.exists() ? setupSnap.data() : null);
+        const matchingSetupDoc =
+          setupSnap.docs.find((d) => d.id === `${record.employeeId}_${fyId}`) ||
+          setupSnap.docs.find((d) => d.data()?.financialYearId === fyId);
+        setEmployeeQuotaSetup(matchingSetupDoc ? matchingSetupDoc.data() : null);
         setEmployeeEncashments(encSnap.docs.map((d) => d.data()));
         setHolidayEvents(holSnap.docs.map((d) => d.data()));
         setIslamicHolidayEvents(islSnap.docs.map((d) => d.data() as IslamicHolidayEvent));

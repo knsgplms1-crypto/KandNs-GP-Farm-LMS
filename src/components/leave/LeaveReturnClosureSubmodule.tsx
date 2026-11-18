@@ -396,7 +396,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
         getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', targetRecord.employeeId))),
         getDocs(collection(db, 'GazettedHolidayEvents')),
         getDoc(doc(db, 'Employees', empDocId)),
-        getDoc(doc(db, 'EmployeeQuotaSetups', `${targetRecord.employeeId}_${targetFYId}`)),
+        getDocs(query(collection(db, 'EmployeeQuotaSetups'), where('employeeId', '==', targetRecord.employeeId))),
         getDocs(
           query(
             collection(db, 'CarryForwardRecords'),
@@ -562,7 +562,10 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
       const targetEmployeeObj =
         employees.find((e) => e.employeeId === targetRecord.employeeId) ||
         (empDocSnap.exists() ? (empDocSnap.data() as Employee) : undefined);
-      const employeeQuotaSetup = setupDocSnap.exists() ? setupDocSnap.data() : null;
+      const matchingSetupDoc =
+        setupDocSnap.docs.find((d) => d.id === `${targetRecord.employeeId}_${targetFYId}`) ||
+        setupDocSnap.docs.find((d) => d.data()?.financialYearId === targetFYId);
+      const employeeQuotaSetup = matchingSetupDoc ? matchingSetupDoc.data() : null;
       const employeeCarryForwards = cfSnap.docs.map((d) => d.data() as any);
       const employeeEncashments = encSnap.docs.map((d) => d.data() as any);
 

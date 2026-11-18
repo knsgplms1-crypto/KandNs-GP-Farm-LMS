@@ -24,12 +24,36 @@ service cloud.firestore {
         request.auth.token.email.lower() == 'knsgplms1@gmail.com';
     }
 
+    function uIsActive(u) {
+      return u.get('accountStatus', 'Active') != 'Inactive' &&
+        u.get('status', 'Active') != 'Inactive';
+    }
+
+    function uIsPm(u) {
+      return uIsActive(u) && u.get('role', '') == 'Production Manager';
+    }
+
+    function uHasAllFarms(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        u.get('role', '') == 'Administrator' &&
+        u.get('farmScope', '') != 'SELECTED' &&
+        (
+          u.get('farmScope', '') == 'ALL' ||
+          (
+            u.get('assignedFarmId', '') in ['', 'ALL', null] &&
+            u.get('farmId', '') in ['', 'ALL', null] &&
+            !('assignedFarmIds' in u && u.assignedFarmIds is list && u.assignedFarmIds.size() > 0)
+          )
+        )
+      );
+    }
+
     function isActiveUser() {
       return isAuthenticated() && (
         isBootstrapPmEmail() ||
         (exists(userDocPath()) &&
-         getUserData().get('accountStatus', 'Active') != 'Inactive' &&
-         getUserData().get('status', 'Active') != 'Inactive')
+         uIsActive(getUserData()))
       );
     }
 
@@ -47,21 +71,9 @@ service cloud.firestore {
     // Administrator has 'ALL' scope ONLY when farmScope != 'SELECTED' and no farm restrictions exist.
     // Farm Manager and Office Clerk NEVER have 'ALL' farm scope.
     function hasAllFarmsAccess() {
-      return isProductionManager() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        getUserData().get('role', '') == 'Administrator' &&
-        getUserData().get('farmScope', '') != 'SELECTED' &&
-        (
-          getUserData().get('farmScope', '') == 'ALL' ||
-          (
-            getUserData().get('assignedFarmId', '') in ['', 'ALL', null] &&
-            getUserData().get('farmId', '') in ['', 'ALL', null] &&
-            !('assignedFarmIds' in getUserData() &&
-              getUserData().assignedFarmIds is list &&
-              getUserData().assignedFarmIds.size() > 0)
-          )
-        )
+      return isAuthenticated() && (
+        isBootstrapPmEmail() ||
+        (exists(userDocPath()) && uHasAllFarms(getUserData()))
       );
     }
 
@@ -87,46 +99,63 @@ service cloud.firestore {
     }
 
     // Static-query-analyzer-safe farm checks for `allow list`
-    function isFarmScoped() {
-      return hasAllFarmsAccess() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        'farm' in resource.data &&
-        resource.data.farm is string &&
-        resource.data.farm != '' &&
-        (
-          (getUserData().get('assignedFarmId', '') is string &&
-           resource.data.farm.lower() == getUserData().get('assignedFarmId', '').lower()) ||
-          (getUserData().get('farmId', '') is string &&
-           resource.data.farm.lower() == getUserData().get('farmId', '').lower()) ||
-          (getUserData().get('farm', '') is string &&
-           resource.data.farm.lower() == getUserData().get('farm', '').lower()) ||
-          ('assignedFarmIds' in getUserData() &&
-           getUserData().assignedFarmIds is list &&
-           getUserData().assignedFarmIds.hasAny([resource.data.farm, resource.data.farm.upper(), resource.data.farm.lower()]))
-        )
+    // CRITICAL: Never transform `resource.data.farm` / `resource.data.farmId` (e.g. `.lower()` or `.hasAny([...])`)
+    // because Firestore's query analyzer requires direct `==` or `in` constraints on the queried field.
+    function userHasFarmFieldMatch(u, fieldVal) {
+      return (
+        (u.get('assignedFarmId', '__NONE__') is string &&
+         u.get('assignedFarmId', '__NONE__').size() > 0 &&
+         (
+           fieldVal == u.get('assignedFarmId', '__NONE__') ||
+           fieldVal == u.get('assignedFarmId', '__NONE__').upper() ||
+           fieldVal == u.get('assignedFarmId', '__NONE__').lower()
+         )) ||
+        (u.get('farmId', '__NONE__') is string &&
+         u.get('farmId', '__NONE__').size() > 0 &&
+         (
+           fieldVal == u.get('farmId', '__NONE__') ||
+           fieldVal == u.get('farmId', '__NONE__').upper() ||
+           fieldVal == u.get('farmId', '__NONE__').lower()
+         )) ||
+        (u.get('farm', '__NONE__') is string &&
+         u.get('farm', '__NONE__').size() > 0 &&
+         (
+           fieldVal == u.get('farm', '__NONE__') ||
+           fieldVal == u.get('farm', '__NONE__').upper() ||
+           fieldVal == u.get('farm', '__NONE__').lower()
+         )) ||
+        ('assignedFarmIds' in u &&
+         u.assignedFarmIds is list &&
+         fieldVal in u.assignedFarmIds)
       );
     }
 
-    function isFarmIdScoped() {
-      return hasAllFarmsAccess() || (
-        isActiveUser() &&
+    function uActiveFarmMatch(u, fieldVal) {
+      return uIsActive(u) && userHasFarmFieldMatch(u, fieldVal);
+    }
+
+    function isFarmScopedOnly() {
+      return isAuthenticated() &&
+        exists(userDocPath()) &&
+        'farm' in resource.data &&
+        resource.data.farm is string &&
+        uActiveFarmMatch(getUserData(), resource.data.farm);
+    }
+
+    function isFarmIdScopedOnly() {
+      return isAuthenticated() &&
         exists(userDocPath()) &&
         'farmId' in resource.data &&
         resource.data.farmId is string &&
-        resource.data.farmId != '' &&
-        (
-          (getUserData().get('assignedFarmId', '') is string &&
-           resource.data.farmId.lower() == getUserData().get('assignedFarmId', '').lower()) ||
-          (getUserData().get('farmId', '') is string &&
-           resource.data.farmId.lower() == getUserData().get('farmId', '').lower()) ||
-          (getUserData().get('farm', '') is string &&
-           resource.data.farmId.lower() == getUserData().get('farm', '').lower()) ||
-          ('assignedFarmIds' in getUserData() &&
-           getUserData().assignedFarmIds is list &&
-           getUserData().assignedFarmIds.hasAny([resource.data.farmId, resource.data.farmId.upper(), resource.data.farmId.lower()]))
-        )
-      );
+        uActiveFarmMatch(getUserData(), resource.data.farmId);
+    }
+
+    function isFarmScoped() {
+      return hasAllFarmsAccess() || isFarmScopedOnly();
+    }
+
+    function isFarmIdScoped() {
+      return hasAllFarmsAccess() || isFarmIdScopedOnly();
     }
 
     function docFarmId(data) {
@@ -135,30 +164,64 @@ service cloud.firestore {
         : (('farm' in data && data.farm is string && data.farm != '') ? data.farm : '');
     }
 
-    function optionalFarmAllowed(data) {
-      return docFarmId(data) == '' || isAssignedFarm(docFarmId(data));
+    function uIsAssignedFarm(u, farmId) {
+      return uHasAllFarms(u) || (
+        uIsActive(u) &&
+        farmId is string &&
+        farmId != '' &&
+        (
+          (u.get('assignedFarmId', '') is string &&
+           u.get('assignedFarmId', '').lower() == farmId.lower()) ||
+          (u.get('farmId', '') is string &&
+           u.get('farmId', '').lower() == farmId.lower()) ||
+          (u.get('farm', '') is string &&
+           u.get('farm', '').lower() == farmId.lower()) ||
+          ('assignedFarmIds' in u &&
+           u.assignedFarmIds is list &&
+           u.assignedFarmIds.hasAny([farmId, farmId.upper(), farmId.lower()]))
+        )
+      );
     }
 
-    function existingEmpRefFarmAllowed(data) {
-      return hasAllFarmsAccess() ||
+    function uOptionalFarmAllowed(u, data) {
+      return docFarmId(data) == '' || uIsAssignedFarm(u, docFarmId(data));
+    }
+
+    function uExistingEmpRefFarmAllowed(u, data) {
+      return uHasAllFarms(u) ||
         docFarmId(data) == '' ||
-        isAssignedFarm(docFarmId(data)) ||
+        uIsAssignedFarm(u, docFarmId(data)) ||
         (
           'employeeId' in data &&
           data.employeeId is string &&
           data.employeeId != '' &&
           exists(/databases/$(database)/documents/Employees/$(data.employeeId)) &&
-          isAssignedFarm(docFarmId(get(/databases/$(database)/documents/Employees/$(data.employeeId)).data))
+          uIsAssignedFarm(u, docFarmId(get(/databases/$(database)/documents/Employees/$(data.employeeId)).data))
         );
+    }
+
+    function optionalFarmAllowed(data) {
+      return docFarmId(data) == '' || isAssignedFarm(docFarmId(data));
+    }
+
+    function existingEmpRefFarmAllowed(data) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uExistingEmpRefFarmAllowed(getUserData(), data)
+        )
+      );
     }
 
     // STRICT DEFAULT DENY: evaluates Users/{uid}.permissions[mod] with zero role fallbacks.
     // Production Manager always passes; all other roles require explicit boolean `true`.
+    function rawModEntryHasAction(m, act) {
+      return (act in m && m[act] == true) ||
+        ('actions' in m && m.actions is map && act in m.actions && m.actions[act] == true);
+    }
+
     function rawHasModulePerm(p, mod, act) {
-      return mod in p && p[mod] is map && (
-        (act in p[mod] && p[mod][act] == true) ||
-        ('actions' in p[mod] && p[mod].actions is map && act in p[mod].actions && p[mod].actions[act] == true)
-      );
+      return mod in p && p[mod] is map && rawModEntryHasAction(p[mod], act);
     }
 
     function rawHasSubModulePerm(p, mod, sub, act) {
@@ -171,36 +234,524 @@ service cloud.firestore {
           act in p[mod].subModules[sub] &&
           p[mod].subModules[sub][act] == true
         ) ||
-        rawHasModulePerm(p, mod, act)
+        rawModEntryHasAction(p[mod], act)
+      );
+    }
+
+    // Compact single-lookup module permission helpers (keeps query evaluations far below 1,000 AST ops)
+    function subTrue(sm, sub, act) {
+      return sub in sm && sm[sub] is map && sm[sub].get(act, false) == true;
+    }
+
+    function modAnyAction(m, acts) {
+      return (acts.size() > 0 && (
+        (m.get(acts[0], false) == true || ('actions' in m && m.actions is map && m.actions.get(acts[0], false) == true)) ||
+        (acts.size() > 1 && (m.get(acts[1], false) == true || ('actions' in m && m.actions is map && m.actions.get(acts[1], false) == true))) ||
+        (acts.size() > 2 && (m.get(acts[2], false) == true || ('actions' in m && m.actions is map && m.actions.get(acts[2], false) == true)))
+      ));
+    }
+
+    function hasLeavesModuleAny(m) {
+      return (
+        'subModules' in m && m.subModules is map && (
+          subTrue(m.subModules, 'assign_leave', 'assign') ||
+          subTrue(m.subModules, 'duty_status', 'view') ||
+          subTrue(m.subModules, 'leave_balances', 'view') ||
+          subTrue(m.subModules, 'leave_closure', 'close') ||
+          subTrue(m.subModules, 'monthly_off_config', 'manage_monthly_off') ||
+          ('active_leaves' in m.subModules && m.subModules.active_leaves is map && (
+            m.subModules.active_leaves.get('view', false) == true ||
+            m.subModules.active_leaves.get('edit', false) == true ||
+            m.subModules.active_leaves.get('extend', false) == true ||
+            m.subModules.active_leaves.get('close', false) == true ||
+            m.subModules.active_leaves.get('delete', false) == true
+          )) ||
+          ('leave_transactions' in m.subModules && m.subModules.leave_transactions is map && (
+            m.subModules.leave_transactions.get('view', false) == true ||
+            m.subModules.leave_transactions.get('close', false) == true ||
+            m.subModules.leave_transactions.get('delete', false) == true
+          ))
+        )
+      ) ||
+      m.get('view', false) == true || m.get('assign', false) == true || m.get('edit', false) == true ||
+      m.get('extend', false) == true || m.get('close', false) == true || m.get('delete', false) == true ||
+      m.get('manage_monthly_off', false) == true ||
+      ('actions' in m && m.actions is map && (
+        m.actions.get('view', false) == true || m.actions.get('assign', false) == true ||
+        m.actions.get('edit', false) == true || m.actions.get('extend', false) == true ||
+        m.actions.get('close', false) == true || m.actions.get('delete', false) == true ||
+        m.actions.get('manage_monthly_off', false) == true
+      ));
+    }
+
+    function hasQuotasModuleAny(m, includeFY) {
+      return (
+        'subModules' in m && m.subModules is map && (
+          subTrue(m.subModules, 'quota_dashboard', 'view') ||
+          ('employee_quota_setup' in m.subModules && m.subModules.employee_quota_setup is map && (
+            m.subModules.employee_quota_setup.get('view', false) == true ||
+            m.subModules.employee_quota_setup.get('setup', false) == true ||
+            m.subModules.employee_quota_setup.get('adjust', false) == true
+          )) ||
+          ('carry_forward' in m.subModules && m.subModules.carry_forward is map && (
+            m.subModules.carry_forward.get('view', false) == true ||
+            m.subModules.carry_forward.get('carry_forward', false) == true
+          )) ||
+          (includeFY && 'financial_years' in m.subModules && m.subModules.financial_years is map && (
+            m.subModules.financial_years.get('view', false) == true ||
+            m.subModules.financial_years.get('manage_fy', false) == true
+          ))
+        )
+      ) ||
+      m.get('view', false) == true || m.get('setup', false) == true || m.get('adjust', false) == true ||
+      m.get('carry_forward', false) == true || (includeFY && m.get('manage_fy', false) == true) ||
+      ('actions' in m && m.actions is map && (
+        m.actions.get('view', false) == true || m.actions.get('setup', false) == true ||
+        m.actions.get('adjust', false) == true || m.actions.get('carry_forward', false) == true ||
+        (includeFY && m.actions.get('manage_fy', false) == true)
+      ));
+    }
+
+    function hasAttendanceModuleAny(m) {
+      return (
+        'subModules' in m && m.subModules is map && (
+          subTrue(m.subModules, 'attendance_dashboard', 'view') ||
+          ('create_view_attendance' in m.subModules && m.subModules.create_view_attendance is map && (
+            m.subModules.create_view_attendance.get('view', false) == true ||
+            m.subModules.create_view_attendance.get('create', false) == true ||
+            m.subModules.create_view_attendance.get('edit', false) == true ||
+            m.subModules.create_view_attendance.get('finalize', false) == true ||
+            m.subModules.create_view_attendance.get('delete', false) == true ||
+            m.subModules.create_view_attendance.get('export', false) == true
+          ))
+        )
+      ) ||
+      m.get('view', false) == true || m.get('create', false) == true || m.get('edit', false) == true ||
+      m.get('finalize', false) == true || m.get('delete', false) == true || m.get('export', false) == true ||
+      ('actions' in m && m.actions is map && (
+        m.actions.get('view', false) == true || m.actions.get('create', false) == true ||
+        m.actions.get('edit', false) == true || m.actions.get('finalize', false) == true ||
+        m.actions.get('delete', false) == true || m.actions.get('export', false) == true
+      ));
+    }
+
+    function hasEmployeesModuleDirAny(m, includeWrite) {
+      return (
+        'subModules' in m && m.subModules is map && (
+          ('directory' in m.subModules && m.subModules.directory is map && (
+            m.subModules.directory.get('view', false) == true ||
+            m.subModules.directory.get('delete', false) == true ||
+            m.subModules.directory.get('export', false) == true ||
+            (includeWrite && (
+              m.subModules.directory.get('add', false) == true ||
+              m.subModules.directory.get('edit', false) == true ||
+              m.subModules.directory.get('import', false) == true
+            ))
+          )) ||
+          (includeWrite && 'farm_transfer' in m.subModules && m.subModules.farm_transfer is map && (
+            m.subModules.farm_transfer.get('view', false) == true ||
+            m.subModules.farm_transfer.get('transfer', false) == true
+          ))
+        )
+      ) ||
+      m.get('view', false) == true || m.get('delete', false) == true || m.get('export', false) == true ||
+      (includeWrite && (m.get('add', false) == true || m.get('edit', false) == true || m.get('import', false) == true || m.get('transfer', false) == true)) ||
+      ('actions' in m && m.actions is map && (
+        m.actions.get('view', false) == true || m.actions.get('delete', false) == true || m.actions.get('export', false) == true ||
+        (includeWrite && (m.actions.get('add', false) == true || m.actions.get('edit', false) == true || m.actions.get('import', false) == true || m.actions.get('transfer', false) == true))
+      ));
+    }
+
+    function hasEncashmentModuleAny(m) {
+      return modAnyAction(m, ['view', 'add', 'delete']);
+    }
+
+    function canReadEmployeesPerms(p) {
+      return (
+        ('employees' in p && p['employees'] is map && hasEmployeesModuleDirAny(p['employees'], true)) ||
+        ('leaves' in p && p['leaves'] is map && hasLeavesModuleAny(p['leaves'])) ||
+        ('dashboard' in p && p['dashboard'] is map && rawModEntryHasAction(p['dashboard'], 'view')) ||
+        ('quotas' in p && p['quotas'] is map && hasQuotasModuleAny(p['quotas'], false)) ||
+        ('attendance' in p && p['attendance'] is map && hasAttendanceModuleAny(p['attendance'])) ||
+        ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && hasEncashmentModuleAny(p['annual_leave_encashment'])) ||
+        ('calculators' in p && p['calculators'] is map && rawModEntryHasAction(p['calculators'], 'view')) ||
+        ('designations' in p && p['designations'] is map && modAnyAction(p['designations'], ['view', 'manage'])) ||
+        ('farms' in p && p['farms'] is map && rawModEntryHasAction(p['farms'], 'view')) ||
+        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
+      );
+    }
+
+    function canReadLeavesPerms(p) {
+      return (
+        ('leaves' in p && p['leaves'] is map && hasLeavesModuleAny(p['leaves'])) ||
+        ('dashboard' in p && p['dashboard'] is map && rawModEntryHasAction(p['dashboard'], 'view')) ||
+        ('quotas' in p && p['quotas'] is map && hasQuotasModuleAny(p['quotas'], true)) ||
+        ('attendance' in p && p['attendance'] is map && hasAttendanceModuleAny(p['attendance'])) ||
+        ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && hasEncashmentModuleAny(p['annual_leave_encashment'])) ||
+        ('employees' in p && p['employees'] is map && hasEmployeesModuleDirAny(p['employees'], false)) ||
+        ('calculators' in p && p['calculators'] is map && rawModEntryHasAction(p['calculators'], 'view')) ||
+        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
+      );
+    }
+
+    function canReadQuotasPerms(p) {
+      return (
+        ('quotas' in p && p['quotas'] is map && hasQuotasModuleAny(p['quotas'], true)) ||
+        ('leaves' in p && p['leaves'] is map && hasLeavesModuleAny(p['leaves'])) ||
+        ('attendance' in p && p['attendance'] is map && hasAttendanceModuleAny(p['attendance'])) ||
+        ('employees' in p && p['employees'] is map && (
+          hasEmployeesModuleDirAny(p['employees'], false) ||
+          rawHasSubModulePerm(p, 'employees', 'farm_transfer', 'view') ||
+          rawHasSubModulePerm(p, 'employees', 'farm_transfer', 'transfer')
+        )) ||
+        ('dashboard' in p && p['dashboard'] is map && rawModEntryHasAction(p['dashboard'], 'view')) ||
+        ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && hasEncashmentModuleAny(p['annual_leave_encashment'])) ||
+        ('calculators' in p && p['calculators'] is map && rawModEntryHasAction(p['calculators'], 'view')) ||
+        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
+      );
+    }
+
+    function canReadEncashmentPerms(p) {
+      return (
+        ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && hasEncashmentModuleAny(p['annual_leave_encashment'])) ||
+        ('leaves' in p && p['leaves'] is map && (
+          ('subModules' in p['leaves'] && p['leaves'].subModules is map && (
+            subTrue(p['leaves'].subModules, 'assign_leave', 'assign') ||
+            subTrue(p['leaves'].subModules, 'leave_balances', 'view') ||
+            subTrue(p['leaves'].subModules, 'active_leaves', 'edit') ||
+            subTrue(p['leaves'].subModules, 'active_leaves', 'close') ||
+            subTrue(p['leaves'].subModules, 'leave_transactions', 'close') ||
+            subTrue(p['leaves'].subModules, 'leave_closure', 'close')
+          )) ||
+          modAnyAction(p['leaves'], ['assign', 'view', 'edit']) ||
+          rawModEntryHasAction(p['leaves'], 'close')
+        )) ||
+        ('employees' in p && p['employees'] is map && hasEmployeesModuleDirAny(p['employees'], false)) ||
+        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
+      );
+    }
+
+    function canReadAttendancePerms(p) {
+      return (
+        ('attendance' in p && p['attendance'] is map && hasAttendanceModuleAny(p['attendance'])) ||
+        ('employees' in p && p['employees'] is map && rawHasSubModulePerm(p, 'employees', 'directory', 'delete')) ||
+        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
       );
     }
 
     // STRICT DEFAULT DENY: evaluates Users/{uid}.permissions[mod] with zero role fallbacks.
     // Production Manager always passes; all other roles require explicit boolean `true`.
+    function uHasModulePerm(u, mod, act) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        rawHasModulePerm(u.permissions, mod, act)
+      );
+    }
+
+    function uHasSubModulePerm(u, mod, sub, act) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        rawHasSubModulePerm(u.permissions, mod, sub, act)
+      );
+    }
+
     function hasModulePerm(mod, act) {
-      return isProductionManager() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        'permissions' in getUserData() &&
-        getUserData().permissions is map &&
-        rawHasModulePerm(getUserData().permissions, mod, act)
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uHasModulePerm(getUserData(), mod, act)
+        )
       );
     }
 
     // STRICT DEFAULT DENY submodule permission check matching resolveFullPermissionMatrix().
     // When `subModules` map exists on the module permission entry, ONLY explicit subModules[sub][act] == true is honored.
     function hasSubModulePerm(mod, sub, act) {
-      return isProductionManager() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        'permissions' in getUserData() &&
-        getUserData().permissions is map &&
-        rawHasSubModulePerm(getUserData().permissions, mod, sub, act)
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uHasSubModulePerm(getUserData(), mod, sub, act)
+        )
       );
     }
 
     function hasRestorePerm() {
       return hasModulePerm('backup_restore', 'restore');
+    }
+
+    function uCanWriteLeaveWorkflow(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        (
+          ('leaves' in u.permissions && u.permissions['leaves'] is map && (
+            ('subModules' in u.permissions['leaves'] && u.permissions['leaves'].subModules is map && (
+              subTrue(u.permissions['leaves'].subModules, 'assign_leave', 'assign') ||
+              subTrue(u.permissions['leaves'].subModules, 'leave_closure', 'close') ||
+              ('active_leaves' in u.permissions['leaves'].subModules && u.permissions['leaves'].subModules.active_leaves is map && (
+                u.permissions['leaves'].subModules.active_leaves.get('edit', false) == true ||
+                u.permissions['leaves'].subModules.active_leaves.get('extend', false) == true ||
+                u.permissions['leaves'].subModules.active_leaves.get('close', false) == true ||
+                u.permissions['leaves'].subModules.active_leaves.get('delete', false) == true
+              )) ||
+              ('leave_transactions' in u.permissions['leaves'].subModules && u.permissions['leaves'].subModules.leave_transactions is map && (
+                u.permissions['leaves'].subModules.leave_transactions.get('close', false) == true ||
+                u.permissions['leaves'].subModules.leave_transactions.get('delete', false) == true
+              ))
+            )) ||
+            rawModEntryHasAction(u.permissions['leaves'], 'assign') ||
+            rawModEntryHasAction(u.permissions['leaves'], 'edit') ||
+            rawModEntryHasAction(u.permissions['leaves'], 'extend') ||
+            rawModEntryHasAction(u.permissions['leaves'], 'close') ||
+            rawModEntryHasAction(u.permissions['leaves'], 'delete')
+          )) ||
+          rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
+        )
+      );
+    }
+
+    function uCanWriteQuotasOrBalances(u) {
+      return uCanWriteLeaveWorkflow(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        (
+          ('quotas' in u.permissions && u.permissions['quotas'] is map && (
+            ('subModules' in u.permissions['quotas'] && u.permissions['quotas'].subModules is map && (
+              subTrue(u.permissions['quotas'].subModules, 'employee_quota_setup', 'setup') ||
+              subTrue(u.permissions['quotas'].subModules, 'employee_quota_setup', 'adjust') ||
+              subTrue(u.permissions['quotas'].subModules, 'carry_forward', 'carry_forward')
+            )) ||
+            rawModEntryHasAction(u.permissions['quotas'], 'setup') ||
+            rawModEntryHasAction(u.permissions['quotas'], 'adjust') ||
+            rawModEntryHasAction(u.permissions['quotas'], 'carry_forward')
+          )) ||
+          rawHasModulePerm(u.permissions, 'annual_leave_encashment', 'add') ||
+          rawHasModulePerm(u.permissions, 'annual_leave_encashment', 'delete')
+        )
+      );
+    }
+
+    function writeEmployeeUpdateUser(u, reqData, resData) {
+      return (
+        docFarmId(reqData).lower() == docFarmId(resData).lower() &&
+        uIsAssignedFarm(u, docFarmId(resData)) &&
+        (
+          uHasSubModulePerm(u, 'employees', 'directory', 'edit') ||
+          uHasModulePerm(u, 'backup_restore', 'restore') ||
+          (
+            reqData.diff(resData).affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated']) &&
+            uCanWriteLeaveWorkflow(u)
+          )
+        )
+      ) || (
+        docFarmId(reqData).lower() != docFarmId(resData).lower() &&
+        uIsAssignedFarm(u, docFarmId(resData)) &&
+        uIsAssignedFarm(u, docFarmId(reqData)) &&
+        (
+          uHasSubModulePerm(u, 'employees', 'farm_transfer', 'transfer') ||
+          uHasModulePerm(u, 'backup_restore', 'restore')
+        )
+      );
+    }
+
+    function writeEmployeeUpdateGate(reqData, resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeEmployeeUpdateUser(getUserData(), reqData, resData)
+        )
+      );
+    }
+
+    function writeLeaveBalancesGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveBalancesUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeLeaveBalancesUser(u, reqData) {
+      return uOptionalFarmAllowed(u, reqData) && uCanWriteQuotasOrBalances(u);
+    }
+
+    function writeLeaveRecordsCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveRecordsCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeLeaveRecordsCreateUser(u, reqData) {
+      return uIsAssignedFarm(u, docFarmId(reqData)) && (
+        uHasSubModulePerm(u, 'leaves', 'assign_leave', 'assign') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeLeavesTxnCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeavesTxnCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeLeavesTxnCreateUser(u, reqData) {
+      return uOptionalFarmAllowed(u, reqData) && (
+        uHasSubModulePerm(u, 'leaves', 'assign_leave', 'assign') ||
+        uCanWriteLeaveWorkflow(u)
+      );
+    }
+
+    function writeEmployeeQuotasCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeEmployeeQuotasCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeEmployeeQuotasCreateUser(u, reqData) {
+      return uIsAssignedFarm(u, docFarmId(reqData)) && uCanWriteQuotasOrBalances(u);
+    }
+
+    function writeEmployeeQuotasUpdateGate(resData, reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeEmployeeQuotasUpdateUser(getUserData(), resData, reqData)
+        )
+      );
+    }
+
+    function writeEmployeeQuotasUpdateUser(u, resData, reqData) {
+      return uExistingEmpRefFarmAllowed(u, resData) &&
+        uIsAssignedFarm(u, docFarmId(reqData)) &&
+        uCanWriteQuotasOrBalances(u);
+    }
+
+    function uCanReadLeaves(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        (
+          canReadLeavesPerms(u.permissions) ||
+          rawHasSubModulePerm(u.permissions, 'quotas', 'financial_years', 'manage_fy') ||
+          rawHasModulePerm(u.permissions, 'annual_leave_encashment', 'view') ||
+          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'export')
+        )
+      );
+    }
+
+    function uCanReadQuotas(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        canReadQuotasPerms(u.permissions)
+      );
+    }
+
+    function uCanReadEncashment(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        (
+          canReadEncashmentPerms(u.permissions) ||
+          rawHasSubModulePerm(u.permissions, 'leaves', 'assign_leave', 'assign') ||
+          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'view')
+        )
+      );
+    }
+
+    function uCanReadAttendance(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        canReadAttendancePerms(u.permissions)
+      );
+    }
+
+    function uCanReadBalances(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        (
+          canReadLeavesPerms(u.permissions) ||
+          canReadQuotasPerms(u.permissions) ||
+          canReadEncashmentPerms(u.permissions)
+        )
+      );
+    }
+
+    function listLeavesGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uCanReadLeaves(getUserData())
+        )
+      );
+    }
+
+    function listQuotasGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uCanReadQuotas(getUserData())
+        )
+      );
+    }
+
+    function listBalancesGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uCanReadBalances(getUserData())
+        )
+      );
+    }
+
+    function listAttendanceGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uCanReadAttendance(getUserData())
+        )
+      );
+    }
+
+    function listEncashmentGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uCanReadEncashment(getUserData())
+        )
+      );
+    }
+
+    function listForfeituresGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          (uCanReadLeaves(getUserData()) || uCanReadQuotas(getUserData()))
+        )
+      );
     }
 
     function canReadEmployees() {
@@ -210,49 +761,10 @@ service cloud.firestore {
         'permissions' in getUserData() &&
         getUserData().permissions is map &&
         (
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'add') ||
+          canReadEmployeesPerms(getUserData().permissions) ||
           rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'export') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'import') ||
           rawHasSubModulePerm(getUserData().permissions, 'employees', 'farm_transfer', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'farm_transfer', 'transfer') ||
-          rawHasModulePerm(getUserData().permissions, 'dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'duty_status', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'assign_leave', 'assign') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_balances', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'extend') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_closure', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'monthly_off_config', 'manage_monthly_off') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'quota_dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'setup') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'adjust') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'carry_forward', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'carry_forward', 'carry_forward') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'attendance_dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'create') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'finalize') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'export') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'add') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'delete') ||
-          rawHasModulePerm(getUserData().permissions, 'calculators', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'designations', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'designations', 'manage') ||
-          rawHasModulePerm(getUserData().permissions, 'farms', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'backup_restore', 'export')
+          rawHasModulePerm(getUserData().permissions, 'calculators', 'view')
         )
       );
     }
@@ -264,103 +776,16 @@ service cloud.firestore {
         'permissions' in getUserData() &&
         getUserData().permissions is map &&
         (
-          rawHasModulePerm(getUserData().permissions, 'dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'duty_status', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'assign_leave', 'assign') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_balances', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'extend') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_closure', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'quota_dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'setup') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'adjust') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'carry_forward', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'carry_forward', 'carry_forward') ||
+          canReadLeavesPerms(getUserData().permissions) ||
           rawHasSubModulePerm(getUserData().permissions, 'quotas', 'financial_years', 'manage_fy') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'attendance_dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'create') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'finalize') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'export') ||
           rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'add') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'export') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'delete') ||
-          rawHasModulePerm(getUserData().permissions, 'calculators', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'backup_restore', 'export')
+          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'export')
         )
       );
     }
 
     function canReadQuotas() {
-      return isProductionManager() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        'permissions' in getUserData() &&
-        getUserData().permissions is map &&
-        (
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'quota_dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'setup') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'employee_quota_setup', 'adjust') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'carry_forward', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'carry_forward', 'carry_forward') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'financial_years', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'financial_years', 'manage_fy') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'assign_leave', 'assign') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_balances', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'extend') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'duty_status', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_closure', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'monthly_off_config', 'manage_monthly_off') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'attendance_dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'create') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'finalize') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'export') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'farm_transfer', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'farm_transfer', 'transfer') ||
-          rawHasModulePerm(getUserData().permissions, 'leaves', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'leaves', 'assign') ||
-          rawHasModulePerm(getUserData().permissions, 'leaves', 'edit') ||
-          rawHasModulePerm(getUserData().permissions, 'leaves', 'extend') ||
-          rawHasModulePerm(getUserData().permissions, 'leaves', 'close') ||
-          rawHasModulePerm(getUserData().permissions, 'leaves', 'delete') ||
-          rawHasModulePerm(getUserData().permissions, 'quotas', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'quotas', 'setup') ||
-          rawHasModulePerm(getUserData().permissions, 'quotas', 'adjust') ||
-          rawHasModulePerm(getUserData().permissions, 'quotas', 'carry_forward') ||
-          rawHasModulePerm(getUserData().permissions, 'dashboard', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'add') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'export') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'delete') ||
-          rawHasModulePerm(getUserData().permissions, 'calculators', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'backup_restore', 'export')
-        )
-      );
+      return listQuotasGate();
     }
 
     function canReadEncashment() {
@@ -370,48 +795,19 @@ service cloud.firestore {
         'permissions' in getUserData() &&
         getUserData().permissions is map &&
         (
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'add') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'delete') ||
+          canReadEncashmentPerms(getUserData().permissions) ||
           rawHasSubModulePerm(getUserData().permissions, 'leaves', 'assign_leave', 'assign') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_balances', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'active_leaves', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_transactions', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'leave_closure', 'close') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'export') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'delete') ||
-          rawHasModulePerm(getUserData().permissions, 'backup_restore', 'export')
+          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'view')
         )
       );
     }
 
     function canReadAttendance() {
-      return isProductionManager() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        'permissions' in getUserData() &&
-        getUserData().permissions is map &&
-        (
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'attendance_dashboard', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'create') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'finalize') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'delete') ||
-          rawHasSubModulePerm(getUserData().permissions, 'attendance', 'create_view_attendance', 'export') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'delete') ||
-          rawHasModulePerm(getUserData().permissions, 'backup_restore', 'export')
-        )
-      );
+      return listAttendanceGate();
     }
 
     function canReadBalances() {
-      return isProductionManager() ||
-        canReadLeaves() ||
-        canReadQuotas() ||
-        canReadEncashment();
+      return listBalancesGate();
     }
 
     // =========================================================================
@@ -568,34 +964,36 @@ service cloud.firestore {
         hasSubModulePerm('employees', 'directory', 'import') ||
         hasRestorePerm()
       );
-      allow update: if isActiveUser() && (
-        (
-          docFarmId(request.resource.data).lower() == docFarmId(resource.data).lower() &&
-          isAssignedFarm(docFarmId(resource.data)) &&
+      allow update: if writeEmployeeUpdateGate(request.resource.data, resource.data) || (
+        isActiveUser() && (
           (
-            hasSubModulePerm('employees', 'directory', 'edit') ||
-            hasRestorePerm() ||
+            docFarmId(request.resource.data).lower() == docFarmId(resource.data).lower() &&
+            isAssignedFarm(docFarmId(resource.data)) &&
             (
-              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated']) &&
+              hasSubModulePerm('employees', 'directory', 'edit') ||
+              hasRestorePerm() ||
               (
-                hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-                hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-                hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-                hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-                hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-                hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-                hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated']) &&
+                (
+                  hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+                  hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+                  hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+                  hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+                  hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+                  hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+                  hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+                )
               )
             )
-          )
-        ) ||
-        (
-          docFarmId(request.resource.data).lower() != docFarmId(resource.data).lower() &&
-          isAssignedFarm(docFarmId(resource.data)) &&
-          isAssignedFarm(docFarmId(request.resource.data)) &&
+          ) ||
           (
-            hasSubModulePerm('employees', 'farm_transfer', 'transfer') ||
-            hasRestorePerm()
+            docFarmId(request.resource.data).lower() != docFarmId(resource.data).lower() &&
+            isAssignedFarm(docFarmId(resource.data)) &&
+            isAssignedFarm(docFarmId(request.resource.data)) &&
+            (
+              hasSubModulePerm('employees', 'farm_transfer', 'transfer') ||
+              hasRestorePerm()
+            )
           )
         )
       );
@@ -609,25 +1007,28 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadBalances() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadBalances() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listBalancesGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
-      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-        hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-        hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
-        hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-        hasModulePerm('annual_leave_encashment', 'add') ||
-        hasModulePerm('annual_leave_encashment', 'delete') ||
-        hasRestorePerm()
+      allow create, update: if writeLeaveBalancesGate(request.resource.data) || (
+        isActiveUser() && optionalFarmAllowed(request.resource.data) && (
+          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+          hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
+          hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
+          hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
+          hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
+          hasModulePerm('annual_leave_encashment', 'add') ||
+          hasModulePerm('annual_leave_encashment', 'delete') ||
+          hasRestorePerm()
+        )
       );
       allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
@@ -642,13 +1043,16 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadLeaves() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadLeaves() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listLeavesGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-        hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-        hasRestorePerm()
+      allow create: if writeLeaveRecordsCreateGate(request.resource.data) || (
+        isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+          hasRestorePerm()
+        )
       );
       allow update: if isActiveUser() &&
         existingEmpRefFarmAllowed(resource.data) &&
@@ -672,7 +1076,7 @@ service cloud.firestore {
       allow get: if isActiveUser() && (canReadLeaves() || canReadEncashment()) && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && (canReadLeaves() || canReadEncashment());
+      allow list: if listLeavesGate() || listEncashmentGate();
       allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
         hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
         hasRestorePerm()
@@ -689,7 +1093,7 @@ service cloud.firestore {
       allow get: if isActiveUser() && (canReadLeaves() || canReadEncashment()) && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && (canReadLeaves() || canReadEncashment());
+      allow list: if listLeavesGate() || listEncashmentGate();
       allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
         hasSubModulePerm('leaves', 'active_leaves', 'close') ||
         hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
@@ -742,29 +1146,32 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadLeaves() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadLeaves() && (
-        isFarmScoped() ||
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listLeavesGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmScopedOnly() ||
+        isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && (
-        (
-          optionalFarmAllowed(request.resource.data) && (
-            hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-            hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-            hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-            hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-            hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-            hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-            hasRestorePerm()
-          )
-        ) ||
-        (
-          isAssignedFarm(docFarmId(request.resource.data)) &&
-          existingEmpRefFarmAllowed(request.resource.data) &&
-          request.resource.data.get('status', '') == 'Cancelled' && (
-            hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-            hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+      allow create: if writeLeavesTxnCreateGate(request.resource.data) || (
+        isActiveUser() && (
+          (
+            optionalFarmAllowed(request.resource.data) && (
+              hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+              hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
+              hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+              hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+              hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+              hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+              hasRestorePerm()
+            )
+          ) ||
+          (
+            isAssignedFarm(docFarmId(request.resource.data)) &&
+            existingEmpRefFarmAllowed(request.resource.data) &&
+            request.resource.data.get('status', '') == 'Cancelled' && (
+              hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+              hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+            )
           )
         )
       );
@@ -797,29 +1204,32 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadLeaves() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadLeaves() && (
-        isFarmScoped() ||
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listLeavesGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmScopedOnly() ||
+        isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && (
-        (
-          optionalFarmAllowed(request.resource.data) && (
-            hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-            hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-            hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-            hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-            hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-            hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-            hasRestorePerm()
-          )
-        ) ||
-        (
-          isAssignedFarm(docFarmId(request.resource.data)) &&
-          existingEmpRefFarmAllowed(request.resource.data) &&
-          request.resource.data.get('status', '') == 'Cancelled' && (
-            hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-            hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+      allow create: if writeLeavesTxnCreateGate(request.resource.data) || (
+        isActiveUser() && (
+          (
+            optionalFarmAllowed(request.resource.data) && (
+              hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+              hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
+              hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+              hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+              hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+              hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+              hasRestorePerm()
+            )
+          ) ||
+          (
+            isAssignedFarm(docFarmId(request.resource.data)) &&
+            existingEmpRefFarmAllowed(request.resource.data) &&
+            request.resource.data.get('status', '') == 'Cancelled' && (
+              hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+              hasSubModulePerm('leaves', 'leave_transactions', 'delete')
+            )
           )
         )
       );
@@ -853,27 +1263,31 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadQuotas() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadQuotas() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listQuotasGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
-        hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-        hasModulePerm('annual_leave_encashment', 'add') ||
-        hasModulePerm('annual_leave_encashment', 'delete') ||
-        hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-        hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasRestorePerm()
+      allow create: if writeEmployeeQuotasCreateGate(request.resource.data) || (
+        isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
+          hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
+          hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
+          hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
+          hasModulePerm('annual_leave_encashment', 'add') ||
+          hasModulePerm('annual_leave_encashment', 'delete') ||
+          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
+          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
+          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
+          hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
+          hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
+          hasRestorePerm()
+        )
       );
-      allow update: if isActiveUser() &&
+      allow update: if writeEmployeeQuotasUpdateGate(resource.data, request.resource.data) || (
+        isActiveUser() &&
         existingEmpRefFarmAllowed(resource.data) &&
         isAssignedFarm(docFarmId(request.resource.data)) && (
           hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
@@ -890,7 +1304,8 @@ service cloud.firestore {
           hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
           hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
           hasRestorePerm()
-        );
+        )
+      );
       allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
         hasSubModulePerm('employees', 'directory', 'delete')
@@ -902,9 +1317,10 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadQuotas() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadQuotas() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listQuotasGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
       allow create: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
         hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
@@ -922,9 +1338,10 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadQuotas() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadQuotas() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listQuotasGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
       allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
         hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
@@ -941,9 +1358,10 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadQuotas() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadQuotas() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listQuotasGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
       allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
@@ -967,9 +1385,10 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadQuotas() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadQuotas() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listQuotasGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
       allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
@@ -994,9 +1413,10 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadAttendance() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadAttendance() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listAttendanceGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
       allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasSubModulePerm('attendance', 'create_view_attendance', 'create') ||
@@ -1020,9 +1440,10 @@ service cloud.firestore {
       allow get: if isActiveUser() && (canReadLeaves() || canReadQuotas()) && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && (canReadLeaves() || canReadQuotas()) && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listForfeituresGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
       allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
         hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
@@ -1048,9 +1469,10 @@ service cloud.firestore {
       allow get: if isActiveUser() && canReadEncashment() && (
         resource == null || existingEmpRefFarmAllowed(resource.data)
       );
-      allow list: if isActiveUser() && canReadEncashment() && (
-        isFarmIdScoped() ||
-        ('employeeId' in resource.data && resource.data.employeeId is string && resource.data.employeeId != '')
+      allow list: if listEncashmentGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
       allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
         hasModulePerm('annual_leave_encashment', 'add') ||

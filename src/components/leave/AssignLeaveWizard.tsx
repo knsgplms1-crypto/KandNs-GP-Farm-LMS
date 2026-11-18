@@ -775,9 +775,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
     if (emp) {
       const setupDocId = `${emp.employeeId}_${targetFYId}`;
-      const handleDependencyError = (colName: string, err: any, isCritical: boolean) => {
+      const handleDependencyError = (
+        colName: string,
+        err: any,
+        isCritical: boolean,
+        opType: OperationType = OperationType.LIST
+      ) => {
         if (isCancelled) return;
-        logFirestoreError(err, OperationType.GET, `${colName}/${emp.employeeId}`, auth.currentUser);
+        logFirestoreError(err, opType, `${colName}/${emp.employeeId}`, auth.currentUser);
         if (isCritical) {
           setStepError(
             `Unable to load required ${colName} data (${err?.code || 'error'}: ${err?.message || 'Permission or network failure'}). Leave balance calculation cannot proceed safely.`
@@ -785,12 +790,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         }
       };
 
-      // 1. Fetch EmployeeQuotaSetup for the target FY
-      getDoc(doc(db, 'EmployeeQuotaSetups', setupDocId))
+      // 1. Fetch EmployeeQuotaSetup for the target FY (list query by employeeId handles transferred/non-canonical docIds safely)
+      getDocs(query(collection(db, 'EmployeeQuotaSetups'), where('employeeId', '==', emp.employeeId)))
         .then((snap) => {
           if (isCancelled) return;
-          if (snap.exists()) {
-            setEmployeeQuotaSetup(snap.data() as EmployeeQuotaSetup);
+          const matchingDoc =
+            snap.docs.find((d) => d.id === setupDocId) ||
+            snap.docs.find((d) => d.data()?.financialYearId === targetFYId);
+          if (matchingDoc) {
+            setEmployeeQuotaSetup(matchingDoc.data() as EmployeeQuotaSetup);
           } else {
             setEmployeeQuotaSetup(null);
           }
@@ -800,7 +808,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           if (isCancelled) return;
           setEmployeeQuotaSetup(null);
           setQuotaSetupChecked(true);
-          handleDependencyError('EmployeeQuotaSetups', err, true);
+          handleDependencyError('EmployeeQuotaSetups', err, true, OperationType.LIST);
         });
 
       // 2. Fetch EmployeeQuotas for the target FY
@@ -822,7 +830,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch((err) => {
           if (!isCancelled) setEmployeeFYQuotas({});
-          handleDependencyError('EmployeeQuotas', err, true);
+          handleDependencyError('EmployeeQuotas', err, true, OperationType.LIST);
         });
 
       // 2b. Fetch CarryForwardRecords for this employee
@@ -846,7 +854,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch((err) => {
           if (!isCancelled) setEmployeeCarryForwardRecords([]);
-          handleDependencyError('CarryForwardRecords', err, true);
+          handleDependencyError('CarryForwardRecords', err, true, OperationType.LIST);
         });
 
       // 3. Fallback / supplementary LeaveBalances
@@ -862,7 +870,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch((err) => {
           if (!isCancelled) setEmployeeBalances({});
-          handleDependencyError('LeaveBalances', err, false);
+          handleDependencyError('LeaveBalances', err, false, OperationType.LIST);
         });
 
       getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', emp.employeeId)))
@@ -871,7 +879,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch((err) => {
           if (!isCancelled) setEmployeeExtensions([]);
-          handleDependencyError('LeaveExtensions', err, true);
+          handleDependencyError('LeaveExtensions', err, true, OperationType.LIST);
         });
 
       getDocs(query(collection(db, 'LeaveClosures'), where('employeeId', '==', emp.employeeId)))
@@ -880,7 +888,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch((err) => {
           if (!isCancelled) setEmployeeClosures([]);
-          handleDependencyError('LeaveClosures', err, true);
+          handleDependencyError('LeaveClosures', err, true, OperationType.LIST);
         });
 
       // 4. Authoritative LeaveForfeitures for this employee (optional)
@@ -897,7 +905,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch((err) => {
           if (!isCancelled) setEmployeeForfeitures({});
-          handleDependencyError('LeaveForfeitures', err, false);
+          handleDependencyError('LeaveForfeitures', err, false, OperationType.LIST);
         });
 
       // 4b. Authoritative LeaveEncashments for this employee (mandatory for accurate AL balance)
@@ -919,7 +927,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         })
         .catch((err) => {
           if (!isCancelled) setEmployeeEncashments({});
-          handleDependencyError('LeaveEncashments', err, true);
+          handleDependencyError('LeaveEncashments', err, true, OperationType.LIST);
         });
 
       // 5. Authoritative completed / historical leave transactions (optional fallback ledger)
@@ -936,13 +944,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               })
               .catch((err) => {
                 if (!isCancelled) setEmployeeTransactions([]);
-                handleDependencyError('LeaveTransactions', err, false);
+                handleDependencyError('LeaveTransactions', err, false, OperationType.LIST);
               });
           }
         })
         .catch((err) => {
           if (!isCancelled) setEmployeeTransactions([]);
-          handleDependencyError('LeavesTransactions', err, false);
+          handleDependencyError('LeavesTransactions', err, false, OperationType.LIST);
         });
     }
 

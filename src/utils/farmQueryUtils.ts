@@ -150,13 +150,15 @@ export async function queryByActiveFarmScope<T = DocumentData>(
     ];
   } else {
     const chunks: string[][] = [];
-    for (let i = 0; i < tokens.length; i += 30) {
-      chunks.push(tokens.slice(i, i + 30));
+    for (let i = 0; i < tokens.length; i += 5) {
+      chunks.push(tokens.slice(i, i + 5));
     }
 
     snapshots = await Promise.all(
       chunks.map((chunk) =>
-        getDocs(query(collection(db, collectionName), where(farmField, 'in', chunk)))
+        chunk.length === 1
+          ? getDocs(query(collection(db, collectionName), where(farmField, '==', chunk[0])))
+          : getDocs(query(collection(db, collectionName), where(farmField, 'in', chunk)))
       )
     );
   }
@@ -219,13 +221,15 @@ export async function queryByFarmScopeWithTransfers<T = DocumentData>(
 
   const empIdArray = Array.from(empIds);
   const chunks: string[][] = [];
-  for (let i = 0; i < empIdArray.length; i += 30) {
-    chunks.push(empIdArray.slice(i, i + 30));
+  for (let i = 0; i < empIdArray.length; i += 5) {
+    chunks.push(empIdArray.slice(i, i + 5));
   }
 
   const empSnaps = await Promise.all(
     chunks.map((chunk) =>
-      getDocs(query(collection(db, collectionName), where('employeeId', 'in', chunk)))
+      chunk.length === 1
+        ? getDocs(query(collection(db, collectionName), where('employeeId', '==', chunk[0])))
+        : getDocs(query(collection(db, collectionName), where('employeeId', 'in', chunk)))
     )
   );
 

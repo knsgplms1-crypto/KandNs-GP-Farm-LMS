@@ -5,6 +5,8 @@ import {
   getDoc,
   doc,
   writeBatch,
+  query,
+  where,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
@@ -303,19 +305,33 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
     const quotaDocId = `${selectedEmp.employeeId}_${wizardFY}_${alLeaveTypeId}`;
 
     Promise.all([
-      getDoc(doc(db, 'EmployeeQuotaSetups', setupDocId)).catch(() => null),
-      getDoc(doc(db, 'EmployeeQuotas', quotaDocId)).catch(() => null),
+      getDocs(query(collection(db, 'EmployeeQuotaSetups'), where('employeeId', '==', selectedEmp.employeeId))).catch(() => null),
+      getDocs(
+        query(
+          collection(db, 'EmployeeQuotas'),
+          where('employeeId', '==', selectedEmp.employeeId),
+          where('financialYearId', '==', wizardFY)
+        )
+      ).catch(() => null),
     ])
       .then(([setupSnap, quotaSnap]) => {
         if (isCancelled) return;
-        if (setupSnap && setupSnap.exists()) {
-          setSelectedEmpQuotaSetup(setupSnap.data() as EmployeeQuotaSetup);
+        const matchingSetup = setupSnap
+          ? setupSnap.docs.find((d) => d.id === setupDocId) ||
+            setupSnap.docs.find((d) => (d.data() as EmployeeQuotaSetup)?.financialYearId === wizardFY)
+          : undefined;
+        if (matchingSetup) {
+          setSelectedEmpQuotaSetup(matchingSetup.data() as EmployeeQuotaSetup);
         } else {
           setSelectedEmpQuotaSetup(null);
         }
 
-        if (quotaSnap && quotaSnap.exists()) {
-          setSelectedEmpALQuota(quotaSnap.data() as EmployeeQuota);
+        const matchingQuota = quotaSnap
+          ? quotaSnap.docs.find((d) => d.id === quotaDocId) ||
+            quotaSnap.docs.find((d) => (d.data() as EmployeeQuota)?.leaveTypeId === alLeaveTypeId)
+          : undefined;
+        if (matchingQuota) {
+          setSelectedEmpALQuota(matchingQuota.data() as EmployeeQuota);
         } else {
           setSelectedEmpALQuota(null);
         }

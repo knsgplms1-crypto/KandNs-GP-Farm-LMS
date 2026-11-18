@@ -140,7 +140,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         getDocs(query(collection(db, 'EmployeeQuotas'), where('employeeId', '==', record.employeeId), where('financialYearId', '==', fyId))),
         getDocs(query(collection(db, 'LeaveBalances'), where('employeeId', '==', record.employeeId))),
         getDocs(query(collection(db, 'CarryForwardRecords'), where('employeeId', '==', record.employeeId))),
-        getDoc(doc(db, 'EmployeeQuotaSetups', `${record.employeeId}_${fyId}`)),
+        getDocs(query(collection(db, 'EmployeeQuotaSetups'), where('employeeId', '==', record.employeeId))),
         getDoc(doc(db, 'Employees', empDocId)),
         getDocs(collection(db, 'GazettedHolidayEvents')),
         getDoc(txnRef),
@@ -183,7 +183,10 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       const employeeBalances = balSnap.docs.map((d) => d.data() as LeaveBalance);
       const holidayEvents = holidaySnap.docs.map((d) => d.data()) as any;
       const employeeCFRecords = cfSnap.docs.map((d) => d.data() as CarryForwardRecord);
-      const employeeQuotaSetup = setupSnap.exists() ? (setupSnap.data() as EmployeeQuotaSetup) : null;
+      const matchingSetupDoc =
+        setupSnap.docs.find((d) => d.id === `${record.employeeId}_${fyId}`) ||
+        setupSnap.docs.find((d) => d.data()?.financialYearId === fyId);
+      const employeeQuotaSetup = matchingSetupDoc ? (matchingSetupDoc.data() as EmployeeQuotaSetup) : null;
       const empData = empSnap.exists() ? (empSnap.data() as Employee) : undefined;
 
       // 2. Central authoritative balance and quota dynamic sync

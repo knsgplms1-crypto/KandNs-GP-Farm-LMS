@@ -137,16 +137,24 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
       const needsLeaveTypes = needsLeaves || canManageIslamic || canManageMonthlyOff;
 
+      const tagErr = (col: string) => (err: any) => {
+        const tagged = new Error(`[${col}] ${err?.message || err}`);
+        (tagged as any).code = err?.code;
+        throw tagged;
+      };
+
       const [fSnap, ltSnap, rawEmps] = await Promise.all([
-        getDocs(collection(db, 'Farms')),
-        needsLeaveTypes ? getDocs(collection(db, 'LeaveTypes')) : Promise.resolve({ docs: [] } as any),
+        getDocs(collection(db, 'Farms')).catch(tagErr('Farms')),
+        needsLeaveTypes
+          ? getDocs(collection(db, 'LeaveTypes')).catch(tagErr('LeaveTypes'))
+          : Promise.resolve({ docs: [] } as any),
         needsEmployees
-          ? queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId)
+          ? queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId).catch(tagErr('Employees'))
           : Promise.resolve([] as Employee[]),
       ]);
 
       // 1. Farms (scoped to user's accessible farms + active farm selection)
-      const allFarmsList = fSnap.docs.map((d) => d.data() as Farm);
+      const allFarmsList = fSnap.docs.map((d: any) => d.data() as Farm);
       const accessibleFarms = getAccessibleFarms(userProfile, allFarmsList);
       setFarms(filterByActiveFarmScope(accessibleFarms, userProfile, selectedFarmId, (f) => f.farmId));
 
@@ -211,9 +219,9 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
 
       // 4. Leave Records (farm-scoped + historical records of transferred employees currently on active farm)
       const [rawRecs, extSnap, clsSnap] = await Promise.all([
-        queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList),
-        getDocs(collection(db, 'LeaveExtensions')),
-        getDocs(collection(db, 'LeaveClosures')),
+        queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList).catch(tagErr('LeaveRecords')),
+        getDocs(collection(db, 'LeaveExtensions')).catch(tagErr('LeaveExtensions')),
+        getDocs(collection(db, 'LeaveClosures')).catch(tagErr('LeaveClosures')),
       ]);
 
       const recList = rawRecs.filter((r) => {
