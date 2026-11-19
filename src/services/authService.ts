@@ -121,7 +121,7 @@ export async function resolveAuthEmailFromIdentifier(identifier: string): Promis
     }
   }
 
-  // Targeted case-insensitive variant check (never scans full Users directory)
+  // Targeted case-insensitive variant checks (never scans full Users directory)
   const lowerClean = clean.toLowerCase();
   if (lowerClean !== clean) {
     const qLower = query(usersRef, where('loginId', '==', lowerClean), limit(1));
@@ -134,12 +134,25 @@ export async function resolveAuthEmailFromIdentifier(identifier: string): Promis
     }
   }
 
+  const upperClean = clean.toUpperCase();
+  if (upperClean !== clean && upperClean !== lowerClean) {
+    const qUpper = query(usersRef, where('loginId', '==', upperClean), limit(1));
+    const snapUpper = await getDocs(qUpper);
+    if (!snapUpper.empty) {
+      const data = snapUpper.docs[0].data();
+      if (data && data.email) {
+        return String(data.email).trim().toLowerCase();
+      }
+    }
+  }
+
   throw new Error(`The Login ID "${clean}" does not exist in the system.`);
 }
 
 /**
  * Centralized Sign In Handler.
- * Supports both Login ID and Auth Email. Enforces account status verification.
+ * Supports both Login ID and Auth Email for Production Manager and General User accounts.
+ * Enforces role and account status verification.
  */
 export async function signInWithLoginIdOrEmail(identifier: string, password: string) {
   const authEmail = await resolveAuthEmailFromIdentifier(identifier);
@@ -147,12 +160,24 @@ export async function signInWithLoginIdOrEmail(identifier: string, password: str
   const userCredential = await signInWithEmailAndPassword(auth, authEmail, password);
   const user = userCredential.user;
 
-  // Verify account status in Firestore Users collection
+  // Verify account status and system role in Firestore Users collection
   const userDocRef = doc(db, 'Users', user.uid);
   const userDoc = await getDoc(userDocRef);
 
   if (userDoc.exists()) {
     const profile = userDoc.data() as UserProfile;
+    const normalizedRole = String(profile.role || '').trim().toLowerCase();
+    const isBootstrapPm = user.email?.toLowerCase() === 'knsgplms1@gmail.com';
+    const isPm = profile.role === 'Production Manager' || normalizedRole === 'production manager' || isBootstrapPm;
+    const isGeneral = profile.role === 'General User' || normalizedRole === 'general user';
+
+    if (!isPm && !isGeneral) {
+      await firebaseSignOut(auth);
+      throw new Error(
+        'Access Denied: Your account does not hold an authorized system role. Please contact your system administrator.'
+      );
+    }
+
     const status = profile.accountStatus || profile.status || 'Active';
     if (status === 'Inactive') {
       await firebaseSignOut(auth);

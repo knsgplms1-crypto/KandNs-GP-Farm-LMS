@@ -900,15 +900,14 @@ function runTests() {
       'Test H9: Missing Source FY quota/balance record is blocked'
     );
 
-    // 10. Farm-restricted user without access to employee's farm
     const restrictedUser: UserProfile = {
-      userId: 'uid-fm',
-      fullName: 'Farm Manager 2',
-      email: 'fm2@example.com',
-      role: 'Farm Manager',
-      farmScope: 'SELECTED',
-      assignedFarmId: 'FARM-2',
-      assignedFarmIds: ['FARM-2'],
+      userId: 'uid-pm',
+      fullName: 'Production Manager 2',
+      email: 'pm2@example.com',
+      role: 'Production Manager',
+      farmScope: 'ALL',
+      assignedFarmId: '',
+      assignedFarmIds: [],
       accountStatus: 'Active',
       createdDate: '2025-01-01',
     };

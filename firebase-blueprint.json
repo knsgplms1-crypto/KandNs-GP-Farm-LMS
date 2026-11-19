@@ -78,6 +78,7 @@
         "leaveId": { "type": "string" },
         "employeeId": { "type": "string" },
         "employeeName": { "type": "string" },
+        "farmId": { "type": "string" },
         "extensionStartDate": { "type": "string" },
         "extensionLeaveTypes": { "type": "array" },
         "extensionDays": { "type": "number" },
@@ -98,6 +99,7 @@
         "returnId": { "type": "string" },
         "leaveId": { "type": "string" },
         "employeeId": { "type": "string" },
+        "farmId": { "type": "string" },
         "leaveStartDate": { "type": "string" },
         "expectedReturnDate": { "type": "string" },
         "actualReturnDate": { "type": "string" },
@@ -202,7 +204,7 @@
     },
     "Users": {
       "title": "User",
-      "description": "System authorized users, roles, multi-farm scopes, and v2 permission matrices",
+      "description": "System authorized users, roles, multi-farm scopes, and v2/v3 permission matrices",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -211,7 +213,7 @@
         "loginId": { "type": "string" },
         "recoveryEmail": { "type": "string" },
         "designation": { "type": "string" },
-        "role": { "type": "string", "enum": ["Production Manager", "Administrator", "Farm Manager", "Office Clerk"] },
+        "role": { "type": "string", "enum": ["Production Manager", "General User"] },
         "farmScope": { "type": "string", "enum": ["ALL", "SELECTED"] },
         "assignedFarmId": { "type": "string" },
         "assignedFarmIds": { "type": "array" },

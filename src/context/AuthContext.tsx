@@ -28,7 +28,9 @@ import {
   hasPermission,
   getAccessibleFarms,
   normalizeSelectedFarmId,
+  isExplicitAllFarmsToken,
 } from '../utils/permissionUtils';
+import { resolveCanonicalFarmId, resolveCanonicalFarmList } from '../utils/farmQueryUtils';
 
 import { isSystemInitialized } from '../services/authService';
 
@@ -74,6 +76,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const allFarmsCacheRef = useRef<Farm[]>([]);
   const lastAuthSignatureRef = useRef<string>('');
   const selectedFarmIdRef = useRef<string>('');
+  const prevScopeSignatureRef = useRef<{ uid: string; hasAll: boolean; assignedKey: string } | null>(null);
 
   const clearProfileListener = () => {
     if (profileUnsubscribeRef.current) {
@@ -259,10 +262,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const profile = { ...rawProfile } as any;
     const userEmail = (auth.currentUser?.email || profile.email || '').trim().toLowerCase();
 
+    const normalizedRole = String(profile.role || '').trim().toLowerCase();
     const isPmAccount =
       profile.role === 'Production Manager' ||
-      String(profile.role || '').toLowerCase().trim() === 'production manager' ||
+      normalizedRole === 'production manager' ||
       profile.createdBy === 'First Admin Self-Registration' ||
+      profile.createdBy === 'Bootstrap Admin Self-Registration' ||
       (!profile.role && (
         profile.designation === 'Production Manager' ||
         String(profile.designation || '').toLowerCase().trim() === 'production manager' ||
@@ -282,6 +287,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ...profile,
           role: 'Production Manager',
           designation: 'Production Manager',
+          farmScope: 'ALL',
+          assignedFarmId: '',
+          assignedFarmIds: [],
+          farmId: '',
+          farmName: 'Company-wide (All Farms)',
           accountStatus: profile.accountStatus || profile.status || 'Active',
           status: profile.status || profile.accountStatus || 'Active',
           lastUpdated: new Date().toISOString(),
@@ -291,98 +301,131 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    const normalizedAssignedFarmIds = getUserAssignedFarmIds(profile);
-    profile.assignedFarmIds = normalizedAssignedFarmIds;
-    if (profile.role !== 'Production Manager' && profile.role !== 'Administrator') {
-      profile.farmScope = 'SELECTED';
-      if (!profile.assignedFarmId && normalizedAssignedFarmIds.length > 0) {
-        profile.assignedFarmId = normalizedAssignedFarmIds[0];
-        profile.farmId = normalizedAssignedFarmIds[0];
+    const isGeneralAccount =
+      !isPmAccount &&
+      (profile.role === 'General User' || normalizedRole === 'general user');
+
+    if (!isPmAccount && !isGeneralAccount) {
+      setUserProfile(null);
+      setAssignedFarm(null);
+      setAccessibleFarms([]);
+      setSelectedFarmIdState('');
+      selectedFarmIdRef.current = '';
+      prevScopeSignatureRef.current = null;
+      allFarmsCacheRef.current = [];
+      setAuthError('Unauthorized: Your account does not have an authorized system role. Please contact your system administrator.');
+      try {
+        await firebaseSignOut(auth);
+      } catch {
+        // ignore signout notice
       }
+      return;
     }
 
     const userStatus = profile.accountStatus || profile.status || 'Active';
-    const userRole = (profile.role || 'Office Clerk') as SystemRole;
-
     if (userStatus === 'Inactive') {
       setUserProfile(null);
       setAssignedFarm(null);
       setAccessibleFarms([]);
       setSelectedFarmIdState('');
       selectedFarmIdRef.current = '';
+      prevScopeSignatureRef.current = null;
+      allFarmsCacheRef.current = [];
       setAuthError('Your account is Inactive. Please contact the Production Manager.');
+      try {
+        await firebaseSignOut(auth);
+      } catch {
+        // ignore signout notice
+      }
       return;
     }
 
-    // Load Farms metadata accessible to this user
-    let loadedFarms: Farm[] = [];
+    // Load Farms metadata (Production Managers see all; General Users are filtered strictly to assignedFarmIds)
+    let allFarms: Farm[] = [];
     try {
-      if (hasAllFarmsAccess(profile) || normalizedAssignedFarmIds.length > 0) {
-        const farmsSnap = await getDocs(collection(db, 'Farms'));
-        const allFarms = farmsSnap.docs.map((d) => {
-          const fd = d.data() as Farm;
-          return { ...fd, farmId: fd.farmId || d.id };
-        });
-        if (hasAllFarmsAccess(profile)) {
-          loadedFarms = allFarms;
-        } else {
-          loadedFarms = normalizedAssignedFarmIds.map((fId) => {
-            const matched = allFarms.find((af) => af.farmId.toLowerCase() === fId.toLowerCase());
-            if (matched) return matched;
-            return {
-              farmId: fId,
-              farmName: fId,
-              farmLocation: '',
-              farmStatus: 'Active' as const,
-              createdBy: '',
-              createdDate: '',
-            };
-          });
-        }
-      }
+      const farmsSnap = await getDocs(collection(db, 'Farms'));
+      allFarms = farmsSnap.docs.map((d) => {
+        const fd = d.data() as Farm;
+        return { ...fd, farmId: fd.farmId || d.id };
+      });
     } catch (farmErr) {
       console.warn('[AUTH DEBUG] Notice loading accessible farms:', farmErr);
     }
 
-    allFarmsCacheRef.current = loadedFarms;
-    const scopedFarms = getAccessibleFarms(profile, loadedFarms);
-    setAccessibleFarms(scopedFarms);
+    if (isPmAccount) {
+      profile.role = 'Production Manager';
+      profile.farmScope = 'ALL';
+      profile.assignedFarmId = '';
+      profile.assignedFarmIds = [];
+      profile.farmId = '';
+      profile.farmName = 'Company-wide (All Farms)';
+      allFarmsCacheRef.current = allFarms;
+      setAccessibleFarms(allFarms);
+    } else {
+      profile.role = 'General User';
+      profile.designation = profile.designation || 'General User';
+      profile.farmScope = 'SELECTED';
 
-    // Restore or compute valid active farm selection
-    let savedCandidate = selectedFarmIdRef.current;
-    if (!savedCandidate) {
+      const rawAssigned = getUserAssignedFarmIds(profile);
+      const canonicalAssigned = resolveCanonicalFarmList(rawAssigned, allFarms);
+      profile.assignedFarmIds = canonicalAssigned;
+      profile.assignedFarmId = canonicalAssigned[0] || '';
+      profile.farmId = canonicalAssigned[0] || '';
+      profile.farmName = canonicalAssigned.join(', ');
+
+      const userFarms = getAccessibleFarms(profile, allFarms);
+      allFarmsCacheRef.current = userFarms;
+      setAccessibleFarms(userFarms);
+    }
+
+    const nextAssignedKey = isPmAccount
+      ? 'all'
+      : (profile.assignedFarmIds || []).map((id: string) => id.toLowerCase()).sort().join(',');
+
+    const prevScope = prevScopeSignatureRef.current;
+    const scopeChanged = Boolean(
+      prevScope && (prevScope.uid !== uid || prevScope.hasAll !== isPmAccount || prevScope.assignedKey !== nextAssignedKey)
+    );
+
+    // Active farm selection in header dropdown
+    let savedCandidate = scopeChanged ? '' : selectedFarmIdRef.current;
+    if (!savedCandidate && !scopeChanged) {
       try {
         savedCandidate = window.sessionStorage.getItem(getSessionFarmKey(uid)) || '';
       } catch {
         savedCandidate = '';
       }
     }
-    if (!savedCandidate && !hasAllFarmsAccess(profile) && normalizedAssignedFarmIds.length > 1) {
-      savedCandidate = 'ALL_ASSIGNED';
+
+    if (savedCandidate && !isExplicitAllFarmsToken(savedCandidate) && savedCandidate.toUpperCase() !== 'ALL_ASSIGNED') {
+      savedCandidate = resolveCanonicalFarmId(savedCandidate, isPmAccount ? allFarms : allFarmsCacheRef.current);
     }
+
     const nextSelectedFarmId = normalizeSelectedFarmId(profile, savedCandidate);
     selectedFarmIdRef.current = nextSelectedFarmId;
     setSelectedFarmIdState(nextSelectedFarmId);
+    prevScopeSignatureRef.current = {
+      uid,
+      hasAll: isPmAccount,
+      assignedKey: nextAssignedKey,
+    };
 
-    // Resolve active/primary assignedFarm metadata
+    const scopedFarmsPool = allFarmsCacheRef.current;
     if (nextSelectedFarmId && nextSelectedFarmId !== 'ALL' && nextSelectedFarmId !== 'ALL_ASSIGNED') {
-      const matched = scopedFarms.find((f) => f.farmId.toLowerCase() === nextSelectedFarmId.toLowerCase()) || null;
+      const matched = scopedFarmsPool.find((f) => f.farmId.toLowerCase() === nextSelectedFarmId.toLowerCase()) || null;
       setAssignedFarm(matched);
-    } else if (!hasAllFarmsAccess(profile) && normalizedAssignedFarmIds.length > 0) {
-      const matched = scopedFarms.find((f) => f.farmId.toLowerCase() === normalizedAssignedFarmIds[0].toLowerCase()) || null;
-      setAssignedFarm(matched);
+    } else if (!isPmAccount && scopedFarmsPool.length === 1) {
+      setAssignedFarm(scopedFarmsPool[0]);
     } else {
       setAssignedFarm(null);
     }
 
     const nextSig = JSON.stringify({
-      role: userRole,
+      role: profile.role,
       status: userStatus,
-      farmScope: profile.farmScope,
-      assignedFarmIds: normalizedAssignedFarmIds,
-      permissions: profile.permissions,
-      permissionVersion: profile.permissionVersion,
       selectedFarmId: nextSelectedFarmId,
+      assignedKey: nextAssignedKey,
+      permissions: profile.permissions || null,
     });
 
     setUserProfile(profile);
@@ -405,7 +448,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!userDoc.exists() && auth.currentUser?.email) {
         const userEmail = auth.currentUser.email.trim().toLowerCase();
 
-        let reconcileUnavailable = false;
         try {
           const idToken = await auth.currentUser.getIdToken();
           const res = await fetch('/api/admin/reconcile-self', {
@@ -414,11 +456,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
           if (res.ok) {
             userDoc = await getDoc(userDocRef);
-          } else if (res.status === 503) {
-            const errBody = await res.json().catch(() => ({}));
-            if (errBody?.code === 'ADMIN_CREDENTIALS_REQUIRED' || String(errBody?.error || '').includes('Admin SDK')) {
-              reconcileUnavailable = true;
-            }
           }
         } catch {
           // Server endpoint unavailable; evaluate safe client fallback below
@@ -446,6 +483,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 String(oldData.designation || '').toLowerCase().trim() === 'production manager' ||
                 ['knsgplms1@gmail.com', 'sajjadahmad@lms.com'].includes(userEmail)
               ));
+
+            const isGeneralRole =
+              !isPmRole &&
+              (oldData.role === 'General User' ||
+                String(oldData.role || '').toLowerCase().trim() === 'general user');
 
             if (isPmRole) {
               const migratedProfile = {
@@ -480,15 +522,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 }
               }
               userDoc = await getDoc(userDocRef);
+            } else if (isGeneralRole) {
+              // Preserve legacy General User authorization record cleanly without altering permissions or farms
+              const legacyAssigned = getUserAssignedFarmIds(oldData as UserProfile);
+              const migratedProfile = {
+                ...oldData,
+                userId: uid,
+                uid: uid,
+                role: 'General User',
+                farmScope: 'SELECTED',
+                assignedFarmIds: legacyAssigned,
+                assignedFarmId: legacyAssigned[0] || '',
+                farmId: legacyAssigned[0] || '',
+                lastUpdated: new Date().toISOString(),
+              };
+              await applyLoadedUserProfile(migratedProfile, uid);
+              return;
             } else {
               setUserProfile(null);
               setAssignedFarm(null);
               setAccessibleFarms([]);
-              setAuthError(
-                reconcileUnavailable
-                  ? `Your profile exists under legacy document ID "${oldId}". Automatic server reconciliation is unavailable because Firebase Admin SDK credentials are not configured on the backend; please ask your Production Manager to reconcile your account in User Management.`
-                  : `Your profile exists under legacy document ID "${oldId}" and must be reconciled by a Production Manager before access is granted.`
-              );
+              setAuthError('Unauthorized: Your account role is invalid or unrecognized. Please contact your system administrator.');
+              try {
+                await firebaseSignOut(auth);
+              } catch {
+                // ignore
+              }
               return;
             }
           } else {
@@ -556,8 +615,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAssignedFarm(null);
         setAccessibleFarms([]);
         setAuthError(
-          'Your account is authenticated, but your application profile could not be found. Please contact the Production Manager.'
+          'Your account is authenticated, but no authorized application profile exists for it. Please contact the Production Manager.'
         );
+        try {
+          await firebaseSignOut(auth);
+        } catch {
+          // ignore
+        }
         return;
       }
 
@@ -612,6 +676,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         clearProfileListener();
         lastAuthSignatureRef.current = '';
         selectedFarmIdRef.current = '';
+        prevScopeSignatureRef.current = null;
+        allFarmsCacheRef.current = [];
         setUserProfile(null);
         setAssignedFarm(null);
         setAccessibleFarms([]);
@@ -632,6 +698,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearProfileListener();
     lastAuthSignatureRef.current = '';
     selectedFarmIdRef.current = '';
+    prevScopeSignatureRef.current = null;
+    allFarmsCacheRef.current = [];
     try {
       await firebaseSignOut(auth);
     } catch (e) {

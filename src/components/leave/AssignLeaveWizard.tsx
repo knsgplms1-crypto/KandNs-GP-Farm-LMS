@@ -1782,8 +1782,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     for (let offset = 1; offset <= 25; offset++) {
       const candidate = `${prefix}${String(maxSeq + offset).padStart(6, '0')}`;
       try {
-        const snap = await getDoc(doc(db, 'LeaveRecords', candidate));
-        if (!snap.exists()) {
+        const [recSnap, txnSnap] = await Promise.all([
+          getDoc(doc(db, 'LeaveRecords', candidate)),
+          getDoc(doc(db, 'LeavesTransactions', candidate)),
+        ]);
+        if (!recSnap.exists() && !txnSnap.exists()) {
           return candidate;
         }
       } catch {
@@ -1791,7 +1794,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       }
     }
 
-    return `${prefix}${Date.now().toString().slice(-6)}`;
+    const uniqSuffix = `${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
+    return `${prefix}${uniqSuffix}`;
   };
 
   // Authoritative Leave Pass allocations calculated directly from the NEW Architecture:
@@ -3551,7 +3555,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const targetEmpFarm = resolveCanonicalFarmId(
         selectedEmployee.farm ||
           selectedEmployee.farmId ||
-          (userFarmId && userFarmId !== 'ALL' ? userFarmId : '') ||
+          (userFarmId && userFarmId !== 'ALL' && userFarmId !== 'ALL_ASSIGNED' ? userFarmId : '') ||
           '',
         farms
       );

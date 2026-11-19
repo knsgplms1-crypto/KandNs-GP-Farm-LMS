@@ -133,7 +133,9 @@ const MainApp: React.FC = () => {
           await ensureCurrentHijriYearEventsInitialized({
             existingEvents,
             leaveTypes,
-            isProductionManager: true,
+            isProductionManager:
+              userProfile.role === 'Production Manager' ||
+              hasPermission(userProfile, 'leaves', 'manage_islamic_holidays'),
             userFullName: userProfile.fullName,
           });
         } catch (err) {

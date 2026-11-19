@@ -173,21 +173,19 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         farmsSnap,
         ltSnap,
         fySnap,
-        extSnap,
-        closureSnap,
       ] = await Promise.all([
         queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
         getDocs(collection(db, 'Farms')),
         getDocs(collection(db, 'LeaveTypes')),
         getDocs(collection(db, 'FinancialYears')),
-        getDocs(collection(db, 'LeaveExtensions')),
-        getDocs(collection(db, 'LeaveClosures')),
       ]);
 
-      const [rawEncashments, loadedQuotas, loadedRecords] = await Promise.all([
+      const [rawEncashments, loadedQuotas, loadedRecords, rawExtensions, rawClosures] = await Promise.all([
         queryByFarmScopeWithTransfers<AnnualLeaveEncashmentRecord>('LeaveEncashments', 'farmId', userProfile, selectedFarmId, loadedEmployees),
         queryByFarmScopeWithTransfers<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId, loadedEmployees),
         queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, loadedEmployees),
+        queryByFarmScopeWithTransfers<LeaveExtension>('LeaveExtensions', 'farmId', userProfile, selectedFarmId, loadedEmployees),
+        queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures', 'farmId', userProfile, selectedFarmId, loadedEmployees),
       ]);
 
       const loadedFarms = farmsSnap.docs.map((d) => d.data() as Farm);
@@ -200,12 +198,16 @@ export const AnnualLeaveEncashmentModule: React.FC = () => {
         }))
         .filter((r) => r.status !== 'Cancelled');
       const scopedEmpIds = new Set(loadedEmployees.map((e) => e.employeeId));
-      const loadedExtensions = extSnap.docs
-        .map((d) => d.data() as LeaveExtension)
-        .filter((ext) => !ext.farmId ? scopedEmpIds.has(ext.employeeId) : (scopedEmpIds.has(ext.employeeId) || isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId)));
-      const loadedClosures = closureSnap.docs
-        .map((d) => d.data() as LeaveClosure)
-        .filter((cls) => !cls.farmId ? scopedEmpIds.has(cls.employeeId) : (scopedEmpIds.has(cls.employeeId) || isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId)));
+      const loadedExtensions = rawExtensions.filter((ext) =>
+        !ext.farmId
+          ? scopedEmpIds.has(ext.employeeId)
+          : scopedEmpIds.has(ext.employeeId) || isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId)
+      );
+      const loadedClosures = rawClosures.filter((cls) =>
+        !cls.farmId
+          ? scopedEmpIds.has(cls.employeeId)
+          : scopedEmpIds.has(cls.employeeId) || isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId)
+      );
 
       setEmployees(loadedEmployees);
       setFarms(loadedFarms);

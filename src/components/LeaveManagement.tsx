@@ -154,7 +154,10 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       ]);
 
       // 1. Farms (scoped to user's accessible farms + active farm selection)
-      const allFarmsList = fSnap.docs.map((d: any) => d.data() as Farm);
+      const allFarmsList = fSnap.docs.map((d: any) => {
+        const fd = d.data() as Farm;
+        return { ...fd, farmId: fd.farmId || d.id };
+      });
       const accessibleFarms = getAccessibleFarms(userProfile, allFarmsList);
       setFarms(filterByActiveFarmScope(accessibleFarms, userProfile, selectedFarmId, (f) => f.farmId));
 
@@ -217,11 +220,11 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
         return;
       }
 
-      // 4. Leave Records (farm-scoped + historical records of transferred employees currently on active farm)
-      const [rawRecs, extSnap, clsSnap] = await Promise.all([
+      // 4. Leave Records, Extensions & Closures (farm-scoped + historical records of transferred employees currently on active farm)
+      const [rawRecs, rawExts, rawCls] = await Promise.all([
         queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList).catch(tagErr('LeaveRecords')),
-        getDocs(collection(db, 'LeaveExtensions')).catch(tagErr('LeaveExtensions')),
-        getDocs(collection(db, 'LeaveClosures')).catch(tagErr('LeaveClosures')),
+        queryByFarmScopeWithTransfers<LeaveExtension>('LeaveExtensions', 'farmId', userProfile, selectedFarmId, empList).catch(tagErr('LeaveExtensions')),
+        queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures', 'farmId', userProfile, selectedFarmId, empList).catch(tagErr('LeaveClosures')),
       ]);
 
       const recList = rawRecs.filter((r) => {
@@ -234,7 +237,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       const accessibleLeaveIds = new Set(recList.map((r) => r.leaveId));
 
       // 5. Extensions & Closures (scoped strictly to active farm selection / records / active-farm employees)
-      const extList = extSnap.docs.map((d) => d.data() as LeaveExtension).filter((ext) => {
+      const extList = rawExts.filter((ext) => {
         if (ext.employeeId && accessibleEmpIds.has(ext.employeeId.trim().toLowerCase())) return true;
         if (ext.leaveId && accessibleLeaveIds.has(ext.leaveId)) return true;
         if (ext.farmId) return isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId);
@@ -243,7 +246,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       });
       setAllExtensions(extList);
 
-      const clsList = clsSnap.docs.map((d) => d.data() as LeaveClosure).filter((cls) => {
+      const clsList = rawCls.filter((cls) => {
         if (cls.employeeId && accessibleEmpIds.has(cls.employeeId.trim().toLowerCase())) return true;
         if (cls.leaveId && accessibleLeaveIds.has(cls.leaveId)) return true;
         if (cls.farmId) return isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId);

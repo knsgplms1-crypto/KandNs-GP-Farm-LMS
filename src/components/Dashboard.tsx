@@ -8,8 +8,11 @@ import {
   getAccessibleFarms,
   filterByActiveFarmScope,
   isInActiveFarmScope,
+  hasPermission,
+  hasAnyModulePermission,
+  hasSubModulePermission,
 } from '../utils/permissionUtils';
-import { queryByActiveFarmScope } from '../utils/farmQueryUtils';
+import { queryByActiveFarmScope, queryByFarmScopeWithTransfers } from '../utils/farmQueryUtils';
 import {
   calculateDashboardSummaryCounts,
   getAuthoritativeEmployeeCategory,
@@ -39,61 +42,116 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const [allClosures, setAllClosures] = useState<LeaveClosure[]>([]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [failedSections, setFailedSections] = useState<{
+    farms: boolean;
+    employees: boolean;
+    leaves: boolean;
+    closures: boolean;
+  }>({ farms: false, employees: false, leaves: false, closures: false });
+
+  const canViewDashboard = hasPermission(userProfile, 'dashboard', 'view');
+  const canNavEmployees =
+    hasSubModulePermission(userProfile, 'employees', 'directory', 'view') ||
+    hasSubModulePermission(userProfile, 'employees', 'directory', 'add') ||
+    hasSubModulePermission(userProfile, 'employees', 'directory', 'edit');
+  const canNavLeaves = hasAnyModulePermission(userProfile, 'leaves');
 
   const fetchData = async () => {
+    if (!userProfile || !canViewDashboard) {
+      setFarms([]);
+      setEmployees([]);
+      setLeaveRecords([]);
+      setAllClosures([]);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setFetchError(null);
+    const sectionErr = { farms: false, employees: false, leaves: false, closures: false };
+    const errorMessages: string[] = [];
+
+    const recordErr = (section: keyof typeof sectionErr, err: any) => {
+      sectionErr[section] = true;
+      console.warn(`Dashboard ${section} fetch notice:`, err);
+      if (err?.code === 'unavailable') {
+        errorMessages.push('Cloud Firestore backend was temporarily unreachable.');
+      } else if (err?.message) {
+        errorMessages.push(`${section}: ${err.message}`);
+      } else {
+        errorMessages.push(`Unable to load ${section} metrics.`);
+      }
+    };
+
     try {
-      // 1. Farms
-      const farmSnap = await getDocs(collection(db, 'Farms'));
-      const fList = farmSnap.docs.map((d) => d.data() as Farm);
+      // 1. Farms & 2. Employees (farm-scoped at query layer + active farm selection filter)
+      let fList: Farm[] = [];
+      let eList: Employee[] = [];
+      const [farmsRes, empsRes] = await Promise.allSettled([
+        getDocs(collection(db, 'Farms')),
+        queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
+      ]);
+
+      if (farmsRes.status === 'fulfilled') {
+        fList = farmsRes.value.docs.map((d) => {
+          const fd = d.data() as Farm;
+          return { ...fd, farmId: fd.farmId || d.id };
+        });
+      } else {
+        recordErr('farms', farmsRes.reason);
+      }
       setFarms(fList);
 
-      // 2. Employees (farm-scoped at query layer + active farm selection filter)
-      let eList = await queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId);
-      eList = filterByActiveFarmScope(eList, userProfile, selectedFarmId, (e) => e.farm);
+      if (empsRes.status === 'fulfilled') {
+        eList = filterByActiveFarmScope(empsRes.value, userProfile, selectedFarmId, (e) => e.farm);
+      } else {
+        recordErr('employees', empsRes.reason);
+      }
       setEmployees(eList);
 
-      // 3. Leave Records (farm-scoped at query layer + active farm selection filter)
-      let rList = await queryByActiveFarmScope<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId);
-      rList = filterByActiveFarmScope(
-        rList,
-        userProfile,
-        selectedFarmId,
-        (r) => r.farmId || eList.find((e) => e.employeeId === r.employeeId)?.farm
-      );
+      // 3. Leave Records & 4. Closures (farm-scoped + transferred employee history)
+      let rList: LeaveRecord[] = [];
+      let cList: LeaveClosure[] = [];
+      const scopedEmpIds = new Set(eList.map((e) => (e.employeeId || '').trim().toLowerCase()).filter(Boolean));
+
+      const [leavesRes, closuresRes] = await Promise.allSettled([
+        queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, eList),
+        queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures', 'farmId', userProfile, selectedFarmId, eList),
+      ]);
+
+      if (leavesRes.status === 'fulfilled') {
+        rList = leavesRes.value.filter((r) => {
+          if (isInActiveFarmScope(userProfile, selectedFarmId, r.farmId)) return true;
+          if (r.employeeId && scopedEmpIds.has(r.employeeId.trim().toLowerCase())) return true;
+          return false;
+        });
+      } else {
+        recordErr('leaves', leavesRes.reason);
+      }
       setLeaveRecords(rList);
 
-      // 4. Closures (filtered strictly against active farm scope or matched scoped records/employees)
-      let cList: LeaveClosure[] = [];
-      try {
-        const clsSnap = await getDocs(collection(db, 'LeaveClosures'));
-        cList = clsSnap.docs.map((d) => d.data() as LeaveClosure);
-      } catch (clsErr) {
-        console.warn('Notice loading leave closures in dashboard:', clsErr);
-      }
-      cList = cList.filter((c) => {
-        const directFarm = (c as any).farmId || (c as any).farm;
-        if (directFarm) {
-          return isInActiveFarmScope(userProfile, selectedFarmId, directFarm);
-        }
-        const matchedRec = rList.find((r) => r.leaveId === c.leaveId);
-        if (matchedRec) return true;
-        const matchedEmp = eList.find((e) => e.employeeId === c.employeeId);
-        return Boolean(matchedEmp);
-      });
-      cList.sort(
-        (a, b) =>
-          new Date(b.closureDate || b.actualReturnDate || 0).getTime() -
-          new Date(a.closureDate || a.actualReturnDate || 0).getTime()
-      );
-      setAllClosures(cList);
-    } catch (err: any) {
-      console.warn('Dashboard metrics fetch notice:', err);
-      if (err?.code === 'unavailable') {
-        setFetchError('Cloud Firestore backend was temporarily unreachable. The client is reconnecting...');
+      const scopedLeaveIds = new Set(rList.map((r) => r.leaveId).filter(Boolean));
+      if (closuresRes.status === 'fulfilled') {
+        cList = closuresRes.value.filter((c) => {
+          const directFarm = (c as any).farmId || (c as any).farm;
+          if (directFarm && isInActiveFarmScope(userProfile, selectedFarmId, directFarm)) return true;
+          if (c.leaveId && scopedLeaveIds.has(c.leaveId)) return true;
+          if (c.employeeId && scopedEmpIds.has(c.employeeId.trim().toLowerCase())) return true;
+          return false;
+        });
+        cList.sort(
+          (a, b) =>
+            new Date(b.closureDate || b.actualReturnDate || 0).getTime() -
+            new Date(a.closureDate || a.actualReturnDate || 0).getTime()
+        );
       } else {
-        setFetchError(err?.message || 'Unable to load all dashboard metrics.');
+        recordErr('closures', closuresRes.reason);
+      }
+      setAllClosures(cList);
+      setFailedSections(sectionErr);
+
+      if (errorMessages.length > 0) {
+        setFetchError(Array.from(new Set(errorMessages)).join(' | '));
       }
     } finally {
       setLoading(false);
@@ -123,10 +181,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
   // Authoritative Summary Counts calculated from complete dataset (Section 6)
   const summaryCounts = calculateDashboardSummaryCounts(employees, leaveRecords, allClosures, todayStr);
-  const totalEmployees = summaryCounts.activeStaff;
-  const onDutyCount = summaryCounts.onDuty;
-  const onLeaveCount = summaryCounts.onLeave;
-  const overdueCount = summaryCounts.overdue;
+  const employeesUnavailable = failedSections.employees || loading;
+  const leaveStatusUnavailable = failedSections.employees || failedSections.leaves || loading;
+
+  const totalEmployeesDisplay: string | number = failedSections.employees ? '—' : summaryCounts.activeStaff;
+  const onDutyDisplay: string | number =
+    failedSections.employees || failedSections.leaves ? '—' : summaryCounts.onDuty;
+  const onLeaveDisplay: string | number =
+    failedSections.employees || failedSections.leaves ? '—' : summaryCounts.onLeave;
+  const overdueDisplay: string | number =
+    failedSections.employees || failedSections.leaves ? '—' : summaryCounts.overdue;
+  void employeesUnavailable;
+  void leaveStatusUnavailable;
 
   // Unclosed Overdue Transactions for "Leaves without Closure Overview" section (Section 5)
   const unclosedOverdueItems = getUnclosedOverdueTransactions(leaveRecords, allClosures, employees, todayStr);
@@ -176,8 +242,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Employees */}
         <div
-          onClick={() => onNavigate('Employee Management')}
-          className="dashboard-card bg-white p-5 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 space-y-3"
+          onClick={() => canNavEmployees && onNavigate('Employee Management')}
+          className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavEmployees ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Active Staff</span>
@@ -186,15 +252,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             </div>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-3xl font-black text-slate-900 font-mono tracking-tight">{totalEmployees}</span>
+            <span className="text-3xl font-black text-slate-900 font-mono tracking-tight">{totalEmployeesDisplay}</span>
             <span className="text-[11px] text-slate-500 font-medium">Active Staff</span>
           </div>
         </div>
 
         {/* On Duty */}
         <div
-          onClick={() => onNavigate('Employee Management', 'Present/Active')}
-          className="dashboard-card bg-white p-5 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 space-y-3"
+          onClick={() => canNavEmployees && onNavigate('Employee Management', 'Present/Active')}
+          className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavEmployees ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">On Duty</span>
@@ -203,15 +269,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             </div>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-3xl font-black text-emerald-600 font-mono tracking-tight">{onDutyCount}</span>
+            <span className="text-3xl font-black text-emerald-600 font-mono tracking-tight">{onDutyDisplay}</span>
             <span className="text-[11px] text-emerald-800 font-bold">Present / Active</span>
           </div>
         </div>
 
         {/* On Leave */}
         <div
-          onClick={() => onNavigate('Leave Management', 'active_leaves')}
-          className="dashboard-card bg-white p-5 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 space-y-3"
+          onClick={() => canNavLeaves && onNavigate('Leave Management', 'active_leaves')}
+          className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavLeaves ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-amber-800 uppercase tracking-wider">On Leave</span>
@@ -220,15 +286,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             </div>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-3xl font-black text-amber-600 font-mono tracking-tight">{onLeaveCount}</span>
+            <span className="text-3xl font-black text-amber-600 font-mono tracking-tight">{onLeaveDisplay}</span>
             <span className="text-[11px] text-amber-800 font-bold">Active Leaves</span>
           </div>
         </div>
 
         {/* Overdue */}
         <div
-          onClick={() => onNavigate('Leave Management', 'closure')}
-          className="dashboard-card bg-white p-5 rounded-2xl cursor-pointer transition-all hover:-translate-y-0.5 space-y-3"
+          onClick={() => canNavLeaves && onNavigate('Leave Management', 'closure')}
+          className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavLeaves ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-rose-800 uppercase tracking-wider">Overdue</span>
@@ -237,7 +303,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             </div>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-3xl font-black text-rose-600 font-mono tracking-tight">{overdueCount}</span>
+            <span className="text-3xl font-black text-rose-600 font-mono tracking-tight">{overdueDisplay}</span>
             <span className="text-[11px] text-rose-800 font-bold">Requires Closure</span>
           </div>
         </div>

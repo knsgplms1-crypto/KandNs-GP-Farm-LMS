@@ -34,19 +34,7 @@ service cloud.firestore {
     }
 
     function uHasAllFarms(u) {
-      return uIsPm(u) || (
-        uIsActive(u) &&
-        u.get('role', '') == 'Administrator' &&
-        u.get('farmScope', '') != 'SELECTED' &&
-        (
-          u.get('farmScope', '') == 'ALL' ||
-          (
-            u.get('assignedFarmId', '') in ['', 'ALL', null] &&
-            u.get('farmId', '') in ['', 'ALL', null] &&
-            !('assignedFarmIds' in u && u.assignedFarmIds is list && u.assignedFarmIds.size() > 0)
-          )
-        )
-      );
+      return uIsPm(u);
     }
 
     function isActiveUser() {
@@ -68,8 +56,7 @@ service cloud.firestore {
     }
 
     // Production Manager always has company-wide ('ALL') farm scope.
-    // Administrator has 'ALL' scope ONLY when farmScope != 'SELECTED' and no farm restrictions exist.
-    // Farm Manager and Office Clerk NEVER have 'ALL' farm scope.
+    // General Users NEVER have 'ALL' farm scope.
     function hasAllFarmsAccess() {
       return isAuthenticated() && (
         isBootstrapPmEmail() ||
@@ -79,21 +66,10 @@ service cloud.firestore {
 
     // Point/write farm check (used in get / create / update / delete; NEVER in list)
     function isAssignedFarm(farmId) {
-      return hasAllFarmsAccess() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        farmId is string &&
-        farmId != '' &&
-        (
-          (getUserData().get('assignedFarmId', '') is string &&
-           getUserData().get('assignedFarmId', '').lower() == farmId.lower()) ||
-          (getUserData().get('farmId', '') is string &&
-           getUserData().get('farmId', '').lower() == farmId.lower()) ||
-          (getUserData().get('farm', '') is string &&
-           getUserData().get('farm', '').lower() == farmId.lower()) ||
-          ('assignedFarmIds' in getUserData() &&
-           getUserData().assignedFarmIds is list &&
-           getUserData().assignedFarmIds.hasAny([farmId, farmId.upper(), farmId.lower()]))
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uIsAssignedFarm(getUserData(), farmId)
         )
       );
     }
@@ -101,61 +77,49 @@ service cloud.firestore {
     // Static-query-analyzer-safe farm checks for `allow list`
     // CRITICAL: Never transform `resource.data.farm` / `resource.data.farmId` (e.g. `.lower()` or `.hasAny([...])`)
     // because Firestore's query analyzer requires direct `==` or `in` constraints on the queried field.
+    function matchFarmStr(s, fieldVal) {
+      return s is string && s.size() > 0 &&
+        (fieldVal == s || fieldVal == s.upper() || fieldVal == s.lower());
+    }
+
     function userHasFarmFieldMatch(u, fieldVal) {
-      return (
-        (u.get('assignedFarmId', '__NONE__') is string &&
-         u.get('assignedFarmId', '__NONE__').size() > 0 &&
-         (
-           fieldVal == u.get('assignedFarmId', '__NONE__') ||
-           fieldVal == u.get('assignedFarmId', '__NONE__').upper() ||
-           fieldVal == u.get('assignedFarmId', '__NONE__').lower()
-         )) ||
-        (u.get('farmId', '__NONE__') is string &&
-         u.get('farmId', '__NONE__').size() > 0 &&
-         (
-           fieldVal == u.get('farmId', '__NONE__') ||
-           fieldVal == u.get('farmId', '__NONE__').upper() ||
-           fieldVal == u.get('farmId', '__NONE__').lower()
-         )) ||
-        (u.get('farm', '__NONE__') is string &&
-         u.get('farm', '__NONE__').size() > 0 &&
-         (
-           fieldVal == u.get('farm', '__NONE__') ||
-           fieldVal == u.get('farm', '__NONE__').upper() ||
-           fieldVal == u.get('farm', '__NONE__').lower()
-         )) ||
-        ('assignedFarmIds' in u &&
-         u.assignedFarmIds is list &&
-         fieldVal in u.assignedFarmIds)
-      );
+      return matchFarmStr(u.get('assignedFarmId', ''), fieldVal) ||
+        matchFarmStr(u.get('farmId', ''), fieldVal) ||
+        matchFarmStr(u.get('farm', ''), fieldVal) ||
+        ('assignedFarmIds' in u && u.assignedFarmIds is list && fieldVal in u.assignedFarmIds);
     }
 
     function uActiveFarmMatch(u, fieldVal) {
       return uIsActive(u) && userHasFarmFieldMatch(u, fieldVal);
     }
 
-    function isFarmScopedOnly() {
+    function isFarmAnyScopedOnly() {
       return isAuthenticated() &&
         exists(userDocPath()) &&
-        'farm' in resource.data &&
-        resource.data.farm is string &&
-        uActiveFarmMatch(getUserData(), resource.data.farm);
+        (
+          (('farm' in resource.data && resource.data.farm is string && resource.data.farm != '') && uActiveFarmMatch(getUserData(), resource.data.farm)) ||
+          (('farmId' in resource.data && resource.data.farmId is string && resource.data.farmId != '') && uActiveFarmMatch(getUserData(), resource.data.farmId))
+        );
+    }
+
+    function isFarmAnyScoped() {
+      return hasAllFarmsAccess() || isFarmAnyScopedOnly();
+    }
+
+    function isFarmScopedOnly() {
+      return isFarmAnyScopedOnly();
     }
 
     function isFarmIdScopedOnly() {
-      return isAuthenticated() &&
-        exists(userDocPath()) &&
-        'farmId' in resource.data &&
-        resource.data.farmId is string &&
-        uActiveFarmMatch(getUserData(), resource.data.farmId);
+      return isFarmAnyScopedOnly();
     }
 
     function isFarmScoped() {
-      return hasAllFarmsAccess() || isFarmScopedOnly();
+      return isFarmAnyScoped();
     }
 
     function isFarmIdScoped() {
-      return hasAllFarmsAccess() || isFarmIdScopedOnly();
+      return isFarmAnyScoped();
     }
 
     function docFarmId(data) {
@@ -164,9 +128,25 @@ service cloud.firestore {
         : (('farm' in data && data.farm is string && data.farm != '') ? data.farm : '');
     }
 
-    function uIsAssignedFarm(u, farmId) {
-      return uHasAllFarms(u) || (
-        uIsActive(u) &&
+    function empDocFarm(data) {
+      return ('farm' in data && data.farm is string && data.farm != '')
+        ? data.farm
+        : (('farmId' in data && data.farmId is string && data.farmId != '') ? data.farmId : '');
+    }
+
+    function listHasFarmCI(ids, fLower) {
+      return (ids.size() > 0 && ids[0] is string && ids[0].lower() == fLower) ||
+        (ids.size() > 1 && ids[1] is string && ids[1].lower() == fLower) ||
+        (ids.size() > 2 && ids[2] is string && ids[2].lower() == fLower) ||
+        (ids.size() > 3 && ids[3] is string && ids[3].lower() == fLower) ||
+        (ids.size() > 4 && ids[4] is string && ids[4].lower() == fLower) ||
+        (ids.size() > 5 && ids[5] is string && ids[5].lower() == fLower) ||
+        (ids.size() > 6 && ids[6] is string && ids[6].lower() == fLower) ||
+        (ids.size() > 7 && ids[7] is string && ids[7].lower() == fLower);
+    }
+
+    function uAssignedFarmOnly(u, farmId) {
+      return uIsActive(u) &&
         farmId is string &&
         farmId != '' &&
         (
@@ -177,10 +157,15 @@ service cloud.firestore {
           (u.get('farm', '') is string &&
            u.get('farm', '').lower() == farmId.lower()) ||
           ('assignedFarmIds' in u &&
-           u.assignedFarmIds is list &&
-           u.assignedFarmIds.hasAny([farmId, farmId.upper(), farmId.lower()]))
-        )
-      );
+           u.assignedFarmIds is list && (
+             u.assignedFarmIds.hasAny([farmId, farmId.upper(), farmId.lower()]) ||
+             listHasFarmCI(u.assignedFarmIds, farmId.lower())
+           ))
+        );
+    }
+
+    function uIsAssignedFarm(u, farmId) {
+      return uHasAllFarms(u) || uAssignedFarmOnly(u, farmId);
     }
 
     function uOptionalFarmAllowed(u, data) {
@@ -190,13 +175,13 @@ service cloud.firestore {
     function uExistingEmpRefFarmAllowed(u, data) {
       return uHasAllFarms(u) ||
         docFarmId(data) == '' ||
-        uIsAssignedFarm(u, docFarmId(data)) ||
+        uAssignedFarmOnly(u, docFarmId(data)) ||
         (
           'employeeId' in data &&
           data.employeeId is string &&
           data.employeeId != '' &&
           exists(/databases/$(database)/documents/Employees/$(data.employeeId)) &&
-          uIsAssignedFarm(u, docFarmId(get(/databases/$(database)/documents/Employees/$(data.employeeId)).data))
+          uAssignedFarmOnly(u, empDocFarm(get(/databases/$(database)/documents/Employees/$(data.employeeId)).data))
         );
     }
 
@@ -213,34 +198,83 @@ service cloud.firestore {
       );
     }
 
-    // STRICT DEFAULT DENY: evaluates Users/{uid}.permissions[mod] with zero role fallbacks.
-    // Production Manager always passes; all other roles require explicit boolean `true`.
+    // STRICT DEFAULT DENY: evaluates v3 ({ modules, subModules, actions }) and legacy v2 permission shapes.
+    // Production Manager always passes; General Users require explicit boolean `true` and never receive `user_management`.
+    function isV3Perms(p) {
+      return ('modules' in p && p.modules is map) ||
+        ('actions' in p && p.actions is map) ||
+        ('subModules' in p && p.subModules is map);
+    }
+
+    function v3Mod(p, mod) {
+      return mod != 'user_management' &&
+        'modules' in p && p.modules is map &&
+        p.modules.get(mod, false) == true;
+    }
+
+    function v3Act(p, mod, act) {
+      return 'actions' in p && p.actions is map &&
+        mod in p.actions && p.actions[mod] is map &&
+        p.actions[mod].get(act, false) == true;
+    }
+
+    function v3ActMap(p, mod) {
+      return ('actions' in p && p.actions is map &&
+        mod in p.actions && p.actions[mod] is map)
+        ? p.actions[mod]
+        : false;
+    }
+
+    function v3SubMap(p, mod) {
+      return ('subModules' in p && p.subModules is map &&
+        mod in p.subModules && p.subModules[mod] is map)
+        ? p.subModules[mod]
+        : false;
+    }
+
+    function v3SA(a, s, sub, act) {
+      return s is map && sub in s && (
+        (s[sub] == true && a is map && a.get(act, false) == true) ||
+        (s[sub] is map && s[sub].get(act, false) == true &&
+         (!(a is map) || !(act in a) || a[act] == true))
+      );
+    }
+
     function rawModEntryHasAction(m, act) {
       return (act in m && m[act] == true) ||
         ('actions' in m && m.actions is map && act in m.actions && m.actions[act] == true);
     }
 
-    function rawHasModulePerm(p, mod, act) {
-      return mod in p && p[mod] is map && rawModEntryHasAction(p[mod], act);
-    }
-
-    function rawHasSubModulePerm(p, mod, sub, act) {
-      return mod in p && p[mod] is map && (
-        (
-          'subModules' in p[mod] &&
-          p[mod].subModules is map &&
-          sub in p[mod].subModules &&
-          p[mod].subModules[sub] is map &&
-          act in p[mod].subModules[sub] &&
-          p[mod].subModules[sub][act] == true
-        ) ||
-        rawModEntryHasAction(p[mod], act)
+    function subTrue(sm, m, sub, act) {
+      return sub in sm && (
+        (sm[sub] is map && sm[sub].get(act, false) == true) ||
+        (sm[sub] == true && rawModEntryHasAction(m, act))
       );
     }
 
-    // Compact single-lookup module permission helpers (keeps query evaluations far below 1,000 AST ops)
-    function subTrue(sm, sub, act) {
-      return sub in sm && sm[sub] is map && sm[sub].get(act, false) == true;
+    function rawHasModulePerm(p, mod, act) {
+      return isV3Perms(p)
+        ? (v3Mod(p, mod) && v3Act(p, mod, act))
+        : (mod != 'user_management' && mod in p && p[mod] is map && rawModEntryHasAction(p[mod], act));
+    }
+
+    function rawHasSubModulePerm(p, mod, sub, act) {
+      return isV3Perms(p)
+        ? (v3Mod(p, mod) && v3SA(v3ActMap(p, mod), v3SubMap(p, mod), sub, act))
+        : (
+            mod != 'user_management' && mod in p && p[mod] is map && (
+              ('subModules' in p[mod] && p[mod].subModules is map && subTrue(p[mod].subModules, p[mod], sub, act)) ||
+              (!('subModules' in p[mod]) && rawModEntryHasAction(p[mod], act))
+            )
+          );
+    }
+
+    function v2SubMapAny2(m, k1, k2) {
+      return m.get(k1, false) == true || m.get(k2, false) == true;
+    }
+
+    function v2SubMapAny3(m, k1, k2, k3) {
+      return m.get(k1, false) == true || m.get(k2, false) == true || m.get(k3, false) == true;
     }
 
     function modAnyAction(m, acts) {
@@ -251,196 +285,168 @@ service cloud.firestore {
       ));
     }
 
-    function hasLeavesModuleAny(m) {
-      return (
-        'subModules' in m && m.subModules is map && (
-          subTrue(m.subModules, 'assign_leave', 'assign') ||
-          subTrue(m.subModules, 'duty_status', 'view') ||
-          subTrue(m.subModules, 'leave_balances', 'view') ||
-          subTrue(m.subModules, 'leave_closure', 'close') ||
-          subTrue(m.subModules, 'monthly_off_config', 'manage_monthly_off') ||
-          ('active_leaves' in m.subModules && m.subModules.active_leaves is map && (
-            m.subModules.active_leaves.get('view', false) == true ||
-            m.subModules.active_leaves.get('edit', false) == true ||
-            m.subModules.active_leaves.get('extend', false) == true ||
-            m.subModules.active_leaves.get('close', false) == true ||
-            m.subModules.active_leaves.get('delete', false) == true
+    function hasLeavesSubAny(sm, m) {
+      return subTrue(sm, m, 'assign_leave', 'assign') ||
+        subTrue(sm, m, 'duty_status', 'view') ||
+        subTrue(sm, m, 'leave_balances', 'view') ||
+        subTrue(sm, m, 'leave_closure', 'close') ||
+        subTrue(sm, m, 'monthly_off_config', 'manage_monthly_off') ||
+        ('active_leaves' in sm && (
+          (sm.active_leaves is map && (
+            v2SubMapAny3(sm.active_leaves, 'view', 'edit', 'extend') ||
+            v2SubMapAny2(sm.active_leaves, 'close', 'delete')
           )) ||
-          ('leave_transactions' in m.subModules && m.subModules.leave_transactions is map && (
-            m.subModules.leave_transactions.get('view', false) == true ||
-            m.subModules.leave_transactions.get('close', false) == true ||
-            m.subModules.leave_transactions.get('delete', false) == true
+          (sm.active_leaves == true && (
+            rawModEntryHasAction(m, 'view') || rawModEntryHasAction(m, 'edit') ||
+            rawModEntryHasAction(m, 'extend') || rawModEntryHasAction(m, 'close') ||
+            rawModEntryHasAction(m, 'delete')
           ))
-        )
-      ) ||
-      m.get('view', false) == true || m.get('assign', false) == true || m.get('edit', false) == true ||
-      m.get('extend', false) == true || m.get('close', false) == true || m.get('delete', false) == true ||
-      m.get('manage_monthly_off', false) == true ||
-      ('actions' in m && m.actions is map && (
-        m.actions.get('view', false) == true || m.actions.get('assign', false) == true ||
-        m.actions.get('edit', false) == true || m.actions.get('extend', false) == true ||
-        m.actions.get('close', false) == true || m.actions.get('delete', false) == true ||
-        m.actions.get('manage_monthly_off', false) == true
-      ));
+        )) ||
+        ('leave_transactions' in sm && (
+          (sm.leave_transactions is map && v2SubMapAny3(sm.leave_transactions, 'view', 'close', 'delete')) ||
+          (sm.leave_transactions == true && (
+            rawModEntryHasAction(m, 'view') || rawModEntryHasAction(m, 'close') || rawModEntryHasAction(m, 'delete')
+          ))
+        ));
+    }
+
+    function hasLeavesModuleAny(m) {
+      return ('subModules' in m && m.subModules is map && hasLeavesSubAny(m.subModules, m)) ||
+        v2SubMapAny3(m, 'view', 'assign', 'edit') ||
+        v2SubMapAny3(m, 'extend', 'close', 'delete') ||
+        m.get('manage_monthly_off', false) == true ||
+        ('actions' in m && m.actions is map && (
+          v2SubMapAny3(m.actions, 'view', 'assign', 'edit') ||
+          v2SubMapAny3(m.actions, 'extend', 'close', 'delete') ||
+          m.actions.get('manage_monthly_off', false) == true
+        ));
     }
 
     function hasQuotasModuleAny(m, includeFY) {
-      return (
-        'subModules' in m && m.subModules is map && (
-          subTrue(m.subModules, 'quota_dashboard', 'view') ||
-          ('employee_quota_setup' in m.subModules && m.subModules.employee_quota_setup is map && (
-            m.subModules.employee_quota_setup.get('view', false) == true ||
-            m.subModules.employee_quota_setup.get('setup', false) == true ||
-            m.subModules.employee_quota_setup.get('adjust', false) == true
-          )) ||
-          ('carry_forward' in m.subModules && m.subModules.carry_forward is map && (
-            m.subModules.carry_forward.get('view', false) == true ||
-            m.subModules.carry_forward.get('carry_forward', false) == true
-          )) ||
-          (includeFY && 'financial_years' in m.subModules && m.subModules.financial_years is map && (
-            m.subModules.financial_years.get('view', false) == true ||
-            m.subModules.financial_years.get('manage_fy', false) == true
-          ))
-        )
-      ) ||
-      m.get('view', false) == true || m.get('setup', false) == true || m.get('adjust', false) == true ||
-      m.get('carry_forward', false) == true || (includeFY && m.get('manage_fy', false) == true) ||
-      ('actions' in m && m.actions is map && (
-        m.actions.get('view', false) == true || m.actions.get('setup', false) == true ||
-        m.actions.get('adjust', false) == true || m.actions.get('carry_forward', false) == true ||
-        (includeFY && m.actions.get('manage_fy', false) == true)
-      ));
+      return ('subModules' in m && m.subModules is map && (
+          subTrue(m.subModules, m, 'quota_dashboard', 'view') ||
+          subTrue(m.subModules, m, 'employee_quota_setup', 'view') ||
+          subTrue(m.subModules, m, 'employee_quota_setup', 'setup') ||
+          subTrue(m.subModules, m, 'employee_quota_setup', 'adjust') ||
+          subTrue(m.subModules, m, 'carry_forward', 'view') ||
+          subTrue(m.subModules, m, 'carry_forward', 'carry_forward') ||
+          (includeFY && (subTrue(m.subModules, m, 'financial_years', 'view') || subTrue(m.subModules, m, 'financial_years', 'manage_fy')))
+        )) ||
+        v2SubMapAny3(m, 'view', 'setup', 'adjust') || m.get('carry_forward', false) == true ||
+        (includeFY && m.get('manage_fy', false) == true) ||
+        ('actions' in m && m.actions is map && m.actions.values().hasAny([true]));
     }
 
     function hasAttendanceModuleAny(m) {
-      return (
-        'subModules' in m && m.subModules is map && (
-          subTrue(m.subModules, 'attendance_dashboard', 'view') ||
-          ('create_view_attendance' in m.subModules && m.subModules.create_view_attendance is map && (
-            m.subModules.create_view_attendance.get('view', false) == true ||
-            m.subModules.create_view_attendance.get('create', false) == true ||
-            m.subModules.create_view_attendance.get('edit', false) == true ||
-            m.subModules.create_view_attendance.get('finalize', false) == true ||
-            m.subModules.create_view_attendance.get('delete', false) == true ||
-            m.subModules.create_view_attendance.get('export', false) == true
+      return ('subModules' in m && m.subModules is map && (
+          subTrue(m.subModules, m, 'attendance_dashboard', 'view') ||
+          ('create_view_attendance' in m.subModules && (
+            (m.subModules.create_view_attendance is map && m.subModules.create_view_attendance.values().hasAny([true])) ||
+            (m.subModules.create_view_attendance == true && 'actions' in m && m.actions is map && m.actions.values().hasAny([true]))
           ))
-        )
-      ) ||
-      m.get('view', false) == true || m.get('create', false) == true || m.get('edit', false) == true ||
-      m.get('finalize', false) == true || m.get('delete', false) == true || m.get('export', false) == true ||
-      ('actions' in m && m.actions is map && (
-        m.actions.get('view', false) == true || m.actions.get('create', false) == true ||
-        m.actions.get('edit', false) == true || m.actions.get('finalize', false) == true ||
-        m.actions.get('delete', false) == true || m.actions.get('export', false) == true
-      ));
+        )) ||
+        v2SubMapAny3(m, 'view', 'create', 'edit') || v2SubMapAny3(m, 'finalize', 'delete', 'export') ||
+        ('actions' in m && m.actions is map && m.actions.values().hasAny([true]));
     }
 
     function hasEmployeesModuleDirAny(m, includeWrite) {
-      return (
-        'subModules' in m && m.subModules is map && (
-          ('directory' in m.subModules && m.subModules.directory is map && (
-            m.subModules.directory.get('view', false) == true ||
-            m.subModules.directory.get('delete', false) == true ||
-            m.subModules.directory.get('export', false) == true ||
-            (includeWrite && (
-              m.subModules.directory.get('add', false) == true ||
-              m.subModules.directory.get('edit', false) == true ||
-              m.subModules.directory.get('import', false) == true
-            ))
+      return ('subModules' in m && m.subModules is map && (
+          ('directory' in m.subModules && (
+            (m.subModules.directory is map && m.subModules.directory.values().hasAny([true])) ||
+            (m.subModules.directory == true && 'actions' in m && m.actions is map && m.actions.values().hasAny([true]))
           )) ||
-          (includeWrite && 'farm_transfer' in m.subModules && m.subModules.farm_transfer is map && (
-            m.subModules.farm_transfer.get('view', false) == true ||
-            m.subModules.farm_transfer.get('transfer', false) == true
+          (includeWrite && 'farm_transfer' in m.subModules && (
+            (m.subModules.farm_transfer is map && m.subModules.farm_transfer.values().hasAny([true])) ||
+            (m.subModules.farm_transfer == true && rawModEntryHasAction(m, 'transfer'))
           ))
-        )
-      ) ||
-      m.get('view', false) == true || m.get('delete', false) == true || m.get('export', false) == true ||
-      (includeWrite && (m.get('add', false) == true || m.get('edit', false) == true || m.get('import', false) == true || m.get('transfer', false) == true)) ||
-      ('actions' in m && m.actions is map && (
-        m.actions.get('view', false) == true || m.actions.get('delete', false) == true || m.actions.get('export', false) == true ||
-        (includeWrite && (m.actions.get('add', false) == true || m.actions.get('edit', false) == true || m.actions.get('import', false) == true || m.actions.get('transfer', false) == true))
-      ));
+        )) ||
+        v2SubMapAny3(m, 'view', 'delete', 'export') ||
+        (includeWrite && (v2SubMapAny3(m, 'add', 'edit', 'import') || m.get('transfer', false) == true)) ||
+        ('actions' in m && m.actions is map && m.actions.values().hasAny([true]));
     }
 
     function hasEncashmentModuleAny(m) {
       return modAnyAction(m, ['view', 'add', 'delete']);
     }
 
-    function canReadEmployeesPerms(p) {
-      return (
-        ('employees' in p && p['employees'] is map && hasEmployeesModuleDirAny(p['employees'], true)) ||
-        ('leaves' in p && p['leaves'] is map && hasLeavesModuleAny(p['leaves'])) ||
+    function v3ModSubActAny(m, s, a, mod) {
+      return m.get(mod, false) == true &&
+        mod in s && s[mod] is map && s[mod].size() > 0 &&
+        (
+          (s[mod].values().hasAny([true]) && mod in a && a[mod] is map && a[mod].values().hasAny([true])) ||
+          (!(true in s[mod].values()) && !(false in s[mod].values()) && (!(mod in a) || !(a[mod] is map) || a[mod].values().hasAny([true])))
+        );
+    }
+
+    function v3ModActOne(m, a, mod, act) {
+      return m.get(mod, false) == true &&
+        mod in a && a[mod] is map && a[mod].get(act, false) == true;
+    }
+
+    function v3CommonRead(m, s, a) {
+      return (m is map && a is map) && (
+        v3ModActOne(m, a, 'dashboard', 'view') ||
+        (s is map && (
+          v3ModSubActAny(m, s, a, 'leaves') ||
+          v3ModSubActAny(m, s, a, 'quotas') ||
+          v3ModSubActAny(m, s, a, 'attendance') ||
+          v3ModSubActAny(m, s, a, 'employees')
+        )) ||
+        (m.get('annual_leave_encashment', false) == true && 'annual_leave_encashment' in a && a.annual_leave_encashment is map && a.annual_leave_encashment.values().hasAny([true])) ||
+        v3ModActOne(m, a, 'calculators', 'view') ||
+        v3ModActOne(m, a, 'backup_restore', 'export')
+      );
+    }
+
+    function canReadCommonModulesV3(p) {
+      return 'modules' in p && 'actions' in p &&
+        v3CommonRead(p.modules, p.get('subModules', {}), p.actions);
+    }
+
+    function canReadCommonModulesV2(p) {
+      return ('leaves' in p && p['leaves'] is map && hasLeavesModuleAny(p['leaves'])) ||
         ('dashboard' in p && p['dashboard'] is map && rawModEntryHasAction(p['dashboard'], 'view')) ||
-        ('quotas' in p && p['quotas'] is map && hasQuotasModuleAny(p['quotas'], false)) ||
+        ('quotas' in p && p['quotas'] is map && hasQuotasModuleAny(p['quotas'], true)) ||
         ('attendance' in p && p['attendance'] is map && hasAttendanceModuleAny(p['attendance'])) ||
         ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && hasEncashmentModuleAny(p['annual_leave_encashment'])) ||
+        ('employees' in p && p['employees'] is map && hasEmployeesModuleDirAny(p['employees'], true)) ||
         ('calculators' in p && p['calculators'] is map && rawModEntryHasAction(p['calculators'], 'view')) ||
-        ('designations' in p && p['designations'] is map && modAnyAction(p['designations'], ['view', 'manage'])) ||
-        ('farms' in p && p['farms'] is map && rawModEntryHasAction(p['farms'], 'view')) ||
-        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
-      );
+        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'));
+    }
+
+    function canReadEmployeesPerms(p) {
+      return ('modules' in p && p.modules is map && p.modules.get('employees', false) == true) ||
+        ('modules' in p && p.modules is map && p.modules.get('dashboard', false) == true) ||
+        ('employees' in p);
     }
 
     function canReadLeavesPerms(p) {
-      return (
-        ('leaves' in p && p['leaves'] is map && hasLeavesModuleAny(p['leaves'])) ||
-        ('dashboard' in p && p['dashboard'] is map && rawModEntryHasAction(p['dashboard'], 'view')) ||
-        ('quotas' in p && p['quotas'] is map && hasQuotasModuleAny(p['quotas'], true)) ||
-        ('attendance' in p && p['attendance'] is map && hasAttendanceModuleAny(p['attendance'])) ||
-        ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && hasEncashmentModuleAny(p['annual_leave_encashment'])) ||
-        ('employees' in p && p['employees'] is map && hasEmployeesModuleDirAny(p['employees'], false)) ||
-        ('calculators' in p && p['calculators'] is map && rawModEntryHasAction(p['calculators'], 'view')) ||
-        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
-      );
+      return ('modules' in p && p.modules is map && p.modules.get('leaves', false) == true) ||
+        ('modules' in p && p.modules is map && p.modules.get('dashboard', false) == true) ||
+        ('leaves' in p);
     }
 
     function canReadQuotasPerms(p) {
-      return (
-        ('quotas' in p && p['quotas'] is map && hasQuotasModuleAny(p['quotas'], true)) ||
-        ('leaves' in p && p['leaves'] is map && hasLeavesModuleAny(p['leaves'])) ||
-        ('attendance' in p && p['attendance'] is map && hasAttendanceModuleAny(p['attendance'])) ||
-        ('employees' in p && p['employees'] is map && (
-          hasEmployeesModuleDirAny(p['employees'], false) ||
-          rawHasSubModulePerm(p, 'employees', 'farm_transfer', 'view') ||
-          rawHasSubModulePerm(p, 'employees', 'farm_transfer', 'transfer')
-        )) ||
-        ('dashboard' in p && p['dashboard'] is map && rawModEntryHasAction(p['dashboard'], 'view')) ||
-        ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && hasEncashmentModuleAny(p['annual_leave_encashment'])) ||
-        ('calculators' in p && p['calculators'] is map && rawModEntryHasAction(p['calculators'], 'view')) ||
-        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
-      );
+      return ('modules' in p && p.modules is map && p.modules.get('quotas', false) == true) ||
+        ('modules' in p && p.modules is map && p.modules.get('dashboard', false) == true) ||
+        ('quotas' in p);
     }
 
     function canReadEncashmentPerms(p) {
-      return (
-        ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && hasEncashmentModuleAny(p['annual_leave_encashment'])) ||
-        ('leaves' in p && p['leaves'] is map && (
-          ('subModules' in p['leaves'] && p['leaves'].subModules is map && (
-            subTrue(p['leaves'].subModules, 'assign_leave', 'assign') ||
-            subTrue(p['leaves'].subModules, 'leave_balances', 'view') ||
-            subTrue(p['leaves'].subModules, 'active_leaves', 'edit') ||
-            subTrue(p['leaves'].subModules, 'active_leaves', 'close') ||
-            subTrue(p['leaves'].subModules, 'leave_transactions', 'close') ||
-            subTrue(p['leaves'].subModules, 'leave_closure', 'close')
-          )) ||
-          modAnyAction(p['leaves'], ['assign', 'view', 'edit']) ||
-          rawModEntryHasAction(p['leaves'], 'close')
-        )) ||
-        ('employees' in p && p['employees'] is map && hasEmployeesModuleDirAny(p['employees'], false)) ||
-        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
-      );
+      return ('modules' in p && p.modules is map && p.modules.get('annual_leave_encashment', false) == true) ||
+        ('modules' in p && p.modules is map && p.modules.get('leaves', false) == true) ||
+        ('modules' in p && p.modules is map && p.modules.get('dashboard', false) == true) ||
+        ('annual_leave_encashment' in p);
     }
 
     function canReadAttendancePerms(p) {
-      return (
-        ('attendance' in p && p['attendance'] is map && hasAttendanceModuleAny(p['attendance'])) ||
-        ('employees' in p && p['employees'] is map && rawHasSubModulePerm(p, 'employees', 'directory', 'delete')) ||
-        ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'export'))
-      );
+      return ('modules' in p && p.modules is map && p.modules.get('attendance', false) == true) ||
+        ('modules' in p && p.modules is map && p.modules.get('dashboard', false) == true) ||
+        ('attendance' in p);
     }
 
-    // STRICT DEFAULT DENY: evaluates Users/{uid}.permissions[mod] with zero role fallbacks.
-    // Production Manager always passes; all other roles require explicit boolean `true`.
+    // STRICT DEFAULT DENY: evaluates Users/{uid}.permissions with zero role fallbacks.
+    // Production Manager always passes; General Users require explicit boolean `true`.
     function uHasModulePerm(u, mod, act) {
       return uIsPm(u) || (
         uIsActive(u) &&
@@ -468,8 +474,6 @@ service cloud.firestore {
       );
     }
 
-    // STRICT DEFAULT DENY submodule permission check matching resolveFullPermissionMatrix().
-    // When `subModules` map exists on the module permission entry, ONLY explicit subModules[sub][act] == true is honored.
     function hasSubModulePerm(mod, sub, act) {
       return isAuthenticated() && (
         isBootstrapPmEmail() || (
@@ -483,64 +487,107 @@ service cloud.firestore {
       return hasModulePerm('backup_restore', 'restore');
     }
 
+    function v3WriteLeavesCheck(a, s) {
+      return v3SA(a, s, 'assign_leave', 'assign') ||
+        v3SA(a, s, 'leave_closure', 'close') ||
+        v3SA(a, s, 'active_leaves', 'edit') ||
+        v3SA(a, s, 'active_leaves', 'extend') ||
+        v3SA(a, s, 'active_leaves', 'close') ||
+        v3SA(a, s, 'active_leaves', 'delete') ||
+        v3SA(a, s, 'leave_transactions', 'close') ||
+        v3SA(a, s, 'leave_transactions', 'delete');
+    }
+
+    function v2WriteLeavesCheck(m) {
+      return (
+        'subModules' in m && m.subModules is map && (
+          subTrue(m.subModules, m, 'assign_leave', 'assign') ||
+          subTrue(m.subModules, m, 'leave_closure', 'close') ||
+          subTrue(m.subModules, m, 'active_leaves', 'edit') ||
+          subTrue(m.subModules, m, 'active_leaves', 'extend') ||
+          subTrue(m.subModules, m, 'active_leaves', 'close') ||
+          subTrue(m.subModules, m, 'active_leaves', 'delete') ||
+          subTrue(m.subModules, m, 'leave_transactions', 'close') ||
+          subTrue(m.subModules, m, 'leave_transactions', 'delete')
+        )
+      ) ||
+      rawModEntryHasAction(m, 'assign') ||
+      rawModEntryHasAction(m, 'edit') ||
+      rawModEntryHasAction(m, 'extend') ||
+      rawModEntryHasAction(m, 'close') ||
+      rawModEntryHasAction(m, 'delete');
+    }
+
+    function pCanWriteLeaveWorkflow(p) {
+      return isV3Perms(p)
+        ? (
+            (v3Mod(p, 'leaves') && 'subModules' in p && p.subModules is map && 'leaves' in p.subModules && p.subModules.leaves is map && v3WriteLeavesCheck(v3ActMap(p, 'leaves'), p.subModules.leaves)) ||
+            (v3Mod(p, 'backup_restore') && v3Act(p, 'backup_restore', 'restore'))
+          )
+        : (
+            ('leaves' in p && p['leaves'] is map && v2WriteLeavesCheck(p['leaves'])) ||
+            ('backup_restore' in p && p['backup_restore'] is map && rawModEntryHasAction(p['backup_restore'], 'restore'))
+          );
+    }
+
     function uCanWriteLeaveWorkflow(u) {
       return uIsPm(u) || (
         uIsActive(u) &&
         'permissions' in u &&
         u.permissions is map &&
-        (
-          ('leaves' in u.permissions && u.permissions['leaves'] is map && (
-            ('subModules' in u.permissions['leaves'] && u.permissions['leaves'].subModules is map && (
-              subTrue(u.permissions['leaves'].subModules, 'assign_leave', 'assign') ||
-              subTrue(u.permissions['leaves'].subModules, 'leave_closure', 'close') ||
-              ('active_leaves' in u.permissions['leaves'].subModules && u.permissions['leaves'].subModules.active_leaves is map && (
-                u.permissions['leaves'].subModules.active_leaves.get('edit', false) == true ||
-                u.permissions['leaves'].subModules.active_leaves.get('extend', false) == true ||
-                u.permissions['leaves'].subModules.active_leaves.get('close', false) == true ||
-                u.permissions['leaves'].subModules.active_leaves.get('delete', false) == true
-              )) ||
-              ('leave_transactions' in u.permissions['leaves'].subModules && u.permissions['leaves'].subModules.leave_transactions is map && (
-                u.permissions['leaves'].subModules.leave_transactions.get('close', false) == true ||
-                u.permissions['leaves'].subModules.leave_transactions.get('delete', false) == true
-              ))
-            )) ||
-            rawModEntryHasAction(u.permissions['leaves'], 'assign') ||
-            rawModEntryHasAction(u.permissions['leaves'], 'edit') ||
-            rawModEntryHasAction(u.permissions['leaves'], 'extend') ||
-            rawModEntryHasAction(u.permissions['leaves'], 'close') ||
-            rawModEntryHasAction(u.permissions['leaves'], 'delete')
-          )) ||
-          rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
+        pCanWriteLeaveWorkflow(u.permissions)
+      );
+    }
+
+    function v3WriteQuotasCheck(a, s) {
+      return v3SA(a, s, 'employee_quota_setup', 'setup') ||
+        v3SA(a, s, 'employee_quota_setup', 'adjust') ||
+        v3SA(a, s, 'carry_forward', 'carry_forward');
+    }
+
+    function v2WriteQuotasCheck(m) {
+      return (
+        'subModules' in m && m.subModules is map && (
+          subTrue(m.subModules, m, 'employee_quota_setup', 'setup') ||
+          subTrue(m.subModules, m, 'employee_quota_setup', 'adjust') ||
+          subTrue(m.subModules, m, 'carry_forward', 'carry_forward')
         )
+      ) ||
+      rawModEntryHasAction(m, 'setup') ||
+      rawModEntryHasAction(m, 'adjust') ||
+      rawModEntryHasAction(m, 'carry_forward');
+    }
+
+    function pCanWriteQuotasOrBalances(p) {
+      return pCanWriteLeaveWorkflow(p) || (
+        isV3Perms(p)
+          ? (
+              (v3Mod(p, 'quotas') && 'subModules' in p && p.subModules is map && 'quotas' in p.subModules && p.subModules.quotas is map && v3WriteQuotasCheck(v3ActMap(p, 'quotas'), p.subModules.quotas)) ||
+              (v3Mod(p, 'annual_leave_encashment') && (v3Act(p, 'annual_leave_encashment', 'add') || v3Act(p, 'annual_leave_encashment', 'delete')))
+            )
+          : (
+              ('quotas' in p && p['quotas'] is map && v2WriteQuotasCheck(p['quotas'])) ||
+              ('annual_leave_encashment' in p && p['annual_leave_encashment'] is map && (
+                rawModEntryHasAction(p['annual_leave_encashment'], 'add') ||
+                rawModEntryHasAction(p['annual_leave_encashment'], 'delete')
+              ))
+            )
       );
     }
 
     function uCanWriteQuotasOrBalances(u) {
-      return uCanWriteLeaveWorkflow(u) || (
+      return uIsPm(u) || (
         uIsActive(u) &&
         'permissions' in u &&
         u.permissions is map &&
-        (
-          ('quotas' in u.permissions && u.permissions['quotas'] is map && (
-            ('subModules' in u.permissions['quotas'] && u.permissions['quotas'].subModules is map && (
-              subTrue(u.permissions['quotas'].subModules, 'employee_quota_setup', 'setup') ||
-              subTrue(u.permissions['quotas'].subModules, 'employee_quota_setup', 'adjust') ||
-              subTrue(u.permissions['quotas'].subModules, 'carry_forward', 'carry_forward')
-            )) ||
-            rawModEntryHasAction(u.permissions['quotas'], 'setup') ||
-            rawModEntryHasAction(u.permissions['quotas'], 'adjust') ||
-            rawModEntryHasAction(u.permissions['quotas'], 'carry_forward')
-          )) ||
-          rawHasModulePerm(u.permissions, 'annual_leave_encashment', 'add') ||
-          rawHasModulePerm(u.permissions, 'annual_leave_encashment', 'delete')
-        )
+        pCanWriteQuotasOrBalances(u.permissions)
       );
     }
 
     function writeEmployeeUpdateUser(u, reqData, resData) {
       return (
-        docFarmId(reqData).lower() == docFarmId(resData).lower() &&
-        uIsAssignedFarm(u, docFarmId(resData)) &&
+        empDocFarm(reqData).lower() == empDocFarm(resData).lower() &&
+        uIsAssignedFarm(u, empDocFarm(resData)) &&
         (
           uHasSubModulePerm(u, 'employees', 'directory', 'edit') ||
           uHasModulePerm(u, 'backup_restore', 'restore') ||
@@ -550,9 +597,9 @@ service cloud.firestore {
           )
         )
       ) || (
-        docFarmId(reqData).lower() != docFarmId(resData).lower() &&
-        uIsAssignedFarm(u, docFarmId(resData)) &&
-        uIsAssignedFarm(u, docFarmId(reqData)) &&
+        empDocFarm(reqData).lower() != empDocFarm(resData).lower() &&
+        uIsAssignedFarm(u, empDocFarm(resData)) &&
+        uIsAssignedFarm(u, empDocFarm(reqData)) &&
         (
           uHasSubModulePerm(u, 'employees', 'farm_transfer', 'transfer') ||
           uHasModulePerm(u, 'backup_restore', 'restore')
@@ -608,9 +655,15 @@ service cloud.firestore {
     }
 
     function writeLeavesTxnCreateUser(u, reqData) {
-      return uOptionalFarmAllowed(u, reqData) && (
-        uHasSubModulePerm(u, 'leaves', 'assign_leave', 'assign') ||
-        uCanWriteLeaveWorkflow(u)
+      return (
+        uOptionalFarmAllowed(u, reqData) && uCanWriteLeaveWorkflow(u)
+      ) || (
+        uIsAssignedFarm(u, docFarmId(reqData)) &&
+        reqData.get('status', '') == 'Cancelled' &&
+        uIsActive(u) && 'permissions' in u && u.permissions is map && (
+          rawHasSubModulePerm(u.permissions, 'leaves', 'active_leaves', 'delete') ||
+          rawHasSubModulePerm(u.permissions, 'leaves', 'leave_transactions', 'delete')
+        )
       );
     }
 
@@ -642,17 +695,337 @@ service cloud.firestore {
         uCanWriteQuotasOrBalances(u);
     }
 
+    function uCanReadEmployees(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map &&
+        canReadEmployeesPerms(u.permissions)
+      );
+    }
+
+    function getEmployeesGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getEmployeesUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getEmployeesUser(u, res) {
+      return uCanReadEmployees(u) && (
+        res == null ||
+        uIsAssignedFarm(u, empDocFarm(res.data))
+      );
+    }
+
+    function listEmployeesGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uCanReadEmployees(getUserData())
+        )
+      );
+    }
+
+    function writeEmployeeCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeEmployeeCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeEmployeeCreateUser(u, reqData) {
+      return uIsAssignedFarm(u, empDocFarm(reqData)) && (
+        uHasSubModulePerm(u, 'employees', 'directory', 'add') ||
+        uHasSubModulePerm(u, 'employees', 'directory', 'import') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeEmployeeDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeEmployeeDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeEmployeeDeleteUser(u, resData) {
+      return uIsAssignedFarm(u, empDocFarm(resData)) &&
+        uHasSubModulePerm(u, 'employees', 'directory', 'delete');
+    }
+
+    function writeLeaveRecordsUpdateGate(resData, reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveRecordsUpdateUser(getUserData(), resData, reqData)
+        )
+      );
+    }
+
+    function writeLeaveRecordsUpdateUser(u, resData, reqData) {
+      return uExistingEmpRefFarmAllowed(u, resData) &&
+        uIsAssignedFarm(u, docFarmId(reqData)) &&
+        uCanWriteLeaveWorkflow(u);
+    }
+
+    function writeLeaveWorkflowDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveWorkflowDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeLeaveWorkflowDeleteUser(u, resData) {
+      return uExistingEmpRefFarmAllowed(u, resData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'leaves', 'active_leaves', 'delete') ||
+            rawHasSubModulePerm(u.permissions, 'leaves', 'leave_transactions', 'delete') ||
+            rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete')
+          )
+        )
+      );
+    }
+
+    function writeLeaveExtensionsGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveExtensionsUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeLeaveExtensionsUser(u, reqData) {
+      return uOptionalFarmAllowed(u, reqData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'leaves', 'active_leaves', 'extend') ||
+            rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
+          )
+        )
+      );
+    }
+
+    function writeLeaveClosuresGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveClosuresUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeLeaveClosuresUser(u, reqData) {
+      return uOptionalFarmAllowed(u, reqData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'leaves', 'active_leaves', 'close') ||
+            rawHasSubModulePerm(u.permissions, 'leaves', 'leave_transactions', 'close') ||
+            rawHasSubModulePerm(u.permissions, 'leaves', 'leave_closure', 'close') ||
+            rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
+          )
+        )
+      );
+    }
+
+    function writeFarmTransferCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeFarmTransferCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeFarmTransferCreateUser(u, reqData) {
+      return uIsAssignedFarm(u, reqData.get('newFarmId', '')) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            (
+              uIsAssignedFarm(u, reqData.get('previousFarmId', '')) && (
+                rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') ||
+                rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
+              )
+            ) ||
+            (
+              reqData.get('previousFarmId', '') == '' && (
+                rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'import') ||
+                rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'add') ||
+                rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') ||
+                rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
+              )
+            )
+          )
+        )
+      );
+    }
+
+    function writeLeavesTxnUpdateGate(resData, reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeavesTxnUpdateUser(getUserData(), resData, reqData)
+        )
+      );
+    }
+
+    function writeLeavesTxnUpdateUser(u, resData, reqData) {
+      return uExistingEmpRefFarmAllowed(u, resData) &&
+        uOptionalFarmAllowed(u, reqData) && (
+          uCanWriteLeaveWorkflow(u) ||
+          (
+            reqData.get('status', '') == 'Cancelled' &&
+            reqData.diff(resData).affectedKeys().hasOnly(['status', 'sanctioned', 'lastUpdated', 'remarks']) && (
+              uHasSubModulePerm(u, 'leaves', 'active_leaves', 'delete') ||
+              uHasSubModulePerm(u, 'leaves', 'leave_transactions', 'delete')
+            )
+          )
+        );
+    }
+
+    function writeQuotaAdjustmentsCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeQuotaAdjustmentsCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeQuotaAdjustmentsCreateUser(u, reqData) {
+      return uOptionalFarmAllowed(u, reqData) && (
+        uHasSubModulePerm(u, 'quotas', 'employee_quota_setup', 'adjust') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeCarryForwardWriteGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeCarryForwardWriteUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeCarryForwardWriteUser(u, reqData) {
+      return uOptionalFarmAllowed(u, reqData) && (
+        uHasSubModulePerm(u, 'quotas', 'carry_forward', 'carry_forward') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeQuotaSetupCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeQuotaSetupCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeQuotaSetupCreateUser(u, reqData) {
+      return uIsAssignedFarm(u, docFarmId(reqData)) && (
+        uHasSubModulePerm(u, 'quotas', 'employee_quota_setup', 'setup') ||
+        uHasSubModulePerm(u, 'quotas', 'carry_forward', 'carry_forward') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeQuotaSetupUpdateGate(resData, reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeQuotaSetupUpdateUser(getUserData(), resData, reqData)
+        )
+      );
+    }
+
+    function writeQuotaSetupUpdateUser(u, resData, reqData) {
+      return uExistingEmpRefFarmAllowed(u, resData) &&
+        writeQuotaSetupCreateUser(u, reqData);
+    }
+
+    function writeAttendanceCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeAttendanceCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeAttendanceCreateUser(u, reqData) {
+      return uIsAssignedFarm(u, docFarmId(reqData)) && (
+        uHasSubModulePerm(u, 'attendance', 'create_view_attendance', 'create') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeAttendanceUpdateGate(resData, reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeAttendanceUpdateUser(getUserData(), resData, reqData)
+        )
+      );
+    }
+
+    function writeAttendanceUpdateUser(u, resData, reqData) {
+      return uExistingEmpRefFarmAllowed(u, resData) &&
+        uIsAssignedFarm(u, docFarmId(reqData)) && (
+          uHasSubModulePerm(u, 'attendance', 'create_view_attendance', 'edit') ||
+          uHasSubModulePerm(u, 'attendance', 'create_view_attendance', 'finalize') ||
+          uHasModulePerm(u, 'backup_restore', 'restore')
+        );
+    }
+
+    function writeLeaveEncashmentsCreateGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveEncashmentsCreateUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeLeaveEncashmentsCreateUser(u, reqData) {
+      return uIsAssignedFarm(u, docFarmId(reqData)) && (
+        uHasModulePerm(u, 'annual_leave_encashment', 'add') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeLeaveEncashmentsUpdateGate(resData, reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveEncashmentsUpdateUser(getUserData(), resData, reqData)
+        )
+      );
+    }
+
+    function writeLeaveEncashmentsUpdateUser(u, resData, reqData) {
+      return uExistingEmpRefFarmAllowed(u, resData) &&
+        writeLeaveEncashmentsCreateUser(u, reqData);
+    }
+
     function uCanReadLeaves(u) {
       return uIsPm(u) || (
         uIsActive(u) &&
         'permissions' in u &&
         u.permissions is map &&
-        (
-          canReadLeavesPerms(u.permissions) ||
-          rawHasSubModulePerm(u.permissions, 'quotas', 'financial_years', 'manage_fy') ||
-          rawHasModulePerm(u.permissions, 'annual_leave_encashment', 'view') ||
-          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'export')
-        )
+        canReadLeavesPerms(u.permissions)
       );
     }
 
@@ -670,11 +1043,7 @@ service cloud.firestore {
         uIsActive(u) &&
         'permissions' in u &&
         u.permissions is map &&
-        (
-          canReadEncashmentPerms(u.permissions) ||
-          rawHasSubModulePerm(u.permissions, 'leaves', 'assign_leave', 'assign') ||
-          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'view')
-        )
+        canReadEncashmentPerms(u.permissions)
       );
     }
 
@@ -692,11 +1061,7 @@ service cloud.firestore {
         uIsActive(u) &&
         'permissions' in u &&
         u.permissions is map &&
-        (
-          canReadLeavesPerms(u.permissions) ||
-          canReadQuotasPerms(u.permissions) ||
-          canReadEncashmentPerms(u.permissions)
-        )
+        canReadQuotasPerms(u.permissions)
       );
     }
 
@@ -749,39 +1114,28 @@ service cloud.firestore {
       return isAuthenticated() && (
         isBootstrapPmEmail() || (
           exists(userDocPath()) &&
-          (uCanReadLeaves(getUserData()) || uCanReadQuotas(getUserData()))
+          uCanReadForfeitures(getUserData())
+        )
+      );
+    }
+
+    function uCanReadForfeitures(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map && (
+          canReadQuotasPerms(u.permissions) ||
+          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'export')
         )
       );
     }
 
     function canReadEmployees() {
-      return isProductionManager() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        'permissions' in getUserData() &&
-        getUserData().permissions is map &&
-        (
-          canReadEmployeesPerms(getUserData().permissions) ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'edit') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'farm_transfer', 'view') ||
-          rawHasModulePerm(getUserData().permissions, 'calculators', 'view')
-        )
-      );
+      return listEmployeesGate();
     }
 
     function canReadLeaves() {
-      return isProductionManager() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        'permissions' in getUserData() &&
-        getUserData().permissions is map &&
-        (
-          canReadLeavesPerms(getUserData().permissions) ||
-          rawHasSubModulePerm(getUserData().permissions, 'quotas', 'financial_years', 'manage_fy') ||
-          rawHasModulePerm(getUserData().permissions, 'annual_leave_encashment', 'view') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'export')
-        )
-      );
+      return listLeavesGate();
     }
 
     function canReadQuotas() {
@@ -789,17 +1143,7 @@ service cloud.firestore {
     }
 
     function canReadEncashment() {
-      return isProductionManager() || (
-        isActiveUser() &&
-        exists(userDocPath()) &&
-        'permissions' in getUserData() &&
-        getUserData().permissions is map &&
-        (
-          canReadEncashmentPerms(getUserData().permissions) ||
-          rawHasSubModulePerm(getUserData().permissions, 'leaves', 'assign_leave', 'assign') ||
-          rawHasSubModulePerm(getUserData().permissions, 'employees', 'directory', 'view')
-        )
-      );
+      return listEncashmentGate();
     }
 
     function canReadAttendance() {
@@ -808,6 +1152,434 @@ service cloud.firestore {
 
     function canReadBalances() {
       return listBalancesGate();
+    }
+
+    function uCanReadFarmTransfer(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u &&
+        u.permissions is map && (
+          rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'view') ||
+          rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') ||
+          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'view') ||
+          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete') ||
+          rawHasModulePerm(u.permissions, 'backup_restore', 'export')
+        )
+      );
+    }
+
+    function getBalancesGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getBalancesUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getBalancesUser(u, res) {
+      return uCanReadBalances(u) && (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+    }
+
+    function getLeavesGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getLeavesUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getLeavesUser(u, res) {
+      return uCanReadLeaves(u) && (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+    }
+
+    function getLeavesOrEncashmentGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getLeavesOrEncashmentUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getLeavesOrEncashmentUser(u, res) {
+      return uCanReadLeaves(u) &&
+        (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+    }
+
+    function getQuotasGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getQuotasUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getQuotasUser(u, res) {
+      return uCanReadQuotas(u) && (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+    }
+
+    function getAttendanceGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getAttendanceUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getAttendanceUser(u, res) {
+      return uCanReadAttendance(u) && (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+    }
+
+    function getForfeituresGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getForfeituresUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getForfeituresUser(u, res) {
+      return uCanReadForfeitures(u) &&
+        (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+    }
+
+    function getEncashmentGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getEncashmentUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getEncashmentUser(u, res) {
+      return uCanReadEncashment(u) && (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+    }
+
+    function getFarmTransferGate(res) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          getFarmTransferUser(getUserData(), res)
+        )
+      );
+    }
+
+    function getFarmTransferUser(u, res) {
+      return uCanReadFarmTransfer(u) && (
+        res == null ||
+        uHasAllFarms(u) ||
+        uIsAssignedFarm(u, res.data.get('previousFarmId', '')) ||
+        uIsAssignedFarm(u, res.data.get('newFarmId', ''))
+      );
+    }
+
+    function listFarmTransferGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          uCanReadFarmTransfer(getUserData())
+        )
+      );
+    }
+
+    function writeFarmsCreateGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeFarmsCreateUser(getUserData())
+        )
+      );
+    }
+
+    function writeFarmsCreateUser(u) {
+      return uIsActive(u) && (
+        uHasModulePerm(u, 'farms', 'add') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeFarmsUpdateGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeFarmsUpdateUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeFarmsUpdateUser(u, resData) {
+      return uIsActive(u) && uIsAssignedFarm(u, docFarmId(resData)) && (
+        uHasModulePerm(u, 'farms', 'edit') ||
+        uHasModulePerm(u, 'farms', 'toggle_status') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeFarmsDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeFarmsDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeFarmsDeleteUser(u, resData) {
+      return uIsActive(u) && uIsAssignedFarm(u, docFarmId(resData)) &&
+        uHasModulePerm(u, 'farms', 'delete');
+    }
+
+    function writeMasterModGate(mod, act) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeMasterModUser(getUserData(), mod, act)
+        )
+      );
+    }
+
+    function writeMasterModUser(u, mod, act) {
+      return uIsActive(u) && (
+        uHasModulePerm(u, mod, act) ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeMasterSubGate(mod, sub, act) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeMasterSubUser(getUserData(), mod, sub, act)
+        )
+      );
+    }
+
+    function writeMasterSubUser(u, mod, sub, act) {
+      return uIsActive(u) && (
+        uHasSubModulePerm(u, mod, sub, act) ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeFinancialYearsDeleteGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeFinancialYearsDeleteUser(getUserData())
+        )
+      );
+    }
+
+    function writeFinancialYearsDeleteUser(u) {
+      return uIsActive(u) && uHasAllFarms(u) && (
+        uHasSubModulePerm(u, 'quotas', 'financial_years', 'manage_fy') ||
+        uHasModulePerm(u, 'backup_restore', 'restore')
+      );
+    }
+
+    function writeWebsiteSettingsGate(settingId) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeWebsiteSettingsUser(getUserData(), settingId)
+        )
+      );
+    }
+
+    function writeWebsiteSettingsUser(u, settingId) {
+      return uIsPm(u) || (
+        uIsActive(u) && (
+          (settingId == 'attendanceSettings' && uHasSubModulePerm(u, 'attendance', 'attendance_settings', 'settings')) ||
+          (settingId == 'main' && (
+            uHasModulePerm(u, 'website_settings', 'manage') ||
+            uHasSubModulePerm(u, 'attendance', 'attendance_settings', 'settings') ||
+            uHasModulePerm(u, 'backup_restore', 'restore')
+          ))
+        )
+      );
+    }
+
+    function writeLeaveBalancesDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveBalancesDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeLeaveBalancesDeleteUser(u, resData) {
+      return uExistingEmpRefFarmAllowed(u, resData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'leaves', 'active_leaves', 'delete') ||
+            rawHasSubModulePerm(u.permissions, 'leaves', 'leave_transactions', 'delete') ||
+            rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete') ||
+            rawHasSubModulePerm(u.permissions, 'quotas', 'employee_quota_setup', 'setup')
+          )
+        )
+      );
+    }
+
+    function writeFarmTransferDeleteGate() {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeFarmTransferDeleteUser(getUserData())
+        )
+      );
+    }
+
+    function writeFarmTransferDeleteUser(u) {
+      return uIsPm(u) || (
+        uIsActive(u) &&
+        'permissions' in u && u.permissions is map &&
+        rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete')
+      );
+    }
+
+    function writeEmployeeQuotasDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeEmployeeQuotasDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeEmployeeQuotasDeleteUser(u, resData) {
+      return uExistingEmpRefFarmAllowed(u, resData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'quotas', 'employee_quota_setup', 'setup') ||
+            rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete')
+          )
+        )
+      );
+    }
+
+    function writeQuotaAdjustmentsDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeQuotaAdjustmentsDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeQuotaAdjustmentsDeleteUser(u, resData) {
+      return uExistingEmpRefFarmAllowed(u, resData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'quotas', 'employee_quota_setup', 'adjust') ||
+            rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete')
+          )
+        )
+      );
+    }
+
+    function writeCarryForwardDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeCarryForwardDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeCarryForwardDeleteUser(u, resData) {
+      return uExistingEmpRefFarmAllowed(u, resData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'quotas', 'carry_forward', 'carry_forward') ||
+            rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete')
+          )
+        )
+      );
+    }
+
+    function writeAttendanceDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeAttendanceDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeAttendanceDeleteUser(u, resData) {
+      return uExistingEmpRefFarmAllowed(u, resData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'attendance', 'create_view_attendance', 'delete') ||
+            rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete')
+          )
+        )
+      );
+    }
+
+    function writeLeaveForfeituresGate(reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveForfeituresUser(getUserData(), reqData)
+        )
+      );
+    }
+
+    function writeLeaveForfeituresUser(u, reqData) {
+      return uOptionalFarmAllowed(u, reqData) && (
+        uCanWriteLeaveWorkflow(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map &&
+          rawHasSubModulePerm(u.permissions, 'quotas', 'carry_forward', 'carry_forward')
+        )
+      );
+    }
+
+    function writeLeaveForfeituresDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveForfeituresDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeLeaveForfeituresDeleteUser(u, resData) {
+      return uExistingEmpRefFarmAllowed(u, resData) && (
+        uCanWriteLeaveWorkflow(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete') ||
+            rawHasSubModulePerm(u.permissions, 'quotas', 'carry_forward', 'carry_forward')
+          )
+        )
+      );
+    }
+
+    function writeLeaveEncashmentsDeleteGate(resData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeLeaveEncashmentsDeleteUser(getUserData(), resData)
+        )
+      );
+    }
+
+    function writeLeaveEncashmentsDeleteUser(u, resData) {
+      return uExistingEmpRefFarmAllowed(u, resData) && (
+        uIsPm(u) || (
+          uIsActive(u) && 'permissions' in u && u.permissions is map && (
+            rawHasModulePerm(u.permissions, 'annual_leave_encashment', 'delete') ||
+            rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete')
+          )
+        )
+      );
     }
 
     // =========================================================================
@@ -851,101 +1623,59 @@ service cloud.firestore {
 
     // 10. Farms Collection
     match /Farms/{farmId} {
-      allow read: if isAuthenticated();
-      allow create: if isActiveUser() && (
-        hasModulePerm('farms', 'add') ||
-        hasRestorePerm()
-      );
-      allow update: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
-        hasModulePerm('farms', 'edit') ||
-        hasModulePerm('farms', 'toggle_status') ||
-        hasRestorePerm()
-      );
-      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
-        hasModulePerm('farms', 'delete')
-      );
+      allow read: if isActiveUser();
+      allow create: if writeFarmsCreateGate();
+      allow update: if writeFarmsUpdateGate(resource.data);
+      allow delete: if writeFarmsDeleteGate(resource.data);
     }
 
     // 7. Designations Collection
     match /Designations/{designationId} {
       allow read: if isActiveUser();
-      allow create, update, delete: if isActiveUser() && (
-        hasModulePerm('designations', 'manage') ||
-        hasRestorePerm()
-      );
+      allow create, update, delete: if writeMasterModGate('designations', 'manage');
     }
 
     // 8. LeaveTypes Collection
     match /LeaveTypes/{leaveTypeId} {
       allow read: if isActiveUser();
-      allow create, update, delete: if isActiveUser() && (
-        hasModulePerm('leave_types', 'manage') ||
-        hasRestorePerm()
-      );
+      allow create, update, delete: if writeMasterModGate('leave_types', 'manage');
     }
 
     // 9. GazettedHolidayEvents Collection
     match /GazettedHolidayEvents/{eventId} {
       allow read: if isActiveUser();
-      allow create, update, delete: if isActiveUser() && (
-        hasSubModulePerm('leaves', 'islamic_holidays', 'manage_islamic_holidays') ||
-        hasRestorePerm()
-      );
+      allow create, update, delete: if writeMasterSubGate('leaves', 'islamic_holidays', 'manage_islamic_holidays');
     }
 
     // 9b. IslamicHolidayEvents Collection
     match /IslamicHolidayEvents/{eventId} {
       allow read: if isActiveUser();
-      allow create, update, delete: if isActiveUser() && (
-        hasSubModulePerm('leaves', 'islamic_holidays', 'manage_islamic_holidays') ||
-        hasRestorePerm()
-      );
+      allow create, update, delete: if writeMasterSubGate('leaves', 'islamic_holidays', 'manage_islamic_holidays');
     }
 
     // 23. DesignationMonthlyOffConfigs Collection
     match /DesignationMonthlyOffConfigs/{configId} {
       allow read: if isActiveUser();
-      allow create, update, delete: if isActiveUser() && (
-        hasSubModulePerm('leaves', 'monthly_off_config', 'manage_monthly_off') ||
-        hasRestorePerm()
-      );
+      allow create, update, delete: if writeMasterSubGate('leaves', 'monthly_off_config', 'manage_monthly_off');
     }
 
     // 14. FinancialYears Collection
     match /FinancialYears/{yearId} {
       allow read: if isActiveUser();
-      allow create, update: if isActiveUser() && (
-        hasSubModulePerm('quotas', 'financial_years', 'manage_fy') ||
-        hasRestorePerm()
-      );
-      allow delete: if isActiveUser() && hasAllFarmsAccess() && (
-        hasSubModulePerm('quotas', 'financial_years', 'manage_fy') ||
-        hasRestorePerm()
-      );
+      allow create, update: if writeMasterSubGate('quotas', 'financial_years', 'manage_fy');
+      allow delete: if writeFinancialYearsDeleteGate();
     }
 
     // 12. WebsiteSystemSettings Collection
     match /WebsiteSystemSettings/{settingId} {
       allow read: if true; // Public read for login page branding/initialization state
-      allow create, update, delete: if isProductionManager() || (
-        isActiveUser() && (
-          (settingId == 'attendanceSettings' && hasSubModulePerm('attendance', 'attendance_settings', 'settings')) ||
-          (settingId == 'main' && (
-            hasModulePerm('website_settings', 'manage') ||
-            hasSubModulePerm('attendance', 'attendance_settings', 'settings') ||
-            hasRestorePerm()
-          ))
-        )
-      );
+      allow create, update, delete: if writeWebsiteSettingsGate(settingId);
     }
 
     // 22. AttendanceSettings Collection
     match /AttendanceSettings/{settingId} {
       allow read: if isActiveUser();
-      allow create, update, delete: if isActiveUser() && (
-        hasSubModulePerm('attendance', 'attendance_settings', 'settings') ||
-        hasRestorePerm()
-      );
+      allow create, update, delete: if writeMasterSubGate('attendance', 'attendance_settings', 'settings');
     }
 
     // =========================================================================
@@ -954,536 +1684,201 @@ service cloud.firestore {
 
     // 1. Employees Collection
     match /Employees/{employeeDocId} {
-      allow get: if isActiveUser() && canReadEmployees() && (
-        resource == null || isAssignedFarm(docFarmId(resource.data))
-      );
-      allow list: if isActiveUser() && canReadEmployees() && isFarmScoped();
-
-      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-        hasSubModulePerm('employees', 'directory', 'add') ||
-        hasSubModulePerm('employees', 'directory', 'import') ||
-        hasRestorePerm()
-      );
-      allow update: if writeEmployeeUpdateGate(request.resource.data, resource.data) || (
-        isActiveUser() && (
-          (
-            docFarmId(request.resource.data).lower() == docFarmId(resource.data).lower() &&
-            isAssignedFarm(docFarmId(resource.data)) &&
-            (
-              hasSubModulePerm('employees', 'directory', 'edit') ||
-              hasRestorePerm() ||
-              (
-                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated']) &&
-                (
-                  hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-                  hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-                  hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-                  hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-                  hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-                  hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-                  hasSubModulePerm('leaves', 'leave_transactions', 'delete')
-                )
-              )
-            )
-          ) ||
-          (
-            docFarmId(request.resource.data).lower() != docFarmId(resource.data).lower() &&
-            isAssignedFarm(docFarmId(resource.data)) &&
-            isAssignedFarm(docFarmId(request.resource.data)) &&
-            (
-              hasSubModulePerm('employees', 'farm_transfer', 'transfer') ||
-              hasRestorePerm()
-            )
-          )
-        )
-      );
-      allow delete: if isActiveUser() && isAssignedFarm(docFarmId(resource.data)) && (
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow get: if getEmployeesGate(resource);
+      allow list: if listEmployeesGate() && isFarmScoped();
+      allow create: if writeEmployeeCreateGate(request.resource.data);
+      allow update: if writeEmployeeUpdateGate(request.resource.data, resource.data);
+      allow delete: if writeEmployeeDeleteGate(resource.data);
     }
 
     // 2. LeaveBalances Collection
     match /LeaveBalances/{balanceId} {
-      allow get: if isActiveUser() && canReadBalances() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getBalancesGate(resource);
       allow list: if listBalancesGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create, update: if writeLeaveBalancesGate(request.resource.data) || (
-        isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-          hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-          hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
-          hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-          hasModulePerm('annual_leave_encashment', 'add') ||
-          hasModulePerm('annual_leave_encashment', 'delete') ||
-          hasRestorePerm()
-        )
-      );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasSubModulePerm('employees', 'directory', 'delete') ||
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'setup')
-      );
+      allow create, update: if writeLeaveBalancesGate(request.resource.data);
+      allow delete: if writeLeaveBalancesDeleteGate(resource.data);
     }
 
     // 3. LeaveRecords Collection
     match /LeaveRecords/{leaveId} {
-      allow get: if isActiveUser() && canReadLeaves() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getLeavesGate(resource);
       allow list: if listLeavesGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create: if writeLeaveRecordsCreateGate(request.resource.data) || (
-        isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-          hasRestorePerm()
-        )
-      );
-      allow update: if isActiveUser() &&
-        existingEmpRefFarmAllowed(resource.data) &&
-        isAssignedFarm(docFarmId(request.resource.data)) && (
-          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-          hasRestorePerm()
-        );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create: if writeLeaveRecordsCreateGate(request.resource.data);
+      allow update: if writeLeaveRecordsUpdateGate(resource.data, request.resource.data);
+      allow delete: if writeLeaveWorkflowDeleteGate(resource.data);
     }
 
     // 4. LeaveExtensions Collection
     match /LeaveExtensions/{extensionId} {
-      allow get: if isActiveUser() && (canReadLeaves() || canReadEncashment()) && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
+      allow get: if getLeavesOrEncashmentGate(resource);
+      allow list: if listLeavesGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
-      allow list: if listLeavesGate() || listEncashmentGate();
-      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-        hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-        hasRestorePerm()
-      );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create, update: if writeLeaveExtensionsGate(request.resource.data);
+      allow delete: if writeLeaveWorkflowDeleteGate(resource.data);
     }
 
     // 5. LeaveClosures Collection
     match /LeaveClosures/{returnId} {
-      allow get: if isActiveUser() && (canReadLeaves() || canReadEncashment()) && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
+      allow get: if getLeavesOrEncashmentGate(resource);
+      allow list: if listLeavesGate() && (
+        hasAllFarmsAccess() ||
+        ('employeeId' in resource.data && resource.data.employeeId is string) ||
+        isFarmIdScopedOnly()
       );
-      allow list: if listLeavesGate() || listEncashmentGate();
-      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-        hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-        hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-        hasRestorePerm()
-      );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create, update: if writeLeaveClosuresGate(request.resource.data);
+      allow delete: if writeLeaveWorkflowDeleteGate(resource.data);
     }
 
     // 6. FarmTransferHistory Collection
     match /FarmTransferHistory/{transferId} {
-      allow get: if isActiveUser() && (
-        hasSubModulePerm('employees', 'farm_transfer', 'view') ||
-        hasSubModulePerm('employees', 'farm_transfer', 'transfer') ||
-        hasSubModulePerm('employees', 'directory', 'view') ||
-        hasSubModulePerm('employees', 'directory', 'delete') ||
-        hasModulePerm('backup_restore', 'export')
-      ) && (
-        resource == null ||
-        hasAllFarmsAccess() ||
-        isAssignedFarm(resource.data.get('previousFarmId', '')) ||
-        isAssignedFarm(resource.data.get('newFarmId', ''))
+      allow get: if getFarmTransferGate(resource);
+      allow list: if listFarmTransferGate() || (
+        isActiveUser() && (
+          hasSubModulePerm('employees', 'directory', 'view') ||
+          hasModulePerm('backup_restore', 'export')
+        )
       );
-      allow list: if isActiveUser() && (
-        hasSubModulePerm('employees', 'farm_transfer', 'view') ||
-        hasSubModulePerm('employees', 'farm_transfer', 'transfer') ||
-        hasSubModulePerm('employees', 'directory', 'view') ||
-        hasSubModulePerm('employees', 'directory', 'delete') ||
-        hasModulePerm('backup_restore', 'export')
-      );
-      allow create: if isActiveUser() &&
-        isAssignedFarm(request.resource.data.get('previousFarmId', '')) &&
-        isAssignedFarm(request.resource.data.get('newFarmId', '')) && (
-          hasSubModulePerm('employees', 'farm_transfer', 'transfer') ||
-          hasRestorePerm()
-        );
+      allow create: if writeFarmTransferCreateGate(request.resource.data);
       allow update: if isProductionManager() || hasRestorePerm();
-      allow delete: if isActiveUser() && (
-        hasSubModulePerm('employees', 'directory', 'delete') ||
-        isProductionManager()
-      );
+      allow delete: if writeFarmTransferDeleteGate();
     }
 
     // 13. LeaveTransactions & LeavesTransactions Collections (note: uses `farm` field)
     match /LeaveTransactions/{transactionId} {
-      allow get: if isActiveUser() && canReadLeaves() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getLeavesGate(resource);
       allow list: if listLeavesGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmScopedOnly() ||
         isFarmIdScopedOnly()
       );
-      allow create: if writeLeavesTxnCreateGate(request.resource.data) || (
-        isActiveUser() && (
-          (
-            optionalFarmAllowed(request.resource.data) && (
-              hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-              hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-              hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-              hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-              hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-              hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-              hasRestorePerm()
-            )
-          ) ||
-          (
-            isAssignedFarm(docFarmId(request.resource.data)) &&
-            existingEmpRefFarmAllowed(request.resource.data) &&
-            request.resource.data.get('status', '') == 'Cancelled' && (
-              hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-              hasSubModulePerm('leaves', 'leave_transactions', 'delete')
-            )
-          )
-        )
-      );
-      allow update: if isActiveUser() &&
-        existingEmpRefFarmAllowed(resource.data) &&
-        optionalFarmAllowed(request.resource.data) && (
-          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-          hasRestorePerm() ||
-          (
-            request.resource.data.get('status', '') == 'Cancelled' &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'sanctioned', 'lastUpdated', 'remarks']) && (
-              hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-              hasSubModulePerm('leaves', 'leave_transactions', 'delete')
-            )
-          )
-        );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create: if writeLeavesTxnCreateGate(request.resource.data);
+      allow update: if writeLeavesTxnUpdateGate(resource.data, request.resource.data);
+      allow delete: if writeLeaveWorkflowDeleteGate(resource.data);
     }
 
     match /LeavesTransactions/{leaveId} {
-      allow get: if isActiveUser() && canReadLeaves() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getLeavesGate(resource);
       allow list: if listLeavesGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmScopedOnly() ||
         isFarmIdScopedOnly()
       );
-      allow create: if writeLeavesTxnCreateGate(request.resource.data) || (
-        isActiveUser() && (
-          (
-            optionalFarmAllowed(request.resource.data) && (
-              hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-              hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-              hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-              hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-              hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-              hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-              hasRestorePerm()
-            )
-          ) ||
-          (
-            isAssignedFarm(docFarmId(request.resource.data)) &&
-            existingEmpRefFarmAllowed(request.resource.data) &&
-            request.resource.data.get('status', '') == 'Cancelled' && (
-              hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-              hasSubModulePerm('leaves', 'leave_transactions', 'delete')
-            )
-          )
-        )
-      );
-      allow update: if isActiveUser() &&
-        existingEmpRefFarmAllowed(resource.data) &&
-        optionalFarmAllowed(request.resource.data) && (
-          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-          hasRestorePerm() ||
-          (
-            request.resource.data.get('status', '') == 'Cancelled' &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'sanctioned', 'lastUpdated', 'remarks']) && (
-              hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-              hasSubModulePerm('leaves', 'leave_transactions', 'delete')
-            )
-          )
-        );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create: if writeLeavesTxnCreateGate(request.resource.data);
+      allow update: if writeLeavesTxnUpdateGate(resource.data, request.resource.data);
+      allow delete: if writeLeaveWorkflowDeleteGate(resource.data);
     }
 
     // 15. EmployeeQuotas Collection
     match /EmployeeQuotas/{quotaId} {
-      allow get: if isActiveUser() && canReadQuotas() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getQuotasGate(resource);
       allow list: if listQuotasGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create: if writeEmployeeQuotasCreateGate(request.resource.data) || (
-        isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-          hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-          hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
-          hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-          hasModulePerm('annual_leave_encashment', 'add') ||
-          hasModulePerm('annual_leave_encashment', 'delete') ||
-          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-          hasRestorePerm()
-        )
-      );
-      allow update: if writeEmployeeQuotasUpdateGate(resource.data, request.resource.data) || (
-        isActiveUser() &&
-        existingEmpRefFarmAllowed(resource.data) &&
-        isAssignedFarm(docFarmId(request.resource.data)) && (
-          hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-          hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
-          hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-          hasModulePerm('annual_leave_encashment', 'add') ||
-          hasModulePerm('annual_leave_encashment', 'delete') ||
-          hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'extend') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-          hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-          hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-          hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-          hasRestorePerm()
-        )
-      );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create: if writeEmployeeQuotasCreateGate(request.resource.data);
+      allow update: if writeEmployeeQuotasUpdateGate(resource.data, request.resource.data);
+      allow delete: if writeEmployeeQuotasDeleteGate(resource.data);
     }
 
     // 16. QuotaAdjustments Collection (Immutable Audit Log)
     match /QuotaAdjustments/{adjustmentId} {
-      allow get: if isActiveUser() && canReadQuotas() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getQuotasGate(resource);
       allow list: if listQuotasGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
-        hasRestorePerm()
-      );
+      allow create: if writeQuotaAdjustmentsCreateGate(request.resource.data);
       allow update: if false; // Immutable log
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'adjust') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow delete: if writeQuotaAdjustmentsDeleteGate(resource.data);
     }
 
     // 17. CarryForwardRecords Collection
     match /CarryForwardRecords/{cfId} {
-      allow get: if isActiveUser() && canReadQuotas() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getQuotasGate(resource);
       allow list: if listQuotasGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-        hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-        hasRestorePerm()
-      );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create, update: if writeCarryForwardWriteGate(request.resource.data);
+      allow delete: if writeCarryForwardDeleteGate(resource.data);
     }
 
     // 18. EmployeeQuotaSetups & EmployeeQuotaSetup Collections
     match /EmployeeQuotaSetups/{setupId} {
-      allow get: if isActiveUser() && canReadQuotas() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getQuotasGate(resource);
       allow list: if listQuotasGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-        hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-        hasRestorePerm()
-      );
-      allow update: if isActiveUser() &&
-        existingEmpRefFarmAllowed(resource.data) &&
-        isAssignedFarm(docFarmId(request.resource.data)) && (
-          hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-          hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-          hasRestorePerm()
-        );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create: if writeQuotaSetupCreateGate(request.resource.data);
+      allow update: if writeQuotaSetupUpdateGate(resource.data, request.resource.data);
+      allow delete: if writeEmployeeQuotasDeleteGate(resource.data);
     }
 
     match /EmployeeQuotaSetup/{setupId} {
-      allow get: if isActiveUser() && canReadQuotas() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getQuotasGate(resource);
       allow list: if listQuotasGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-        hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-        hasRestorePerm()
-      );
-      allow update: if isActiveUser() &&
-        existingEmpRefFarmAllowed(resource.data) &&
-        isAssignedFarm(docFarmId(request.resource.data)) && (
-          hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-          hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-          hasRestorePerm()
-        );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('quotas', 'employee_quota_setup', 'setup') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create: if writeQuotaSetupCreateGate(request.resource.data);
+      allow update: if writeQuotaSetupUpdateGate(resource.data, request.resource.data);
+      allow delete: if writeEmployeeQuotasDeleteGate(resource.data);
     }
 
     // 19. AttendanceRecords Collection
     match /AttendanceRecords/{recordId} {
-      allow get: if isActiveUser() && canReadAttendance() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getAttendanceGate(resource);
       allow list: if listAttendanceGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-        hasSubModulePerm('attendance', 'create_view_attendance', 'create') ||
-        hasRestorePerm()
-      );
-      allow update: if isActiveUser() &&
-        existingEmpRefFarmAllowed(resource.data) &&
-        isAssignedFarm(docFarmId(request.resource.data)) && (
-          hasSubModulePerm('attendance', 'create_view_attendance', 'edit') ||
-          hasSubModulePerm('attendance', 'create_view_attendance', 'finalize') ||
-          hasRestorePerm()
-        );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('attendance', 'create_view_attendance', 'delete') ||
-        hasSubModulePerm('employees', 'directory', 'delete')
-      );
+      allow create: if writeAttendanceCreateGate(request.resource.data);
+      allow update: if writeAttendanceUpdateGate(resource.data, request.resource.data);
+      allow delete: if writeAttendanceDeleteGate(resource.data);
     }
 
     // 20. LeaveForfeitures Collection
     match /LeaveForfeitures/{forfeitId} {
-      allow get: if isActiveUser() && (canReadLeaves() || canReadQuotas()) && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getForfeituresGate(resource);
       allow list: if listForfeituresGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create, update: if isActiveUser() && optionalFarmAllowed(request.resource.data) && (
-        hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'close') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'close') ||
-        hasSubModulePerm('leaves', 'leave_closure', 'close') ||
-        hasSubModulePerm('quotas', 'carry_forward', 'carry_forward') ||
-        hasRestorePerm()
-      );
-      allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
-        hasSubModulePerm('leaves', 'assign_leave', 'assign') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'edit') ||
-        hasSubModulePerm('leaves', 'active_leaves', 'delete') ||
-        hasSubModulePerm('leaves', 'leave_transactions', 'delete') ||
-        hasSubModulePerm('employees', 'directory', 'delete') ||
-        hasSubModulePerm('quotas', 'carry_forward', 'carry_forward')
-      );
+      allow create, update: if writeLeaveForfeituresGate(request.resource.data);
+      allow delete: if writeLeaveForfeituresDeleteGate(resource.data);
     }
 
     // 21. LeaveEncashments Collection
     match /LeaveEncashments/{encashmentId} {
-      allow get: if isActiveUser() && canReadEncashment() && (
-        resource == null || existingEmpRefFarmAllowed(resource.data)
-      );
+      allow get: if getEncashmentGate(resource);
       allow list: if listEncashmentGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
         isFarmIdScopedOnly()
       );
-      allow create: if isActiveUser() && isAssignedFarm(docFarmId(request.resource.data)) && (
-        hasModulePerm('annual_leave_encashment', 'add') ||
-        hasRestorePerm()
-      );
-      allow update: if isActiveUser() &&
-        existingEmpRefFarmAllowed(resource.data) &&
-        isAssignedFarm(docFarmId(request.resource.data)) && (
-          hasModulePerm('annual_leave_encashment', 'add') ||
-          hasRestorePerm()
-        );
+      allow create: if writeLeaveEncashmentsCreateGate(request.resource.data);
+      allow update: if writeLeaveEncashmentsUpdateGate(resource.data, request.resource.data);
       allow delete: if isActiveUser() && existingEmpRefFarmAllowed(resource.data) && (
         hasModulePerm('annual_leave_encashment', 'delete') ||
         hasSubModulePerm('employees', 'directory', 'delete')

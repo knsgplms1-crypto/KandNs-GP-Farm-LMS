@@ -6,6 +6,8 @@ import {
   sanitizePermissionsForPersistence,
   migrateUserAuthorizationRecord,
   needsPermissionMigration,
+  buildProvisionedUserProfile,
+  buildDefaultGeneralUserPermissionsMap,
 } from '../src/utils/permissionUtils';
 import { calculateTotalService, calculateCalendarDuration } from '../src/utils/serviceCalculator';
 import { SystemRole, UserProfile } from '../src/types';
@@ -261,34 +263,53 @@ export async function verifyAuthenticatedUser(authHeader: string | undefined): P
     throw { status: 403, message: 'Forbidden: Your account is currently inactive.' };
   }
 
-  const rawRole = userData.role || userData.designation || 'Office Clerk';
+  const rawRoleStr = String(userData.role || '').trim().toLowerCase();
   const isPM =
-    rawRole === 'Production Manager' ||
-    String(rawRole || '').toLowerCase().trim() === 'production manager' ||
-    userData.createdBy === 'First Admin Self-Registration';
+    userData.role === 'Production Manager' ||
+    rawRoleStr === 'production manager' ||
+    email?.toLowerCase() === 'knsgplms1@gmail.com' ||
+    userData.createdBy === 'First Admin Self-Registration' ||
+    userData.createdBy === 'Bootstrap Admin Self-Registration' ||
+    (!userData.role && (
+      userData.designation === 'Production Manager' ||
+      String(userData.designation || '').trim().toLowerCase() === 'production manager'
+    ));
 
-  const resolvedRole: SystemRole = isPM ? 'Production Manager' : (rawRole as SystemRole);
-  const cleanFarmIds = normalizeAssignedFarmIdsServer(userData.assignedFarmIds, userData.assignedFarmId || userData.farmId);
+  const isGeneral =
+    !isPM && (userData.role === 'General User' || rawRoleStr === 'general user');
+
+  if (!isPM && !isGeneral) {
+    throw { status: 403, message: 'Forbidden: Your account does not hold an authorized system role.' };
+  }
+
+  const resolvedRole: SystemRole = isPM ? 'Production Manager' : 'General User';
+  const cleanAssignedFarmIds = isPM
+    ? []
+    : normalizeAssignedFarmIdsServer(
+        userData.assignedFarmIds,
+        userData.assignedFarmId || userData.farmId,
+        true
+      );
 
   const userProfile: UserProfile = {
     userId: uid,
     uid,
-    fullName: userData.fullName || userData.name || 'User',
+    fullName: userData.fullName || userData.name || (isPM ? 'Production Manager' : 'General User'),
     email: email || userData.email || '',
     loginId: userData.loginId || email || userData.email || '',
     role: resolvedRole,
-    farmScope: userData.farmScope,
-    assignedFarmId: userData.assignedFarmId || userData.farmId || '',
-    assignedFarmIds: cleanFarmIds,
-    farmId: userData.farmId || userData.assignedFarmId || '',
-    farmName: userData.farmName || '',
-    designation: userData.designation || resolvedRole,
+    farmScope: isPM ? 'ALL' : 'SELECTED',
+    assignedFarmId: isPM ? '' : (cleanAssignedFarmIds[0] || ''),
+    assignedFarmIds: cleanAssignedFarmIds,
+    farmId: isPM ? '' : (cleanAssignedFarmIds[0] || ''),
+    farmName: isPM ? 'Company-wide (All Farms)' : cleanAssignedFarmIds.join(', '),
+    designation: isPM ? 'Production Manager' : (userData.designation || 'General User'),
     accountStatus: accountStatus as 'Active' | 'Inactive',
     status: accountStatus as 'Active' | 'Inactive',
-    permissions: userData.permissions,
-    permissionVersion: typeof userData.permissionVersion === 'number' ? userData.permissionVersion : 1,
-    permissionUpdatedAt: userData.permissionUpdatedAt,
-    permissionUpdatedBy: userData.permissionUpdatedBy,
+    permissions: isPM
+      ? {}
+      : (userData.permissions && typeof userData.permissions === 'object' ? userData.permissions : undefined),
+    permissionVersion: typeof userData.permissionVersion === 'number' ? userData.permissionVersion : 2,
     createdDate: userData.createdDate || new Date().toISOString(),
   };
 
@@ -772,31 +793,16 @@ export async function handleUpdateUser(caller: AdminCaller, targetUid: string, d
       }
     }
   }
-  const { fullName, email, recoveryEmail, role, accountStatus, loginId, assignedFarmId, farmScope } = data;
+  const { fullName, email, recoveryEmail, role, accountStatus, loginId, assignedFarmId } = data;
   const cleanEmail = email ? String(email).trim().toLowerCase() : '';
   const cleanRecovery = recoveryEmail !== undefined ? String(recoveryEmail).trim().toLowerCase() : undefined;
 
   const currentEmail = currentDoc?.email ? String(currentDoc.email).trim().toLowerCase() : '';
   const emailChanged = Boolean(cleanEmail && currentEmail && cleanEmail !== currentEmail);
 
-  const effectiveRole: SystemRole = (role || currentDoc?.role || 'Farm Manager') as SystemRole;
-  const cleanFarmIds = normalizeAssignedFarmIdsServer(
-    data.assignedFarmIds !== undefined ? data.assignedFarmIds : currentDoc?.assignedFarmIds,
-    assignedFarmId !== undefined ? assignedFarmId : currentDoc?.assignedFarmId,
-    true
-  );
-
-  if (effectiveRole !== 'Production Manager' && effectiveRole !== 'Administrator') {
-    if (
-      (assignedFarmId !== undefined || data.assignedFarmIds !== undefined || role !== undefined) &&
-      cleanFarmIds.length === 0
-    ) {
-      throw { status: 400, message: `Please assign at least one farm for role "${effectiveRole}".` };
-    }
-  }
-  if (effectiveRole === 'Administrator' && farmScope === 'SELECTED' && cleanFarmIds.length === 0) {
-    throw { status: 400, message: 'Please select at least one farm when Administrator farm scope is set to Selected Farms.' };
-  }
+  const requestedRoleRaw = role || currentDoc?.role || 'Production Manager';
+  const effectiveRole: SystemRole =
+    requestedRoleRaw === 'General User' ? 'General User' : 'Production Manager';
 
   const { auth: adminAuth } = getAdminInstances();
 
@@ -883,51 +889,39 @@ export async function handleUpdateUser(caller: AdminCaller, targetUid: string, d
   }
   if (loginId || cleanEmail) updateData.loginId = loginId ? loginId.trim() : cleanEmail;
 
-  const isFarmPayloadProvided =
-    farmScope !== undefined ||
-    assignedFarmId !== undefined ||
-    data.assignedFarmIds !== undefined ||
-    data.farmName !== undefined ||
-    role !== undefined;
+  if (effectiveRole === 'Production Manager') {
+    updateData.farmScope = 'ALL';
+    updateData.assignedFarmId = '';
+    updateData.assignedFarmIds = [];
+    updateData.farmId = '';
+    updateData.farmName = 'Company-wide (All Farms)';
 
-  if (isFarmPayloadProvided) {
-    if (effectiveRole === 'Production Manager') {
-      updateData.farmScope = 'ALL';
-      updateData.assignedFarmId = '';
-      updateData.assignedFarmIds = [];
-      updateData.farmId = '';
-      updateData.farmName = 'Company-wide (All Farms)';
-    } else if (effectiveRole === 'Administrator') {
-      const isSelected =
-        farmScope === 'SELECTED' ||
-        (farmScope !== 'ALL' && cleanFarmIds.length > 0);
-      if (isSelected) {
-        updateData.farmScope = 'SELECTED';
-        updateData.assignedFarmId = cleanFarmIds[0];
-        updateData.assignedFarmIds = cleanFarmIds;
-        updateData.farmId = cleanFarmIds[0];
-        updateData.farmName = data.farmName !== undefined ? data.farmName : cleanFarmIds.join(', ');
-      } else {
-        updateData.farmScope = 'ALL';
-        updateData.assignedFarmId = 'ALL';
-        updateData.assignedFarmIds = [];
-        updateData.farmId = 'ALL';
-        updateData.farmName = 'Company-wide (All Farms)';
-      }
-    } else {
-      updateData.farmScope = 'SELECTED';
-      updateData.assignedFarmId = cleanFarmIds[0] || '';
-      updateData.assignedFarmIds = cleanFarmIds;
-      updateData.farmId = cleanFarmIds[0] || '';
-      updateData.farmName = data.farmName !== undefined ? data.farmName : cleanFarmIds.join(', ');
+    if (data.permissions !== undefined || (role && currentDoc?.role !== role)) {
+      updateData.permissions = {};
+      updateData.permissionVersion = 2;
+      updateData.permissionUpdatedAt = now;
+      updateData.permissionUpdatedBy = caller.fullName || 'Production Manager';
     }
-  }
+  } else {
+    const cleanAssigned = normalizeAssignedFarmIdsServer(
+      data.assignedFarmIds !== undefined ? data.assignedFarmIds : currentDoc?.assignedFarmIds,
+      assignedFarmId !== undefined ? assignedFarmId : (currentDoc?.assignedFarmId || currentDoc?.farmId),
+      true
+    );
+    updateData.role = 'General User';
+    updateData.designation = data.designation !== undefined ? data.designation : (currentDoc?.designation || 'General User');
+    updateData.farmScope = 'SELECTED';
+    updateData.assignedFarmIds = cleanAssigned;
+    updateData.assignedFarmId = cleanAssigned[0] || '';
+    updateData.farmId = cleanAssigned[0] || '';
+    updateData.farmName = cleanAssigned.join(', ');
 
-  if (data.permissions !== undefined) {
-    updateData.permissions = sanitizeRolePermissionsServer(data.permissions, effectiveRole);
-    updateData.permissionVersion = 2;
-    updateData.permissionUpdatedAt = now;
-    updateData.permissionUpdatedBy = caller.fullName || 'Production Manager';
+    if (data.permissions !== undefined) {
+      updateData.permissions = sanitizeRolePermissionsServer(data.permissions, 'General User');
+      updateData.permissionVersion = 2;
+      updateData.permissionUpdatedAt = now;
+      updateData.permissionUpdatedBy = caller.fullName || 'Production Manager';
+    }
   }
 
   await patchFirestoreUserDoc(targetUid, updateData, caller.token);
@@ -961,20 +955,12 @@ export async function handleCreateUser(caller: AdminCaller, data: any) {
     throw { status: 400, message: 'Password must be at least 6 characters long.' };
   }
 
-  const resolvedRole: SystemRole = (role || 'Farm Manager') as SystemRole;
-  const isEnrollingPm = resolvedRole === 'Production Manager';
-  const isEnrollingAdmin = resolvedRole === 'Administrator';
-  const cleanFarmIds = normalizeAssignedFarmIdsServer(assignedFarmIds, assignedFarmId, true);
-  const isAdminSelected =
-    isEnrollingAdmin &&
-    (farmScope === 'SELECTED' || (farmScope !== 'ALL' && cleanFarmIds.length > 0));
-
-  if (!isEnrollingPm && !isEnrollingAdmin && cleanFarmIds.length === 0) {
-    throw { status: 400, message: `Please assign at least one farm for role "${resolvedRole}".` };
-  }
-  if (isAdminSelected && cleanFarmIds.length === 0) {
-    throw { status: 400, message: 'Please select at least one farm when Administrator farm scope is set to Selected Farms.' };
-  }
+  const resolvedRole: SystemRole = data.role === 'General User' ? 'General User' : 'Production Manager';
+  const assignedFarms =
+    resolvedRole === 'Production Manager'
+      ? []
+      : normalizeAssignedFarmIdsServer(data.assignedFarmIds, data.assignedFarmId, true);
+  const farmScopeVal = resolvedRole === 'Production Manager' ? 'ALL' : (data.farmScope || 'SELECTED');
 
   const { auth: adminAuth } = getAdminInstances();
   if (!adminAuth) {
@@ -1014,58 +1000,21 @@ export async function handleCreateUser(caller: AdminCaller, data: any) {
 
   const uid = authUser.uid;
 
-  // 3. Create Firestore Users record with exact UID
-  const now = new Date().toISOString();
-  const cleanRecovery = (recoveryEmail || '').trim().toLowerCase();
-
-  let targetFarmScope: 'ALL' | 'SELECTED' = 'SELECTED';
-  let targetAssignedFarmId = '';
-  let targetAssignedFarmIds: string[] = [];
-  let targetFarmName = '';
-
-  if (isEnrollingPm) {
-    targetFarmScope = 'ALL';
-    targetAssignedFarmId = '';
-    targetAssignedFarmIds = [];
-    targetFarmName = 'Company-wide (All Farms)';
-  } else if (isEnrollingAdmin && !isAdminSelected) {
-    targetFarmScope = 'ALL';
-    targetAssignedFarmId = 'ALL';
-    targetAssignedFarmIds = [];
-    targetFarmName = 'Company-wide (All Farms)';
-  } else {
-    targetFarmScope = 'SELECTED';
-    targetAssignedFarmId = cleanFarmIds[0];
-    targetAssignedFarmIds = cleanFarmIds;
-    targetFarmName = data.farmName || cleanFarmIds.join(', ');
-  }
-
-  const newUserDoc: Record<string, any> = {
-    userId: uid,
-    uid: uid,
+  // 3. Create authoritative Firestore Users record with exact UID
+  const newUserDoc = buildProvisionedUserProfile({
+    uid,
     fullName: fullName.trim(),
-    name: fullName.trim(),
     email: cleanEmail,
     loginId: cleanEmail,
-    recoveryEmail: isEnrollingPm ? cleanRecovery : (cleanRecovery || ''),
+    recoveryEmail,
     role: resolvedRole,
-    designation: resolvedRole,
-    farmScope: targetFarmScope,
-    assignedFarmId: targetAssignedFarmId,
-    assignedFarmIds: targetAssignedFarmIds,
-    farmId: targetAssignedFarmId,
-    farmName: targetFarmName,
+    farmScope: farmScopeVal,
+    assignedFarmIds: assignedFarms,
     accountStatus: accountStatus || 'Active',
-    status: accountStatus || 'Active',
-    permissions: sanitizeRolePermissionsServer(permissions, resolvedRole),
-    permissionVersion: 2,
-    permissionUpdatedAt: now,
-    permissionUpdatedBy: caller.fullName || 'Production Manager',
+    permissions: data.permissions || (resolvedRole === 'General User' ? buildDefaultGeneralUserPermissionsMap() : {}),
+    actorName: caller.fullName || 'Production Manager',
     createdBy: caller.fullName || 'Production Manager',
-    createdDate: now,
-    createdAt: now,
-    lastUpdated: now,
-  };
+  });
 
   try {
     await patchFirestoreUserDoc(uid, newUserDoc, caller.token);
@@ -1437,8 +1386,20 @@ export async function verifyExportCaller(authHeader: string | undefined): Promis
 
   const cleanExportFarmIds = normalizeAssignedFarmIdsServer(
     userData.assignedFarmIds,
-    userData.assignedFarmId || userData.farmId
+    userData.assignedFarmId || userData.farmId,
+    true
   );
+
+  const rawExportRoleStr = String(userData.role || '').trim().toLowerCase();
+  const resolvedExportRole = (
+    userData.role === 'Production Manager' ||
+    rawExportRoleStr === 'production manager' ||
+    email?.toLowerCase() === 'knsgplms1@gmail.com'
+      ? 'Production Manager'
+      : userData.role === 'General User' || rawExportRoleStr === 'general user'
+      ? 'General User'
+      : userData.role || ''
+  ) as SystemRole;
 
   const userProfile: UserProfile = {
     userId: uid,
@@ -1446,15 +1407,15 @@ export async function verifyExportCaller(authHeader: string | undefined): Promis
     fullName: userData.fullName || userData.name || 'User',
     email: email || userData.email || '',
     loginId: userData.loginId || email || userData.email || '',
-    role: (userData.role || userData.designation || 'Office Clerk') as SystemRole,
-    farmScope: userData.farmScope,
-    assignedFarmId: userData.assignedFarmId || userData.farmId || '',
-    assignedFarmIds: cleanExportFarmIds,
-    farmId: userData.farmId || userData.assignedFarmId || '',
+    role: resolvedExportRole,
+    farmScope: resolvedExportRole === 'Production Manager' ? 'ALL' : 'SELECTED',
+    assignedFarmId: resolvedExportRole === 'Production Manager' ? '' : (cleanExportFarmIds[0] || ''),
+    assignedFarmIds: resolvedExportRole === 'Production Manager' ? [] : cleanExportFarmIds,
+    farmId: resolvedExportRole === 'Production Manager' ? '' : (cleanExportFarmIds[0] || ''),
     accountStatus: accountStatus as 'Active' | 'Inactive',
     status: accountStatus as 'Active' | 'Inactive',
     permissions: userData.permissions,
-    permissionVersion: typeof userData.permissionVersion === 'number' ? userData.permissionVersion : 1,
+    permissionVersion: typeof userData.permissionVersion === 'number' ? userData.permissionVersion : 2,
     createdDate: userData.createdDate || new Date().toISOString(),
   };
 
@@ -1468,7 +1429,7 @@ export async function verifyExportCaller(authHeader: string | undefined): Promis
     email: userProfile.email,
     fullName: userProfile.fullName,
     role: userProfile.role,
-    assignedFarmId: userProfile.assignedFarmId,
+    assignedFarmId: userProfile.assignedFarmId || '',
     assignedFarmIds: userProfile.assignedFarmIds || [],
     userProfile,
     token,
@@ -1517,19 +1478,24 @@ export async function handleExportEmployees(
   const authorizedEmps = allEmps.filter((emp) => canAccessFarm(caller.userProfile, emp.farm));
 
   // 3. Check requested farm filter validity
-  const reqFarm = (filters.farm || 'ALL').trim();
-  if (reqFarm !== 'ALL') {
-    if (!canAccessFarm(caller.userProfile, reqFarm)) {
+  const reqFarmRaw = (filters.farm || 'ALL').trim();
+  const isAllScopeFilter =
+    !reqFarmRaw ||
+    reqFarmRaw.toUpperCase() === 'ALL' ||
+    reqFarmRaw.toUpperCase() === 'ALL_ASSIGNED';
+
+  if (!isAllScopeFilter) {
+    if (!canAccessFarm(caller.userProfile, reqFarmRaw)) {
       throw {
         status: 403,
-        message: `Forbidden: You are not authorized to access or export records for Farm "${reqFarm}".`,
+        message: `Forbidden: You are not authorized to access or export records for Farm "${reqFarmRaw}".`,
       };
     }
   }
 
   // 4. Apply filters
   const filtered = authorizedEmps.filter((emp) => {
-    if (reqFarm !== 'ALL' && (emp.farm || '').toLowerCase() !== reqFarm.toLowerCase()) {
+    if (!isAllScopeFilter && (emp.farm || '').toLowerCase() !== reqFarmRaw.toLowerCase()) {
       return false;
     }
 
@@ -1767,33 +1733,67 @@ export async function handleReconcileSelf(authHeader: string | undefined) {
   const isPmRole =
     oldData.role === 'Production Manager' ||
     String(oldData.role || '').toLowerCase().trim() === 'production manager';
+  const isGeneralRole =
+    !isPmRole &&
+    (oldData.role === 'General User' ||
+      String(oldData.role || '').toLowerCase().trim() === 'general user');
+
+  if (!isPmRole && !isGeneralRole) {
+    throw { status: 403, message: 'Forbidden: Matched profile does not hold an authorized system role.' };
+  }
 
   const cleanMigratedFarmIds = normalizeAssignedFarmIdsServer(
     oldData.assignedFarmIds,
-    oldData.assignedFarmId || oldData.farmId
+    oldData.assignedFarmId || oldData.farmId,
+    true
   );
 
-  const migratedProfile = {
-    ...oldData,
-    userId: uid,
-    uid,
-    fullName: oldData.fullName || oldData.name || 'User',
-    name: oldData.name || oldData.fullName || 'User',
-    email: oldData.email || cleanEmail,
-    recoveryEmail: oldData.recoveryEmail || (isPmRole ? cleanEmail : ''),
-    role: isPmRole ? 'Production Manager' : (oldData.role || 'Office Clerk'),
-    assignedFarmId: isPmRole ? '' : (oldData.assignedFarmId || oldData.farmId || cleanMigratedFarmIds[0] || ''),
-    assignedFarmIds: isPmRole ? [] : cleanMigratedFarmIds,
-    farmId: isPmRole ? '' : (oldData.farmId || oldData.assignedFarmId || cleanMigratedFarmIds[0] || ''),
-    farmName: isPmRole ? 'Company-wide (All Farms)' : (oldData.farmName || ''),
-    designation: isPmRole ? 'Production Manager' : (oldData.designation || oldData.role || ''),
-    accountStatus: oldData.accountStatus || oldData.status || 'Active',
-    status: oldData.status || oldData.accountStatus || 'Active',
-    createdBy: oldData.createdBy || 'Production Manager',
-    createdDate: oldData.createdDate || oldData.createdAt || new Date().toISOString(),
-    createdAt: oldData.createdAt || oldData.createdDate || new Date().toISOString(),
-    lastUpdated: new Date().toISOString(),
-  };
+  const migratedProfile = isPmRole
+    ? {
+        ...oldData,
+        userId: uid,
+        uid,
+        fullName: oldData.fullName || oldData.name || 'User',
+        name: oldData.name || oldData.fullName || 'User',
+        email: oldData.email || cleanEmail,
+        recoveryEmail: oldData.recoveryEmail || cleanEmail,
+        role: 'Production Manager',
+        farmScope: 'ALL',
+        assignedFarmId: '',
+        assignedFarmIds: [],
+        farmId: '',
+        farmName: 'Company-wide (All Farms)',
+        designation: 'Production Manager',
+        accountStatus: oldData.accountStatus || oldData.status || 'Active',
+        status: oldData.status || oldData.accountStatus || 'Active',
+        createdBy: oldData.createdBy || 'Production Manager',
+        createdDate: oldData.createdDate || oldData.createdAt || new Date().toISOString(),
+        createdAt: oldData.createdAt || oldData.createdDate || new Date().toISOString(),
+        lastUpdated: new Date().toISOString(),
+      }
+    : {
+        ...oldData,
+        userId: uid,
+        uid,
+        fullName: oldData.fullName || oldData.name || 'User',
+        name: oldData.name || oldData.fullName || 'User',
+        email: oldData.email || cleanEmail,
+        recoveryEmail: oldData.recoveryEmail || '',
+        role: 'General User',
+        farmScope: 'SELECTED',
+        assignedFarmId: cleanMigratedFarmIds[0] || '',
+        assignedFarmIds: cleanMigratedFarmIds,
+        farmId: cleanMigratedFarmIds[0] || '',
+        farmName: cleanMigratedFarmIds.join(', '),
+        designation: oldData.designation || 'General User',
+        accountStatus: oldData.accountStatus || oldData.status || 'Active',
+        status: oldData.status || oldData.accountStatus || 'Active',
+        permissions: oldData.permissions && typeof oldData.permissions === 'object' ? oldData.permissions : {},
+        createdBy: oldData.createdBy || 'Production Manager',
+        createdDate: oldData.createdDate || oldData.createdAt || new Date().toISOString(),
+        createdAt: oldData.createdAt || oldData.createdDate || new Date().toISOString(),
+        lastUpdated: new Date().toISOString(),
+      };
 
   await uidRef.set(migratedProfile);
   if (oldId !== uid) {
@@ -1830,7 +1830,7 @@ export async function handleUpdatePermissions(caller: AdminCaller, body: any) {
     throw { status: 404, message: 'Target user document does not exist.' };
   }
 
-  const targetRole = (currentDoc.role || currentDoc.designation || 'Office Clerk') as SystemRole;
+  const targetRole = (currentDoc.role || currentDoc.designation || 'General User') as SystemRole;
   if (targetRole === 'Production Manager') {
     throw {
       status: 403,
@@ -1840,7 +1840,7 @@ export async function handleUpdatePermissions(caller: AdminCaller, body: any) {
 
   const now = new Date().toISOString();
   const patchData: Record<string, any> = {
-    permissionVersion: 2,
+    permissionVersion: typeof body.permissionVersion === 'number' ? body.permissionVersion : 3,
     permissionUpdatedAt: now,
     permissionUpdatedBy: caller.fullName || 'Production Manager',
     lastUpdated: now,
@@ -1862,36 +1862,14 @@ export async function handleUpdatePermissions(caller: AdminCaller, body: any) {
       true
     );
 
-    if (targetRole === 'Administrator') {
-      const requestedScope = body.farmScope === 'SELECTED' || (body.farmScope !== 'ALL' && cleanFarmIds.length > 0)
-        ? 'SELECTED'
-        : 'ALL';
-      if (requestedScope === 'SELECTED') {
-        if (cleanFarmIds.length === 0) {
-          throw { status: 400, message: 'Please select at least one farm when Administrator farm scope is set to Selected Farms.' };
-        }
-        patchData.farmScope = 'SELECTED';
-        patchData.assignedFarmId = cleanFarmIds[0];
-        patchData.assignedFarmIds = cleanFarmIds;
-        patchData.farmId = cleanFarmIds[0];
-        patchData.farmName = body.farmName !== undefined ? body.farmName : cleanFarmIds.join(', ');
-      } else {
-        patchData.farmScope = 'ALL';
-        patchData.assignedFarmId = 'ALL';
-        patchData.assignedFarmIds = [];
-        patchData.farmId = 'ALL';
-        patchData.farmName = 'Company-wide (All Farms)';
-      }
-    } else {
-      if (cleanFarmIds.length === 0) {
-        throw { status: 400, message: `Please assign at least one farm for role "${targetRole}".` };
-      }
-      patchData.farmScope = 'SELECTED';
-      patchData.assignedFarmId = cleanFarmIds[0];
-      patchData.assignedFarmIds = cleanFarmIds;
-      patchData.farmId = cleanFarmIds[0];
-      patchData.farmName = body.farmName !== undefined ? body.farmName : cleanFarmIds.join(', ');
+    if (cleanFarmIds.length === 0) {
+      throw { status: 400, message: `Please assign at least one farm for role "${targetRole}".` };
     }
+    patchData.farmScope = 'SELECTED';
+    patchData.assignedFarmId = cleanFarmIds[0];
+    patchData.assignedFarmIds = cleanFarmIds;
+    patchData.farmId = cleanFarmIds[0];
+    patchData.farmName = body.farmName !== undefined ? body.farmName : cleanFarmIds.join(', ');
   }
 
   await patchFirestoreUserDoc(targetUid, patchData, caller.token);
@@ -2055,6 +2033,9 @@ export async function handleCheckFarmDependencies(caller: AuthenticatedCaller, f
   const cleanFarmId = String(farmId || '').trim();
   if (!cleanFarmId) {
     throw { status: 400, message: 'Missing farmId parameter.' };
+  }
+  if (!canAccessFarm(caller.userProfile, cleanFarmId)) {
+    throw { status: 403, message: `Forbidden: Farm "${cleanFarmId}" is not in your assigned farm scope.` };
   }
 
   const { db } = getAdminInstances();

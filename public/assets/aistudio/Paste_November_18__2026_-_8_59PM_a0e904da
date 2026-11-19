@@ -1,0 +1,1040 @@
+MASTER COMMAND PROMPT
+
+Complete Centralized Authorization System Implementation – Production Manager and General User
+
+PROJECT
+
+K&N's GP Poultry Farm Leave Management System
+
+PRIMARY OBJECTIVE
+
+Extend the existing Production Manager Only authorization architecture by introducing a new, secure, centralized General User authorization system.
+
+The final system must support ONLY TWO System Roles:
+
+1. Production Manager
+2. General User
+
+Production Manager must retain permanent Full System Access.
+
+General Users must receive configurable Farm Scope and Module, Submodule, and Action Permissions controlled exclusively by Production Managers.
+
+The implementation must eliminate the authorization inconsistencies and recurring permission errors experienced in the previous system.
+
+This is a DIRECT IMPLEMENTATION TASK.
+
+Do not stop after producing an audit report, diagnostic report, or implementation plan. Implement the required changes, perform essential safety checks, run the available tests, and report actual results.
+
+---
+
+1. SYSTEM ROLES
+
+Implement only the following two System Roles.
+
+A. PRODUCTION MANAGER
+
+Production Manager is the highest-level administrative role.
+
+Every Production Manager must automatically receive:
+
+- Full access to all Farms.
+- Full access to all Employees.
+- Full access to all application Modules.
+- Full access to all Submodules.
+- All available Action Permissions.
+- Full User Management access.
+- Full General User management.
+- Full account management.
+- Full administrative configuration access.
+- Full access to all existing application operations.
+
+Requirements:
+
+1. Multiple Production Manager accounts must be supported.
+2. Every Production Manager must have identical Full System Access.
+3. Production Manager permissions must never depend on General User permission configurations.
+4. General Users must never be able to assign themselves Production Manager privileges.
+5. Production Manager Full Access must not be accidentally restricted by missing or outdated permission documents.
+6. Preserve existing Production Manager accounts and their working login functionality.
+
+B. GENERAL USER
+
+General User is the only additional System Role.
+
+Do not create separate System Roles such as:
+
+- Administrator
+- Farm Manager
+- Office Clerk
+- Quota Operator
+- Leave Operator
+- Attendance Operator
+- Any other specialized role.
+
+Different job responsibilities must be managed through Farm Scope and configurable permissions, not additional System Roles.
+
+All General Users must use the same standardized authorization architecture.
+
+Each General User must have:
+
+- A configurable Farm Scope.
+- Configurable Module Permissions.
+- Configurable Submodule Permissions.
+- Configurable Action Permissions.
+- Independently manageable account status.
+- Secure login credentials.
+
+---
+
+2. GENERAL USER FARM SCOPE
+
+General Users must support access to one or multiple explicitly selected Farms.
+
+Production Managers automatically have access to all Farms.
+
+General Users must NOT automatically receive All Farms access.
+
+Supported Farm Scope
+
+Provide:
+
+1. Single Farm.
+2. Multiple Selected Farms.
+
+When creating or editing a General User, Production Manager must be able to select one or multiple Farms.
+
+Mandatory Farm Scope Rules
+
+- A General User can access only explicitly assigned Farms.
+- A new Farm must not automatically become accessible to existing General Users.
+- Adding a Farm must grant access only to that selected Farm.
+- Removing a Farm must revoke access to that Farm.
+- Farm Scope must be independent of Module Permissions.
+- General Users cannot modify their own Farm Scope.
+- General Users cannot grant themselves additional Farm access.
+- Farm Scope restrictions must be enforced by trusted backend authorization and Firebase Security Rules.
+
+Example:
+
+User| Assigned Farms
+User A| Farm A
+User B| Farm A, Farm B
+User C| Farm B, Farm C, Farm D
+
+A General User must never access records belonging to an unassigned Farm.
+
+For business records without a valid Farm association, apply an explicit secure validation rule. Never assume unrestricted access.
+
+---
+
+3. CENTRALIZED MODULE, SUBMODULE AND ACTION PERMISSIONS
+
+Implement one standardized permission structure for all General Users.
+
+Do not create individual permission engines for different users or application modules.
+
+A. DEFAULT PERMISSIONS
+
+When creating a new General User:
+
+- All available Module Permissions must initially be ON.
+- All available Submodule Permissions must initially be ON.
+- All available Action Permissions must initially be ON.
+
+This is a mandatory user-approved default.
+
+Before saving the new account, Production Manager must be able to review and customize the permissions.
+
+Production Manager must be able to turn OFF any unnecessary Module, Submodule, or Action Permission.
+
+All configured permissions must be saved in the standardized authorization schema.
+
+Important:
+
+Default ON permissions must never override Farm Scope restrictions.
+
+A General User must remain restricted to explicitly assigned Farms.
+
+B. MODULE PERMISSIONS
+
+Support the existing application Modules, including:
+
+- Dashboard
+- User Management
+- User Settings
+- Employee Management
+- Leave Management
+- Attendance Management
+- Leave Type Management
+- Quota Management
+- Financial Year Management
+- Farm Management
+- Designation Management
+- Administrative Settings
+- All other existing application Modules.
+
+Use the actual existing module registry and application structure.
+
+Do not invent new business modules.
+
+C. SUBMODULE PERMISSIONS
+
+Support permission configuration for actual existing Submodules.
+
+Examples:
+
+Leave Management:
+
+- Assign Leave
+- Leave Balances
+- Leave Without Closure
+- Leave Transactions
+- Duty Status
+- Islamic Holiday Events
+
+Attendance Management:
+
+- Attendance Dashboard
+- Attendance Records
+- Attendance Settings
+
+Quota Management:
+
+- All existing Quota Management Submodules.
+
+Use stable internal identifiers rather than display labels.
+
+Do not change existing module designs or business workflows.
+
+D. ACTION PERMISSIONS
+
+Support applicable actions:
+
+- View
+- Add / Create
+- Edit / Update
+- Delete
+- Print
+- Export
+- Other existing business actions where applicable.
+
+Only show actions relevant to the selected Module or Submodule.
+
+E. PERMISSION INHERITANCE
+
+Implement strict and consistent permission inheritance.
+
+1. Module OFF means all its Submodules and Actions are OFF.
+2. Submodule OFF means all its Actions are OFF.
+3. An Action cannot be allowed if its parent Module or Submodule is disabled.
+4. Turning a Module ON must not automatically re-enable individually disabled Submodules.
+5. Turning a Module OFF must immediately disable all its children.
+6. No frontend or backend operation may bypass these restrictions.
+
+Use one consistent permission evaluation function throughout the application.
+
+F. EXAMPLE CONFIGURATIONS
+
+User A – Quota Access
+
+- Assigned Farms: Farm A.
+- Quota Management: ON.
+- Other Modules: OFF.
+
+User B – Leave Assignment
+
+- Assigned Farms: Farm A and Farm B.
+- Leave Management: ON.
+- Assign Leave: ON.
+- Other Leave Submodules: OFF.
+- Other Modules: OFF.
+
+User C – Attendance Records
+
+- Assigned Farms: Farm B and Farm C.
+- Attendance Management: ON.
+- Attendance Records: ON.
+- Attendance Dashboard: OFF.
+- Attendance Settings: OFF.
+
+All three users must work through the same centralized authorization engine.
+
+---
+
+4. USER MANAGEMENT
+
+Use the existing User Management module.
+
+Do not create a separate Permission Matrix module or another User Administration module.
+
+Rebuild only the User Management functionality required for this authorization architecture.
+
+A. USERS LIST
+
+Display:
+
+- User Name.
+- Employee ID, where applicable.
+- Login ID / Email.
+- System Role.
+- Assigned Farms.
+- Account Status.
+- Available Actions.
+
+Provide:
+
+- Add User.
+- Edit User.
+- Reset Password.
+- Activate Account.
+- Deactivate Account.
+
+Support searching and filtering.
+
+B. ADD NEW USER
+
+Provide these fields:
+
+1. User Name.
+2. Employee Selection, where applicable.
+3. Login ID / Email.
+4. Initial Password.
+5. Confirm Password.
+6. System Role.
+7. Assigned Farms.
+8. Module Permissions.
+9. Submodule Permissions.
+10. Action Permissions.
+11. Account Status.
+
+System Role must offer ONLY:
+
+- Production Manager.
+- General User.
+
+When creating a General User:
+
+- General User must be the default selected role.
+- All available Module Permissions must initially be ON.
+- All available Submodule Permissions must initially be ON.
+- All available Action Permissions must initially be ON.
+- Production Manager must be able to customize permissions before saving.
+- Production Manager must select at least one Farm.
+- Do not allow creation without a valid Farm Scope.
+- Initialize all required authorization records correctly.
+- Create the Firebase Authentication account securely.
+- Ensure the user can log in immediately after successful creation.
+
+When creating a Production Manager:
+
+- Automatically assign Production Manager.
+- Grant identical Full System Access.
+- Do not expose configurable restrictions.
+- Preserve the existing Production Manager authentication and recovery workflow.
+
+C. EDIT USER
+
+Production Manager must be able to edit:
+
+- User Name.
+- Login ID / Email.
+- Employee Association, where applicable.
+- Assigned Farms.
+- Module Permissions.
+- Submodule Permissions.
+- Action Permissions.
+- Account Status.
+
+Farm Scope and Permissions must be independently editable.
+
+Changing Farm Scope must not erase Module Permissions.
+
+Changing Module Permissions must not erase Farm Scope.
+
+Changing Login ID must update Firebase Authentication and all required application references consistently.
+
+Use trusted backend operations for sensitive account modifications.
+
+Do not allow General Users to edit another user's account or privileged authorization settings.
+
+D. ACCOUNT ACTIVATION / DEACTIVATION
+
+Production Manager must be able to activate and deactivate General User accounts.
+
+Deactivated users must lose access to protected resources.
+
+Enforce account status on the trusted backend.
+
+Do not delete Employees, historical records, or business documents when deactivating a user.
+
+---
+
+5. PASSWORD MANAGEMENT
+
+Implement two separate workflows.
+
+A. SIMPLE GENERAL USER PASSWORD RESET
+
+Inside User Management, provide a Reset Password action for each General User.
+
+Clicking Reset Password must open a simple modal with:
+
+- New Password.
+- Confirm New Password.
+- Save Password.
+
+Requirements:
+
+- No email-based recovery.
+- No password reset email.
+- No lengthy verification workflow.
+- No requirement for the old password.
+- Use Firebase Admin SDK through a trusted backend.
+- Never store passwords in Firestore.
+- Never expose passwords in application logs.
+- Validate password strength.
+- Report successful or failed password reset clearly.
+
+Resetting a password must not change the user's Farm Scope or Permissions.
+
+Only Production Managers can reset other users' passwords.
+
+B. SELF-SERVICE PASSWORD CHANGE THROUGH USER SETTINGS
+
+Use the existing User Settings module.
+
+Every authenticated user must be able to change their own password.
+
+Provide:
+
+- Current Password.
+- New Password.
+- Confirm New Password.
+- Save Changes.
+
+Requirements:
+
+1. A user can change only their own password.
+2. Verify the current password using Firebase Authentication reauthentication.
+3. Update the authenticated user's password securely.
+4. Do not require an email-based recovery process for ordinary password changes.
+5. Do not store passwords in Firestore.
+6. Do not allow a General User to change another user's password.
+
+C. PRODUCTION MANAGER FORGOT PASSWORD
+
+Preserve the existing Production Manager email-based Forget Password functionality exactly as it currently works.
+
+Do not remove or redesign the existing Production Manager password recovery workflow.
+
+---
+
+6. AUTHENTICATION AND LOGIN
+
+Preserve the existing login experience wherever possible.
+
+Requirements:
+
+- Existing Production Managers can log in.
+- Multiple Production Managers can log in.
+- General Users can log in.
+- Deactivated General Users cannot access protected resources.
+- Unauthorized accounts cannot access protected resources.
+- User Role must be verified through trusted server-controlled data.
+- Client-provided role and permission values must never be trusted.
+
+Do not introduce unnecessary authentication redesigns.
+
+---
+
+7. CENTRALIZED AUTHORIZATION ENGINE
+
+This is the most critical part of the implementation.
+
+Implement ONE centralized authorization engine for the entire application.
+
+The purpose is to prevent recurring permission-denied errors and inconsistent behavior across different modules.
+
+A. SINGLE AUTHORIZATION SCHEMA
+
+Define one standardized and versioned authorization schema containing:
+
+- User UID.
+- System Role.
+- Account Status.
+- Assigned Farm IDs.
+- Module Permissions.
+- Submodule Permissions.
+- Action Permissions.
+- Authorization Schema Version.
+
+Use stable identifiers and a consistent structure.
+
+Avoid duplicate authorization records.
+
+B. TRUSTED AUTHORIZATION DATA
+
+Use Firebase Authentication for user identity.
+
+Use Firebase Admin SDK or an equally secure trusted server-side mechanism for:
+
+- Creating accounts.
+- Updating Login IDs.
+- Resetting passwords.
+- Assigning System Roles.
+- Assigning Farm Scope.
+- Updating Permissions.
+- Activating and Deactivating accounts.
+
+Use server-controlled custom claims or an equally secure authorization mechanism.
+
+Do not place the entire permission matrix in Firebase custom claims if this risks token-size limits or stale authorization data.
+
+Recommended architecture:
+
+- Small trusted custom claims for System Role and essential account status.
+- Protected Firestore authorization documents for detailed Farm Scope and Permissions.
+- One centralized backend authorization service to evaluate detailed access.
+
+Select the architecture compatible with the existing Firebase infrastructure.
+
+C. CENTRALIZED PERMISSION EVALUATION
+
+Every protected operation must use the same authorization service.
+
+It must evaluate:
+
+1. Authenticated UID.
+2. Verified System Role.
+3. Account Status.
+4. Requested Farm.
+5. Requested Module.
+6. Requested Submodule.
+7. Requested Action.
+
+Production Manager receives Full System Access automatically.
+
+General User access requires all relevant authorization checks to pass.
+
+Missing, invalid, inconsistent, or unavailable authorization data must never grant unrestricted access.
+
+Use consistent error handling.
+
+Do not introduce module-specific authorization logic that conflicts with the central engine.
+
+D. REMOVE LEGACY AUTHORIZATION LOGIC
+
+Do not reintroduce:
+
+- V1 permission evaluation.
+- V2 permission evaluation.
+- Legacy permission fallbacks.
+- Duplicate role mappings.
+- Multiple competing authorization engines.
+- Scattered hardcoded permission checks.
+- Obsolete permission flags.
+
+Remove old authorization dependencies only after verifying that they are no longer needed.
+
+---
+
+8. FIRESTORE SECURITY RULES
+
+Implement secure Firestore Security Rules for the new architecture.
+
+Review and replace conflicting legacy rules rather than appending additional conflicting conditions.
+
+Requirements:
+
+- Verify authenticated identity.
+- Verify trusted Production Manager authority.
+- Enforce General User Farm Scope.
+- Enforce appropriate Module/Submodule/Action access.
+- Prevent unauthorized account creation.
+- Prevent privilege escalation.
+- Protect authorization documents against client modification.
+- Prevent General Users from modifying their own privileged claims.
+- Protect records belonging to unassigned Farms.
+- Deny access by default.
+
+Never use publicly accessible rules such as:
+
+allow read, write: if true;
+
+Do not rely on frontend hiding as a security mechanism.
+
+Important technical constraint:
+
+Firestore Security Rules cannot call arbitrary backend functions or evaluate unrestricted application logic.
+
+Use supported rule capabilities, trusted claims, and protected authorization documents.
+
+Where complex permission enforcement cannot be implemented securely through Firestore Rules, route the affected operation through a trusted backend endpoint.
+
+Never weaken database security to eliminate permission-denied errors.
+
+---
+
+9. FIREBASE STORAGE SECURITY
+
+Review Firebase Storage Security Rules.
+
+General Users must access only files belonging to:
+
+- Their assigned Farms.
+- Their authorized business operations.
+- Their permitted application functions.
+
+Production Managers retain Full Access.
+
+Do not make Storage publicly accessible.
+
+Do not delete existing stored business files.
+
+Preserve existing file references and relationships.
+
+---
+
+10. FRONTEND AND BACKEND AUTHORIZATION
+
+Integrate the same centralized authorization architecture throughout:
+
+- Login.
+- Application Initialization.
+- Dashboard.
+- User Management.
+- User Settings.
+- Employee Management.
+- Leave Management.
+- Attendance Management.
+- Leave Type Management.
+- Quota Management.
+- Financial Year Management.
+- Farm Management.
+- Designation Management.
+- Administrative Settings.
+- All other existing protected Modules and Submodules.
+
+A. FRONTEND
+
+- Show only authorized Modules.
+- Show only authorized Submodules.
+- Hide or disable unauthorized Actions.
+- Prevent unauthorized navigation.
+- Refresh authorization state after permission changes.
+- Handle loading and missing authorization data safely.
+- Do not briefly expose unauthorized modules during initialization.
+
+B. BACKEND
+
+- Independently verify every protected operation.
+- Never trust frontend permission checks.
+- Validate Farm Scope for every relevant business operation.
+- Validate action permissions before writes or destructive operations.
+- Return consistent and understandable authorization errors.
+
+A General User must not experience different permission errors simply because individual Modules use different authorization implementations.
+
+Use one central authorization engine and consistent error handling.
+
+---
+
+11. PERMISSION AND FARM SCOPE UPDATES
+
+When Production Manager changes:
+
+- Farm Scope.
+- Module Permissions.
+- Submodule Permissions.
+- Action Permissions.
+- Account Status.
+
+The changes must be enforced consistently.
+
+Requirements:
+
+1. Update authoritative authorization records atomically where practical.
+2. Refresh or invalidate relevant client authorization caches.
+3. Do not rely indefinitely on stale tokens for detailed permissions.
+4. Enforce revoked permissions on the backend immediately.
+5. Prevent access to Farms after they are removed from the assigned scope.
+6. Prevent protected access after account deactivation.
+7. Ensure active sessions cannot bypass revoked permissions.
+
+Farm Scope and Permission changes must not unintentionally overwrite each other.
+
+---
+
+12. USER MANAGEMENT SECURITY
+
+Only verified Production Managers can:
+
+- Create General Users.
+- Create additional Production Managers.
+- Edit user accounts.
+- Change Login IDs.
+- Change Farm Scope.
+- Change Permissions.
+- Reset General User passwords.
+- Activate or deactivate General User accounts.
+
+General Users must never be able to:
+
+- Assign themselves Production Manager.
+- Modify their System Role.
+- Grant themselves permissions.
+- Change their Farm Scope.
+- Modify another user's authorization data.
+- Create privileged accounts.
+- Bypass protected User Management operations.
+
+Do not allow permission configuration to grant General Users Production Manager privileges.
+
+---
+
+13. EXISTING BUSINESS DATA PROTECTION
+
+This is mandatory.
+
+The task is limited to Authorization, User Management, and the specified User Settings password functionality.
+
+Preserve all existing business collections and documents, including:
+
+- Employees
+- LeaveBalances
+- LeaveRecords
+- LeaveClosures
+- FarmTransferHistory
+- Designations
+- LeaveTypes
+- GazettedHolidayEvents
+- Farms
+- WebsiteSystemSettings
+- EmployeeQuotas
+- QuotaAdjustments
+- CarryForwardRecords
+- EmployeeQuotaSetups
+- IslamicHolidayEvents
+- LeavesTransactions
+- All existing Attendance collections
+- All Financial Year collections
+- All other existing business collections.
+
+Preserve:
+
+- Employee IDs.
+- Leave IDs.
+- Historical transactions.
+- Quota calculations.
+- Carry-forward balances.
+- Encashment records.
+- Attendance history.
+- Islamic holiday configurations.
+- Financial Year history.
+- Existing document relationships.
+- Existing business file references.
+
+Do not:
+
+- Reset Firestore.
+- Recreate business collections.
+- Rename business collections.
+- Delete historical business records.
+- Modify business calculations.
+- Modify unrelated business workflows.
+- Rebuild unrelated application modules.
+
+---
+
+14. LEGACY AUTHORIZATION CLEANUP
+
+After the new architecture is implemented and verified, remove obsolete authorization components.
+
+Review:
+
+- Old Permission Matrix.
+- Obsolete role constants.
+- Legacy permission flags.
+- Old permission mappings.
+- Duplicate authorization helpers.
+- Old frontend role conditions.
+- Old backend permission conditions.
+- Unused permission UI components.
+
+Before deleting any authorization collection or document, verify that it is exclusively related to obsolete authorization functionality.
+
+Preserve user profiles, authentication references, historical records, and business data still required by the application.
+
+Do not delete collections merely because their names contain User, Role, Permission, Access, or Authorization.
+
+Never perform broad or unverified collection deletions.
+
+---
+
+15. IMPLEMENTATION AND DEPLOYMENT SAFETY
+
+Before production changes:
+
+1. Preserve the current working source code.
+2. Preserve the current GitHub state.
+3. Back up existing Firestore Security Rules.
+4. Back up essential Firebase data and authorization records.
+5. Identify and preserve all verified Production Manager accounts.
+6. Implement the new architecture in a controlled sequence.
+7. Validate Firestore and Storage Rules before deployment.
+8. Ensure at least one verified Production Manager retains Full System Access.
+9. Verify General User creation and authentication.
+10. Avoid deploying incomplete or invalid authorization changes.
+
+If a critical security requirement fails, do not deploy an insecure implementation.
+
+Never delete or disable existing Production Manager accounts.
+
+Do not reset Firebase Authentication.
+
+---
+
+16. REQUIRED FUNCTIONAL TESTING
+
+Perform actual implementation testing, not merely theoretical code inspection.
+
+A. PRODUCTION MANAGER TESTS
+
+Verify:
+
+- Existing Production Manager can log in.
+- Multiple Production Managers can log in.
+- All Production Managers have identical Full Access.
+- All Farms are accessible.
+- All Modules are accessible.
+- All Submodules are accessible.
+- User Management works.
+- General User creation works.
+- General User editing works.
+- Password reset works.
+- Existing Forget Password works.
+
+B. GENERAL USER TESTS
+
+Create test accounts representing:
+
+Test User A
+
+- Farm A.
+- Quota Management only.
+
+Test User B
+
+- Farm A + Farm B.
+- Leave Management.
+- Assign Leave only.
+
+Test User C
+
+- Farm B + Farm C.
+- Attendance Management.
+- Attendance Records only.
+
+Verify:
+
+- Login.
+- System Role.
+- Farm Scope.
+- Module Access.
+- Submodule Access.
+- Action Permissions.
+- Unauthorized Farm denial.
+- Unauthorized Module denial.
+- Unauthorized Action denial.
+
+C. DEFAULT PERMISSION TESTS
+
+Create a new General User.
+
+Verify:
+
+- All available permissions initialize ON.
+- Production Manager can switch selected permissions OFF before saving.
+- Saved permissions are enforced correctly.
+- Farm Scope remains restricted to selected Farms.
+- Missing or invalid authorization data never grants unrestricted access.
+
+D. PERMISSION MODIFICATION TESTS
+
+Verify:
+
+- Add a Farm.
+- Remove a Farm.
+- Enable a Module.
+- Disable a Module.
+- Enable a Submodule.
+- Disable a Submodule.
+- Modify Action Permissions.
+- Deactivate a User.
+- Reactivate a User.
+
+Verify all changes are enforced consistently across active sessions and backend operations.
+
+E. PASSWORD TESTS
+
+Verify:
+
+- Production Manager can reset a General User password.
+- General User can change their own password through User Settings.
+- Incorrect current password is rejected.
+- Password mismatch is rejected.
+- New password works for login.
+- General User cannot change another user's password.
+- Passwords never appear in Firestore or application logs.
+
+F. SECURITY TESTS
+
+Verify:
+
+- General Users cannot modify their own System Role.
+- General Users cannot modify their own Farm Scope.
+- General Users cannot grant themselves permissions.
+- General Users cannot access another Farm through direct requests.
+- General Users cannot bypass permissions through direct API calls.
+- Unauthorized clients cannot create Production Manager accounts.
+- Deactivated users cannot access protected resources.
+
+G. APPLICATION INTEGRITY TESTS
+
+Verify:
+
+- Existing Production Manager workflows remain functional.
+- Existing business records remain intact.
+- Leave workflows remain unchanged.
+- Attendance workflows remain unchanged.
+- Quota calculations remain unchanged.
+- No new runtime authorization errors are introduced.
+- No obsolete authorization checks remain active.
+- Application builds successfully.
+
+---
+
+17. STRICT SCOPE RESTRICTIONS
+
+This implementation concerns ONLY:
+
+- Authorization Architecture.
+- Production Manager Full Access.
+- General User System Role.
+- Farm Scope.
+- Module Permissions.
+- Submodule Permissions.
+- Action Permissions.
+- User Management.
+- User Settings password functionality.
+- Firebase Authentication integration.
+- Firestore Security Rules.
+- Firebase Storage Security Rules.
+- Relevant backend authorization.
+
+DO NOT:
+
+- Rebuild the entire LMS.
+- Rebuild Employee Management.
+- Rebuild Leave Management.
+- Rebuild Leave Type Management.
+- Rebuild Quota Management.
+- Rebuild Attendance Management.
+- Rebuild Financial Year Management.
+- Change Dashboard design.
+- Change existing business rules.
+- Change leave calculations.
+- Change quota calculations.
+- Change attendance calculations.
+- Rename existing business collections.
+- Delete historical business records.
+- Redesign unrelated modules.
+- Introduce unnecessary features.
+
+Preserve the existing application UI and workflows except for the User Management and User Settings changes explicitly required above.
+
+---
+
+18. FINAL IMPLEMENTATION REPORT
+
+After implementation, provide a concise factual report containing:
+
+1. System Roles implemented.
+2. Production Manager Full Access verification.
+3. General User creation and management status.
+4. Multi-Farm Scope implementation status.
+5. Module/Submodule/Action Permission implementation status.
+6. Centralized Authorization Engine status.
+7. User Management implementation status.
+8. User Settings password change status.
+9. General User password reset status.
+10. Firebase Authentication integration status.
+11. Firestore Security Rules deployment status.
+12. Firebase Storage Security Rules deployment status.
+13. Frontend authorization status.
+14. Backend authorization status.
+15. Legacy authorization components removed.
+16. Existing business data preservation status.
+17. Build results.
+18. Functional test results.
+19. Security test results.
+20. Remaining manual Firebase Console or Admin SDK actions.
+
+Clearly distinguish:
+
+- Implemented and verified.
+- Implemented but not deployed.
+- Not implemented.
+- Blocked by missing credentials or infrastructure.
+
+Never claim successful deployment, account creation, password reset, or security testing unless the corresponding operation has actually been completed and verified.
+
+---
+
+FINAL OBJECTIVE
+
+Deliver a secure, reliable, centralized authorization architecture for K&N's GP Poultry Farm Leave Management System.
+
+The final application must have:
+
+PRODUCTION MANAGER
+
+- Multiple accounts.
+- Identical Full System Access.
+- All Farms.
+- All Modules.
+- All Submodules.
+- All available actions.
+- Full User Management.
+
+GENERAL USER
+
+- One standardized System Role.
+- One or multiple explicitly assigned Farms.
+- All available permissions ON by default during account creation.
+- Production Manager-controlled permission customization.
+- Individual Module Permissions.
+- Individual Submodule Permissions.
+- Individual Action Permissions.
+- Secure account activation/deactivation.
+- Simple password reset by Production Manager.
+- Self-service password change through User Settings.
+
+CENTRALIZED AUTHORIZATION
+
+- One standardized authorization schema.
+- One centralized authorization engine.
+- Consistent frontend and backend enforcement.
+- Secure Firebase Security Rules.
+- Default Deny for missing or invalid authorization.
+- No legacy permission fallbacks.
+- No conflicting authorization checks.
+- Immediate enforcement of revoked access.
+
+MOST IMPORTANTLY:
+
+Prevent the previous recurring problem in which different users experienced inconsistent permission errors across different modules.
+
+Use one reliable authorization architecture, test it with multiple General User configurations, preserve all existing business data and workflows, and never deploy an insecure or incomplete implementation.
+
+PROCEED WITH DIRECT IMPLEMENTATION. DO NOT STOP AFTER PRODUCING A DIAGNOSTIC REPORT OR IMPLEMENTATION PLAN.

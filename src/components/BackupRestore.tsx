@@ -60,6 +60,8 @@ export const BackupRestore: React.FC = () => {
         LeavesTransactions: 'farm',
         LeaveTransactions: 'farmId',
         LeaveRecords: 'farmId',
+        LeaveExtensions: 'farmId',
+        LeaveClosures: 'farmId',
         EmployeeQuotas: 'farmId',
         EmployeeQuotaSetups: 'farmId',
         QuotaAdjustments: 'farmId',

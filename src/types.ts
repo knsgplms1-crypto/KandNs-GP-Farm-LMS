@@ -1,4 +1,4 @@
-export type SystemRole = 'Production Manager' | 'Administrator' | 'Farm Manager' | 'Office Clerk';
+export type SystemRole = 'Production Manager' | 'General User';
 
 export type EmployeeStatus = 'Active' | 'Inactive';
 
@@ -8,10 +8,6 @@ export type LeaveRecordStatus = 'Scheduled' | 'Active' | 'Overdue' | 'Returned';
 
 export type ReturnStatus = 'On Time' | 'Early' | 'Late';
 
-/**
- * Granular Action types supported by the permission architecture.
- * Extensible for current and future modules.
- */
 export type StandardPermissionAction =
   | 'view'
   | 'add'
@@ -34,7 +30,6 @@ export type StandardPermissionAction =
   | 'carry_forward'
   | 'manage_islamic_holidays'
   | 'manage_monthly_off'
-  | 'manage_permissions'
   | 'reset_password'
   | 'toggle_status'
   | 'change_password'
@@ -47,9 +42,6 @@ export type PermissionDenialReason =
   | 'INACTIVE_ACCOUNT'
   | 'INVALID_ROLE'
   | 'PM_EXCLUSIVE'
-  | 'FARM_SCOPE_DENIED'
-  | 'MODULE_DENIED'
-  | 'SUBMODULE_DENIED'
   | 'ACTION_DENIED';
 
 export interface PermissionEvaluationResult {
@@ -59,27 +51,14 @@ export interface PermissionEvaluationResult {
 }
 
 /**
- * Granular permissions per module / sub-module.
- * Supports flat boolean action flags, nested `actions`, and explicit `subModules` map.
+ * Standardized permission mapping schema for General Users.
  */
-export interface GranularModulePermission {
-  actions?: Record<string, boolean>;
-  subModules?: Record<string, Record<string, boolean>>;
-  farmScope?: 'ALL' | 'ASSIGNED_FARMS' | 'NONE';
-  allowedFarmIds?: string[];
-  [actionOrMeta: string]:
-    | boolean
-    | Record<string, boolean>
-    | Record<string, Record<string, boolean>>
-    | string
-    | string[]
-    | undefined;
+export interface UserPermissionsMap {
+  modules?: Record<string, boolean>;
+  subModules?: Record<string, any>;
+  actions?: Record<string, Record<string, boolean>>;
+  [key: string]: any;
 }
-
-export type UserPermissionsMap = Record<
-  string,
-  GranularModulePermission | Record<string, boolean>
->;
 
 export interface UserProfile {
   docId?: string; // Actual Firestore document ID in Users collection
@@ -89,18 +68,18 @@ export interface UserProfile {
   name?: string; // Backward compatibility alias
   email: string;
   loginId?: string;
-  recoveryEmail?: string; // Secure Account Recovery Email for Production Manager
+  recoveryEmail?: string; // Secure Account Recovery Email
   role: SystemRole;
-  farmScope?: 'ALL' | 'SELECTED'; // Explicit farm assignment scope ('ALL' company-wide or 'SELECTED' specific farms)
-  assignedFarmId: string; // Primary farm ID, 'ALL', or '' for legacy All Farms
-  assignedFarmIds?: string[]; // Multi-farm access support
+  farmScope?: 'ALL' | 'SELECTED'; // ALL for Production Manager, SELECTED or ALL for General User
+  assignedFarmId?: string; // Optional primary farm ID
+  assignedFarmIds?: string[]; // Optional farm IDs
   farmId?: string; // Backward compatibility alias
   farmName?: string;
   designation?: string;
   accountStatus: 'Active' | 'Inactive';
   status?: 'Active' | 'Inactive'; // Backward compatibility alias
-  permissions?: UserPermissionsMap; // Explicit permission grants (Default Deny baseline for non-PM roles)
-  permissionVersion?: number; // Version 2 = Strict Default Deny + Submodule Matrix
+  permissions?: UserPermissionsMap; // Kept as optional for backward document schema compatibility
+  permissionVersion?: number;
   permissionUpdatedAt?: string;
   permissionUpdatedBy?: string;
   createdBy?: string;

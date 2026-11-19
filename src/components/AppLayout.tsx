@@ -217,7 +217,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
   } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
-  const userRole = userProfile?.role || 'Office Clerk';
+  const userRole = userProfile?.role || 'General User';
   const assignedIds = getUserAssignedFarmIds(userProfile);
   const isAllFarmsUser = hasAllFarmsAccess(userProfile);
   const canSwitchFarms = isAllFarmsUser || assignedIds.length > 1;

@@ -39,10 +39,14 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
     setFetching(true);
     setError(null);
 
-    // Fetch extensions
-    getDocs(query(collection(db, 'LeaveExtensions'), where('leaveId', '==', record.leaveId)))
+    // Fetch extensions scoped by employeeId so Firestore security rules static query analyzer approves General User list queries
+    getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId)))
       .then((snap) => {
-        setExtensions(snap.docs.map((d) => d.data() as LeaveExtension));
+        setExtensions(
+          snap.docs
+            .map((d) => d.data() as LeaveExtension)
+            .filter((ext) => ext.leaveId === record.leaveId)
+        );
       })
       .catch((err) => {
         console.warn('Error fetching extensions for delete preview:', err);
@@ -101,7 +105,10 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       setError('Permission denied: you do not have permission to delete leave records.');
       return;
     }
-    const targetFarmId = 'farmId' in record ? record.farmId : record.farm;
+    const targetFarmId =
+      ('farmId' in record ? record.farmId : undefined) ||
+      ('farm' in record ? record.farm : undefined) ||
+      '';
     setLoading(true);
     setError(null);
     try {
@@ -112,11 +119,9 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       const altTxnRef = doc(db, 'LeaveTransactions', cleanLeaveId);
       const empDocId = await resolveEmployeeDocId(db, record.employeeId);
 
-      // Execute all required read queries concurrently via Promise.all to eliminate sequential waterfall
+      // Execute all required read queries concurrently via Promise.all (strictly employeeId-scoped for General User rules)
       const [
         recCheck,
-        extSnap,
-        clsSnap,
         forfeitureSnap,
         empRecordsSnap,
         empExtensionsSnap,
@@ -131,8 +136,6 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         altTxnSnap,
       ] = await Promise.all([
         getDoc(recRef),
-        getDocs(query(collection(db, 'LeaveExtensions'), where('leaveId', '==', cleanLeaveId))),
-        getDocs(query(collection(db, 'LeaveClosures'), where('leaveId', '==', cleanLeaveId))),
         getDocs(query(collection(db, 'LeaveForfeitures'), where('employeeId', '==', record.employeeId))),
         getDocs(query(collection(db, 'LeaveRecords'), where('employeeId', '==', record.employeeId))),
         getDocs(query(collection(db, 'LeaveExtensions'), where('employeeId', '==', record.employeeId))),
@@ -146,6 +149,9 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         getDoc(txnRef),
         getDoc(altTxnRef),
       ]);
+
+      const extDocsToDelete = empExtensionsSnap.docs.filter((d) => d.data()?.leaveId === cleanLeaveId);
+      const clsDocsToDelete = empClosuresSnap.docs.filter((d) => d.data()?.leaveId === cleanLeaveId);
 
       const empDataCheck = empSnap.exists() ? (empSnap.data() as Employee) : undefined;
       if (
@@ -210,12 +216,12 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       });
 
       // 3. Delete linked LeaveExtensions
-      for (const extDoc of extSnap.docs) {
+      for (const extDoc of extDocsToDelete) {
         batch.delete(extDoc.ref);
       }
 
       // 4. Delete linked LeaveClosures
-      for (const clsDoc of clsSnap.docs) {
+      for (const clsDoc of clsDocsToDelete) {
         batch.delete(clsDoc.ref);
       }
 
@@ -227,14 +233,14 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
         }
       }
 
-      // 6. Restore Employee status if necessary
-      const otherActive = allLeaveRecords.filter(
+      // 6. Restore Employee status if necessary (evaluated from fresh authoritative LeaveRecords)
+      const otherActive = remainingRecords.filter(
         (r) =>
           r.employeeId === record.employeeId &&
           r.leaveId !== cleanLeaveId &&
           (r.status === 'Active' || r.status === 'Overdue' || r.status === 'Scheduled')
       );
-      if (otherActive.length === 0) {
+      if (otherActive.length === 0 && empSnap.exists()) {
         const empRef = doc(db, 'Employees', empDocId);
         batch.update(empRef, {
           dutyStatus: 'Present on Duty',

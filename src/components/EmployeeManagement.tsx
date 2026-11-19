@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
-import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch, deleteField } from 'firebase/firestore';
+import { collection, getDoc, getDocs, doc, setDoc, updateDoc, deleteDoc, query, where, writeBatch, deleteField } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -63,7 +63,7 @@ import {
   formatDate,
 } from '../utils/validation';
 import { AUTHORITATIVE_EMPLOYEE_FIELDS } from '../constants';
-import { withExponentialBackoff } from '../utils/firestoreUtils';
+import { withExponentialBackoff, logFirestoreError, OperationType } from '../utils/firestoreUtils';
 import { DateInput } from './common/DateInput';
 import { parseDateToISO } from '../utils/dateUtils';
 import {
@@ -593,12 +593,12 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       // 6. Supporting Leave Collections for Excel Export Balances (includes pre-transfer records for transferred employees)
       if (canViewEmployees || canExportEmployees || canDeleteEmployee) {
         try {
-          const [qList, qsList, lrList, extSnap, clsSnap, cfList, encList] = await Promise.all([
+          const [qList, qsList, lrList, extList, clsList, cfList, encList] = await Promise.all([
             queryByFarmScopeWithTransfers<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
             queryByFarmScopeWithTransfers<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
             queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
-            getDocs(collection(db, 'LeaveExtensions')).catch(() => ({ docs: [] })),
-            getDocs(collection(db, 'LeaveClosures')).catch(() => ({ docs: [] })),
+            queryByFarmScopeWithTransfers<LeaveExtension>('LeaveExtensions', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
+            queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
             queryByFarmScopeWithTransfers<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
             queryByFarmScopeWithTransfers<any>('LeaveEncashments', 'farmId', userProfile, selectedFarmId, empList).catch(() => []),
           ]);
@@ -606,20 +606,16 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
           setAllQuotaSetups(qsList);
           setAllLeaveRecords(lrList);
           setAllExtensions(
-            extSnap.docs
-              .map((d) => d.data() as LeaveExtension)
-              .filter((ext) =>
-                scopedEmpIds.has(ext.employeeId) ||
-                (Boolean(ext.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId))
-              )
+            extList.filter((ext) =>
+              scopedEmpIds.has(ext.employeeId) ||
+              (Boolean(ext.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId))
+            )
           );
           setAllClosures(
-            clsSnap.docs
-              .map((d) => d.data() as LeaveClosure)
-              .filter((cls) =>
-                scopedEmpIds.has(cls.employeeId) ||
-                (Boolean(cls.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId))
-              )
+            clsList.filter((cls) =>
+              scopedEmpIds.has(cls.employeeId) ||
+              (Boolean(cls.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId))
+            )
           );
           setAllCarryForward(cfList);
           setAllEncashments(encList);
@@ -732,6 +728,25 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         lastUpdated: now,
       };
 
+      try {
+        const existingDoc = await getDoc(doc(db, 'Employees', empId));
+        if (existingDoc.exists()) {
+          setNotification({
+            type: 'error',
+            text: `Employee ID "${empId}" already exists in the system. Please enter a unique Employee ID.`,
+          });
+          return;
+        }
+      } catch (dupErr: any) {
+        if (dupErr?.code === 'permission-denied') {
+          setNotification({
+            type: 'error',
+            text: `Employee ID "${empId}" already exists on another farm. Please enter a unique Employee ID.`,
+          });
+          return;
+        }
+      }
+
       await setDoc(doc(db, 'Employees', empId), removeUndefinedFields(newEmp));
 
       setNotification({ type: 'success', text: 'Employee added successfully.' });
@@ -755,6 +770,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       setActiveSubTab('list');
       await loadAllData();
     } catch (err: any) {
+      logFirestoreError(err, OperationType.CREATE, `Employees/${empId}`, auth.currentUser);
       console.error('Error creating employee:', err);
       setNotification({ type: 'error', text: 'Failed to create employee: ' + (err.message || '') });
     } finally {
@@ -1768,12 +1784,12 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       let currentEncashments = allEncashments;
 
       try {
-        const [qList, qsList, lrList, extSnap, clsSnap, cfList, encList] = await Promise.all([
+        const [qList, qsList, lrList, extList, clsList, cfList, encList] = await Promise.all([
           queryByFarmScopeWithTransfers<EmployeeQuota>('EmployeeQuotas', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
           queryByFarmScopeWithTransfers<EmployeeQuotaSetup>('EmployeeQuotaSetups', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
           queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
-          getDocs(collection(db, 'LeaveExtensions')).catch(() => ({ docs: [] })),
-          getDocs(collection(db, 'LeaveClosures')).catch(() => ({ docs: [] })),
+          queryByFarmScopeWithTransfers<LeaveExtension>('LeaveExtensions', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
+          queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
           queryByFarmScopeWithTransfers<CarryForwardRecord>('CarryForwardRecords', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
           queryByFarmScopeWithTransfers<any>('LeaveEncashments', 'farmId', userProfile, selectedFarmId, employees).catch(() => []),
         ]);
@@ -1781,21 +1797,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         if (qList.length > 0) currentQuotas = qList;
         if (qsList.length > 0) currentQuotaSetups = qsList;
         if (lrList.length > 0) currentLeaveRecords = lrList;
-        if (extSnap.docs.length > 0) {
-          currentExtensions = extSnap.docs
-            .map((d) => d.data() as LeaveExtension)
-            .filter((ext) =>
-              scopedEmpIds.has(ext.employeeId) ||
-              (Boolean(ext.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId))
-            );
+        if (extList.length > 0) {
+          currentExtensions = extList.filter((ext) =>
+            scopedEmpIds.has(ext.employeeId) ||
+            (Boolean(ext.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId))
+          );
         }
-        if (clsSnap.docs.length > 0) {
-          currentClosures = clsSnap.docs
-            .map((d) => d.data() as LeaveClosure)
-            .filter((cls) =>
-              scopedEmpIds.has(cls.employeeId) ||
-              (Boolean(cls.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId))
-            );
+        if (clsList.length > 0) {
+          currentClosures = clsList.filter((cls) =>
+            scopedEmpIds.has(cls.employeeId) ||
+            (Boolean(cls.farmId) && isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId))
+          );
         }
         if (cfList.length > 0) currentCarryForward = cfList;
         if (encList.length > 0) currentEncashments = encList;
