@@ -2,13 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage, auth } from '../firebase';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, invalidateAuthFarmsCache } from '../context/AuthContext';
 import { Farm } from '../types';
 import { hasPermission, canAccessFarm, getAccessibleFarms, filterByActiveFarmScope } from '../utils/permissionUtils';
+import { invalidateDashboardCache } from '../utils/dashboardCache';
 import { Building2, Plus, Edit2, ShieldAlert, CheckCircle2, AlertTriangle, X, MapPin, Upload, Image as ImageIcon, Loader2, Trash2, RefreshCw } from 'lucide-react';
 
 export const FarmManagement: React.FC = () => {
-  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
+  const { userProfile, selectedFarmId, farmContextVersion, refreshAuth } = useAuth();
   const canViewFarms = hasPermission(userProfile, 'farms', 'view');
   const canAddFarm = hasPermission(userProfile, 'farms', 'add');
   const canEditFarm = hasPermission(userProfile, 'farms', 'edit');
@@ -114,6 +115,8 @@ export const FarmManagement: React.FC = () => {
       };
 
       await setDoc(doc(db, 'Farms', fId), newFarm);
+      invalidateAuthFarmsCache();
+      invalidateDashboardCache('add-farm');
       setNotification({ type: 'success', text: `Farm ${fId} created successfully!` });
       setAddForm({
         farmId: '',
@@ -123,6 +126,7 @@ export const FarmManagement: React.FC = () => {
         farmStatus: 'Active',
       });
       setActiveTab('view');
+      await refreshAuth();
       await loadFarms();
     } catch (err: any) {
       setNotification({ type: 'error', text: 'Failed to create farm: ' + (err.message || '') });
@@ -246,11 +250,14 @@ export const FarmManagement: React.FC = () => {
         farmProfileImage: finalImageUrl || '',
         lastUpdated: new Date().toISOString(),
       });
+      invalidateAuthFarmsCache();
+      invalidateDashboardCache('edit-farm');
 
       setNotification({ type: 'success', text: `Farm "${editForm.farmName.trim()}" profile image uploaded and saved successfully.` });
       setEditingFarm(null);
       setSelectedImageFile(null);
       setImagePreviewUrl('');
+      await refreshAuth();
       await loadFarms();
     } catch (err: any) {
       console.error('Failed to update farm:', err);
@@ -270,12 +277,15 @@ export const FarmManagement: React.FC = () => {
         farmStatus: newStatus,
         lastUpdated: new Date().toISOString(),
       });
+      invalidateAuthFarmsCache();
+      invalidateDashboardCache('toggle-farm-status');
 
       setNotification({
         type: 'success',
         text: `Farm ${statusTargetFarm.farmId} status changed to ${newStatus}. Historical data preserved.`,
       });
       setStatusTargetFarm(null);
+      await refreshAuth();
       await loadFarms();
     } catch (err: any) {
       setNotification({ type: 'error', text: 'Failed to update farm status: ' + (err.message || '') });
@@ -371,6 +381,8 @@ export const FarmManagement: React.FC = () => {
 
       // Delete the Farm document
       await deleteDoc(doc(db, 'Farms', farmId));
+      invalidateAuthFarmsCache();
+      invalidateDashboardCache('delete-farm');
 
       setNotification({
         type: 'success',
@@ -379,6 +391,7 @@ export const FarmManagement: React.FC = () => {
 
       setDeleteTargetFarm(null);
       setDeleteCheckResult(null);
+      await refreshAuth();
       await loadFarms();
     } catch (err: any) {
       console.error('Failed to delete farm:', err);

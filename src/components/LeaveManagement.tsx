@@ -16,6 +16,7 @@ import {
   queryByActiveFarmScope,
   queryByFarmScopeWithTransfers,
 } from '../utils/farmQueryUtils';
+import { invalidateDashboardCache } from '../utils/dashboardCache';
 import {
   Employee,
   LeaveType,
@@ -277,6 +278,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   }, [userProfile, selectedFarmId, farmContextVersion]);
 
   const handleSuccess = (msg: string) => {
+    invalidateDashboardCache('leave-management-success');
     setNotification({ type: 'success', text: msg });
     loadData();
   };

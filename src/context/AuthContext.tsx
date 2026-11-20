@@ -31,8 +31,56 @@ import {
   isExplicitAllFarmsToken,
 } from '../utils/permissionUtils';
 import { resolveCanonicalFarmId, resolveCanonicalFarmList } from '../utils/farmQueryUtils';
+import { clearDashboardCache } from '../utils/dashboardCache';
 
 import { isSystemInitialized } from '../services/authService';
+
+let masterFarmsCache: Farm[] | null = null;
+let masterFarmsPromise: Promise<Farm[]> | null = null;
+
+export function invalidateAuthFarmsCache(): void {
+  masterFarmsCache = null;
+  masterFarmsPromise = null;
+}
+
+function buildCanonicalProfileSig(raw: any): string {
+  if (!raw || typeof raw !== 'object') return 'null';
+  const sortObj = (val: unknown): unknown => {
+    if (Array.isArray(val)) return val.map(sortObj);
+    if (val && typeof val === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+        const v = (val as Record<string, unknown>)[k];
+        if (v !== undefined) out[k] = sortObj(v);
+      }
+      return out;
+    }
+    return val;
+  };
+  return JSON.stringify(sortObj(raw));
+}
+
+async function getMasterFarmsCached(): Promise<Farm[]> {
+  if (masterFarmsCache) {
+    return masterFarmsCache;
+  }
+  if (masterFarmsPromise) {
+    return masterFarmsPromise;
+  }
+  masterFarmsPromise = getDocs(collection(db, 'Farms'))
+    .then((farmsSnap) => {
+      const parsed = farmsSnap.docs.map((d) => {
+        const fd = d.data() as Farm;
+        return { ...fd, farmId: fd.farmId || d.id };
+      });
+      masterFarmsCache = parsed;
+      return parsed;
+    })
+    .finally(() => {
+      masterFarmsPromise = null;
+    });
+  return masterFarmsPromise;
+}
 
 interface AuthContextType {
   currentUser: User | null;
@@ -75,6 +123,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const activeAuthUidRef = useRef<string | null>(null);
   const allFarmsCacheRef = useRef<Farm[]>([]);
   const lastAuthSignatureRef = useRef<string>('');
+  const lastProcessedRawProfileSigRef = useRef<string>('');
+  const systemInitResolvedTrueRef = useRef<boolean>(false);
+  const settingsLoadPromiseRef = useRef<Promise<void> | null>(null);
   const selectedFarmIdRef = useRef<string>('');
   const prevScopeSignatureRef = useRef<{ uid: string; hasAll: boolean; assignedKey: string } | null>(null);
 
@@ -120,29 +171,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const loadSystemMetadataOnce = async (forceRefresh: boolean = false) => {
+    if (settingsLoadPromiseRef.current && !forceRefresh) {
+      return settingsLoadPromiseRef.current;
+    }
+
+    const run = async () => {
+      try {
+        const settingsDoc = await getDoc(doc(db, 'WebsiteSystemSettings', 'main'));
+        if (settingsDoc.exists()) {
+          const data = settingsDoc.data() as WebsiteSystemSettings & { isInitialized?: boolean };
+          setSystemSettings(data);
+          if (data.isInitialized === true) {
+            systemInitResolvedTrueRef.current = true;
+            setFirstAdminNeeded(false);
+            return;
+          }
+        } else {
+          setSystemSettings(INITIAL_SYSTEM_SETTINGS);
+        }
+
+        const initialized = await isSystemInitialized();
+        const needed = !initialized;
+        if (initialized) {
+          systemInitResolvedTrueRef.current = true;
+        }
+        setFirstAdminNeeded(needed);
+      } catch (err: any) {
+        console.warn('Notice loading system settings and initialization status:', err);
+        setSystemSettings((prev) => prev || INITIAL_SYSTEM_SETTINGS);
+        setFirstAdminNeeded(false);
+      } finally {
+        settingsLoadPromiseRef.current = null;
+      }
+    };
+
+    const promise = run();
+    settingsLoadPromiseRef.current = promise;
+    return promise;
+  };
+
   const checkFirstAdminNeeded = async () => {
+    if (systemInitResolvedTrueRef.current) {
+      setFirstAdminNeeded(false);
+      return false;
+    }
     try {
       const initialized = await isSystemInitialized();
       const needed = !initialized;
+      if (initialized) {
+        systemInitResolvedTrueRef.current = true;
+      }
       setFirstAdminNeeded(needed);
       return needed;
     } catch (err: any) {
       console.warn('Notice checking initial admin setup status:', err);
       setFirstAdminNeeded(false);
       return false;
-    }
-  };
-
-  const loadSystemSettings = async () => {
-    try {
-      const settingsDoc = await getDoc(doc(db, 'WebsiteSystemSettings', 'main'));
-      if (settingsDoc.exists()) {
-        setSystemSettings(settingsDoc.data() as WebsiteSystemSettings);
-      } else {
-        setSystemSettings(INITIAL_SYSTEM_SETTINGS);
-      }
-    } catch {
-      setSystemSettings(INITIAL_SYSTEM_SETTINGS);
     }
   };
 
@@ -340,14 +425,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    // Load Farms metadata (Production Managers see all; General Users are filtered strictly to assignedFarmIds)
+    // Load Farms metadata (reuses session cache across profile updates; invalidated on farm edits or logout)
     let allFarms: Farm[] = [];
     try {
-      const farmsSnap = await getDocs(collection(db, 'Farms'));
-      allFarms = farmsSnap.docs.map((d) => {
-        const fd = d.data() as Farm;
-        return { ...fd, farmId: fd.farmId || d.id };
-      });
+      allFarms = await getMasterFarmsCached();
     } catch (farmErr) {
       console.warn('[AUTH DEBUG] Notice loading accessible farms:', farmErr);
     }
@@ -438,7 +519,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const loadUserProfile = async (uid: string) => {
+    if (activeAuthUidRef.current && activeAuthUidRef.current !== uid) {
+      clearDashboardCache();
+      invalidateAuthFarmsCache();
+    }
     clearProfileListener();
+    lastProcessedRawProfileSigRef.current = '';
     activeAuthUidRef.current = uid;
 
     try {
@@ -625,20 +711,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      await applyLoadedUserProfile(userDoc.data(), uid);
+      const initialData = userDoc.data();
+      lastProcessedRawProfileSigRef.current = buildCanonicalProfileSig(initialData);
+      await applyLoadedUserProfile(initialData, uid);
 
       profileUnsubscribeRef.current = onSnapshot(
         userDocRef,
         (snap) => {
           if (activeAuthUidRef.current !== uid) return;
           if (!snap.exists()) {
+            lastProcessedRawProfileSigRef.current = '';
+            clearDashboardCache();
             setUserProfile(null);
             setAssignedFarm(null);
             setAccessibleFarms([]);
             setAuthError('Your user profile has been removed. Please contact the Production Manager.');
             return;
           }
-          void applyLoadedUserProfile(snap.data(), uid);
+          const nextData = snap.data();
+          const nextRawSig = buildCanonicalProfileSig(nextData);
+          if (nextRawSig === lastProcessedRawProfileSigRef.current) {
+            return;
+          }
+          lastProcessedRawProfileSigRef.current = nextRawSig;
+          void applyLoadedUserProfile(nextData, uid);
         },
         (snapErr) => {
           console.warn('[AUTH DEBUG] Real-time user profile listener notice:', snapErr);
@@ -656,24 +752,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const refreshAuth = async () => {
+    invalidateAuthFarmsCache();
+    lastProcessedRawProfileSigRef.current = '';
     if (auth.currentUser) {
       await loadUserProfile(auth.currentUser.uid);
     }
-    await checkFirstAdminNeeded();
-    await loadSystemSettings();
+    await loadSystemMetadataOnce(true);
   };
 
   useEffect(() => {
-    checkFirstAdminNeeded();
-    loadSystemSettings();
+    void loadSystemMetadataOnce();
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       if (user) {
+        if (activeAuthUidRef.current === user.uid && profileUnsubscribeRef.current) {
+          setLoading(false);
+          return;
+        }
         await loadUserProfile(user.uid);
       } else {
         activeAuthUidRef.current = null;
         clearProfileListener();
+        clearDashboardCache();
+        invalidateAuthFarmsCache();
+        lastProcessedRawProfileSigRef.current = '';
         lastAuthSignatureRef.current = '';
         selectedFarmIdRef.current = '';
         prevScopeSignatureRef.current = null;
@@ -684,7 +787,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSelectedFarmIdState('');
       }
       setLoading(false);
-      checkFirstAdminNeeded();
+      if (!systemInitResolvedTrueRef.current) {
+        void checkFirstAdminNeeded();
+      }
     });
 
     return () => {
@@ -696,6 +801,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async () => {
     activeAuthUidRef.current = null;
     clearProfileListener();
+    clearDashboardCache();
+    invalidateAuthFarmsCache();
+    lastProcessedRawProfileSigRef.current = '';
     lastAuthSignatureRef.current = '';
     selectedFarmIdRef.current = '';
     prevScopeSignatureRef.current = null;

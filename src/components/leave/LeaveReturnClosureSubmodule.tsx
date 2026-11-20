@@ -19,6 +19,7 @@ import {
   filterByActiveFarmScope,
 } from '../../utils/permissionUtils';
 import { resolveEmployeeDocId } from '../../utils/farmQueryUtils';
+import { invalidateDashboardCache } from '../../utils/dashboardCache';
 import {
   Employee,
   Farm,
@@ -611,6 +612,7 @@ export const LeaveReturnClosureSubmodule: React.FC<LeaveReturnClosureSubmodulePr
 
       // 7. Commit atomic batch operations
       await withExponentialBackoff(() => batch.commit());
+      invalidateDashboardCache('leave-return-closure');
 
       onSuccess(
         `Leave ${targetRecord.leaveId} closed successfully! Return Status: ${returnAnalysis.status}. Duty status restored to Present/Active.`

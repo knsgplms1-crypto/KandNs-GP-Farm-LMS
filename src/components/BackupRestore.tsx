@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { collection, getDocs, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, invalidateAuthFarmsCache } from '../context/AuthContext';
 import { hasPermission, hasAllFarmsAccess, isInActiveFarmScope } from '../utils/permissionUtils';
 import { queryByActiveFarmScope, queryByFarmScopeWithTransfers } from '../utils/farmQueryUtils';
+import { invalidateDashboardCache } from '../utils/dashboardCache';
 import { withExponentialBackoff } from '../utils/firestoreUtils';
 import { Database, Download, Upload, AlertTriangle, Shield, CheckCircle2 } from 'lucide-react';
 
@@ -241,6 +242,8 @@ export const BackupRestore: React.FC = () => {
         }
       }
 
+      invalidateAuthFarmsCache();
+      invalidateDashboardCache('backup-restore');
       setNotification({ type: 'success', text: 'Database restore completed successfully!' });
       setRestoreConfirmOpen(false);
       setRestoreFileContent('');

@@ -4,6 +4,7 @@ import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
 import { hasSubModulePermission, isInActiveFarmScope } from '../../../utils/permissionUtils';
 import { resolveEmployeeDocId } from '../../../utils/farmQueryUtils';
+import { invalidateDashboardCache } from '../../../utils/dashboardCache';
 import { CombinedLeaveTransaction, LeaveBalance, LeaveExtension, LeaveRecord, LeaveType, EmployeeQuota, LeaveClosure, CarryForwardRecord, EmployeeQuotaSetup, Employee } from '../../../types';
 import { getFinancialYearFromDate, syncAuthoritativeFirestoreLeaveData } from '../../../utils/leaveCalculations';
 import { formatDateRange } from '../../../utils/dateUtils';
@@ -283,6 +284,7 @@ export const DeleteLeaveModal: React.FC<DeleteLeaveModalProps> = ({
       }
 
       await withExponentialBackoff(() => batch.commit());
+      invalidateDashboardCache('delete-leave');
       onSuccess(
         `Leave ${cleanLeaveId} deleted successfully. Restored ${totalRestoredDays} total leave days across ${Object.keys(restorationMap).length} balance buckets.`
       );

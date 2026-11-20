@@ -354,14 +354,23 @@ function runGeneralUserAuthAndPermissionTests() {
   assert(!appSrc.includes('isProductionManager: true'), 'E4: App.tsx no longer hardcodes isProductionManager: true');
   assert(!appLayoutSrc.includes("'Office Clerk'"), 'E5: AppLayout.tsx removed obsolete Office Clerk fallback');
 
+  const farmQueryUtilsSrc = fs.readFileSync(path.join(rootDir, 'src/utils/farmQueryUtils.ts'), 'utf8');
+
   assert(
-    dashboardSrc.includes("queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures'") &&
+    (dashboardSrc.includes("queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures'") ||
+      (dashboardSrc.includes('fetchDashboardOperationalDataOptimized') &&
+        farmQueryUtilsSrc.includes("'LeaveClosures'") &&
+        farmQueryUtilsSrc.includes('isInActiveFarmScope'))) &&
       leaveMgmtSrc.includes("queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures'") &&
       encashSrc.includes("queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures'") &&
       empMgmtSrc.includes("queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures'"),
-    'E6: LeaveClosures scoped with queryByFarmScopeWithTransfers across Dashboard, LeaveManagement, Encashment, and EmployeeManagement'
+    'E6: LeaveClosures scoped across Dashboard (optimized fetch), LeaveManagement, Encashment, and EmployeeManagement'
   );
-  assert(dashboardSrc.includes('Promise.allSettled') && dashboardSrc.includes('failedSections'), 'E7: Dashboard uses partial failure isolation without masking failed metrics as 0');
+  assert(
+    (dashboardSrc.includes('Promise.allSettled') || farmQueryUtilsSrc.includes('Promise.allSettled')) &&
+      dashboardSrc.includes('failedSections'),
+    'E7: Dashboard uses partial failure isolation without masking failed metrics as 0'
+  );
 
   assert(
     adminSvcSrc.includes("'General User'") &&

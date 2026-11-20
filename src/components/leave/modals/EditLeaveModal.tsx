@@ -12,6 +12,7 @@ import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
 import { hasSubModulePermission, isInActiveFarmScope } from '../../../utils/permissionUtils';
 import { resolveEmployeeDocId } from '../../../utils/farmQueryUtils';
+import { invalidateDashboardCache } from '../../../utils/dashboardCache';
 import {
   CombinedLeaveTransaction,
   LeaveBalance,
@@ -642,6 +643,7 @@ export const EditLeaveModal: React.FC<EditLeaveModalProps> = ({
       );
 
       await withExponentialBackoff(() => batch.commit());
+      invalidateDashboardCache('edit-leave');
       onSuccess(`Active Leave ${record.leaveId} updated successfully! New Total Duration: ${totalAssignedDays} Days.`);
       onClose();
     } catch (err: any) {

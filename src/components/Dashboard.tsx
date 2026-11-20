@@ -1,18 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../firebase';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Employee, Farm, LeaveRecord, LeaveClosure, MainNavModule } from '../types';
+import { Employee, LeaveRecord, LeaveClosure, MainNavModule } from '../types';
 import { formatDate } from '../utils/dateUtils';
 import {
   getAccessibleFarms,
   filterByActiveFarmScope,
-  isInActiveFarmScope,
   hasPermission,
   hasAnyModulePermission,
   hasSubModulePermission,
 } from '../utils/permissionUtils';
-import { queryByActiveFarmScope, queryByFarmScopeWithTransfers } from '../utils/farmQueryUtils';
+import { fetchDashboardOperationalDataOptimized } from '../utils/farmQueryUtils';
+import {
+  buildDashboardCacheKey,
+  getOrFetchDashboardData,
+  hasValidDashboardCacheEntry,
+} from '../utils/dashboardCache';
 import {
   calculateDashboardSummaryCounts,
   getAuthoritativeEmployeeCategory,
@@ -31,23 +33,25 @@ import {
 
 interface DashboardProps {
   onNavigate: (module: MainNavModule, subTab?: string) => void;
+  isVisible?: boolean;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
-  const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
+export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = true }) => {
+  const { userProfile, selectedFarmId, farmContextVersion, accessibleFarms } = useAuth();
 
-  const [farms, setFarms] = useState<Farm[]>([]);
+  const farms = accessibleFarms;
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
   const [allClosures, setAllClosures] = useState<LeaveClosure[]>([]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [failedSections, setFailedSections] = useState<{
-    farms: boolean;
     employees: boolean;
     leaves: boolean;
     closures: boolean;
-  }>({ farms: false, employees: false, leaves: false, closures: false });
+  }>({ employees: false, leaves: false, closures: false });
+
+  const lastAppliedKeyRef = useRef<string>('');
 
   const canViewDashboard = hasPermission(userProfile, 'dashboard', 'view');
   const canNavEmployees =
@@ -56,112 +60,63 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     hasSubModulePermission(userProfile, 'employees', 'directory', 'edit');
   const canNavLeaves = hasAnyModulePermission(userProfile, 'leaves');
 
-  const fetchData = async () => {
+  const userUid = userProfile?.userId || userProfile?.uid || '';
+  const userRole = userProfile?.role || '';
+
+  useEffect(() => {
     if (!userProfile || !canViewDashboard) {
-      setFarms([]);
+      lastAppliedKeyRef.current = '';
       setEmployees([]);
       setLeaveRecords([]);
       setAllClosures([]);
+      setFailedSections({ employees: false, leaves: false, closures: false });
+      setFetchError(null);
       setLoading(false);
       return;
     }
 
-    setLoading(true);
-    setFetchError(null);
-    const sectionErr = { farms: false, employees: false, leaves: false, closures: false };
-    const errorMessages: string[] = [];
-
-    const recordErr = (section: keyof typeof sectionErr, err: any) => {
-      sectionErr[section] = true;
-      console.warn(`Dashboard ${section} fetch notice:`, err);
-      if (err?.code === 'unavailable') {
-        errorMessages.push('Cloud Firestore backend was temporarily unreachable.');
-      } else if (err?.message) {
-        errorMessages.push(`${section}: ${err.message}`);
-      } else {
-        errorMessages.push(`Unable to load ${section} metrics.`);
-      }
-    };
-
-    try {
-      // 1. Farms & 2. Employees (farm-scoped at query layer + active farm selection filter)
-      let fList: Farm[] = [];
-      let eList: Employee[] = [];
-      const [farmsRes, empsRes] = await Promise.allSettled([
-        getDocs(collection(db, 'Farms')),
-        queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
-      ]);
-
-      if (farmsRes.status === 'fulfilled') {
-        fList = farmsRes.value.docs.map((d) => {
-          const fd = d.data() as Farm;
-          return { ...fd, farmId: fd.farmId || d.id };
-        });
-      } else {
-        recordErr('farms', farmsRes.reason);
-      }
-      setFarms(fList);
-
-      if (empsRes.status === 'fulfilled') {
-        eList = filterByActiveFarmScope(empsRes.value, userProfile, selectedFarmId, (e) => e.farm);
-      } else {
-        recordErr('employees', empsRes.reason);
-      }
-      setEmployees(eList);
-
-      // 3. Leave Records & 4. Closures (farm-scoped + transferred employee history)
-      let rList: LeaveRecord[] = [];
-      let cList: LeaveClosure[] = [];
-      const scopedEmpIds = new Set(eList.map((e) => (e.employeeId || '').trim().toLowerCase()).filter(Boolean));
-
-      const [leavesRes, closuresRes] = await Promise.allSettled([
-        queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, eList),
-        queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures', 'farmId', userProfile, selectedFarmId, eList),
-      ]);
-
-      if (leavesRes.status === 'fulfilled') {
-        rList = leavesRes.value.filter((r) => {
-          if (isInActiveFarmScope(userProfile, selectedFarmId, r.farmId)) return true;
-          if (r.employeeId && scopedEmpIds.has(r.employeeId.trim().toLowerCase())) return true;
-          return false;
-        });
-      } else {
-        recordErr('leaves', leavesRes.reason);
-      }
-      setLeaveRecords(rList);
-
-      const scopedLeaveIds = new Set(rList.map((r) => r.leaveId).filter(Boolean));
-      if (closuresRes.status === 'fulfilled') {
-        cList = closuresRes.value.filter((c) => {
-          const directFarm = (c as any).farmId || (c as any).farm;
-          if (directFarm && isInActiveFarmScope(userProfile, selectedFarmId, directFarm)) return true;
-          if (c.leaveId && scopedLeaveIds.has(c.leaveId)) return true;
-          if (c.employeeId && scopedEmpIds.has(c.employeeId.trim().toLowerCase())) return true;
-          return false;
-        });
-        cList.sort(
-          (a, b) =>
-            new Date(b.closureDate || b.actualReturnDate || 0).getTime() -
-            new Date(a.closureDate || a.actualReturnDate || 0).getTime()
-        );
-      } else {
-        recordErr('closures', closuresRes.reason);
-      }
-      setAllClosures(cList);
-      setFailedSections(sectionErr);
-
-      if (errorMessages.length > 0) {
-        setFetchError(Array.from(new Set(errorMessages)).join(' | '));
-      }
-    } finally {
-      setLoading(false);
+    if (!isVisible) {
+      return;
     }
-  };
 
-  useEffect(() => {
-    if (!userProfile) return;
-    fetchData();
-  }, [userProfile, selectedFarmId, farmContextVersion]);
+    const cacheKey = buildDashboardCacheKey(userProfile, selectedFarmId);
+    if (lastAppliedKeyRef.current === cacheKey && hasValidDashboardCacheEntry(cacheKey)) {
+      return;
+    }
+
+    let cancelled = false;
+    const isCacheHit = hasValidDashboardCacheEntry(cacheKey);
+    if (!isCacheHit) {
+      setLoading(true);
+    }
+    setFetchError(null);
+
+    getOrFetchDashboardData(cacheKey, () =>
+      fetchDashboardOperationalDataOptimized({
+        userProfile,
+        selectedFarmId,
+        recentClosuresLimit: 5,
+      })
+    )
+      .then((result) => {
+        if (cancelled) return;
+        lastAppliedKeyRef.current = cacheKey;
+        setEmployees(result.employees);
+        setLeaveRecords(result.leaveRecords);
+        setAllClosures(result.closures);
+        setFailedSections(result.failedSections);
+        setFetchError(result.errorMessages.length > 0 ? result.errorMessages.join(' | ') : null);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userUid, userRole, selectedFarmId, farmContextVersion, canViewDashboard, isVisible]);
 
   const todayStr = new Date().toISOString().split('T')[0];
 

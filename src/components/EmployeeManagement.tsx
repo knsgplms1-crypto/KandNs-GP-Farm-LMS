@@ -19,6 +19,7 @@ import {
   resolveCanonicalFarmId,
   resolveEmployeeDocId,
 } from '../utils/farmQueryUtils';
+import { invalidateDashboardCache } from '../utils/dashboardCache';
 import {
   Employee,
   Farm,
@@ -560,6 +561,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             }
           })
         );
+        if (authorizedMigrations.length > 0) {
+          invalidateDashboardCache('employee-legacy-migration');
+        }
         if (cleanupCount > 0 || payrollMigratedCount > 0) {
           console.log(
             `[EMPLOYEE MIGRATION] Processed employee records: removed registrationType from ${cleanupCount}, backfilled Permanent payrollStatus for ${payrollMigratedCount}.`
@@ -748,6 +752,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       }
 
       await setDoc(doc(db, 'Employees', empId), removeUndefinedFields(newEmp));
+      invalidateDashboardCache('add-employee');
 
       setNotification({ type: 'success', text: 'Employee added successfully.' });
       setAddForm({
@@ -853,6 +858,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       const empDocId = await resolveEmployeeDocId(db, editingEmployee.employeeId, editingEmployee.docId);
       const empRef = doc(db, 'Employees', empDocId);
       await updateDoc(empRef, removeUndefinedFields(updatePayload));
+      invalidateDashboardCache('edit-employee');
       setNotification({ type: 'success', text: 'Success: Employee profile and payroll status updated successfully.' });
       setEditingEmployee(null);
       await loadAllData();
@@ -1001,6 +1007,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       if (count > 0) {
         await withExponentialBackoff(() => batch.commit());
       }
+      invalidateDashboardCache('delete-employee');
 
       setNotification({
         type: 'success',
@@ -1594,6 +1601,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         });
       }
 
+      if (successCount > 0) {
+        invalidateDashboardCache('bulk-import-employees');
+      }
+
       await loadAllData();
     } catch (err: any) {
       console.error('Error in bulk import:', err);
@@ -2154,6 +2165,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       }
 
       await withExponentialBackoff(() => batch.commit());
+      invalidateDashboardCache('transfer-employee');
 
       setNotification({
         type: 'success',

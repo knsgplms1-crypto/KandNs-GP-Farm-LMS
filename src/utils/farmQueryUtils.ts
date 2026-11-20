@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   where,
   QueryDocumentSnapshot,
@@ -11,75 +12,49 @@ import {
   Firestore,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Employee, Farm, UserProfile } from '../types';
-import { getEffectiveFarmScopeIds, isInActiveFarmScope } from './permissionUtils';
+import { Employee, FarmTransferRecord, LeaveClosure, LeaveRecord, UserProfile } from '../types';
+import {
+  filterByActiveFarmScope,
+  getEffectiveFarmScopeIds,
+  isInActiveFarmScope,
+} from './permissionUtils';
+import {
+  FIRESTORE_IN_BATCH_LIMIT,
+  TERMINAL_LEAVE_STATUSES,
+  isTerminalLeaveStatus,
+  isMissingIndexError,
+  chunkArray,
+  resolveCanonicalFarmId,
+  resolveCanonicalFarmList,
+  buildFarmQueryTokens,
+  extractTransferredEmployeeIdsFromSources,
+  mergeAndDeduplicateClosures,
+  collectOpenLeaveEmployeeIds,
+} from './farmQueryHelpers';
 
-/**
- * Resolves a raw Farm ID to its canonical `Farms/{farmId}.farmId` representation
- * (case-insensitive match against loaded `Farms` list, falling back to canonical
- * uppercase for standard `GP-XX` IDs). Never expands farm scope or alters explicit ALL tokens.
- */
-export function resolveCanonicalFarmId(
-  rawFarmId?: string | null,
-  farms?: Array<Pick<Farm, 'farmId'>>
-): string {
-  const clean = (rawFarmId || '').trim();
-  if (!clean) return '';
+export {
+  FIRESTORE_IN_BATCH_LIMIT,
+  TERMINAL_LEAVE_STATUSES,
+  isTerminalLeaveStatus,
+  isMissingIndexError,
+  chunkArray,
+  resolveCanonicalFarmId,
+  resolveCanonicalFarmList,
+  extractTransferredEmployeeIdsFromSources,
+  mergeAndDeduplicateClosures,
+  collectOpenLeaveEmployeeIds,
+};
 
-  if (Array.isArray(farms) && farms.length > 0) {
-    const cleanLower = clean.toLowerCase();
-    const matched = farms.find((f) => (f?.farmId || '').trim().toLowerCase() === cleanLower);
-    if (matched?.farmId) {
-      return matched.farmId.trim();
-    }
-  }
+// Session-level flags so missing optional composite indexes fail at most once per session
+// and immediately fall back without repeated failed-precondition errors.
+let leaveRecordsStatusIndexUnavailable = false;
+let leaveClosuresFarmIndexUnavailable = false;
+let leaveClosuresEmpIndexUnavailable = false;
 
-  if (/^gp-[a-z0-9-]+$/i.test(clean)) {
-    return clean.toUpperCase();
-  }
-
-  return clean;
-}
-
-/**
- * Deduplicates and canonicalizes an array of Farm IDs without expanding scope.
- */
-export function resolveCanonicalFarmList(
-  rawFarmIds?: string[],
-  farms?: Array<Pick<Farm, 'farmId'>>
-): string[] {
-  if (!Array.isArray(rawFarmIds)) return [];
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const raw of rawFarmIds) {
-    const resolved = resolveCanonicalFarmId(raw, farms);
-    if (!resolved) continue;
-    const key = resolved.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      result.push(resolved);
-    }
-  }
-  return result;
-}
-
-/**
- * Builds query tokens directly from effective authorized farm scope IDs without
- * emitting unstored case variants that would fail Firestore's static query analyzer.
- */
-function buildFarmQueryTokens(farmIds: string[]): string[] {
-  const seen = new Set<string>();
-  const tokens: string[] = [];
-  for (const id of farmIds) {
-    const clean = (id || '').trim();
-    if (!clean) continue;
-    const dedupKey = clean.toLowerCase();
-    if (!seen.has(dedupKey)) {
-      seen.add(dedupKey);
-      tokens.push(clean);
-    }
-  }
-  return tokens;
+export function resetDashboardQueryIndexFallbacksForTest(): void {
+  leaveRecordsStatusIndexUnavailable = false;
+  leaveClosuresFarmIndexUnavailable = false;
+  leaveClosuresEmpIndexUnavailable = false;
 }
 
 /**
@@ -117,8 +92,51 @@ export async function resolveEmployeeDocId(
 }
 
 /**
+ * Resolves the subset of `scopedEmployees` who have transfer history and therefore
+ * may possess pre-transfer records under a previous `farmId`.
+ * Safely falls back to employee transfer metadata if `FarmTransferHistory` is not readable
+ * under the user's module permissions.
+ */
+export async function resolveTransferredEmployeeIds(
+  scopedEmployees: Array<Pick<Employee, 'employeeId' | 'farm'> & { transferDate?: string; lastTransferDate?: string }>,
+  activeFarmTokens: string[]
+): Promise<Set<string>> {
+  if (!Array.isArray(scopedEmployees) || scopedEmployees.length === 0) {
+    return new Set<string>();
+  }
+
+  let transferRecords: Array<Pick<FarmTransferRecord, 'employeeId'>> = [];
+  const cleanTokens = buildFarmQueryTokens(activeFarmTokens);
+
+  if (cleanTokens.length > 0) {
+    try {
+      const tokenChunks = chunkArray(cleanTokens, FIRESTORE_IN_BATCH_LIMIT);
+      const snaps = await Promise.all(
+        tokenChunks.map((chunk) =>
+          getDocs(
+            chunk.length === 1
+              ? query(collection(db, 'FarmTransferHistory'), where('newFarmId', '==', chunk[0]))
+              : query(collection(db, 'FarmTransferHistory'), where('newFarmId', 'in', chunk))
+          )
+        )
+      );
+      transferRecords = snaps.flatMap((snap) =>
+        snap.docs.map((d) => d.data() as FarmTransferRecord)
+      );
+    } catch {
+      // User may not have FarmTransferHistory read permissions (e.g., Dashboard + Leaves only);
+      // fall back cleanly to transferDate/lastTransferDate metadata on Employees.
+      transferRecords = [];
+    }
+  }
+
+  return extractTransferredEmployeeIdsFromSources(scopedEmployees, transferRecords);
+}
+
+/**
  * Fetches documents from a farm-scoped Firestore collection using single-field `where(farmField, '==', ...)`
- * or `where(farmField, 'in', ...)` queries whenever the user is scoped to specific farms or has selected a single active farm.
+ * or `where(farmField, 'in', ...)` queries (batches up to 30) whenever the user is scoped to specific farms
+ * or has selected a single active farm.
  * Falls back to full-collection scan ONLY when the user has Company-Wide ('ALL') active scope.
  */
 export async function queryByActiveFarmScope<T = DocumentData>(
@@ -143,29 +161,23 @@ export async function queryByActiveFarmScope<T = DocumentData>(
   const tokens = buildFarmQueryTokens(effectiveScope);
   if (tokens.length === 0) return [];
 
-  let snapshots;
-  if (tokens.length === 1) {
-    snapshots = [
-      await getDocs(query(collection(db, collectionName), where(farmField, '==', tokens[0]))),
-    ];
-  } else {
-    const chunks: string[][] = [];
-    for (let i = 0; i < tokens.length; i += 5) {
-      chunks.push(tokens.slice(i, i + 5));
-    }
+  const chunks = chunkArray(tokens, FIRESTORE_IN_BATCH_LIMIT);
+  if (chunks.length === 0) return [];
 
-    snapshots = await Promise.all(
-      chunks.map((chunk) =>
+  const snapshots = await Promise.all(
+    chunks.map((chunk) =>
+      getDocs(
         chunk.length === 1
-          ? getDocs(query(collection(db, collectionName), where(farmField, '==', chunk[0])))
-          : getDocs(query(collection(db, collectionName), where(farmField, 'in', chunk)))
+          ? query(collection(db, collectionName), where(farmField, '==', chunk[0]))
+          : query(collection(db, collectionName), where(farmField, 'in', chunk))
       )
-    );
-  }
+    )
+  );
 
   const byId = new Map<string, T>();
   for (const snap of snapshots) {
     snap.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+      if (byId.has(docSnap.id)) return;
       const data = { ...docSnap.data(), docId: docSnap.id } as unknown as T & Record<string, any>;
       const recordFarm = data?.[farmField] || data?.farmId || data?.farm || '';
       if (isInActiveFarmScope(userProfile, selectedFarmId, recordFarm)) {
@@ -178,16 +190,17 @@ export async function queryByActiveFarmScope<T = DocumentData>(
 }
 
 /**
- * Fetches documents from a farm-scoped collection AND merges historical records
- * (e.g., pre-transfer LeaveRecords, EmployeeQuotas, AttendanceRecords) for employees
- * who are currently assigned to the active farm scope.
+ * Fetches documents from a farm-scoped collection AND merges historical pre-transfer records
+ * ONLY for employees in `scopedEmployees` who have transfer history, batching `in` queries
+ * up to 30 and skipping empty/redundant queries.
  */
 export async function queryByFarmScopeWithTransfers<T = DocumentData>(
   collectionName: string,
   farmField: string,
   userProfile: UserProfile | null | undefined,
   selectedFarmId: string | null | undefined,
-  scopedEmployees: Array<Pick<Employee, 'employeeId' | 'farm'> & { transferDate?: string; lastTransferDate?: string }>
+  scopedEmployees: Array<Pick<Employee, 'employeeId' | 'farm'> & { transferDate?: string; lastTransferDate?: string }>,
+  options?: { transferredEmpIds?: Set<string> }
 ): Promise<T[]> {
   if (!userProfile) return [];
 
@@ -209,27 +222,27 @@ export async function queryByFarmScopeWithTransfers<T = DocumentData>(
     byId.set(key, rec);
   }
 
-  // Build unique list of active-farm employeeIds to recover historical pre-transfer records
-  const empIds = new Set<string>();
-  for (const emp of scopedEmployees) {
-    const eid = (emp.employeeId || '').trim();
-    if (eid) empIds.add(eid);
-  }
-  if (empIds.size === 0) {
+  const farmTokens = buildFarmQueryTokens(effectiveScope);
+  const transferredEmpIds =
+    options?.transferredEmpIds ?? (await resolveTransferredEmployeeIds(scopedEmployees, farmTokens));
+
+  if (transferredEmpIds.size === 0) {
     return Array.from(byId.values());
   }
 
-  const empIdArray = Array.from(empIds);
-  const chunks: string[][] = [];
-  for (let i = 0; i < empIdArray.length; i += 5) {
-    chunks.push(empIdArray.slice(i, i + 5));
+  const empIdArray = Array.from(transferredEmpIds);
+  const chunks = chunkArray(empIdArray, FIRESTORE_IN_BATCH_LIMIT);
+  if (chunks.length === 0) {
+    return Array.from(byId.values());
   }
 
   const empSnaps = await Promise.all(
     chunks.map((chunk) =>
-      chunk.length === 1
-        ? getDocs(query(collection(db, collectionName), where('employeeId', '==', chunk[0])))
-        : getDocs(query(collection(db, collectionName), where('employeeId', 'in', chunk)))
+      getDocs(
+        chunk.length === 1
+          ? query(collection(db, collectionName), where('employeeId', '==', chunk[0]))
+          : query(collection(db, collectionName), where('employeeId', 'in', chunk))
+      )
     )
   );
 
@@ -246,4 +259,339 @@ export async function queryByFarmScopeWithTransfers<T = DocumentData>(
   }
 
   return Array.from(byId.values());
+}
+
+export interface OptimizedDashboardFetchResult {
+  employees: Employee[];
+  leaveRecords: LeaveRecord[];
+  closures: LeaveClosure[];
+  failedSections: {
+    employees: boolean;
+    leaves: boolean;
+    closures: boolean;
+  };
+  errorMessages: string[];
+}
+
+function recordSectionError(
+  sectionErr: { employees: boolean; leaves: boolean; closures: boolean },
+  errorMessages: string[],
+  section: keyof typeof sectionErr,
+  err: any
+): void {
+  sectionErr[section] = true;
+  console.warn(`Dashboard ${section} fetch notice:`, err);
+  if (err?.code === 'unavailable') {
+    errorMessages.push('Cloud Firestore backend was temporarily unreachable.');
+  } else if (err?.message) {
+    errorMessages.push(`${section}: ${err.message}`);
+  } else {
+    errorMessages.push(`Unable to load ${section} metrics.`);
+  }
+}
+
+/**
+ * Dedicated Dashboard operational fetcher designed to minimize Firestore reads while
+ * preserving exact KPI, Overdue Table, and Top-5 Recent Closures behavior across
+ * both Production Managers ('ALL' scope) and General Users ('SELECTED'/multi-farm scope).
+ *
+ * Strategy:
+ * 1. Fetch active-farm Employees (batched up to 30).
+ * 2. Resolve transferred employees ONLY (never query employeeId for non-transferred staff).
+ * 3. Fetch open LeaveRecords (`status not-in` terminal statuses where permitted/indexed) +
+ *    top N recent LeaveClosures (`orderBy('closureDate', 'desc'), limit(N)`, falling back
+ *    gracefully on `failed-precondition` missing-index errors).
+ * 4. Fetch LeaveClosures by `employeeId` ONLY for open LeaveRecords not already covered
+ *    by the top-N closure fetch (compliant with General User security rules).
+ */
+export async function fetchDashboardOperationalDataOptimized(params: {
+  userProfile: UserProfile;
+  selectedFarmId?: string | null;
+  recentClosuresLimit?: number;
+}): Promise<OptimizedDashboardFetchResult> {
+  const { userProfile, selectedFarmId, recentClosuresLimit = 5 } = params;
+  const sectionErr = { employees: false, leaves: false, closures: false };
+  const errorMessages: string[] = [];
+
+  // 1. Employees in active farm scope
+  let eList: Employee[] = [];
+  try {
+    const rawEmps = await queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId);
+    eList = filterByActiveFarmScope(rawEmps, userProfile, selectedFarmId, (e) => e.farm);
+  } catch (err) {
+    recordSectionError(sectionErr, errorMessages, 'employees', err);
+  }
+
+  const scopedEmpIdsLower = new Set(
+    eList.map((e) => (e.employeeId || '').trim().toLowerCase()).filter(Boolean)
+  );
+  const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
+  const isAllScope = effectiveScope === 'ALL';
+  const farmTokens = isAllScope ? [] : buildFarmQueryTokens(effectiveScope);
+
+  if (!isAllScope && farmTokens.length === 0) {
+    return {
+      employees: eList,
+      leaveRecords: [],
+      closures: [],
+      failedSections: sectionErr,
+      errorMessages: Array.from(new Set(errorMessages)),
+    };
+  }
+
+  // 2. Resolve transferred employees only when farm-scoped
+  const transferredEmpIds =
+    !isAllScope && eList.length > 0
+      ? await resolveTransferredEmployeeIds(eList, farmTokens)
+      : new Set<string>();
+
+  // 3a. Fetch Open LeaveRecords
+  const fetchOpenLeaveRecords = async (): Promise<LeaveRecord[]> => {
+    const rawById = new Map<string, LeaveRecord>();
+
+    const collectSnap = (snapDocs: QueryDocumentSnapshot<DocumentData>[]) => {
+      for (const docSnap of snapDocs) {
+        if (rawById.has(docSnap.id)) continue;
+        rawById.set(docSnap.id, { ...docSnap.data(), docId: docSnap.id } as unknown as LeaveRecord);
+      }
+    };
+
+    if (isAllScope) {
+      const snap = await getDocs(
+        query(collection(db, 'LeaveRecords'), where('status', 'not-in', [...TERMINAL_LEAVE_STATUSES]))
+      );
+      collectSnap(snap.docs);
+    } else {
+      let fetchedByFarm = false;
+      if (!leaveRecordsStatusIndexUnavailable && farmTokens.length <= 5) {
+        try {
+          const snaps = await Promise.all(
+            farmTokens.map((token) =>
+              getDocs(
+                query(
+                  collection(db, 'LeaveRecords'),
+                  where('farmId', '==', token),
+                  where('status', 'not-in', [...TERMINAL_LEAVE_STATUSES])
+                )
+              )
+            )
+          );
+          snaps.forEach((s) => collectSnap(s.docs));
+          fetchedByFarm = true;
+        } catch (err) {
+          if (isMissingIndexError(err)) {
+            leaveRecordsStatusIndexUnavailable = true;
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (!fetchedByFarm) {
+        const scopedRecs = await queryByActiveFarmScope<LeaveRecord>(
+          'LeaveRecords',
+          'farmId',
+          userProfile,
+          selectedFarmId
+        );
+        for (const rec of scopedRecs) {
+          const key = (rec as any).docId || rec.leaveId || JSON.stringify(rec);
+          if (!rawById.has(key)) rawById.set(key, rec);
+        }
+      }
+
+      if (transferredEmpIds.size > 0) {
+        const empChunks = chunkArray(Array.from(transferredEmpIds), FIRESTORE_IN_BATCH_LIMIT);
+        const empSnaps = await Promise.all(
+          empChunks.map((chunk) =>
+            getDocs(
+              chunk.length === 1
+                ? query(collection(db, 'LeaveRecords'), where('employeeId', '==', chunk[0]))
+                : query(collection(db, 'LeaveRecords'), where('employeeId', 'in', chunk))
+            )
+          )
+        );
+        empSnaps.forEach((s) => collectSnap(s.docs));
+      }
+    }
+
+    return Array.from(rawById.values()).filter((r) => {
+      if (isTerminalLeaveStatus(r.status)) return false;
+      if (isInActiveFarmScope(userProfile, selectedFarmId, r.farmId)) return true;
+      if (r.employeeId && scopedEmpIdsLower.has(r.employeeId.trim().toLowerCase())) return true;
+      return false;
+    });
+  };
+
+  // 3b. Fetch Top-N Recent LeaveClosures
+  let usedFullFarmClosuresScan = false;
+  const fetchTopRecentClosures = async (): Promise<LeaveClosure[]> => {
+    const collected: LeaveClosure[] = [];
+    const pushSnap = (snapDocs: QueryDocumentSnapshot<DocumentData>[]) => {
+      for (const d of snapDocs) {
+        collected.push({ ...d.data(), docId: d.id } as unknown as LeaveClosure);
+      }
+    };
+
+    if (isAllScope) {
+      const snap = await getDocs(
+        query(collection(db, 'LeaveClosures'), orderBy('closureDate', 'desc'), limit(recentClosuresLimit))
+      );
+      if (!snap.empty) {
+        pushSnap(snap.docs);
+      } else {
+        // Fallback in case legacy closure documents only carry actualReturnDate
+        const fallbackSnap = await getDocs(
+          query(collection(db, 'LeaveClosures'), orderBy('actualReturnDate', 'desc'), limit(recentClosuresLimit))
+        );
+        pushSnap(fallbackSnap.docs);
+      }
+      return mergeAndDeduplicateClosures([collected]);
+    }
+
+    let fetchedTopByFarm = false;
+    if (!leaveClosuresFarmIndexUnavailable) {
+      try {
+        const farmChunks = chunkArray(farmTokens, FIRESTORE_IN_BATCH_LIMIT);
+        const snaps = await Promise.all(
+          farmChunks.map((chunk) =>
+            getDocs(
+              query(
+                collection(db, 'LeaveClosures'),
+                chunk.length === 1 ? where('farmId', '==', chunk[0]) : where('farmId', 'in', chunk),
+                orderBy('closureDate', 'desc'),
+                limit(recentClosuresLimit)
+              )
+            )
+          )
+        );
+        snaps.forEach((s) => pushSnap(s.docs));
+        fetchedTopByFarm = true;
+      } catch (err) {
+        if (isMissingIndexError(err)) {
+          leaveClosuresFarmIndexUnavailable = true;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    if (!fetchedTopByFarm) {
+      usedFullFarmClosuresScan = true;
+      const farmClosures = await queryByActiveFarmScope<LeaveClosure>(
+        'LeaveClosures',
+        'farmId',
+        userProfile,
+        selectedFarmId
+      );
+      collected.push(...farmClosures);
+    }
+
+    if (transferredEmpIds.size > 0) {
+      const empChunks = chunkArray(Array.from(transferredEmpIds), FIRESTORE_IN_BATCH_LIMIT);
+      let fetchedEmpLimited = false;
+
+      if (!leaveClosuresEmpIndexUnavailable) {
+        try {
+          const empSnaps = await Promise.all(
+            empChunks.map((chunk) =>
+              getDocs(
+                query(
+                  collection(db, 'LeaveClosures'),
+                  chunk.length === 1 ? where('employeeId', '==', chunk[0]) : where('employeeId', 'in', chunk),
+                  orderBy('closureDate', 'desc'),
+                  limit(recentClosuresLimit)
+                )
+              )
+            )
+          );
+          empSnaps.forEach((s) => pushSnap(s.docs));
+          fetchedEmpLimited = true;
+        } catch (err) {
+          if (isMissingIndexError(err)) {
+            leaveClosuresEmpIndexUnavailable = true;
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (!fetchedEmpLimited) {
+        const empSnaps = await Promise.all(
+          empChunks.map((chunk) =>
+            getDocs(
+              chunk.length === 1
+                ? query(collection(db, 'LeaveClosures'), where('employeeId', '==', chunk[0]))
+                : query(collection(db, 'LeaveClosures'), where('employeeId', 'in', chunk))
+            )
+          )
+        );
+        empSnaps.forEach((s) => pushSnap(s.docs));
+      }
+    }
+
+    return mergeAndDeduplicateClosures([collected]);
+  };
+
+  const [leavesRes, closuresRes] = await Promise.allSettled([
+    fetchOpenLeaveRecords(),
+    fetchTopRecentClosures(),
+  ]);
+
+  let rList: LeaveRecord[] = [];
+  if (leavesRes.status === 'fulfilled') {
+    rList = leavesRes.value;
+  } else {
+    recordSectionError(sectionErr, errorMessages, 'leaves', leavesRes.reason);
+  }
+
+  let cList: LeaveClosure[] = [];
+  if (closuresRes.status === 'fulfilled') {
+    cList = closuresRes.value;
+  } else {
+    recordSectionError(sectionErr, errorMessages, 'closures', closuresRes.reason);
+  }
+
+  // 4. Fetch closures matching any open LeaveRecords not already in top-N closures
+  //    (skipped if unordered farm-wide closures fallback already loaded all closures for the farms)
+  if (!sectionErr.leaves && !sectionErr.closures && rList.length > 0 && !usedFullFarmClosuresScan) {
+    const openEmpIds = collectOpenLeaveEmployeeIds(rList, cList);
+    if (openEmpIds.length > 0) {
+      try {
+        const openEmpChunks = chunkArray(openEmpIds, FIRESTORE_IN_BATCH_LIMIT);
+        const extraSnaps = await Promise.all(
+          openEmpChunks.map((chunk) =>
+            getDocs(
+              chunk.length === 1
+                ? query(collection(db, 'LeaveClosures'), where('employeeId', '==', chunk[0]))
+                : query(collection(db, 'LeaveClosures'), where('employeeId', 'in', chunk))
+            )
+          )
+        );
+        const extraClosures = extraSnaps.flatMap((s) =>
+          s.docs.map((d) => ({ ...d.data(), docId: d.id } as unknown as LeaveClosure))
+        );
+        cList = mergeAndDeduplicateClosures([cList, extraClosures]);
+      } catch (err) {
+        recordSectionError(sectionErr, errorMessages, 'closures', err);
+      }
+    }
+  }
+
+  const scopedLeaveIds = new Set(rList.map((r) => r.leaveId).filter(Boolean));
+  const filteredClosures = cList.filter((c) => {
+    const directFarm = (c as any).farmId || (c as any).farm;
+    if (directFarm && isInActiveFarmScope(userProfile, selectedFarmId, directFarm)) return true;
+    if (c.leaveId && scopedLeaveIds.has(c.leaveId)) return true;
+    if (c.employeeId && scopedEmpIdsLower.has(c.employeeId.trim().toLowerCase())) return true;
+    return false;
+  });
+
+  return {
+    employees: eList,
+    leaveRecords: rList,
+    closures: mergeAndDeduplicateClosures([filteredClosures]),
+    failedSections: sectionErr,
+    errorMessages: Array.from(new Set(errorMessages)),
+  };
 }

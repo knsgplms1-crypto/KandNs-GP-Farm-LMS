@@ -14,6 +14,7 @@ import { auth, db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { hasSubModulePermission, isInActiveFarmScope } from '../../utils/permissionUtils';
 import { queryByActiveFarmScope, resolveCanonicalFarmId, resolveEmployeeDocId } from '../../utils/farmQueryUtils';
+import { invalidateDashboardCache } from '../../utils/dashboardCache';
 import {
   Employee,
   LeaveType,
@@ -3643,6 +3644,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       }
 
       await withExponentialBackoff(() => batch.commit());
+      invalidateDashboardCache('assign-leave');
 
       onSuccess(`Leave successfully assigned! Leave ID: ${leaveId} (${totalAssignedDays} Days). Status: ${leaveStatus}.`);
 

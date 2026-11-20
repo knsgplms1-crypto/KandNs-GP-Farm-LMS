@@ -14,6 +14,7 @@ import {
   resolveCanonicalFarmId,
   resolveEmployeeDocId,
 } from '../utils/farmQueryUtils';
+import { invalidateDashboardCache } from '../utils/dashboardCache';
 import { Employee, Farm, FarmTransferRecord, Designation } from '../types';
 import { formatDate } from '../utils/validation';
 import { calculateTimeSpentAtFarm } from '../utils/serviceCalculator';
@@ -235,6 +236,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         onSiteAttendanceDate: onSiteAttendanceDate,
         lastUpdated: now,
       });
+      invalidateDashboardCache('employee-transfer-module');
 
       setNotification({
         type: 'success',

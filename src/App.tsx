@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginPage } from './components/LoginPage';
 import { AppLayout } from './components/AppLayout';
@@ -105,6 +105,21 @@ const MainApp: React.FC = () => {
   const [currentModule, setCurrentModule] = useState<MainNavModule>('Dashboard');
   const [leaveInitialTab, setLeaveInitialTab] = useState<'duty_status' | 'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'>('duty_status');
   const [employeeInitialStatus, setEmployeeInitialStatus] = useState<string>('ALL');
+  const [dashboardMounted, setDashboardMounted] = useState<boolean>(false);
+  const islamicStartupCheckKeyRef = useRef<string>('');
+
+  const canViewDashboard = canAccessNavModule(userProfile, 'Dashboard');
+
+  // Track whether Dashboard has been visited while authorized so we preserve its warm state across navigation
+  useEffect(() => {
+    if (!currentUser || !userProfile || !canViewDashboard) {
+      setDashboardMounted(false);
+      return;
+    }
+    if (currentModule === 'Dashboard' && !dashboardMounted) {
+      setDashboardMounted(true);
+    }
+  }, [currentUser?.uid, userProfile, canViewDashboard, currentModule, dashboardMounted]);
 
   // Ensure currentModule automatically switches to an authorized module if Dashboard (or current module) is revoked
   useEffect(() => {
@@ -119,32 +134,46 @@ const MainApp: React.FC = () => {
 
   // Safe background application startup verification:
   // Automatically detects current Hijri year and initializes missing event cards in Firestore
-  // for users authorized to manage Islamic holiday events.
+  // for users authorized to manage Islamic holiday events (runs once per authorized user session).
   useEffect(() => {
-    if (userProfile && hasPermission(userProfile, 'leaves', 'manage_islamic_holidays')) {
-      const runStartupCheck = async () => {
-        try {
-          const [evSnap, ltSnap] = await Promise.all([
-            getDocs(collection(db, 'IslamicHolidayEvents')),
-            getDocs(collection(db, 'LeaveTypes')),
-          ]);
-          const existingEvents = evSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
-          const leaveTypes = ltSnap.docs.map((d) => d.data() as LeaveType);
-          await ensureCurrentHijriYearEventsInitialized({
-            existingEvents,
-            leaveTypes,
-            isProductionManager:
-              userProfile.role === 'Production Manager' ||
-              hasPermission(userProfile, 'leaves', 'manage_islamic_holidays'),
-            userFullName: userProfile.fullName,
-          });
-        } catch (err) {
-          console.warn('[APP STARTUP ISLAMIC CHECK]:', err);
-        }
-      };
-      runStartupCheck();
+    const canManageIslamic = Boolean(
+      userProfile && hasPermission(userProfile, 'leaves', 'manage_islamic_holidays')
+    );
+    if (!userProfile || !canManageIslamic) {
+      if (!userProfile) {
+        islamicStartupCheckKeyRef.current = '';
+      }
+      return;
     }
-  }, [userProfile?.uid, userProfile?.role, userProfile?.accountStatus, farmContextVersion]);
+
+    const sessionKey = `${userProfile.userId || userProfile.uid || ''}|${userProfile.role}|${userProfile.accountStatus || userProfile.status || 'Active'}`;
+    if (islamicStartupCheckKeyRef.current === sessionKey) {
+      return;
+    }
+    islamicStartupCheckKeyRef.current = sessionKey;
+
+    const runStartupCheck = async () => {
+      try {
+        const [evSnap, ltSnap] = await Promise.all([
+          getDocs(collection(db, 'IslamicHolidayEvents')),
+          getDocs(collection(db, 'LeaveTypes')),
+        ]);
+        const existingEvents = evSnap.docs.map((d) => d.data() as IslamicHolidayEvent);
+        const leaveTypes = ltSnap.docs.map((d) => d.data() as LeaveType);
+        await ensureCurrentHijriYearEventsInitialized({
+          existingEvents,
+          leaveTypes,
+          isProductionManager:
+            userProfile.role === 'Production Manager' ||
+            hasPermission(userProfile, 'leaves', 'manage_islamic_holidays'),
+          userFullName: userProfile.fullName,
+        });
+      } catch (err) {
+        console.warn('[APP STARTUP ISLAMIC CHECK]:', err);
+      }
+    };
+    void runStartupCheck();
+  }, [userProfile?.uid, userProfile?.role, userProfile?.accountStatus]);
 
   const handleNavigate = (mod: MainNavModule, param?: string) => {
     if (!canAccessNavModule(userProfile, mod)) {
@@ -189,36 +218,47 @@ const MainApp: React.FC = () => {
           </p>
         </div>
       ) : (
-        <React.Fragment key={contextKey}>
-          {currentModule === 'Dashboard' && <Dashboard onNavigate={(mod, param) => handleNavigate(mod, param)} />}
-          {currentModule === 'Employee Management' && <EmployeeManagement initialStatusFilter={employeeInitialStatus} />}
-          {currentModule === 'Employee Transfer' && <EmployeeTransferModule />}
-          {currentModule === 'Leave Management' && <LeaveManagement initialTab={leaveInitialTab} />}
-          {currentModule === 'Quota Management' && <QuotaManagement />}
-          {currentModule === 'Annual Leave Encashment' && <AnnualLeaveEncashmentModule />}
-          {currentModule === 'Leave Types' && <LeaveTypesModule />}
-          {currentModule === 'Calculators' && <Calculators />}
-          {currentModule === 'Farm Management' && <FarmManagement />}
-          {currentModule === 'User Management' && <UserManagement />}
-          {currentModule === 'Backup & Restore' && <BackupRestore />}
-          {currentModule === 'Designations' && <DesignationsMaster />}
-          {currentModule === 'Attendance Management' && (
-            <React.Suspense
-              fallback={
-                <div className="flex flex-col items-center justify-center min-h-[350px] space-y-3 text-slate-500">
-                  <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
-                  <span className="text-xs font-semibold tracking-wider uppercase">
-                    Loading Attendance Management...
-                  </span>
-                </div>
-              }
-            >
-              <AttendanceManagement />
-            </React.Suspense>
+        <>
+          {canViewDashboard && (dashboardMounted || currentModule === 'Dashboard') && (
+            <div className={currentModule === 'Dashboard' ? '' : 'hidden'}>
+              <Dashboard
+                isVisible={currentModule === 'Dashboard'}
+                onNavigate={(mod, param) => handleNavigate(mod, param)}
+              />
+            </div>
           )}
-          {currentModule === 'Website Settings' && <WebsiteSettings />}
-          {currentModule === 'User Settings' && <SettingsModule />}
-        </React.Fragment>
+          {currentModule !== 'Dashboard' && (
+            <React.Fragment key={contextKey}>
+              {currentModule === 'Employee Management' && <EmployeeManagement initialStatusFilter={employeeInitialStatus} />}
+              {currentModule === 'Employee Transfer' && <EmployeeTransferModule />}
+              {currentModule === 'Leave Management' && <LeaveManagement initialTab={leaveInitialTab} />}
+              {currentModule === 'Quota Management' && <QuotaManagement />}
+              {currentModule === 'Annual Leave Encashment' && <AnnualLeaveEncashmentModule />}
+              {currentModule === 'Leave Types' && <LeaveTypesModule />}
+              {currentModule === 'Calculators' && <Calculators />}
+              {currentModule === 'Farm Management' && <FarmManagement />}
+              {currentModule === 'User Management' && <UserManagement />}
+              {currentModule === 'Backup & Restore' && <BackupRestore />}
+              {currentModule === 'Designations' && <DesignationsMaster />}
+              {currentModule === 'Attendance Management' && (
+                <React.Suspense
+                  fallback={
+                    <div className="flex flex-col items-center justify-center min-h-[350px] space-y-3 text-slate-500">
+                      <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+                      <span className="text-xs font-semibold tracking-wider uppercase">
+                        Loading Attendance Management...
+                      </span>
+                    </div>
+                  }
+                >
+                  <AttendanceManagement />
+                </React.Suspense>
+              )}
+              {currentModule === 'Website Settings' && <WebsiteSettings />}
+              {currentModule === 'User Settings' && <SettingsModule />}
+            </React.Fragment>
+          )}
+        </>
       )}
     </AppLayout>
   );
