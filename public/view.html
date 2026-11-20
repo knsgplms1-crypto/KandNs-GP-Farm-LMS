@@ -483,11 +483,35 @@
           body: JSON.stringify({ query: query })
         });
 
-        if (!res.ok) {
-          throw new Error('Verification request could not be completed.');
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        const rawText = await res.text();
+        const trimmed = rawText.trim();
+
+        if (
+          contentType.includes('text/html') ||
+          trimmed.startsWith('<!doctype') ||
+          trimmed.startsWith('<!DOCTYPE') ||
+          trimmed.startsWith('<html') ||
+          trimmed.startsWith('<')
+        ) {
+          throw new Error('Backend API service is unreachable or incorrectly routed. Expected JSON but received HTML.');
         }
 
-        const data = await res.json();
+        if (!trimmed) {
+          throw new Error('Empty response received from verification server.');
+        }
+
+        let data;
+        try {
+          data = JSON.parse(trimmed);
+        } catch (parseErr) {
+          throw new Error('Malformed JSON response received from verification server.');
+        }
+
+        if (!res.ok || (data && data.success === false)) {
+          throw new Error((data && data.error) || 'Verification request could not be completed.');
+        }
+
         resultsArea.style.display = 'block';
 
         if (data && data.found && data.result) {
@@ -512,7 +536,7 @@
         }
       } catch (err) {
         resultsArea.style.display = 'block';
-        notFoundMsg.textContent = 'Unable to complete verification at this time. Please try again.';
+        notFoundMsg.textContent = (err && err.message) ? err.message : 'Unable to complete verification at this time. Please try again.';
         notFoundCard.style.display = 'flex';
       } finally {
         btnSearch.disabled = false;

@@ -5,6 +5,7 @@ import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { changeOwnPassword, mapAuthErrorMessage } from '../services/authService';
 import { hasPermission } from '../utils/permissionUtils';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 import {
   Settings as SettingsIcon,
   Shield,
@@ -250,14 +251,16 @@ export const SettingsModule: React.FC = () => {
         }),
       });
 
-      const apiData = await res.json().catch(() => ({}));
-      if (!res.ok || !apiData.success) {
-        const errorMsg = apiData.error || `Failed to change Login ID (Server Status ${res.status})`;
+      let apiData: any;
+      try {
+        apiData = await parseApiJsonResponse(res, 'Failed to change Login ID');
+      } catch (apiErr: any) {
+        const errorMsg = apiErr?.message || `Failed to change Login ID (Server Status ${res.status})`;
         if (
           errorMsg.toLowerCase().includes('already registered') ||
           errorMsg.toLowerCase().includes('already in use') ||
-          apiData.code === 'auth/email-already-in-use' ||
-          apiData.code === 'auth/email-already-exists'
+          apiErr?.code === 'auth/email-already-in-use' ||
+          apiErr?.code === 'auth/email-already-exists'
         ) {
           setLoginIdMessage({
             type: 'error',
@@ -266,7 +269,10 @@ export const SettingsModule: React.FC = () => {
           setSubmittingLoginId(false);
           return;
         }
-        throw new Error(errorMsg);
+        throw apiErr;
+      }
+      if (!apiData.success) {
+        throw new Error(apiData.error || `Failed to change Login ID (Server Status ${res.status})`);
       }
 
       // 5. Handle session refresh to ensure active token reflects the updated credentials

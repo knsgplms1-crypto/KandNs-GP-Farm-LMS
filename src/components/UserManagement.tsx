@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { db, auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { UserProfile, Farm, SystemRole } from '../types';
 import { CANONICAL_MODULE_REGISTRY, buildDefaultGeneralUserPermissionsMap } from '../utils/permissionUtils';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 import { sendPasswordResetLink } from '../services/authService';
 import {
   UserCog,
@@ -196,8 +196,8 @@ export const UserManagement: React.FC = () => {
         })
       });
 
-      const apiData = await res.json().catch(() => ({}));
-      if (!res.ok || !apiData.success) {
+      const apiData = await parseApiJsonResponse(res, 'Failed to create user');
+      if (!apiData.success) {
         throw new Error(apiData.error || `Failed to create user (Server Status ${res.status})`);
       }
 

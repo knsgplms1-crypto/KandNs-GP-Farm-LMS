@@ -190,3 +190,10 @@ export function startScheduledIslamicHolidayCheck(): void {
     scheduledTimer.unref();
   }
 }
+
+export function stopScheduledIslamicHolidayCheck(): void {
+  if (scheduledTimer) {
+    clearInterval(scheduledTimer);
+    scheduledTimer = null;
+  }
+}

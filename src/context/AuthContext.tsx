@@ -32,6 +32,7 @@ import {
 } from '../utils/permissionUtils';
 import { resolveCanonicalFarmId, resolveCanonicalFarmList } from '../utils/farmQueryUtils';
 import { clearDashboardCache } from '../utils/dashboardCache';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 
 import { isSystemInitialized } from '../services/authService';
 
@@ -540,7 +541,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             method: 'POST',
             headers: { Authorization: `Bearer ${idToken}` },
           });
-          if (res.ok) {
+          const reconcileData = await parseApiJsonResponse(res, 'Self-reconciliation failed');
+          if (reconcileData.success) {
             userDoc = await getDoc(userDocRef);
           }
         } catch {

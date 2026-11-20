@@ -1,6 +1,7 @@
-# This file is configured for Firebase Hosting preview deployments
+# Pull Request verification & Firebase Hosting preview workflow
+# Note: Production Cloud Run backend services are NOT deployed from pull requests.
 
-name: Deploy to Firebase Hosting on PR
+name: Verify & Deploy Firebase Hosting Preview on PR
 
 on: pull_request
 
@@ -10,7 +11,7 @@ permissions:
   pull-requests: write
 
 jobs:
-  build_and_preview:
+  verify_and_preview:
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
 
@@ -23,7 +24,14 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - run: bun run build
+      - name: TypeScript Check
+        run: bun run lint
+
+      - name: Run Unit & Regression Tests
+        run: bun run test
+
+      - name: Build Frontend
+        run: bun run build
 
       - uses: FirebaseExtended/action-hosting-deploy@v0
         with:

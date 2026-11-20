@@ -20,6 +20,7 @@ import {
   resolveEmployeeDocId,
 } from '../utils/farmQueryUtils';
 import { invalidateDashboardCache } from '../utils/dashboardCache';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 import {
   Employee,
   Farm,
@@ -984,7 +985,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         const token = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
         for (const d of usrSnap.docs) {
           try {
-            await fetch('/api/admin/delete-user', {
+            const delRes = await fetch('/api/admin/delete-user', {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -995,6 +996,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 employeeId: empId,
               }),
             });
+            await parseApiJsonResponse(delRes, 'Failed to delete user authentication account');
           } catch (apiErr) {
             console.warn('Backend delete-user notice for UID ' + d.id + ':', apiErr);
           }

@@ -6,6 +6,7 @@ import { useAuth, invalidateAuthFarmsCache } from '../context/AuthContext';
 import { Farm } from '../types';
 import { hasPermission, canAccessFarm, getAccessibleFarms, filterByActiveFarmScope } from '../utils/permissionUtils';
 import { invalidateDashboardCache } from '../utils/dashboardCache';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 import { Building2, Plus, Edit2, ShieldAlert, CheckCircle2, AlertTriangle, X, MapPin, Upload, Image as ImageIcon, Loader2, Trash2, RefreshCw } from 'lucide-react';
 
 export const FarmManagement: React.FC = () => {
@@ -323,8 +324,8 @@ export const FarmManagement: React.FC = () => {
       },
       body: JSON.stringify({ farmId }),
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
+    const data = await parseApiJsonResponse(res, 'Failed to verify farm dependencies');
+    if (!data.success) {
       throw new Error(data.error || 'Failed to verify farm dependencies.');
     }
     const fmCount = data.hasUserDependencies ? 1 : 0;

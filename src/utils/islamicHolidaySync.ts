@@ -16,6 +16,7 @@ import {
   ISLAMIC_HOLIDAY_KEYS,
 } from './islamicLeaveUtils';
 import { removeUndefinedFields } from './formUtils';
+import { parseApiJsonResponse } from './apiResponse';
 
 export interface SyncIslamicEventsResult {
   currentHijriYear: string;
@@ -132,7 +133,11 @@ export async function ensureCurrentHijriYearEventsInitialized({
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ targetHNum: curHijriNum }),
-        }).catch(() => {});
+        })
+          .then((res) => parseApiJsonResponse(res, 'Islamic holiday auto-init failed'))
+          .catch((syncErr) => {
+            console.warn('[ISLAMIC AUTO-INIT] Backend sync notice:', syncErr?.message || syncErr);
+          });
       }
     } catch {
       // Non-blocking

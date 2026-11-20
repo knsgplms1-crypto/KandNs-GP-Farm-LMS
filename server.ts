@@ -1,5 +1,4 @@
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -21,11 +20,12 @@ import {
   handleExportEmployees,
 } from './server/adminService';
 import { hasPermission } from './src/utils/permissionUtils';
-import { isAdminConfigured } from './server/firebaseAdmin';
+import { isAdminConfigured, getAdminConfigSummary } from './server/firebaseAdmin';
 import {
   autoInitializeIslamicHolidayEventsServer,
   getIslamicHolidayAutoInitStatus,
   startScheduledIslamicHolidayCheck,
+  stopScheduledIslamicHolidayCheck,
 } from './server/islamicHolidayService';
 import fs from 'fs';
 
@@ -40,11 +40,13 @@ function getPort(): number {
     const parsed = parseInt(process.argv[portIdx + 1], 10);
     if (!isNaN(parsed) && parsed > 0) return parsed;
   }
-  // In AI Studio / Cloud Run, port 8080 is reserved for the nginx ingress proxy.
-  // The dev server and node server must run on port 3000.
-  if (process.env.PORT && process.env.PORT !== '8080') {
+  // In AI Studio dev, port 8080 is reserved for the nginx ingress proxy so dev defaults to 3000.
+  // In Cloud Run production (NODE_ENV=production), always bind to process.env.PORT (typically 8080).
+  if (process.env.PORT) {
     const envPort = parseInt(process.env.PORT, 10);
-    if (!isNaN(envPort) && envPort > 0) return envPort;
+    if (!isNaN(envPort) && envPort > 0 && (process.env.NODE_ENV === 'production' || process.env.PORT !== '8080')) {
+      return envPort;
+    }
   }
   return 3000;
 }
@@ -64,6 +66,7 @@ async function startServer() {
   const PORT = getPort();
   const HOST = getHost();
 
+  app.set('trust proxy', 1);
   app.use(express.json());
 
   // Middleware helper to wrap and verify Admin Caller
@@ -78,7 +81,31 @@ async function startServer() {
     }
   };
 
-  // 0. STATUS ENDPOINT (System Health Check & Admin SDK Verification)
+  // 0a. HEALTH CHECK ENDPOINTS (Cloud Run liveness/readiness & Hosting rewrite verification)
+  const buildHealthPayload = () => {
+    const adminSummary = getAdminConfigSummary();
+    return {
+      success: true,
+      status: 'healthy',
+      service: 'kns-gp-lms-api',
+      environment: process.env.NODE_ENV || 'development',
+      uptimeSeconds: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+      firebaseProjectId: adminSummary.projectId,
+      firestoreDatabaseId: adminSummary.firestoreDatabaseId,
+      firebaseAdminConfigured: adminSummary.isConfigured,
+    };
+  };
+
+  app.get('/api/health', (req, res) => {
+    return res.status(200).json(buildHealthPayload());
+  });
+
+  app.get('/healthz', (req, res) => {
+    return res.status(200).json(buildHealthPayload());
+  });
+
+  // 0b. STATUS ENDPOINT (System Health Check & Admin SDK Verification)
   app.get('/api/admin/status', (req, res) => {
     return res.json(getAdminStatus());
   });
@@ -348,8 +375,17 @@ async function startServer() {
     return res.status(404).send('Public search view not found.');
   });
 
+  // Ensure unmatched /api/* endpoints always return JSON 404 instead of SPA HTML
+  app.all('/api/*', (req, res) => {
+    return res.status(404).json({
+      success: false,
+      error: `API endpoint not found: ${req.method} ${req.path}`,
+    });
+  });
+
   // Serve static files or Vite dev middleware
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -359,18 +395,42 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.join(__dirname, 'dist')));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
-    });
+    const distDir = path.join(__dirname, 'dist');
+    const distIndex = path.join(distDir, 'index.html');
+    if (fs.existsSync(distIndex)) {
+      app.use(express.static(distDir));
+      app.get('*', (req, res) => {
+        res.sendFile(distIndex);
+      });
+    } else {
+      // Backend-only Cloud Run deployment (frontend served by Firebase Hosting)
+      app.get('/', (req, res) => {
+        return res.status(200).json({
+          success: true,
+          service: 'kns-gp-lms-api',
+          message: "K&N's GP Poultry Farms LMS API backend is running.",
+        });
+      });
+      app.use((req, res) => {
+        return res.status(404).json({
+          success: false,
+          error: `Route not found on backend API service: ${req.method} ${req.path}`,
+        });
+      });
+    }
   }
 
   // Start scheduled background verification for automatic Hijri year transition
   startScheduledIslamicHolidayCheck();
 
   const server = app.listen(PORT, HOST, () => {
-    console.log(`Express server running on http://${HOST}:${PORT}`);
+    console.log(`Express server running on http://${HOST}:${PORT} (NODE_ENV=${process.env.NODE_ENV || 'development'})`);
   });
+
+  // Align HTTP timeouts with Google Cloud Run / Load Balancer defaults
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+  server.requestTimeout = 120000;
 
   server.on('error', (err: any) => {
     if (err.code === 'EADDRINUSE') {
@@ -380,14 +440,20 @@ async function startServer() {
     }
   });
 
-  process.on('SIGTERM', () => {
-    server.close();
-    process.exit(0);
-  });
-  process.on('SIGINT', () => {
-    server.close();
-    process.exit(0);
-  });
+  const gracefulShutdown = (signal: string) => {
+    console.log(`[SERVER] Received ${signal}. Shutting down gracefully...`);
+    stopScheduledIslamicHolidayCheck();
+    server.close(() => {
+      process.exit(0);
+    });
+    const forceTimer = setTimeout(() => {
+      process.exit(0);
+    }, 10000);
+    if (forceTimer.unref) forceTimer.unref();
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 startServer().catch((err) => {
