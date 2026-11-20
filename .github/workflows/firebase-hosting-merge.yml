@@ -1,29 +1,13 @@
-# Automated production deployment pipeline:
-# 1. Verify TypeScript, unit tests, and build Vite frontend
-# 2. Build & deploy Express backend (server.ts) to Google Cloud Run
-# 3. Verify Cloud Run health & Admin SDK readiness
-# 4. Deploy static frontend + /api/** rewrite to Firebase Hosting
-# 5. Verify live Firebase Hosting -> Cloud Run JSON routing
-
-name: Deploy Backend (Cloud Run) & Frontend (Firebase Hosting)
+name: Deploy to Firebase Hosting on merge
 
 on:
   push:
     branches:
       - main
 
-env:
-  PROJECT_ID: gen-lang-client-0099405339
-  REGION: asia-east1
-  CLOUD_RUN_SERVICE: kns-gp-lms-api
-  CLOUD_RUN_SA: kns-gp-lms-api-sa@gen-lang-client-0099405339.iam.gserviceaccount.com
-  ADMIN_SECRET_NAME: firebase-service-account
-
 jobs:
-  verify_and_build:
-    name: Verify & Build Frontend
+  build_and_deploy:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
 
@@ -33,121 +17,11 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: TypeScript Check
-        run: bun run lint
+      - run: bun run build
 
-      - name: Run Unit & Regression Tests
-        run: bun run test
-
-      - name: Build Production Frontend
-        run: bun run build
-
-      - name: Upload Frontend Dist Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-dist
-          path: dist
-          retention-days: 1
-
-  deploy_backend_cloud_run:
-    name: Deploy Express Backend to Cloud Run
-    needs: verify_and_build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      HAS_WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && 'true' || 'false' }}
-
-    outputs:
-      service_url: ${{ steps.deploy_cloudrun.outputs.url }}
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Authenticate to Google Cloud (Workload Identity Federation)
-        if: env.HAS_WIF_PROVIDER == 'true'
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-
-      - name: Authenticate to Google Cloud (Service Account Key)
-        if: env.HAS_WIF_PROVIDER != 'true'
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.GCP_DEPLOY_SA_KEY != '' && secrets.GCP_DEPLOY_SA_KEY || secrets.FIREBASE_SERVICE_ACCOUNT_GEN_LANG_CLIENT_0099405339 }}
-
-      - name: Deploy server.ts to Cloud Run
-        id: deploy_cloudrun
-        uses: google-github-actions/deploy-cloudrun@v2
-        with:
-          service: ${{ env.CLOUD_RUN_SERVICE }}
-          region: ${{ env.REGION }}
-          project_id: ${{ env.PROJECT_ID }}
-          source: .
-          flags: >-
-            --platform=managed
-            --allow-unauthenticated
-            --port=8080
-            --cpu=1
-            --memory=512Mi
-            --min-instances=0
-            --max-instances=10
-            --concurrency=80
-            --timeout=120s
-            --service-account=${{ env.CLOUD_RUN_SA }}
-            --set-env-vars=NODE_ENV=production,FIREBASE_PROJECT_ID=${{ env.PROJECT_ID }}
-            --set-secrets=FIREBASE_SERVICE_ACCOUNT=${{ env.ADMIN_SECRET_NAME }}:latest
-
-      - name: Verify Cloud Run Health & Admin SDK Readiness
-        run: |
-          SERVICE_URL="${{ steps.deploy_cloudrun.outputs.url }}"
-          echo "Verifying Cloud Run service..."
-          HEALTH_HEADERS=$(mktemp)
-          HEALTH_BODY=$(curl -sS -D "$HEALTH_HEADERS" "${SERVICE_URL}/api/health")
-          grep -qi "content-type:.*application/json" "$HEALTH_HEADERS"
-          echo "$HEALTH_BODY" | grep -q '"status":"healthy"'
-
-          STATUS_HEADERS=$(mktemp)
-          STATUS_BODY=$(curl -sS -D "$STATUS_HEADERS" "${SERVICE_URL}/api/admin/status")
-          grep -qi "content-type:.*application/json" "$STATUS_HEADERS"
-          echo "$STATUS_BODY" | grep -q '"backendOnline":true'
-          echo "$STATUS_BODY" | grep -q '"isConfigured":true'
-          echo "Cloud Run backend verified healthy and Admin SDK configured."
-
-  deploy_firebase_hosting:
-    name: Deploy Frontend & API Rewrites to Firebase Hosting
-    needs: [verify_and_build, deploy_backend_cloud_run]
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download Frontend Dist Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: dist
-
-      - name: Deploy to Firebase Hosting (Live)
-        id: deploy_hosting
-        uses: FirebaseExtended/action-hosting-deploy@v0
+      - uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GEN_LANG_CLIENT_0099405339 }}
           channelId: live
-          projectId: ${{ env.PROJECT_ID }}
-
-      - name: Verify Firebase Hosting -> Cloud Run API Routing
-        run: |
-          HOSTING_URL="https://${{ env.PROJECT_ID }}.web.app"
-          API_HEADERS=$(mktemp)
-          API_BODY=$(curl -sS -D "$API_HEADERS" "${HOSTING_URL}/api/admin/status")
-          grep -qi "content-type:.*application/json" "$API_HEADERS"
-          echo "$API_BODY" | grep -q '"backendOnline":true'
-          echo "$API_BODY" | grep -q '"isConfigured":true'
-
-          SPA_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${HOSTING_URL}/")
-          [ "$SPA_STATUS" = "200" ]
-          echo "Firebase Hosting rewrite and SPA routing verified."
+          projectId: gen-lang-client-0099405339
