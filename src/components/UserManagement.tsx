@@ -1,11 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
-import { db, auth } from '../firebase';
+import React, { useState, useEffect, useMemo } from 'react';
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { UserProfile, Farm, SystemRole } from '../types';
-import { CANONICAL_MODULE_REGISTRY, buildDefaultGeneralUserPermissionsMap } from '../utils/permissionUtils';
-import { parseApiJsonResponse } from '../utils/apiResponse';
-import { sendPasswordResetLink } from '../services/authService';
+import { UserProfile, Farm, SystemRole, UserPermissionsMap } from '../types';
+import {
+  buildCanonicalGeneralUserV3Permissions,
+  hydrateUserPermissionsForEditor,
+  summarizeV3Permissions,
+} from '../utils/permissionUtils';
+import {
+  createSystemUserAccount,
+  deleteSystemUserAccount,
+  toggleSystemUserAccountStatus,
+  updateSystemUserAccount,
+} from '../services/userManagementService';
+import { PermissionMatrixEditor } from './PermissionMatrixEditor';
 import {
   UserCog,
   UserPlus,
@@ -20,9 +29,7 @@ import {
   UserX,
   Activity,
   RefreshCw,
-  AlertCircle,
   ShieldCheck,
-  KeyRound,
   Eye,
   EyeOff,
   Building2,
@@ -30,14 +37,10 @@ import {
   User,
   Check,
   Info,
-  ChevronDown,
-  ChevronUp,
-  Sliders
 } from 'lucide-react';
 
 export const UserManagement: React.FC = () => {
   const { currentUser, userProfile } = useAuth();
-  const isPM = userProfile?.role === 'Production Manager';
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [farms, setFarms] = useState<Farm[]>([]);
@@ -52,6 +55,7 @@ export const UserManagement: React.FC = () => {
   // Enrollment Form State
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -61,27 +65,24 @@ export const UserManagement: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Enrollment Permission Matrix State (Default all ON)
-  const [enrollPermissions, setEnrollPermissions] = useState<any>(() => buildDefaultGeneralUserPermissionsMap());
-  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
+  // Enrollment Permission Matrix State (Canonical v3, Default ON except user_management)
+  const [enrollPermissions, setEnrollPermissions] = useState<UserPermissionsMap>(() =>
+    buildCanonicalGeneralUserV3Permissions('all_on')
+  );
 
-  // Edit User Modal State
+  // Edit User Modal State (Includes Full Profile, Farm Scope & Permission Editing)
   const [editTargetUser, setEditTargetUser] = useState<UserProfile | null>(null);
   const [editFullName, setEditFullName] = useState('');
   const [editEmail, setEditEmail] = useState('');
+  const [editLoginId, setEditLoginId] = useState('');
   const [editRecoveryEmail, setEditRecoveryEmail] = useState('');
   const [editRole, setEditRole] = useState<SystemRole>('General User');
   const [editFarmIds, setEditFarmIds] = useState<string[]>([]);
   const [editAccountStatus, setEditAccountStatus] = useState<'Active' | 'Inactive'>('Active');
-  const [editPermissions, setEditPermissions] = useState<any>(() => buildDefaultGeneralUserPermissionsMap());
+  const [editPermissions, setEditPermissions] = useState<UserPermissionsMap>(() =>
+    buildCanonicalGeneralUserV3Permissions('all_off')
+  );
   const [isSavingEdit, setIsSavingEdit] = useState(false);
-
-  // Change / Reset Password Modal State (General User)
-  const [passwordTargetUser, setPasswordTargetUser] = useState<UserProfile | null>(null);
-  const [targetNewPassword, setTargetNewPassword] = useState('');
-  const [targetConfirmPassword, setTargetConfirmPassword] = useState('');
-  const [showTargetPassword, setShowTargetPassword] = useState(false);
-  const [submittingPassword, setSubmittingPassword] = useState(false);
 
   // Delete User Modal State
   const [deleteTargetUser, setDeleteTargetUser] = useState<UserProfile | null>(null);
@@ -93,38 +94,46 @@ export const UserManagement: React.FC = () => {
 
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const activeCallerUid = userProfile?.userId || userProfile?.uid || currentUser?.uid || '';
+
   const loadUsersAndFarms = async () => {
     setLoading(true);
     try {
-      const uSnap = await getDocs(collection(db, 'Users'));
+      const [uSnap, fSnap] = await Promise.all([
+        getDocs(collection(db, 'Users')),
+        getDocs(collection(db, 'Farms')),
+      ]);
+
       const loadedUsers: UserProfile[] = uSnap.docs.map((d) => {
         const data = d.data() as UserProfile;
         const resolvedId = data.userId || data.uid || d.id;
-        const assignedFarms = data.assignedFarmIds || (data.assignedFarmId ? [data.assignedFarmId] : []);
+        const assignedFarms = Array.isArray(data.assignedFarmIds)
+          ? data.assignedFarmIds
+          : data.assignedFarmId
+          ? [data.assignedFarmId]
+          : [];
         return {
           ...data,
           docId: d.id,
           userId: resolvedId,
           uid: data.uid || resolvedId,
           role: data.role === 'Production Manager' ? 'Production Manager' : 'General User',
-          farmScope: data.farmScope || (assignedFarms.length > 0 ? 'SELECTED' : 'ALL'),
-          assignedFarmIds: assignedFarms,
+          farmScope: data.role === 'Production Manager' ? 'ALL' : data.farmScope || 'SELECTED',
+          assignedFarmIds: data.role === 'Production Manager' ? [] : assignedFarms,
           fullName: data.fullName || data.name || 'User',
           accountStatus: data.accountStatus || data.status || 'Active',
           createdDate: data.createdDate || data.createdAt || new Date().toISOString(),
-          permissions: data.permissions || buildDefaultGeneralUserPermissionsMap()
+          permissions: data.permissions,
         };
       });
       setUsers(loadedUsers);
 
-      const fSnap = await getDocs(collection(db, 'Farms'));
       const loadedFarms: Farm[] = fSnap.docs.map((d) => ({
         ...(d.data() as Farm),
-        farmId: d.data().farmId || d.id
+        farmId: d.data().farmId || d.id,
       }));
       setFarms(loadedFarms);
 
-      // Default select first farm if none selected
       if (loadedFarms.length > 0 && selectedFarmIds.length === 0) {
         setSelectedFarmIds([loadedFarms[0].farmId]);
       }
@@ -144,72 +153,45 @@ export const UserManagement: React.FC = () => {
     setNotification({ type, text });
     setTimeout(() => {
       setNotification(null);
-    }, 5000);
+    }, 6000);
   };
 
-  const toggleModuleExpand = (modId: string) => {
-    setExpandedModules((prev) => ({ ...prev, [modId]: !prev[modId] }));
-  };
-
-  // Handle Enroll New User
+  // Handle Enroll New User (Pure Firebase Auth Secondary App + Firestore Sequence)
   const handleEnrollUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !email.trim() || !password.trim()) {
-      showNotification('error', 'Please fill in Full Name, Email, and Password.');
-      return;
-    }
-    if (password.length < 6) {
-      showNotification('error', 'Password must be at least 6 characters long.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      showNotification('error', 'Passwords do not match.');
-      return;
-    }
-    if (role === 'General User' && selectedFarmIds.length === 0) {
-      showNotification('error', 'Please select at least one assigned farm for General User.');
-      return;
-    }
-
     setSubmitting(true);
     try {
-      if (!currentUser) {
-        throw new Error('Not authenticated.');
-      }
-      const token = await currentUser.getIdToken(true);
-      const res = await fetch('/api/admin/create-user', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          fullName: fullName.trim(),
-          email: email.trim(),
-          password,
-          recoveryEmail: recoveryEmail.trim() || email.trim(),
-          role,
-          farmScope: role === 'Production Manager' ? 'ALL' : 'SELECTED',
-          assignedFarmIds: role === 'Production Manager' ? [] : selectedFarmIds,
-          accountStatus,
-          permissions: role === 'Production Manager' ? {} : enrollPermissions
-        })
+      const result = await createSystemUserAccount({
+        fullName,
+        email,
+        loginId: loginId.trim() || email.trim(),
+        password,
+        confirmPassword,
+        recoveryEmail: recoveryEmail.trim() || email.trim(),
+        role,
+        assignedFarmIds: role === 'Production Manager' ? [] : selectedFarmIds,
+        accountStatus,
+        permissions: role === 'Production Manager' ? {} : enrollPermissions,
       });
 
-      const apiData = await parseApiJsonResponse(res, 'Failed to create user');
-      if (!apiData.success) {
-        throw new Error(apiData.error || `Failed to create user (Server Status ${res.status})`);
-      }
-
-      showNotification('success', `${role} account for "${fullName.trim()}" created successfully.`);
+      showNotification(
+        'success',
+        `${result.user.role} account for "${result.user.fullName}" created and verified successfully.`
+      );
       setFullName('');
       setEmail('');
+      setLoginId('');
       setPassword('');
       setConfirmPassword('');
       setRecoveryEmail('');
       setRole('General User');
       setAccountStatus('Active');
-      setEnrollPermissions(buildDefaultGeneralUserPermissionsMap());
+      setEnrollPermissions(buildCanonicalGeneralUserV3Permissions('all_on'));
+      if (farms.length > 0) {
+        setSelectedFarmIds([farms[0].farmId]);
+      } else {
+        setSelectedFarmIds([]);
+      }
       setActiveTab('list');
       await loadUsersAndFarms();
     } catch (err: any) {
@@ -225,48 +207,42 @@ export const UserManagement: React.FC = () => {
     setEditTargetUser(u);
     setEditFullName(u.fullName || u.name || '');
     setEditEmail(u.email || '');
+    setEditLoginId(u.loginId || u.email || '');
     setEditRecoveryEmail(u.recoveryEmail || '');
     setEditRole(u.role || 'General User');
     setEditFarmIds(u.assignedFarmIds || (u.assignedFarmId ? [u.assignedFarmId] : []));
     setEditAccountStatus(u.accountStatus || u.status || 'Active');
-    setEditPermissions(u.permissions || buildDefaultGeneralUserPermissionsMap());
+    setEditPermissions(hydrateUserPermissionsForEditor(u));
   };
 
-  // Save Edit User
+  const isEditingSelf = Boolean(
+    editTargetUser &&
+      activeCallerUid &&
+      (editTargetUser.userId === activeCallerUid ||
+        editTargetUser.uid === activeCallerUid ||
+        editTargetUser.docId === activeCallerUid)
+  );
+
+  // Save Edit User (Profile, Farm Scope & Granular Permissions)
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editTargetUser) return;
-    if (!editFullName.trim() || !editEmail.trim()) {
-      showNotification('error', 'Full Name and Email are required.');
-      return;
-    }
-    if (editRole === 'General User' && editFarmIds.length === 0) {
-      showNotification('error', 'Please select at least one assigned farm for General User.');
-      return;
-    }
 
     setIsSavingEdit(true);
     try {
-      const docId = editTargetUser.docId || editTargetUser.userId;
-      const updates = {
-        fullName: editFullName.trim(),
-        name: editFullName.trim(),
-        email: editEmail.trim().toLowerCase(),
-        recoveryEmail: editRecoveryEmail.trim().toLowerCase() || editEmail.trim().toLowerCase(),
+      await updateSystemUserAccount({
+        targetUser: editTargetUser,
+        fullName: editFullName,
+        email: editEmail,
+        loginId: editLoginId,
+        recoveryEmail: editRecoveryEmail,
         role: editRole,
-        farmScope: editRole === 'Production Manager' ? 'ALL' : 'SELECTED',
         assignedFarmIds: editRole === 'Production Manager' ? [] : editFarmIds,
-        assignedFarmId: editRole === 'Production Manager' ? '' : editFarmIds[0] || '',
-        farmId: editRole === 'Production Manager' ? '' : editFarmIds[0] || '',
-        farmName: editRole === 'Production Manager' ? 'Company-wide (All Farms)' : editFarmIds.join(', '),
         accountStatus: editAccountStatus,
-        status: editAccountStatus,
         permissions: editRole === 'Production Manager' ? {} : editPermissions,
-        lastUpdated: new Date().toISOString()
-      };
+      });
 
-      await updateDoc(doc(db, 'Users', docId), updates);
-      showNotification('success', `User "${editFullName.trim()}" updated successfully.`);
+      showNotification('success', `User "${editFullName.trim()}" and permissions updated successfully.`);
       setEditTargetUser(null);
       await loadUsersAndFarms();
     } catch (err: any) {
@@ -282,16 +258,11 @@ export const UserManagement: React.FC = () => {
     if (!statusTargetUser) return;
     setIsTogglingStatus(true);
     try {
-      const newStatus = statusTargetUser.accountStatus === 'Active' ? 'Inactive' : 'Active';
-      const docId = statusTargetUser.docId || statusTargetUser.userId;
-
-      await updateDoc(doc(db, 'Users', docId), {
-        accountStatus: newStatus,
-        status: newStatus,
-        lastUpdated: new Date().toISOString()
-      });
-
-      showNotification('success', `Account status for "${statusTargetUser.fullName}" changed to ${newStatus}.`);
+      const nextStatus = await toggleSystemUserAccountStatus(statusTargetUser);
+      showNotification(
+        'success',
+        `Account status for "${statusTargetUser.fullName}" changed to ${nextStatus}.`
+      );
       setStatusTargetUser(null);
       await loadUsersAndFarms();
     } catch (err: any) {
@@ -302,50 +273,13 @@ export const UserManagement: React.FC = () => {
     }
   };
 
-  // Reset Password for General User (Simple Modal via backend/auth)
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!passwordTargetUser) return;
-    if (!targetNewPassword || targetNewPassword.length < 6) {
-      showNotification('error', 'New password must be at least 6 characters long.');
-      return;
-    }
-    if (targetNewPassword !== targetConfirmPassword) {
-      showNotification('error', 'New passwords do not match.');
-      return;
-    }
-
-    setSubmittingPassword(true);
-    try {
-      // Send password reset link or update via admin API
-      await sendPasswordResetLink(passwordTargetUser.email);
-      showNotification('success', `Password reset instructions sent to ${passwordTargetUser.email}.`);
-      setPasswordTargetUser(null);
-      setTargetNewPassword('');
-      setTargetConfirmPassword('');
-    } catch (err: any) {
-      console.error('Error resetting password:', err);
-      showNotification('error', 'Failed to reset password: ' + (err.message || String(err)));
-    } finally {
-      setSubmittingPassword(false);
-    }
-  };
-
   // Delete User
   const handleDeleteUser = async () => {
     if (!deleteTargetUser) return;
-    const activePmCount = users.filter((u) => u.role === 'Production Manager' && u.accountStatus === 'Active').length;
-    if (deleteTargetUser.userId === userProfile?.userId && activePmCount <= 1 && deleteTargetUser.role === 'Production Manager') {
-      showNotification('error', 'Cannot delete your own account when you are the only active Production Manager.');
-      setDeleteTargetUser(null);
-      return;
-    }
-
     setIsDeleting(true);
     try {
-      const docId = deleteTargetUser.docId || deleteTargetUser.userId;
-      await deleteDoc(doc(db, 'Users', docId));
-      showNotification('success', `User "${deleteTargetUser.fullName}" removed successfully.`);
+      await deleteSystemUserAccount(deleteTargetUser);
+      showNotification('success', `User "${deleteTargetUser.fullName}" removed from directory.`);
       setDeleteTargetUser(null);
       await loadUsersAndFarms();
     } catch (err: any) {
@@ -356,15 +290,26 @@ export const UserManagement: React.FC = () => {
     }
   };
 
+  const enrollSummary = useMemo(
+    () => summarizeV3Permissions(enrollPermissions, role),
+    [enrollPermissions, role]
+  );
+
+  const editSummary = useMemo(
+    () => summarizeV3Permissions(editPermissions, editRole),
+    [editPermissions, editRole]
+  );
+
   const filteredUsers = users.filter((u) => {
-    const nameMatch = (u.fullName || u.name || '').toLowerCase().includes(searchTerm.toLowerCase());
-    const emailMatch = (u.email || '').toLowerCase().includes(searchTerm.toLowerCase());
+    const q = searchTerm.toLowerCase();
+    const nameMatch = (u.fullName || u.name || '').toLowerCase().includes(q);
+    const emailMatch = (u.email || '').toLowerCase().includes(q);
+    const loginMatch = (u.loginId || '').toLowerCase().includes(q);
     const statusMatch = statusFilter === 'ALL' || u.accountStatus === statusFilter || u.status === statusFilter;
     const roleMatch = roleFilter === 'ALL' || u.role === roleFilter;
-    return (nameMatch || emailMatch) && statusMatch && roleMatch;
+    return (nameMatch || emailMatch || loginMatch) && statusMatch && roleMatch;
   });
 
-  const activeCount = users.filter((u) => u.accountStatus === 'Active' || u.status === 'Active').length;
   const pmCount = users.filter((u) => u.role === 'Production Manager').length;
   const generalCount = users.filter((u) => u.role === 'General User').length;
 
@@ -379,7 +324,8 @@ export const UserManagement: React.FC = () => {
           </div>
           <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">System User Management</h1>
           <p className="text-slate-300 text-sm mt-1 max-w-2xl">
-            Manage <strong className="text-white">Production Managers</strong> (Full Access) and <strong className="text-white">General Users</strong> with configurable farm scopes and module/action permissions.
+            Manage <strong className="text-white">Production Managers</strong> (Full Access) and{' '}
+            <strong className="text-white">General Users</strong> with configurable farm scopes and module, submodule, and action permissions.
           </p>
         </div>
         <div className="flex items-center gap-3 bg-white/15 backdrop-blur-md px-4 py-2.5 rounded-xl border border-white/20">
@@ -387,7 +333,9 @@ export const UserManagement: React.FC = () => {
           <div className="text-sm">
             <span className="text-slate-300 font-medium">Total Users: </span>
             <span className="font-bold text-white text-base">{users.length}</span>
-            <span className="text-xs text-slate-300 ml-2">({pmCount} PM, {generalCount} General)</span>
+            <span className="text-xs text-slate-300 ml-2">
+              ({pmCount} PM, {generalCount} General)
+            </span>
           </div>
         </div>
       </div>
@@ -402,7 +350,11 @@ export const UserManagement: React.FC = () => {
           }`}
         >
           <div className="flex items-center gap-3">
-            {notification.type === 'success' ? <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" /> : <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />}
+            {notification.type === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            )}
             <span className="font-medium text-sm">{notification.text}</span>
           </div>
           <button onClick={() => setNotification(null)} className="text-slate-400 hover:text-slate-600 p-1">
@@ -447,7 +399,7 @@ export const UserManagement: React.FC = () => {
         </button>
       </div>
 
-      {/* Tab 1: User List */}
+      {/* Tab 1: User Directory */}
       {activeTab === 'list' && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           {/* Search & Filter Toolbar */}
@@ -455,7 +407,7 @@ export const UserManagement: React.FC = () => {
             <div className="w-full md:w-80 relative">
               <input
                 type="text"
-                placeholder="Search by name or email..."
+                placeholder="Search by name, email, or Login ID..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm"
@@ -507,8 +459,8 @@ export const UserManagement: React.FC = () => {
                 <thead>
                   <tr className="bg-slate-100/70 border-b border-slate-200 text-xs font-bold text-slate-600 uppercase tracking-wider">
                     <th className="py-3.5 px-4">User Name</th>
-                    <th className="py-3.5 px-4">Email</th>
-                    <th className="py-3.5 px-4">System Role</th>
+                    <th className="py-3.5 px-4">Email / Login ID</th>
+                    <th className="py-3.5 px-4">System Role & Permissions</th>
                     <th className="py-3.5 px-4">Assigned Farms</th>
                     <th className="py-3.5 px-4">Status</th>
                     <th className="py-3.5 px-4 text-right">Actions</th>
@@ -516,15 +468,28 @@ export const UserManagement: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
                   {filteredUsers.map((u) => {
-                    const isSelf = u.userId === userProfile?.userId;
+                    const isSelf = Boolean(
+                      activeCallerUid &&
+                        (u.userId === activeCallerUid ||
+                          u.uid === activeCallerUid ||
+                          u.docId === activeCallerUid)
+                    );
                     const isActive = u.accountStatus === 'Active' || u.status === 'Active';
                     const isPm = u.role === 'Production Manager';
                     const assignedList = u.assignedFarmIds || [];
+                    const permStats = summarizeV3Permissions(
+                      isPm ? undefined : hydrateUserPermissionsForEditor(u),
+                      u.role
+                    );
                     return (
                       <tr key={u.userId || u.docId} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-4 px-4">
                           <div className="flex items-center gap-3">
-                            <div className={`w-10 h-10 rounded-full font-bold flex items-center justify-center shadow-sm shrink-0 ${isPm ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}`}>
+                            <div
+                              className={`w-10 h-10 rounded-full font-bold flex items-center justify-center shadow-sm shrink-0 ${
+                                isPm ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
+                              }`}
+                            >
                               {(u.fullName || u.name || 'U')[0].toUpperCase()}
                             </div>
                             <div>
@@ -536,21 +501,41 @@ export const UserManagement: React.FC = () => {
                                   </span>
                                 )}
                               </div>
-                              <div className="text-xs text-slate-500 font-mono">ID: {u.userId.substring(0, 10)}...</div>
+                              <div className="text-xs text-slate-500 font-mono">
+                                UID: {u.userId.substring(0, 10)}...
+                              </div>
                             </div>
                           </div>
                         </td>
                         <td className="py-4 px-4 font-medium text-slate-900">
                           <div className="flex items-center gap-1.5">
                             <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            {u.email}
+                            <span>{u.email}</span>
                           </div>
+                          {u.loginId && u.loginId.toLowerCase() !== (u.email || '').toLowerCase() && (
+                            <div className="text-xs text-slate-500 mt-0.5 font-mono">
+                              Login ID: {u.loginId}
+                            </div>
+                          )}
                         </td>
                         <td className="py-4 px-4">
-                          <span className={`inline-flex items-center gap-1.5 font-semibold px-2.5 py-1 rounded-lg text-xs ${isPm ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-blue-50 text-blue-700 border border-blue-200'}`}>
-                            <Shield className="w-3.5 h-3.5" />
-                            {u.role}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`inline-flex items-center gap-1.5 font-semibold px-2.5 py-1 rounded-lg text-xs ${
+                                isPm
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-blue-50 text-blue-700 border border-blue-200'
+                              }`}
+                            >
+                              <Shield className="w-3.5 h-3.5" />
+                              {u.role}
+                            </span>
+                            <span className="text-[11px] text-slate-500 font-medium pl-0.5">
+                              {isPm
+                                ? 'All modules & actions'
+                                : `${permStats.enabledModules}/${permStats.totalModules} modules • ${permStats.enabledActions}/${permStats.totalActions} actions`}
+                            </span>
+                          </div>
                         </td>
                         <td className="py-4 px-4">
                           {isPm ? (
@@ -562,7 +547,10 @@ export const UserManagement: React.FC = () => {
                               {assignedList.map((fId) => {
                                 const farmObj = farms.find((f) => f.farmId === fId);
                                 return (
-                                  <span key={fId} className="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200 font-medium">
+                                  <span
+                                    key={fId}
+                                    className="text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200 font-medium"
+                                  >
                                     {farmObj ? farmObj.farmName : fId}
                                   </span>
                                 );
@@ -574,15 +562,20 @@ export const UserManagement: React.FC = () => {
                         </td>
                         <td className="py-4 px-4">
                           <button
-                            onClick={() => setStatusTargetUser(u)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition-all shadow-sm ${
+                            onClick={() => !isSelf && setStatusTargetUser(u)}
+                            disabled={isSelf}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed ${
                               isActive
                                 ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 border border-emerald-300'
                                 : 'bg-rose-100 text-rose-800 hover:bg-rose-200 border border-rose-300'
                             }`}
-                            title="Click to toggle status"
+                            title={isSelf ? 'Cannot deactivate your own account' : 'Click to toggle status'}
                           >
-                            {isActive ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
+                            {isActive ? (
+                              <UserCheck className="w-3.5 h-3.5" />
+                            ) : (
+                              <UserX className="w-3.5 h-3.5" />
+                            )}
                             <span>{isActive ? 'Active' : 'Inactive'}</span>
                           </button>
                         </td>
@@ -590,17 +583,11 @@ export const UserManagement: React.FC = () => {
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => openEditModal(u)}
-                              className="p-2 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-all"
-                              title="Edit User"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 rounded-lg transition-all"
+                              title="Edit User & Permissions"
                             >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => setPasswordTargetUser(u)}
-                              className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-all"
-                              title="Reset Password"
-                            >
-                              <KeyRound className="w-4 h-4" />
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Edit</span>
                             </button>
                             {!isSelf && (
                               <button
@@ -632,7 +619,9 @@ export const UserManagement: React.FC = () => {
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-900">Enroll New System User</h2>
-              <p className="text-slate-500 text-sm">Create a Production Manager or a General User with customized farm scopes and module permissions.</p>
+              <p className="text-slate-500 text-sm">
+                Create a Production Manager or a General User directly via Firebase Authentication & Firestore with customized farm scopes and permissions.
+              </p>
             </div>
           </div>
 
@@ -653,7 +642,7 @@ export const UserManagement: React.FC = () => {
               </div>
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  Email / Login ID <span className="text-rose-500">*</span>
+                  Email Address <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="email"
@@ -661,6 +650,33 @@ export const UserManagement: React.FC = () => {
                   placeholder="e.g. user@knspoultry.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm font-medium text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                  Login ID <span className="text-xs font-normal text-slate-500">(optional, defaults to email)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. ali.ahmed or user@knspoultry.com"
+                  value={loginId}
+                  onChange={(e) => setLoginId(e.target.value)}
+                  className="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm font-medium text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                  Recovery Email <span className="text-xs font-normal text-slate-500">(optional)</span>
+                </label>
+                <input
+                  type="email"
+                  placeholder="Defaults to primary email"
+                  value={recoveryEmail}
+                  onChange={(e) => setRecoveryEmail(e.target.value)}
                   className="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm font-medium text-slate-900"
                 />
               </div>
@@ -707,7 +723,9 @@ export const UserManagement: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">System Role <span className="text-rose-500">*</span></label>
+                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                  System Role <span className="text-rose-500">*</span>
+                </label>
                 <select
                   value={role}
                   onChange={(e: any) => setRole(e.target.value)}
@@ -736,9 +754,13 @@ export const UserManagement: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <label className="block text-sm font-bold text-slate-900 flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-emerald-600" />
-                    <span>Assigned Farm Scope <span className="text-rose-500">*</span></span>
+                    <span>
+                      Assigned Farm Scope <span className="text-rose-500">*</span>
+                    </span>
                   </label>
-                  <span className="text-xs text-slate-500 font-medium">Select at least one farm</span>
+                  <span className="text-xs text-slate-500 font-medium">
+                    {selectedFarmIds.length} selected (min 1 required)
+                  </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                   {farms.map((f) => {
@@ -764,7 +786,11 @@ export const UserManagement: React.FC = () => {
                           <div className="font-bold text-sm">{f.farmName}</div>
                           <div className="text-xs text-slate-500">{f.farmLocation}</div>
                         </div>
-                        <div className={`w-5 h-5 rounded-md flex items-center justify-center border ${isSelected ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300'}`}>
+                        <div
+                          className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                            isSelected ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300'
+                          }`}
+                        >
                           {isSelected && <Check className="w-3.5 h-3.5" />}
                         </div>
                       </button>
@@ -774,104 +800,41 @@ export const UserManagement: React.FC = () => {
               </div>
             )}
 
-            {/* Permission Configuration for General User */}
-            {role === 'General User' && (
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Sliders className="w-4 h-4 text-emerald-600" />
-                      <span>Module & Submodule Permissions (Default ON)</span>
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">All permissions are enabled by default. Turn off any module, submodule, or action as required.</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setEnrollPermissions(buildDefaultGeneralUserPermissionsMap())}
-                    className="text-xs text-emerald-600 font-semibold hover:underline"
-                  >
-                    Reset All ON
-                  </button>
-                </div>
+            {/* Canonical V3 Permission Configuration */}
+            <PermissionMatrixEditor
+              role={role}
+              permissions={enrollPermissions}
+              onChange={setEnrollPermissions}
+              assignedFarmCount={role === 'Production Manager' ? farms.length : selectedFarmIds.length}
+              title="Module, Submodule & Action Permissions (Default ON)"
+              subtitle="All allowed modules, submodules, and actions are enabled by default. User Management remains locked to Production Managers."
+              maxHeightClass="max-h-96"
+            />
 
-                <div className="space-y-3 max-h-96 overflow-y-auto pr-2">
-                  {CANONICAL_MODULE_REGISTRY.map((mod) => {
-                    const isModOn = enrollPermissions.modules?.[mod.moduleId] !== false;
-                    const isExpanded = expandedModules[mod.moduleId];
-                    return (
-                      <div key={mod.moduleId} className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <input
-                              type="checkbox"
-                              checked={isModOn}
-                              onChange={(e) => {
-                                const checked = e.target.checked;
-                                setEnrollPermissions((prev: any) => ({
-                                  ...prev,
-                                  modules: { ...prev.modules, [mod.moduleId]: checked }
-                                }));
-                              }}
-                              className="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
-                            />
-                            <div>
-                              <span className="font-bold text-slate-900 text-sm">{mod.displayName}</span>
-                              <span className="text-xs text-slate-500 ml-2">({mod.category})</span>
-                            </div>
-                          </div>
-                          {mod.subModules && mod.subModules.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => toggleModuleExpand(mod.moduleId)}
-                              className="text-xs text-slate-600 hover:text-emerald-700 flex items-center gap-1 font-semibold"
-                            >
-                              <span>Submodules ({mod.subModules.length})</span>
-                              {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Submodules & Actions */}
-                        {isExpanded && mod.subModules && (
-                          <div className="pl-6 pt-2 border-t border-slate-100 space-y-2">
-                            {mod.subModules.map((sub) => {
-                              const isSubOn = enrollPermissions.subModules?.[mod.moduleId]?.[sub.key] !== false;
-                              return (
-                                <div key={sub.key} className="flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                                  <div className="flex items-center gap-2.5">
-                                    <input
-                                      type="checkbox"
-                                      checked={isSubOn && isModOn}
-                                      disabled={!isModOn}
-                                      onChange={(e) => {
-                                        const checked = e.target.checked;
-                                        setEnrollPermissions((prev: any) => ({
-                                          ...prev,
-                                          subModules: {
-                                            ...prev.subModules,
-                                            [mod.moduleId]: {
-                                              ...(prev.subModules?.[mod.moduleId] || {}),
-                                              [sub.key]: checked
-                                            }
-                                          }
-                                        }));
-                                      }}
-                                      className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 disabled:opacity-50"
-                                    />
-                                    <span className="text-xs font-semibold text-slate-800">{sub.label}</span>
-                                  </div>
-                                  <span className="text-[10px] text-slate-500">{sub.description}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+            {/* Pre-Create Summary */}
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-950">
+              <div className="font-bold">Account Configuration Review</div>
+              <div className="flex flex-wrap items-center gap-4 font-medium">
+                <span>
+                  Role: <strong>{role}</strong>
+                </span>
+                <span>
+                  Farm Scope:{' '}
+                  <strong>
+                    {role === 'Production Manager'
+                      ? 'Company-wide (All Farms)'
+                      : `${selectedFarmIds.length} farm(s)`}
+                  </strong>
+                </span>
+                <span>
+                  Permissions:{' '}
+                  <strong>
+                    {enrollSummary.enabledModules}/{enrollSummary.totalModules} modules,{' '}
+                    {enrollSummary.enabledActions}/{enrollSummary.totalActions} actions
+                  </strong>
+                </span>
               </div>
-            )}
+            </div>
 
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
               <button
@@ -894,18 +857,18 @@ export const UserManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Edit User Modal */}
+      {/* Edit User & Permissions Modal */}
       {editTargetUser && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fadeIn overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full p-6 space-y-6 my-8">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full p-6 space-y-5 my-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold">
                   <Pencil className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900">Edit User Account</h3>
-                  <p className="text-xs text-slate-500 font-mono">{editTargetUser.userId}</p>
+                  <h3 className="text-lg font-bold text-slate-900">Edit User Account & Permissions</h3>
+                  <p className="text-xs text-slate-500 font-mono">UID: {editTargetUser.userId}</p>
                 </div>
               </div>
               <button onClick={() => setEditTargetUser(null)} className="text-slate-400 hover:text-slate-600 p-1">
@@ -913,49 +876,101 @@ export const UserManagement: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="space-y-4 max-h-[70vh] overflow-y-auto pr-2">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  value={editFullName}
-                  onChange={(e) => setEditFullName(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 shadow-sm"
-                />
+            {isEditingSelf && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium rounded-xl px-4 py-3 flex items-center gap-2.5">
+                <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Self-Modification Safeguard: You can update your profile name and contact details, but cannot modify your own System Role, Account Status, Farm Scope, or Permissions.
+                </span>
               </div>
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Email / Login ID</label>
-                <input
-                  type="email"
-                  required
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 shadow-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">System Role</label>
-                <select
-                  value={editRole}
-                  onChange={(e: any) => setEditRole(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 shadow-sm"
-                >
-                  <option value="General User">General User</option>
-                  <option value="Production Manager">Production Manager</option>
-                </select>
+            )}
+
+            <form onSubmit={handleSaveEdit} className="space-y-5 max-h-[75vh] overflow-y-auto pr-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={editFullName}
+                    onChange={(e) => setEditFullName(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 shadow-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    required
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 shadow-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Login ID</label>
+                  <input
+                    type="text"
+                    value={editLoginId}
+                    onChange={(e) => setEditLoginId(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 shadow-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Recovery Email</label>
+                  <input
+                    type="email"
+                    value={editRecoveryEmail}
+                    onChange={(e) => setEditRecoveryEmail(e.target.value)}
+                    placeholder="Optional recovery email"
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 shadow-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">System Role</label>
+                  <select
+                    value={editRole}
+                    disabled={isEditingSelf}
+                    onChange={(e: any) => setEditRole(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 shadow-sm disabled:bg-slate-100 disabled:text-slate-500"
+                  >
+                    <option value="General User">General User</option>
+                    <option value="Production Manager">Production Manager</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Account Status</label>
+                  <select
+                    value={editAccountStatus}
+                    disabled={isEditingSelf}
+                    onChange={(e: any) => setEditAccountStatus(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 shadow-sm disabled:bg-slate-100 disabled:text-slate-500"
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+                  </select>
+                </div>
               </div>
 
               {editRole === 'General User' && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-2">Assigned Farms</label>
-                  <div className="grid grid-cols-2 gap-2">
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-sm font-bold text-slate-800 flex items-center gap-2">
+                      <Building2 className="w-4 h-4 text-emerald-600" />
+                      <span>Assigned Farm Scope</span>
+                    </label>
+                    <span className="text-xs text-slate-500 font-medium">
+                      {editFarmIds.length} farm(s) assigned
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                     {farms.map((f) => {
                       const isSel = editFarmIds.includes(f.farmId);
                       return (
                         <button
                           key={f.farmId}
                           type="button"
+                          disabled={isEditingSelf}
                           onClick={() => {
                             if (isSel) {
                               setEditFarmIds(editFarmIds.filter((id) => id !== f.farmId));
@@ -963,10 +978,17 @@ export const UserManagement: React.FC = () => {
                               setEditFarmIds([...editFarmIds, f.farmId]);
                             }
                           }}
-                          className={`p-2.5 rounded-lg border text-xs font-semibold flex items-center justify-between ${isSel ? 'bg-emerald-50 border-emerald-500 text-emerald-900' : 'bg-white border-slate-300 text-slate-700'}`}
+                          className={`p-2.5 rounded-lg border text-xs font-semibold flex items-center justify-between transition-all disabled:opacity-60 ${
+                            isSel
+                              ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
                         >
-                          <span>{f.farmName}</span>
-                          {isSel && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                          <div className="text-left">
+                            <div>{f.farmName}</div>
+                            <div className="text-[10px] font-normal text-slate-500">{f.farmLocation}</div>
+                          </div>
+                          {isSel && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
                         </button>
                       );
                     })}
@@ -974,16 +996,50 @@ export const UserManagement: React.FC = () => {
                 </div>
               )}
 
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Account Status</label>
-                <select
-                  value={editAccountStatus}
-                  onChange={(e: any) => setEditAccountStatus(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm font-medium focus:ring-2 focus:ring-emerald-500 shadow-sm"
-                >
-                  <option value="Active">Active</option>
-                  <option value="Inactive">Inactive</option>
-                </select>
+              {/* Full Edit User Permissions Section */}
+              <PermissionMatrixEditor
+                role={editRole}
+                permissions={editPermissions}
+                onChange={setEditPermissions}
+                locked={isEditingSelf}
+                lockReason={
+                  isEditingSelf
+                    ? 'Security Safeguard: You cannot alter your own permissions.'
+                    : undefined
+                }
+                assignedFarmCount={editRole === 'Production Manager' ? farms.length : editFarmIds.length}
+                title="Edit User Permissions"
+                subtitle="Add or remove modules, enable or disable submodules, and update individual action permissions."
+                maxHeightClass="max-h-80"
+              />
+
+              {/* Summary Review Before Saving */}
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-950">
+                <div className="font-bold">Review Before Saving</div>
+                <div className="flex flex-wrap items-center gap-4 font-medium">
+                  <span>
+                    Role: <strong>{editRole}</strong>
+                  </span>
+                  <span>
+                    Status: <strong>{editAccountStatus}</strong>
+                  </span>
+                  <span>
+                    Farm Scope:{' '}
+                    <strong>
+                      {editRole === 'Production Manager'
+                        ? 'All Farms'
+                        : `${editFarmIds.length} farm(s)`}
+                    </strong>
+                  </span>
+                  <span>
+                    Authorized:{' '}
+                    <strong>
+                      {editSummary.enabledModules}/{editSummary.totalModules} modules,{' '}
+                      {editSummary.enabledSubModules}/{editSummary.totalSubModules} submodules,{' '}
+                      {editSummary.enabledActions}/{editSummary.totalActions} actions
+                    </strong>
+                  </span>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
@@ -1008,51 +1064,6 @@ export const UserManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Reset Password Modal */}
-      {passwordTargetUser && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-6">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-800 flex items-center justify-center font-bold">
-                  <KeyRound className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">Reset User Password</h3>
-                  <p className="text-xs text-slate-500">{passwordTargetUser.email}</p>
-                </div>
-              </div>
-              <button onClick={() => setPasswordTargetUser(null)} className="text-slate-400 hover:text-slate-600 p-1">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-sm text-slate-600">
-              Trigger a secure password reset email for <strong className="text-slate-900">{passwordTargetUser.fullName}</strong> ({passwordTargetUser.email}).
-            </p>
-
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setPasswordTargetUser(null)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded-xl hover:bg-slate-50 text-sm"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={submittingPassword}
-                onClick={handleResetPassword}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md text-sm flex items-center gap-2 disabled:opacity-50"
-              >
-                {submittingPassword && <RefreshCw className="w-4 h-4 animate-spin" />}
-                <span>Send Password Reset</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Status Toggle Modal */}
       {statusTargetUser && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fadeIn">
@@ -1068,9 +1079,13 @@ export const UserManagement: React.FC = () => {
             </div>
 
             <p className="text-sm text-slate-600 leading-relaxed">
-              Are you sure you want to change account status for <strong className="text-slate-900">{statusTargetUser.fullName}</strong> from{' '}
+              Are you sure you want to change account status for{' '}
+              <strong className="text-slate-900">{statusTargetUser.fullName}</strong> from{' '}
               <strong className="text-slate-900">{statusTargetUser.accountStatus || 'Active'}</strong> to{' '}
-              <strong className="text-slate-900">{statusTargetUser.accountStatus === 'Active' ? 'Inactive' : 'Active'}</strong>?
+              <strong className="text-slate-900">
+                {statusTargetUser.accountStatus === 'Active' ? 'Inactive' : 'Active'}
+              </strong>
+              ?
             </p>
 
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
@@ -1105,12 +1120,14 @@ export const UserManagement: React.FC = () => {
               </div>
               <div>
                 <h3 className="text-lg font-bold text-slate-900">Delete User Account</h3>
-                <p className="text-xs text-slate-500">Permanent account removal</p>
+                <p className="text-xs text-slate-500">Permanent directory account removal</p>
               </div>
             </div>
 
             <p className="text-sm text-slate-600 leading-relaxed">
-              Are you sure you want to remove <strong className="text-slate-900">{deleteTargetUser.fullName}</strong> ({deleteTargetUser.email})? This action cannot be undone.
+              Are you sure you want to remove{' '}
+              <strong className="text-slate-900">{deleteTargetUser.fullName}</strong> ({deleteTargetUser.email})?
+              This action cannot be undone.
             </p>
 
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">

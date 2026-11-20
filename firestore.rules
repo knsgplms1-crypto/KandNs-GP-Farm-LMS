@@ -1585,36 +1585,101 @@ service cloud.firestore {
     // =========================================================================
     // 11. Users Collection (Production Manager Exclusive Administration)
     // =========================================================================
+    function isSystemUninitializedForBootstrap() {
+      return !exists(/databases/$(database)/documents/WebsiteSystemSettings/main) ||
+        get(/databases/$(database)/documents/WebsiteSystemSettings/main).data.get('isInitialized', false) != true;
+    }
+
+    function isValidUserPayload(data, userId) {
+      return data.role in ['Production Manager', 'General User'] &&
+        data.get('accountStatus', 'Active') in ['Active', 'Inactive'] &&
+        data.get('status', 'Active') in ['Active', 'Inactive'] &&
+        (!('userId' in data) || (data.userId is string && data.userId == userId)) &&
+        (!('fullName' in data) || (data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160)) &&
+        (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 160)) &&
+        (!('loginId' in data) || (data.loginId is string && data.loginId.size() <= 160)) &&
+        (
+          (
+            data.role == 'Production Manager' &&
+            data.get('farmScope', 'ALL') == 'ALL'
+          ) ||
+          (
+            data.role == 'General User' &&
+            data.get('farmScope', 'SELECTED') == 'SELECTED' &&
+            'assignedFarmIds' in data &&
+            data.assignedFarmIds is list &&
+            data.assignedFarmIds.size() > 0 &&
+            data.assignedFarmIds.size() <= 50 &&
+            (
+              !('permissions' in data) ||
+              (
+                data.permissions is map &&
+                (!('modules' in data.permissions) || !(data.permissions.modules is map) || data.permissions.modules.get('user_management', false) != true) &&
+                !('user_management' in data.permissions)
+              )
+            )
+          )
+        );
+    }
+
+    function isProtectedSelfRoleAndPermsUnchanged() {
+      return (
+        (resource.data.get('role', '') == '' && request.resource.data.role == 'Production Manager') ||
+        (
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.get('farmScope', 'ALL') == resource.data.get('farmScope', 'ALL') &&
+          request.resource.data.get('assignedFarmId', '') == resource.data.get('assignedFarmId', '') &&
+          request.resource.data.get('assignedFarmIds', []) == resource.data.get('assignedFarmIds', []) &&
+          request.resource.data.get('permissions', {}) == resource.data.get('permissions', {}) &&
+          request.resource.data.get('accountStatus', 'Active') == resource.data.get('accountStatus', 'Active') &&
+          request.resource.data.get('status', 'Active') == resource.data.get('status', 'Active')
+        )
+      );
+    }
+
     match /Users/{userId} {
       allow get: if isAuthenticated() && (request.auth.uid == userId || isProductionManager());
       // Non-PM list restricted strictly to single-record lookups (limit <= 1) for Login ID / first-admin resolution
       allow list: if isProductionManager() || (request.query.limit != null && request.query.limit <= 1);
 
-      // Only Production Manager can create users; first-time bootstrap allowed ONLY for own Production Manager doc
-      allow create: if isAuthenticated() && (
-        isProductionManager() ||
-        (request.auth.uid == userId && request.resource.data.role == 'Production Manager')
+      // Only Production Manager can create users; first-time bootstrap allowed ONLY while uninitialized for own Production Manager doc
+      allow create: if isAuthenticated() &&
+        isValidUserPayload(request.resource.data, userId) && (
+          isProductionManager() ||
+          (
+            request.auth.uid == userId &&
+            request.resource.data.role == 'Production Manager' &&
+            isSystemUninitializedForBootstrap()
+          )
+        );
+
+      // Only Production Manager can modify another user's role, permissions, farmScope, assignedFarmId(s), permissionVersion, or status.
+      // PMs editing their own document cannot demote/deactivate themselves or alter their own permissions.
+      // Non-PM users may ONLY update timestamp metadata on their own document.
+      allow update: if isAuthenticated() && (
+        (
+          isProductionManager() &&
+          isValidUserPayload(request.resource.data, userId) &&
+          request.resource.data.get('userId', userId) == resource.data.get('userId', userId) &&
+          (request.auth.uid != userId || isProtectedSelfRoleAndPermsUnchanged())
+        ) ||
+        (
+          request.auth.uid == userId &&
+          isActiveUser() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLogin', 'lastUpdated', 'lastPasswordChange']) &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.get('farmScope', '') == resource.data.get('farmScope', '') &&
+          request.resource.data.get('assignedFarmId', '') == resource.data.get('assignedFarmId', '') &&
+          request.resource.data.get('assignedFarmIds', []) == resource.data.get('assignedFarmIds', []) &&
+          request.resource.data.get('permissions', {}) == resource.data.get('permissions', {}) &&
+          request.resource.data.get('permissionVersion', 1) == resource.data.get('permissionVersion', 1) &&
+          request.resource.data.get('accountStatus', '') == resource.data.get('accountStatus', '') &&
+          request.resource.data.get('status', '') == resource.data.get('status', '')
+        )
       );
 
-      // Only Production Manager can modify roles, permissions, farmScope, assignedFarmId(s), permissionVersion, status, etc.
-      // Non-PM users (including Administrator) may ONLY update timestamp metadata on their own document.
-      allow update: if isProductionManager() || (
-        isAuthenticated() &&
-        request.auth.uid == userId &&
-        isActiveUser() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLogin', 'lastUpdated', 'lastPasswordChange']) &&
-        request.resource.data.role == resource.data.role &&
-        request.resource.data.get('farmScope', '') == resource.data.get('farmScope', '') &&
-        request.resource.data.get('assignedFarmId', '') == resource.data.get('assignedFarmId', '') &&
-        request.resource.data.get('assignedFarmIds', []) == resource.data.get('assignedFarmIds', []) &&
-        request.resource.data.get('permissions', {}) == resource.data.get('permissions', {}) &&
-        request.resource.data.get('permissionVersion', 1) == resource.data.get('permissionVersion', 1) &&
-        request.resource.data.get('accountStatus', '') == resource.data.get('accountStatus', '') &&
-        request.resource.data.get('status', '') == resource.data.get('status', '')
-      );
-
-      // Only Production Manager can delete user profiles
-      allow delete: if isProductionManager();
+      // Only Production Manager can delete other user profiles (prevents self-deletion)
+      allow delete: if isProductionManager() && request.auth.uid != userId;
     }
 
     // =========================================================================

@@ -1048,22 +1048,201 @@ export function resolveEffectivePermissions(user: UserProfile | null | undefined
 
 export function sanitizePermissionsForPersistence(rawPermissions: any, role?: string): UserPermissionsMap {
   if (role === 'Production Manager') {
-    return buildDefaultGeneralUserPermissionsMap();
+    return {};
   }
-  return rawPermissions || buildDefaultGeneralUserPermissionsMap();
+
+  if (!isPlainObject(rawPermissions)) {
+    return buildCanonicalGeneralUserV3Permissions('all_off');
+  }
+
+  const syntheticUser: UserProfile = {
+    userId: '__sanitize__',
+    fullName: 'Sanitize',
+    email: 'sanitize@local',
+    role: 'General User',
+    farmScope: 'SELECTED',
+    assignedFarmIds: ['__scope__'],
+    accountStatus: 'Active',
+    createdDate: '',
+    permissions: rawPermissions,
+  };
+
+  const matrix = resolveFullPermissionMatrix(syntheticUser);
+  return fullMatrixToPermissionsMap(matrix);
 }
 
 export function fullMatrixToPermissionsMap(matrix: FullPermissionMatrix): UserPermissionsMap {
   const modules: Record<string, boolean> = {};
-  const actions = matrix.actions || {};
-  for (const mod of Object.keys(actions)) {
-    const actList = Object.values(actions[mod]);
-    modules[mod] = actList.some((v) => v);
+  const subModules: Record<string, Record<string, Record<string, boolean>>> = {};
+  const actions: Record<string, Record<string, boolean>> = {};
+
+  for (const mod of CANONICAL_MODULE_REGISTRY) {
+    if (mod.moduleId === 'user_management') continue;
+
+    const modActions: Record<string, boolean> = {};
+    const rawModActs = matrix.actions?.[mod.moduleId] || {};
+
+    if (mod.subModules && mod.subModules.length > 0) {
+      subModules[mod.moduleId] = {};
+      const rawModSubs = matrix.subModules?.[mod.moduleId] || {};
+      for (const sub of mod.subModules) {
+        subModules[mod.moduleId][sub.key] = {};
+        const rawSubActs = rawModSubs[sub.key];
+        for (const sAct of sub.actions) {
+          const isAllowed = isPlainObject(rawSubActs)
+            ? rawSubActs[sAct] === true
+            : typeof rawSubActs === 'boolean'
+            ? rawSubActs && rawModActs[sAct] === true
+            : false;
+          subModules[mod.moduleId][sub.key][sAct] = isAllowed;
+        }
+      }
+      for (const act of mod.availableActions) {
+        const declaringSubs = mod.subModules.filter((s) => s.actions.includes(act.key));
+        if (declaringSubs.length > 0) {
+          modActions[act.key] = declaringSubs.some(
+            (s) => subModules[mod.moduleId]?.[s.key]?.[act.key] === true
+          );
+        } else {
+          modActions[act.key] = rawModActs[act.key] === true;
+        }
+      }
+    } else {
+      for (const act of mod.availableActions) {
+        modActions[act.key] = rawModActs[act.key] === true;
+      }
+    }
+
+    actions[mod.moduleId] = modActions;
+    modules[mod.moduleId] = Object.values(modActions).some((v) => v === true);
   }
+
+  return { modules, subModules, actions };
+}
+
+export function buildCanonicalGeneralUserV3Permissions(
+  mode: 'all_on' | 'all_off' = 'all_on'
+): UserPermissionsMap {
+  const isOn = mode === 'all_on';
+  const modules: Record<string, boolean> = {};
+  const subModules: Record<string, Record<string, Record<string, boolean>>> = {};
+  const actions: Record<string, Record<string, boolean>> = {};
+
+  for (const mod of CANONICAL_MODULE_REGISTRY) {
+    if (mod.moduleId === 'user_management') continue;
+
+    modules[mod.moduleId] = isOn;
+    actions[mod.moduleId] = {};
+    for (const act of mod.availableActions) {
+      actions[mod.moduleId][act.key] = isOn;
+    }
+
+    if (mod.subModules && mod.subModules.length > 0) {
+      subModules[mod.moduleId] = {};
+      for (const sub of mod.subModules) {
+        subModules[mod.moduleId][sub.key] = {};
+        for (const sAct of sub.actions) {
+          subModules[mod.moduleId][sub.key][sAct] = isOn;
+        }
+      }
+    }
+  }
+
+  return { modules, subModules, actions };
+}
+
+export function hydrateUserPermissionsForEditor(user: UserProfile | null | undefined): UserPermissionsMap {
+  if (!user) {
+    return buildCanonicalGeneralUserV3Permissions('all_off');
+  }
+  if (user.role === 'Production Manager') {
+    return buildCanonicalGeneralUserV3Permissions('all_on');
+  }
+  const matrix = resolveFullPermissionMatrix(user);
+  return fullMatrixToPermissionsMap(matrix);
+}
+
+export interface PermissionSummaryCounts {
+  enabledModules: number;
+  totalModules: number;
+  enabledSubModules: number;
+  totalSubModules: number;
+  enabledActions: number;
+  totalActions: number;
+}
+
+export function summarizeV3Permissions(
+  rawPermissions: UserPermissionsMap | undefined | null,
+  role: SystemRole
+): PermissionSummaryCounts {
+  const configurableModules = CANONICAL_MODULE_REGISTRY.filter((m) => m.moduleId !== 'user_management');
+  let totalSubModules = 0;
+  let totalActions = 0;
+
+  for (const mod of configurableModules) {
+    if (mod.subModules && mod.subModules.length > 0) {
+      totalSubModules += mod.subModules.length;
+      for (const sub of mod.subModules) {
+        totalActions += sub.actions.length;
+      }
+    } else {
+      totalActions += mod.availableActions.length;
+    }
+  }
+
+  if (role === 'Production Manager') {
+    return {
+      enabledModules: CANONICAL_MODULE_REGISTRY.length,
+      totalModules: CANONICAL_MODULE_REGISTRY.length,
+      enabledSubModules: totalSubModules,
+      totalSubModules,
+      enabledActions: totalActions + (CANONICAL_MODULE_REGISTRY.find((m) => m.moduleId === 'user_management')?.availableActions.length || 0),
+      totalActions: totalActions + (CANONICAL_MODULE_REGISTRY.find((m) => m.moduleId === 'user_management')?.availableActions.length || 0),
+    };
+  }
+
+  const normalized = sanitizePermissionsForPersistence(rawPermissions, 'General User');
+  let enabledModules = 0;
+  let enabledSubModules = 0;
+  let enabledActions = 0;
+
+  for (const mod of configurableModules) {
+    const modEnabled = normalized.modules?.[mod.moduleId] === true;
+    if (modEnabled) enabledModules++;
+
+    if (mod.subModules && mod.subModules.length > 0) {
+      for (const sub of mod.subModules) {
+        const subMap = normalized.subModules?.[mod.moduleId]?.[sub.key];
+        let subHasAny = false;
+        if (isPlainObject(subMap)) {
+          for (const sAct of sub.actions) {
+            if (modEnabled && subMap[sAct] === true) {
+              enabledActions++;
+              subHasAny = true;
+            }
+          }
+        }
+        if (subHasAny) enabledSubModules++;
+      }
+    } else {
+      const actMap = normalized.actions?.[mod.moduleId];
+      if (isPlainObject(actMap)) {
+        for (const act of mod.availableActions) {
+          if (modEnabled && actMap[act.key] === true) {
+            enabledActions++;
+          }
+        }
+      }
+    }
+  }
+
   return {
-    modules,
-    subModules: matrix.subModules || {},
-    actions: matrix.actions || {},
+    enabledModules,
+    totalModules: configurableModules.length,
+    enabledSubModules,
+    totalSubModules,
+    enabledActions,
+    totalActions,
   };
 }
 
