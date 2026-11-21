@@ -2810,22 +2810,32 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             <button
               type="button"
               onClick={handleBackToEmployeeList}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer w-fit"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:brightness-90 active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 border border-emerald-700 text-white rounded-xl text-sm font-semibold shadow-sm transition cursor-pointer w-fit"
             >
-              <ArrowLeft className="w-4 h-4 text-slate-500" />
+              <ArrowLeft className="w-4 h-4 text-white stroke-[2.5]" />
               <span>Back</span>
             </button>
           </div>
 
-          {/* Main Employee Master Bio Data Section */}
+          {/* Main Employee Profile Section */}
           <div className="space-y-5">
-            {/* Bio Data Action Bar (Edit Employee & Delete Employee inside Bio Data tab) */}
-              <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Employee Master Bio Data</h3>
-                  <p className="text-xs text-slate-500">Authoritative personal, employment, and farm location records.</p>
+            {/* Employee Profile Header & Action Buttons */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white border-[1.5px] border-slate-400 rounded-2xl p-5 sm:p-6 shadow-sm">
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-600">
+                    Employee Profile
+                  </h3>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2.5 sm:gap-3">
+                    <span className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight break-words">
+                      {selectedEmployee.employeeName}
+                    </span>
+                    <span className="hidden sm:inline-block h-5 w-px bg-slate-300" aria-hidden="true" />
+                    <span className="inline-flex items-center px-3 py-1 rounded-lg bg-blue-50 border border-blue-300 font-mono font-bold text-sm text-blue-800">
+                      {selectedEmployee.employeeId}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   {canEditEmployee && !isGuest && (
                     <button
                       type="button"
@@ -2850,10 +2860,23 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           employmentStatus: (selectedEmployee.employeeStatus === 'Inactive' || selectedEmployee.employmentStatus === 'Inactive') ? 'Inactive' : 'Active',
                         });
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-2xs transition cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:brightness-90 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 text-white font-semibold text-xs sm:text-sm shadow-sm transition cursor-pointer"
                     >
-                      <Edit2 className="w-3.5 h-3.5" />
+                      <Edit2 className="w-4 h-4" />
                       <span>Edit Employee</span>
+                    </button>
+                  )}
+                  {canTransferEmployee && !isGuest && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTransferEmpId(selectedEmployee.employeeId);
+                        setActiveSubTab('transfer');
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:brightness-90 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 text-white font-semibold text-xs sm:text-sm shadow-sm transition cursor-pointer"
+                    >
+                      <ArrowRightLeft className="w-4 h-4" />
+                      <span>Transfer</span>
                     </button>
                   )}
                   {canDeleteEmployee && !isGuest && (
@@ -2863,9 +2886,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                         setEmployeeToDelete(selectedEmployee);
                         setConfirmDeleteIdInput('');
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-xs shadow-2xs transition cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 active:brightness-95 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 text-rose-700 border border-rose-200 font-semibold text-xs sm:text-sm shadow-sm transition cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                       <span>Delete Employee</span>
                     </button>
                   )}
@@ -2874,38 +2897,44 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
               {/* Calculated Information: Total Service & Total Age */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="p-4 bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-blue-700 uppercase tracking-wider flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-blue-600" />
+                <div className="p-5 bg-gradient-to-br from-[#eff6ff] to-[#eef2ff] border-[1.5px] border-blue-400 rounded-2xl shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-bold text-blue-800 uppercase tracking-wider flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-blue-700" />
                       Total Service
                     </span>
-                    <span className="text-[10px] text-blue-600 bg-blue-100/60 px-2 py-0.5 rounded-md font-mono">
-                      From {formatDate(selectedEmployee.joiningDate)}
+                    <span className="inline-flex items-center gap-1.5 bg-white border border-blue-400 px-3 py-1 rounded-lg shadow-2xs text-xs sm:text-sm">
+                      <span className="font-semibold text-blue-800">From</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {formatDate(selectedEmployee.joiningDate)}
+                      </span>
                     </span>
                   </div>
-                  <div className="mt-2 text-xl font-extrabold text-slate-900 tracking-tight">
+                  <div className="mt-2.5 text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight">
                     {calculateTotalService(selectedEmployee.joiningDate)}
                   </div>
-                  <p className="text-[10px] text-slate-500 mt-1">
+                  <p className="text-xs text-slate-600 font-medium mt-1.5">
                     Calculated dynamically using calendar years, months, and days to current date.
                   </p>
                 </div>
 
-                <div className="p-4 bg-gradient-to-br from-purple-50 to-pink-50 border border-purple-200 rounded-2xl shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-purple-700 uppercase tracking-wider flex items-center gap-1.5">
-                      <Calendar className="w-4 h-4 text-purple-600" />
+                <div className="p-5 bg-gradient-to-br from-[#faf5ff] to-[#fdf2f8] border-[1.5px] border-purple-400 rounded-2xl shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-bold text-purple-800 uppercase tracking-wider flex items-center gap-2">
+                      <Calendar className="w-4 h-4 text-purple-700" />
                       Total Age
                     </span>
-                    <span className="text-[10px] text-purple-600 bg-purple-100/60 px-2 py-0.5 rounded-md font-mono">
-                      DOB: {formatDate(selectedEmployee.dateOfBirth)}
+                    <span className="inline-flex items-center gap-1.5 bg-white border border-purple-400 px-3 py-1 rounded-lg shadow-2xs text-xs sm:text-sm">
+                      <span className="font-semibold text-purple-800">Date of Birth:</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {formatDate(selectedEmployee.dateOfBirth)}
+                      </span>
                     </span>
                   </div>
-                  <div className="mt-2 text-xl font-extrabold text-slate-900 tracking-tight">
+                  <div className="mt-2.5 text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight">
                     {calculateTotalAge(selectedEmployee.dateOfBirth)}
                   </div>
-                  <p className="text-[10px] text-slate-500 mt-1">
+                  <p className="text-xs text-slate-600 font-medium mt-1.5">
                     Calculated dynamically using actual calendar birth dates to current date.
                   </p>
                 </div>
@@ -2914,17 +2943,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               {/* Detailed Bio Data Cards Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {/* Card 1: Personal & Identification Information */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3.5">
-                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-100 flex items-center gap-1.5">
+                <div className="bg-white border-[1.5px] border-slate-400 rounded-2xl p-6 shadow-sm space-y-4">
+                  <h4 className="text-sm font-bold text-slate-900 uppercase tracking-wider pb-3 border-b border-slate-300 flex items-center gap-2">
                     <User className="w-4 h-4 text-blue-600" />
                     Personal & Identification Information
                   </h4>
-                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Payroll Status</dt>
-                      <dd className="font-semibold text-slate-900 mt-0.5">
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Payroll Status</dt>
+                      <dd className="font-semibold text-slate-900 mt-1">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                          className={`inline-block px-2.5 py-1 rounded-md text-xs font-bold border ${
                             selectedEmployee.payrollStatus === 'Casual'
                               ? 'bg-amber-50 text-amber-800 border-amber-200'
                               : selectedEmployee.payrollStatus === 'Daily Wager'
@@ -2937,89 +2966,89 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Employee ID</dt>
-                      <dd className="font-mono font-bold text-blue-600 mt-0.5">{selectedEmployee.employeeId}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Employee ID</dt>
+                      <dd className="font-mono font-bold text-blue-700 text-sm mt-1">{selectedEmployee.employeeId}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Full Name</dt>
-                      <dd className="font-semibold text-slate-900 mt-0.5">{selectedEmployee.employeeName}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Full Name</dt>
+                      <dd className="text-base font-extrabold text-slate-950 mt-1">{selectedEmployee.employeeName}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Father Name</dt>
-                      <dd className="font-semibold text-slate-800 mt-0.5">{selectedEmployee.fatherName || 'Not Available'}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Father Name</dt>
+                      <dd className="font-semibold text-slate-900 text-sm mt-1">{selectedEmployee.fatherName || 'Not Available'}</dd>
                     </div>
 
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Date of Birth</dt>
-                      <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.dateOfBirth, 'Not Available')}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Date of Birth</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-sm mt-1">{formatDate(selectedEmployee.dateOfBirth, 'Not Available')}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">CNIC Number</dt>
-                      <dd className="font-mono text-slate-800 mt-0.5">{selectedEmployee.cnicNumber || 'Not Available'}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">CNIC Number</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-sm mt-1">{selectedEmployee.cnicNumber || 'Not Available'}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">CNIC Expiry Date</dt>
-                      <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.cnicExpiryDate, 'Not Available')}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">CNIC Expiry Date</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-sm mt-1">{formatDate(selectedEmployee.cnicExpiryDate, 'Not Available')}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Mobile Number</dt>
-                      <dd className="font-mono text-slate-800 mt-0.5">{selectedEmployee.mobileNumber || 'Not Available'}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Mobile Number</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-sm mt-1">{selectedEmployee.mobileNumber || 'Not Available'}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Personal Location / Residence</dt>
-                      <dd className="text-slate-800 mt-0.5">{selectedEmployee.location || 'Not Available'}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Personal Location / Residence</dt>
+                      <dd className="font-semibold text-slate-900 text-sm mt-1">{selectedEmployee.location || 'Not Available'}</dd>
                     </div>
                   </dl>
                 </div>
 
                 {/* Card 2: Employment & Current Farm Assignment */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3.5">
-                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider pb-2 border-b border-slate-100 flex items-center gap-1.5">
+                <div className="bg-white border-[1.5px] border-slate-400 rounded-2xl p-6 shadow-sm space-y-4">
+                  <h4 className="text-sm font-bold text-slate-900 uppercase tracking-wider pb-3 border-b border-slate-300 flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-emerald-600" />
                     Employment & Current Farm Assignment
                   </h4>
-                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Current Assigned Farm</dt>
-                      <dd className="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-                        {getFarmDisplayName(selectedEmployee.farm)}
-                        <span className="font-mono text-[10px] text-slate-500">({selectedEmployee.farm})</span>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Current Assigned Farm</dt>
+                      <dd className="font-bold text-slate-900 text-sm mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block shrink-0" />
+                        <span>{getFarmDisplayName(selectedEmployee.farm)}</span>
+                        <span className="font-mono text-xs font-bold text-slate-700">({selectedEmployee.farm})</span>
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Farm Geographic Location</dt>
-                      <dd className="text-slate-800 mt-0.5">
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Farm Geographic Location</dt>
+                      <dd className="font-semibold text-slate-900 text-sm mt-1">
                         {farms.find((f) => f.farmId?.toLowerCase() === selectedEmployee.farm?.toLowerCase())?.farmLocation || 'Not Available'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Designation</dt>
-                      <dd className="font-semibold text-slate-900 mt-0.5">{selectedEmployee.designation || 'Not Available'}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Designation</dt>
+                      <dd className="font-semibold text-slate-900 text-sm mt-1">{selectedEmployee.designation || 'Not Available'}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Employee Joining Date</dt>
-                      <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.joiningDate, 'Not Available')}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Employee Joining Date</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-sm mt-1">{formatDate(selectedEmployee.joiningDate, 'Not Available')}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">On-site Attendance Date</dt>
-                      <dd className="font-mono text-slate-800 mt-0.5">
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">On-site Attendance Date</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-sm mt-1">
                         {selectedEmployee.onSiteAttendanceDate
                           ? formatDate(selectedEmployee.onSiteAttendanceDate)
                           : 'Not Set (Using Fallback)'}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Last Farm Transfer Date</dt>
-                      <dd className="font-mono text-slate-800 mt-0.5">
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Last Farm Transfer Date</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-sm mt-1">
                         {formatDate(selectedEmployee.lastTransferDate || selectedEmployee.transferDate, 'No Transfers Recorded')}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Employee Status</dt>
-                      <dd className="font-semibold text-slate-800 mt-0.5">
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Employee Status</dt>
+                      <dd className="font-semibold text-slate-900 mt-1">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                          className={`inline-block px-2.5 py-1 rounded-md text-xs font-bold border ${
                             (selectedEmployee.employeeStatus || selectedEmployee.employmentStatus) === 'Inactive'
                               ? 'bg-rose-50 text-rose-700 border-rose-200'
                               : 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -3030,10 +3059,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Duty Status</dt>
-                      <dd className="font-semibold text-slate-800 mt-0.5">
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Duty Status</dt>
+                      <dd className="font-semibold text-slate-900 mt-1">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                          className={`inline-block px-2.5 py-1 rounded-md text-xs font-bold border ${
                             (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'On Leave'
                               ? 'bg-amber-50 text-amber-700 border-amber-200'
                               : (selectedEmployee.dutyStatus || (selectedEmployee.employeeStatus as string)) === 'Overdue'
@@ -3046,36 +3075,36 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Record Created</dt>
-                      <dd className="font-mono text-slate-500 text-[11px] mt-0.5">{formatDate(selectedEmployee.createdDate, 'Not Available')}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Record Created</dt>
+                      <dd className="font-mono font-medium text-slate-700 text-xs sm:text-[13px] mt-1">{formatDate(selectedEmployee.createdDate, 'Not Available')}</dd>
                     </div>
                     <div>
-                      <dt className="text-slate-400 font-medium text-[11px]">Last Updated</dt>
-                      <dd className="font-mono text-slate-500 text-[11px] mt-0.5">{formatDate(selectedEmployee.lastUpdated, 'Not Available')}</dd>
+                      <dt className="text-slate-600 font-semibold text-xs sm:text-[13px]">Last Updated</dt>
+                      <dd className="font-mono font-medium text-slate-700 text-xs sm:text-[13px] mt-1">{formatDate(selectedEmployee.lastUpdated, 'Not Available')}</dd>
                     </div>
                   </dl>
                 </div>
               </div>
 
               {/* Complete Transfer History Table */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <div className="flex items-center gap-2">
+              <div className="bg-white border-[1.5px] border-slate-400 rounded-2xl p-6 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-300">
+                  <div className="flex flex-wrap items-center gap-2">
                     <History className="w-4 h-4 text-blue-600" />
-                    <h3 className="text-sm font-bold text-slate-900">Complete Transfer History</h3>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900">Complete Transfer History</h3>
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
                       {allTransfers.filter((t) => t.employeeId === selectedEmployee.employeeId).length} Records
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-xs font-medium text-slate-600">
                     Chronological audit log for {selectedEmployee.employeeId}
                   </span>
                 </div>
 
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="border border-slate-300 rounded-xl overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
+                      <thead className="bg-slate-50 border-b border-slate-300 text-slate-700 uppercase tracking-wider text-[11px]">
                         <tr>
                           <th className="px-3.5 py-2.5 font-bold">Transfer ID</th>
                           <th className="px-3 py-2.5 font-bold">Previous Farm</th>
@@ -3088,17 +3117,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           <th className="px-3.5 py-2.5 font-bold text-right">Recorded At</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-slate-200">
                         {(() => {
                           const empTfs = allTransfers.filter((t) => t.employeeId === selectedEmployee.employeeId);
                           if (empTfs.length === 0) {
                             return (
                               <tr>
-                                <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                                <td colSpan={9} className="px-4 py-8 text-center text-slate-600">
                                   <div className="space-y-1">
-                                    <p className="font-medium text-slate-600">No transfer history records found for this employee.</p>
-                                    <p className="text-[11px] text-slate-500">
-                                      Employee has remained at initial assigned farm <span className="font-semibold text-slate-700">{getFarmDisplayName(selectedEmployee.farm)}</span> since joining ({formatDate(selectedEmployee.joiningDate)}). Time Spent at Farm: <span className="font-bold text-blue-700">{calculateTimeInCurrentFarm(selectedEmployee, allTransfers)}</span>.
+                                    <p className="font-semibold text-slate-700">No transfer history records found for this employee.</p>
+                                    <p className="text-xs text-slate-600">
+                                      Employee has remained at initial assigned farm <span className="font-semibold text-slate-800">{getFarmDisplayName(selectedEmployee.farm)}</span> since joining ({formatDate(selectedEmployee.joiningDate)}). Time Spent at Farm: <span className="font-bold text-blue-700">{calculateTimeInCurrentFarm(selectedEmployee, allTransfers)}</span>.
                                     </p>
                                   </div>
                                 </td>
@@ -3128,11 +3157,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                                 key={record.transferId}
                                 className={`transition ${isCurrentAssignment ? 'bg-blue-50/50 hover:bg-blue-50/80' : 'hover:bg-slate-50/80'}`}
                               >
-                                <td className="px-3.5 py-2.5 font-mono text-[11px] font-bold text-blue-600">
+                                <td className="px-3.5 py-2.5 font-mono text-xs font-bold text-blue-700">
                                   <div className="flex items-center gap-1.5">
                                     <span>{record.transferId}</span>
                                     {isCurrentAssignment && (
-                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-100 text-blue-700 border border-blue-200 uppercase">
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-300 uppercase">
                                         Current
                                       </span>
                                     )}
@@ -3140,44 +3169,44 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                                 </td>
                                 <td className="px-3 py-2.5">
                                   {isInitialAssignment ? (
-                                    <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 font-medium text-[11px] italic">
+                                    <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-xs italic">
                                       Initial Assignment
                                     </span>
                                   ) : (
-                                    <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[11px]">
+                                    <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-medium text-xs">
                                       {getFarmDisplayName(record.previousFarmId)} ({record.previousFarmId})
                                     </span>
                                   )}
                                 </td>
                                 <td className="px-3 py-2.5">
-                                  <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[11px]">
+                                  <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-xs">
                                     {getFarmDisplayName(record.newFarmId)} ({record.newFarmId})
                                   </span>
                                 </td>
-                                <td className="px-3 py-2.5 font-mono font-medium text-slate-700 text-[11px]">
+                                <td className="px-3 py-2.5 font-mono font-medium text-slate-800 text-xs">
                                   {formatDate(record.transferDate)}
                                 </td>
-                                <td className="px-3 py-2.5 font-mono font-bold text-slate-900 text-[11px]">
+                                <td className="px-3 py-2.5 font-mono font-bold text-slate-900 text-xs">
                                   {record.onSiteAttendanceDate ? formatDate(record.onSiteAttendanceDate) : '—'}
                                 </td>
-                                <td className="px-3 py-2.5 font-medium text-[11px] whitespace-nowrap">
+                                <td className="px-3 py-2.5 font-medium text-xs whitespace-nowrap">
                                   {spent.isCurrent ? (
-                                    <span className="font-bold text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded-md border border-blue-200">
+                                    <span className="font-bold text-blue-800 bg-blue-100/70 px-2 py-0.5 rounded-md border border-blue-200">
                                       {spent.durationText}
                                     </span>
                                   ) : (
-                                    <span className="text-slate-700 font-medium">
+                                    <span className="text-slate-800 font-medium">
                                       {spent.durationText}
                                     </span>
                                   )}
                                 </td>
-                                <td className="px-3 py-2.5 text-slate-600 max-w-xs truncate" title={record.transferRemarks || ''}>
+                                <td className="px-3 py-2.5 text-slate-700 max-w-xs truncate" title={record.transferRemarks || ''}>
                                   {record.transferRemarks || '—'}
                                 </td>
-                                <td className="px-3 py-2.5 text-slate-600">
+                                <td className="px-3 py-2.5 text-slate-700">
                                   {record.transferredBy || '—'}
                                 </td>
-                                <td className="px-3.5 py-2.5 text-right font-mono text-[10px] text-slate-400">
+                                <td className="px-3.5 py-2.5 text-right font-mono text-[11px] text-slate-600">
                                   {record.createdDate ? new Date(record.createdDate).toLocaleString() : '—'}
                                 </td>
                               </tr>
