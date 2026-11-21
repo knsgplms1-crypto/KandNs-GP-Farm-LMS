@@ -121,12 +121,52 @@ export interface CurrentFarmEffectiveDateResult {
 }
 
 /**
+ * Parses any supported date input to ISO 'YYYY-MM-DD' and verifies true calendar validity
+ * (rejecting impossible dates like 2026-02-31 or malformed strings) without timezone shift.
+ */
+function parseStrictValidISODate(input?: string | Date | number | null): string {
+  const iso = parseDateToISO(input);
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [yStr, mStr, dStr] = iso.split('-');
+  const y = parseInt(yStr, 10);
+  const m = parseInt(mStr, 10);
+  const d = parseInt(dStr, 10);
+  if (isNaN(y) || isNaN(m) || isNaN(d) || m < 1 || m > 12 || d < 1 || d > 31) return '';
+  const testDate = new Date(y, m - 1, d);
+  if (testDate.getFullYear() !== y || testDate.getMonth() !== m - 1 || testDate.getDate() !== d) {
+    return '';
+  }
+  return iso;
+}
+
+function getTransferChronologicalSortKey(t: FarmTransferRecord): string {
+  return (
+    parseStrictValidISODate(t.transferDate) ||
+    parseStrictValidISODate(t.onSiteAttendanceDate) ||
+    (t.createdDate ? String(t.createdDate) : '')
+  );
+}
+
+function compareTransfersAscending(a: FarmTransferRecord, b: FarmTransferRecord): number {
+  const aInitial = !(a.previousFarmId || '').trim();
+  const bInitial = !(b.previousFarmId || '').trim();
+  if (aInitial !== bInitial) {
+    return aInitial ? -1 : 1;
+  }
+  const keyA = getTransferChronologicalSortKey(a);
+  const keyB = getTransferChronologicalSortKey(b);
+  if (keyA !== keyB) {
+    return keyA.localeCompare(keyB);
+  }
+  return (a.createdDate || '').localeCompare(b.createdDate || '');
+}
+
+/**
  * Authoritatively determines the effective start date of the employee's current farm assignment.
- * Rules:
- * 1. Current farm is taken from the employee's authoritative current farm assignment (`employee.farm`).
- * 2. If the employee has never been transferred, use their original company joining date.
- * 3. If transferred multiple times, use the effective date of the latest transfer that established the current farm.
- * 4. If current farm assignment or effective date cannot be established reliably, returns null / 'unknown'.
+ * Priority Hierarchy:
+ * 1. First Priority: On Site Attendance Date (`onSiteAttendanceDate`)
+ * 2. Second Priority: Relevant farm's Transfer Date (`transferDate`)
+ * 3. Third Priority: Employee's Joining Date (`joiningDate`)
  */
 export const getEffectiveCurrentFarmStartDate = (
   employee: {
@@ -154,37 +194,46 @@ export const getEffectiveCurrentFarmStartDate = (
   );
 
   if (empTransfers.length === 0) {
-    // 1. Check if employee creation specified a valid On-site Attendance / Last Transfer Date for current farm
-    const onsiteDate = employee.onSiteAttendanceDate || employee.lastTransferDate || employee.transferDate;
-    if (onsiteDate) {
-      const lastTfIso = parseDateToISO(onsiteDate);
-      if (lastTfIso) {
-        return { effectiveDate: lastTfIso, source: 'transfer' };
-      }
+    // 1. First Priority: Employee's On-site Attendance Date
+    const onsiteIso = parseStrictValidISODate(employee.onSiteAttendanceDate);
+    if (onsiteIso) {
+      return { effectiveDate: onsiteIso, source: 'transfer' };
     }
-    // 2. Otherwise use original company joining date as initial farm-assignment date
-    const joinIso = parseDateToISO(employee.joiningDate);
+    // 2. Second Priority: Employee's Transfer Date
+    const tfIso =
+      parseStrictValidISODate(employee.transferDate) ||
+      parseStrictValidISODate(employee.lastTransferDate);
+    if (tfIso) {
+      return { effectiveDate: tfIso, source: 'transfer' };
+    }
+    // 3. Third Priority: Employee's Joining Date
+    const joinIso = parseStrictValidISODate(employee.joiningDate);
     if (joinIso) {
       return { effectiveDate: joinIso, source: 'joining' };
     }
     return { effectiveDate: null, source: 'unknown' };
   }
 
-  // Employee has transfer history.
-  // Sort transfers chronologically (most recent first) using parsed ISO dates
-  const sortedTransfers = [...empTransfers].sort((a, b) => {
-    const dateA = parseDateToISO(a.onSiteAttendanceDate || a.transferDate) || a.onSiteAttendanceDate || a.transferDate || a.createdDate || '';
-    const dateB = parseDateToISO(b.onSiteAttendanceDate || b.transferDate) || b.onSiteAttendanceDate || b.transferDate || b.createdDate || '';
-    return dateB.localeCompare(dateA);
-  });
+  // Sort transfers chronologically (most recent first)
+  const sortedTransfersDesc = [...empTransfers].sort((a, b) => compareTransfersAscending(b, a));
 
   // Find the latest transfer where newFarmId matches the employee's current farm
-  const transferToCurrentFarm = sortedTransfers.find(
+  const transferToCurrentFarm = sortedTransfersDesc.find(
     (t) => (t.newFarmId || '').trim().toLowerCase() === currentFarm.toLowerCase()
   );
 
   if (transferToCurrentFarm) {
-    const tfIso = parseDateToISO(transferToCurrentFarm.onSiteAttendanceDate || transferToCurrentFarm.transferDate);
+    // Priority 1: On-site Attendance Date on record (never fallback if valid)
+    const onsiteIso = parseStrictValidISODate(transferToCurrentFarm.onSiteAttendanceDate);
+    if (onsiteIso) {
+      return {
+        effectiveDate: onsiteIso,
+        source: 'transfer',
+        transferRecord: transferToCurrentFarm,
+      };
+    }
+    // Priority 2: Transfer Date on relevant farm record
+    const tfIso = parseStrictValidISODate(transferToCurrentFarm.transferDate);
     if (tfIso) {
       return {
         effectiveDate: tfIso,
@@ -192,20 +241,42 @@ export const getEffectiveCurrentFarmStartDate = (
         transferRecord: transferToCurrentFarm,
       };
     }
-  }
-
-  // Fallback: If no transfer had newFarmId matching currentFarm,
-  // check if employee's onSiteAttendanceDate/lastTransferDate matches
-  const fallbackTfDate = employee.onSiteAttendanceDate || employee.lastTransferDate || employee.transferDate;
-  if (fallbackTfDate) {
-    const fallbackIso = parseDateToISO(fallbackTfDate);
-    if (fallbackIso) {
+    // Priority 3: Employee's Joining Date fallback
+    const joinIso = parseStrictValidISODate(employee.joiningDate);
+    if (joinIso) {
       return {
-        effectiveDate: fallbackIso,
-        source: 'transfer',
-        transferRecord: sortedTransfers[0],
+        effectiveDate: joinIso,
+        source: 'joining',
+        transferRecord: transferToCurrentFarm,
       };
     }
+  }
+
+  // Fallback if no transfer record matched currentFarm
+  const fallbackOnsiteIso = parseStrictValidISODate(employee.onSiteAttendanceDate);
+  if (fallbackOnsiteIso) {
+    return {
+      effectiveDate: fallbackOnsiteIso,
+      source: 'transfer',
+      transferRecord: sortedTransfersDesc[0],
+    };
+  }
+  const fallbackTfIso =
+    parseStrictValidISODate(employee.transferDate) ||
+    parseStrictValidISODate(employee.lastTransferDate);
+  if (fallbackTfIso) {
+    return {
+      effectiveDate: fallbackTfIso,
+      source: 'transfer',
+      transferRecord: sortedTransfersDesc[0],
+    };
+  }
+  const fallbackJoinIso = parseStrictValidISODate(employee.joiningDate);
+  if (fallbackJoinIso) {
+    return {
+      effectiveDate: fallbackJoinIso,
+      source: 'joining',
+    };
   }
 
   return { effectiveDate: null, source: 'unknown' };
@@ -220,6 +291,7 @@ export const calculateTimeInCurrentFarm = (
   employee: {
     farm?: string;
     joiningDate?: string;
+    onSiteAttendanceDate?: string;
     lastTransferDate?: string;
     transferDate?: string;
     employeeId?: string;
@@ -247,9 +319,14 @@ export interface TimeSpentAtFarmResult {
 }
 
 /**
- * Calculates "Time Spent at Farm" for each farm assignment in Transfer History.
- * - Ended assignments: duration from its effective start date to the effective start date of the NEXT assignment.
- * - Current assignment: duration from its effective start date to the CURRENT date.
+ * Calculates "Time Spent at Farm" for a farm transfer history record using exact date priority:
+ * 1. First Priority: On Site Attendance Date (`record.onSiteAttendanceDate`)
+ * 2. Second Priority: Relevant farm's Transfer Date (`record.transferDate`)
+ * 3. Third Priority: Employee's Joining Date (`employee.joiningDate`)
+ *
+ * - Scopes transfer comparison strictly to the relevant employee (never another employee's record).
+ * - Ended assignments: duration from its effective start date to the next assignment's start date.
+ * - Current assignment: duration from its effective start date to the current/target date.
  * - Returns "N/A" if dates are missing or invalid.
  * - Returns "Not Started" if effective start date is in the future.
  */
@@ -266,22 +343,28 @@ export const calculateTimeSpentAtFarm = (
   } | null | undefined,
   targetDateInput?: Date | string | null
 ): TimeSpentAtFarmResult => {
-  const startDate = parseDateToISO(record.onSiteAttendanceDate || record.transferDate);
+  const startDate =
+    parseStrictValidISODate(record.onSiteAttendanceDate) ||
+    parseStrictValidISODate(record.transferDate) ||
+    parseStrictValidISODate(employee?.joiningDate);
+
   if (!startDate) {
     return { durationText: 'N/A', startDate: null, endDate: null, isCurrent: false };
   }
 
-  // Sort chronologically ascending (oldest first)
-  const sortedAsc = [...allEmployeeTransfers].sort((a, b) => {
-    const dateA = parseDateToISO(a.onSiteAttendanceDate || a.transferDate) || a.onSiteAttendanceDate || a.transferDate || a.createdDate || '';
-    const dateB = parseDateToISO(b.onSiteAttendanceDate || b.transferDate) || b.onSiteAttendanceDate || b.transferDate || b.createdDate || '';
-    return dateA.localeCompare(dateB);
+  // Filter strictly to the target employee's transfer records so unrelated employees are never mixed
+  const targetEmpId = (record.employeeId || employee?.employeeId || '').trim().toLowerCase();
+  const scopedEmployeeTransfers = (allEmployeeTransfers || []).filter((t) => {
+    if (!targetEmpId) return true;
+    return (t.employeeId || '').trim().toLowerCase() === targetEmpId;
   });
 
+  // Sort chronologically ascending (oldest first)
+  const sortedAsc = [...scopedEmployeeTransfers].sort(compareTransfersAscending);
   const recordIdx = sortedAsc.findIndex((r) => r.transferId === record.transferId);
 
   // Determine if this assignment represents the employee's current active assignment
-  const currentEffective = getEffectiveCurrentFarmStartDate(employee, allEmployeeTransfers);
+  const currentEffective = getEffectiveCurrentFarmStartDate(employee, scopedEmployeeTransfers);
   const isCurrent = Boolean(
     (currentEffective.transferRecord && currentEffective.transferRecord.transferId === record.transferId) ||
     (recordIdx === sortedAsc.length - 1 &&
@@ -289,7 +372,6 @@ export const calculateTimeSpentAtFarm = (
   );
 
   if (isCurrent) {
-    // Current assignment: calculate duration to the current date
     const duration = calculateCalendarDuration(startDate, targetDateInput, {
       isBirthDate: false,
       fallbackInvalid: 'N/A',
@@ -307,7 +389,9 @@ export const calculateTimeSpentAtFarm = (
   // Calculate duration between its effective start date and the next assignment's start date
   if (recordIdx >= 0 && recordIdx < sortedAsc.length - 1) {
     const nextRecord = sortedAsc[recordIdx + 1];
-    const endDate = parseDateToISO(nextRecord.transferDate);
+    const endDate =
+      parseStrictValidISODate(nextRecord.transferDate) ||
+      parseStrictValidISODate(nextRecord.onSiteAttendanceDate);
     if (!endDate) {
       return { durationText: 'N/A', startDate, endDate: null, isCurrent: false };
     }

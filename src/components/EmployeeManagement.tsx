@@ -66,7 +66,7 @@ import {
 } from '../utils/validation';
 import { AUTHORITATIVE_EMPLOYEE_FIELDS } from '../constants';
 import { withExponentialBackoff, logFirestoreError, OperationType } from '../utils/firestoreUtils';
-import { DateInput } from './common/DateInput';
+import { DateInput, DateInputValidityState } from './common/DateInput';
 import { parseDateToISO } from '../utils/dateUtils';
 import {
   Users,
@@ -101,6 +101,14 @@ import {
 } from 'lucide-react';
 
 export type SortColumn = 'employeeId' | 'employeeName' | 'farm' | 'designation' | 'joiningDate' | 'totalService' | 'age';
+
+const getLocalTodayISO = (): string => {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+};
 
 export interface BulkImportProgress {
   status: 'idle' | 'ready' | 'importing' | 'completed' | 'completed_with_errors' | 'failed';
@@ -372,7 +380,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     fatherName: '',
     designation: '',
     farm: defaultSingleFarm,
-    joiningDate: new Date().toISOString().split('T')[0],
+    joiningDate: getLocalTodayISO(),
     dateOfBirth: '',
     onSiteAttendanceDate: '',
     lastTransferDate: '',
@@ -382,6 +390,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     mobileNumber: '',
   });
   const [addStep, setAddStep] = useState<'info' | 'summary'>('info');
+  const [addDateErrors, setAddDateErrors] = useState<Record<string, string | undefined>>({});
   const [isAddingEmployee, setIsAddingEmployee] = useState(false);
   const isAddingEmployeeRef = useRef(false);
 
@@ -423,6 +432,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     employeeStatus: 'Active',
     employmentStatus: 'Active',
   });
+  const [editDateErrors, setEditDateErrors] = useState<Record<string, string | undefined>>({});
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   const handleCancelPayrollModal = () => {
@@ -471,7 +481,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     try {
       // 1. Farms
       const farmSnap = await getDocs(collection(db, 'Farms'));
-      const farmList = farmSnap.docs.map((d) => d.data() as Farm);
+      const farmList = farmSnap.docs.map((d) => {
+        const fd = d.data() as Farm;
+        return { ...fd, farmId: fd.farmId || d.id };
+      });
       setFarms(farmList);
 
       // 2. Designations
@@ -681,6 +694,12 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
     setNotification(null);
 
+    const firstAddDateError = Object.values(addDateErrors).find(Boolean);
+    if (firstAddDateError) {
+      setNotification({ type: 'error', text: firstAddDateError });
+      return;
+    }
+
     const validation = validateEmployeeData(
       addForm,
       employees,
@@ -693,6 +712,33 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       return;
     }
 
+    const parsedJoin = parseFlexibleDate(addForm.joiningDate.trim());
+    if (!parsedJoin.valid || !parsedJoin.isoDate) {
+      setNotification({ type: 'error', text: `Invalid Joining Date "${addForm.joiningDate}". Expected format: DD/MM/YYYY.` });
+      return;
+    }
+    const finalJoiningDate = parsedJoin.isoDate;
+
+    const userOnsite = (addForm.onSiteAttendanceDate || '').trim();
+    let effectiveOnsiteDate = '';
+    if (userOnsite) {
+      const parsedOnsite = parseFlexibleDate(userOnsite);
+      if (!parsedOnsite.valid || !parsedOnsite.isoDate) {
+        setNotification({
+          type: 'error',
+          text: `Invalid On-site Attendance Date "${userOnsite}". Expected format: DD/MM/YYYY.`,
+        });
+        return;
+      }
+      effectiveOnsiteDate = parsedOnsite.isoDate;
+    }
+
+    const dobParsed = parseFlexibleDate(addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '');
+    const finalDob = dobParsed.valid && dobParsed.isoDate ? dobParsed.isoDate : '';
+
+    const cnicExpParsed = parseFlexibleDate(addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
+    const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : '';
+
     isAddingEmployeeRef.current = true;
     setIsAddingEmployee(true);
 
@@ -700,16 +746,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
 
     try {
       const now = new Date().toISOString();
-      const userOnsite = (addForm.onSiteAttendanceDate || addForm.lastTransferDate || '').trim();
-      let effectiveOnsiteDate = '';
-      if (userOnsite) {
-        const parsedUser = parseDateToISO(userOnsite);
-        effectiveOnsiteDate = parsedUser || userOnsite;
-      }
-
-      const cnicExpParsed = parseFlexibleDate(addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
-      const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (addForm.cnicExpiryDate ? addForm.cnicExpiryDate.trim() : '');
-
       const canonicalFarm = resolveCanonicalFarmId(addForm.farm, farms) || addForm.farm;
 
       const newEmp: Employee = {
@@ -718,10 +754,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         fatherName: addForm.fatherName ? addForm.fatherName.trim() : '',
         farm: canonicalFarm,
         designation: addForm.designation,
-        joiningDate: addForm.joiningDate,
+        joiningDate: finalJoiningDate,
         payrollStatus: addForm.payrollStatus || 'Permanent',
-        dateOfBirth: addForm.dateOfBirth ? addForm.dateOfBirth.trim() : '',
-        ...(effectiveOnsiteDate ? { onSiteAttendanceDate: effectiveOnsiteDate, lastTransferDate: effectiveOnsiteDate } : {}),
+        dateOfBirth: finalDob,
+        ...(effectiveOnsiteDate ? { onSiteAttendanceDate: effectiveOnsiteDate } : {}),
         cnicNumber: addForm.cnicNumber ? addForm.cnicNumber.trim() : '',
         cnicExpiryDate: cnicExpVal,
         location: addForm.location ? addForm.location.trim() : '',
@@ -752,7 +788,31 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         }
       }
 
-      await setDoc(doc(db, 'Employees', empId), removeUndefinedFields(newEmp));
+      const createBatch = writeBatch(db);
+      createBatch.set(doc(db, 'Employees', empId), removeUndefinedFields(newEmp));
+
+      // Requirement 3A: When On-site Attendance Date is explicitly entered on enrollment,
+      // reflect it in the relevant FarmTransferHistory initial record without disturbing Joining Date fallback when blank.
+      if (effectiveOnsiteDate && canonicalFarm) {
+        const initTfId = `TF-INIT-${empId}`;
+        const initTransferRecord: FarmTransferRecord = {
+          transferId: initTfId,
+          employeeId: empId,
+          employeeName: newEmp.employeeName,
+          previousFarmId: '',
+          newFarmId: canonicalFarm,
+          previousDesignation: '',
+          newDesignation: addForm.designation,
+          transferDate: finalJoiningDate,
+          onSiteAttendanceDate: effectiveOnsiteDate,
+          transferRemarks: 'Initial Farm Assignment - Created on Employee Enrollment',
+          transferredBy: userProfile?.fullName || userProfile?.email || 'Authorized Staff',
+          createdDate: now,
+        };
+        createBatch.set(doc(db, 'FarmTransferHistory', initTfId), removeUndefinedFields(initTransferRecord));
+      }
+
+      await createBatch.commit();
       invalidateDashboardCache('add-employee');
 
       setNotification({ type: 'success', text: 'Employee added successfully.' });
@@ -763,7 +823,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         fatherName: '',
         farm: defaultSingleFarm,
         designation: '',
-        joiningDate: new Date().toISOString().split('T')[0],
+        joiningDate: getLocalTodayISO(),
         dateOfBirth: '',
         onSiteAttendanceDate: '',
         lastTransferDate: '',
@@ -772,6 +832,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         location: '',
         mobileNumber: '',
       });
+      setAddDateErrors({});
       setAddStep('info');
       setActiveSubTab('list');
       await loadAllData();
@@ -808,6 +869,12 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       return;
     }
 
+    const firstEditDateError = Object.values(editDateErrors).find(Boolean);
+    if (firstEditDateError) {
+      setNotification({ type: 'error', text: firstEditDateError });
+      return;
+    }
+
     if (!editForm.joiningDate || !editForm.joiningDate.trim()) {
       setNotification({ type: 'error', text: 'Joining Date is required.' });
       return;
@@ -822,20 +889,69 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
     }
     const finalJoiningDate = parsedJoin.isoDate;
 
+    let dobVal = '';
+    if (editForm.dateOfBirth && editForm.dateOfBirth.trim()) {
+      const parsedDob = parseFlexibleDate(editForm.dateOfBirth.trim());
+      if (!parsedDob.valid || !parsedDob.isoDate) {
+        setNotification({
+          type: 'error',
+          text: `Invalid Date of Birth "${editForm.dateOfBirth}". Expected format: DD/MM/YYYY.`,
+        });
+        return;
+      }
+      dobVal = parsedDob.isoDate;
+    }
+
+    let onsiteVal = '';
+    if (editForm.onSiteAttendanceDate && editForm.onSiteAttendanceDate.trim()) {
+      const parsedOnsite = parseFlexibleDate(editForm.onSiteAttendanceDate.trim());
+      if (!parsedOnsite.valid || !parsedOnsite.isoDate) {
+        setNotification({
+          type: 'error',
+          text: `Invalid On-site Attendance Date "${editForm.onSiteAttendanceDate}". Expected format: DD/MM/YYYY.`,
+        });
+        return;
+      }
+      onsiteVal = parsedOnsite.isoDate;
+    }
+
+    let transferDateVal = '';
+    if (editForm.transferDate && editForm.transferDate.trim()) {
+      const parsedTf = parseFlexibleDate(editForm.transferDate.trim());
+      if (!parsedTf.valid || !parsedTf.isoDate) {
+        setNotification({
+          type: 'error',
+          text: `Invalid Transfer Date "${editForm.transferDate}". Expected format: DD/MM/YYYY.`,
+        });
+        return;
+      }
+      transferDateVal = parsedTf.isoDate;
+    }
+
+    let cnicExpVal = '';
+    if (editForm.cnicExpiryDate && editForm.cnicExpiryDate.trim()) {
+      const cnicExpParsed = parseFlexibleDate(editForm.cnicExpiryDate.trim());
+      if (!cnicExpParsed.valid || !cnicExpParsed.isoDate) {
+        setNotification({
+          type: 'error',
+          text: `Invalid CNIC Expiry Date "${editForm.cnicExpiryDate}". Expected format: DD/MM/YYYY.`,
+        });
+        return;
+      }
+      cnicExpVal = cnicExpParsed.isoDate;
+    }
+
     setIsSavingEdit(true);
     setNotification(null);
 
     try {
-      const cnicExpParsed = parseFlexibleDate(editForm.cnicExpiryDate ? editForm.cnicExpiryDate.trim() : '');
-      const cnicExpVal = cnicExpParsed.valid && cnicExpParsed.isoDate ? cnicExpParsed.isoDate : (editForm.cnicExpiryDate ? editForm.cnicExpiryDate.trim() : '');
-
-      const updatePayload: Record<string, any> = {
+      const updatePayload: Record<string, any> = removeUndefinedFields({
         payrollStatus: editForm.payrollStatus,
         employeeName: editForm.employeeName.trim(),
         fatherName: editForm.fatherName ? editForm.fatherName.trim() : '',
         designation: editForm.designation,
         joiningDate: finalJoiningDate,
-        dateOfBirth: editForm.dateOfBirth ? editForm.dateOfBirth.trim() : '',
+        dateOfBirth: dobVal,
         cnicNumber: editForm.cnicNumber ? editForm.cnicNumber.trim() : '',
         cnicExpiryDate: cnicExpVal,
         location: editForm.location ? editForm.location.trim() : '',
@@ -843,25 +959,83 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
         employeeStatus: editForm.employeeStatus || editForm.employmentStatus || 'Active',
         employmentStatus: editForm.employeeStatus || editForm.employmentStatus || 'Active',
         lastUpdated: new Date().toISOString(),
-      };
+      });
 
-      if (editForm.onSiteAttendanceDate && editForm.onSiteAttendanceDate.trim()) {
-        const parsedOnsite = parseFlexibleDate(editForm.onSiteAttendanceDate.trim());
-        const onsiteVal = parsedOnsite.isoDate || editForm.onSiteAttendanceDate.trim();
+      // Attach FieldValue sentinels AFTER removeUndefinedFields so deleteField() is never stripped
+      if (onsiteVal) {
         updatePayload.onSiteAttendanceDate = onsiteVal;
-        updatePayload.lastTransferDate = onsiteVal;
+      } else {
+        updatePayload.onSiteAttendanceDate = deleteField();
       }
-      if (editForm.transferDate && editForm.transferDate.trim()) {
-        const parsedTf = parseFlexibleDate(editForm.transferDate.trim());
-        updatePayload.transferDate = parsedTf.isoDate || editForm.transferDate.trim();
+      if (transferDateVal) {
+        updatePayload.transferDate = transferDateVal;
+        updatePayload.lastTransferDate = transferDateVal;
       }
 
       const empDocId = await resolveEmployeeDocId(db, editingEmployee.employeeId, editingEmployee.docId);
       const empRef = doc(db, 'Employees', empDocId);
-      await updateDoc(empRef, removeUndefinedFields(updatePayload));
+      await updateDoc(empRef, updatePayload);
+
+      // Requirement 3B & 3C: Synchronize ONLY the relevant FarmTransferHistory record for the employee's current farm,
+      // preserving historical transfer dates and leaving unrelated transfer records untouched.
+      try {
+        const empTfSnap = await getDocs(
+          query(collection(db, 'FarmTransferHistory'), where('employeeId', '==', editingEmployee.employeeId))
+        );
+        const currentFarmLower = (editingEmployee.farm || '').trim().toLowerCase();
+        const sortedTfDocs = [...empTfSnap.docs].sort((a, b) => {
+          const da = a.data() as FarmTransferRecord;
+          const dbData = b.data() as FarmTransferRecord;
+          const aInit = !(da.previousFarmId || '').trim();
+          const bInit = !(dbData.previousFarmId || '').trim();
+          if (aInit !== bInit) return aInit ? 1 : -1;
+          const ka = da.transferDate || da.onSiteAttendanceDate || da.createdDate || '';
+          const kb = dbData.transferDate || dbData.onSiteAttendanceDate || dbData.createdDate || '';
+          if (ka !== kb) return kb.localeCompare(ka);
+          return (dbData.createdDate || '').localeCompare(da.createdDate || '');
+        });
+
+        const relevantDoc =
+          sortedTfDocs.find(
+            (d) => ((d.data() as FarmTransferRecord).newFarmId || '').trim().toLowerCase() === currentFarmLower
+          ) || sortedTfDocs[0];
+
+        if (relevantDoc) {
+          if (onsiteVal) {
+            await updateDoc(doc(db, 'FarmTransferHistory', relevantDoc.id), {
+              onSiteAttendanceDate: onsiteVal,
+            });
+          } else if (relevantDoc.data().onSiteAttendanceDate !== undefined) {
+            await updateDoc(doc(db, 'FarmTransferHistory', relevantDoc.id), {
+              onSiteAttendanceDate: deleteField(),
+            });
+          }
+        } else if (onsiteVal && editingEmployee.farm) {
+          const initTfId = `TF-INIT-${editingEmployee.employeeId}`;
+          const initRecord: FarmTransferRecord = {
+            transferId: initTfId,
+            employeeId: editingEmployee.employeeId,
+            employeeName: editForm.employeeName.trim(),
+            previousFarmId: '',
+            newFarmId: editingEmployee.farm,
+            previousDesignation: '',
+            newDesignation: editForm.designation,
+            transferDate: finalJoiningDate,
+            onSiteAttendanceDate: onsiteVal,
+            transferRemarks: 'Initial Farm Assignment - Updated from Employee Profile',
+            transferredBy: userProfile?.fullName || userProfile?.email || 'Authorized Staff',
+            createdDate: new Date().toISOString(),
+          };
+          await setDoc(doc(db, 'FarmTransferHistory', initTfId), removeUndefinedFields(initRecord));
+        }
+      } catch (tfSyncErr) {
+        console.warn('[EDIT EMPLOYEE] Transfer history On-site Attendance Date sync notice:', tfSyncErr);
+      }
+
       invalidateDashboardCache('edit-employee');
       setNotification({ type: 'success', text: 'Success: Employee profile and payroll status updated successfully.' });
       setEditingEmployee(null);
+      setEditDateErrors({});
       await loadAllData();
     } catch (err: any) {
       console.error('Error saving employee profile:', err);
@@ -2657,6 +2831,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       type="button"
                       onClick={() => {
                         const savedPs = (selectedEmployee.payrollStatus || 'Permanent') as PayrollStatus;
+                        setEditDateErrors({});
                         setEditingEmployee(selectedEmployee);
                         setEditForm({
                           payrollStatus: savedPs,
@@ -2666,7 +2841,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           joiningDate: selectedEmployee.joiningDate || '',
                           dateOfBirth: selectedEmployee.dateOfBirth || '',
                           transferDate: selectedEmployee.transferDate || '',
-                          onSiteAttendanceDate: selectedEmployee.onSiteAttendanceDate || selectedEmployee.lastTransferDate || '',
+                          onSiteAttendanceDate: selectedEmployee.onSiteAttendanceDate || '',
                           cnicNumber: selectedEmployee.cnicNumber || '',
                           cnicExpiryDate: selectedEmployee.cnicExpiryDate || '',
                           location: selectedEmployee.location || '',
@@ -2827,6 +3002,14 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       <dd className="font-mono text-slate-800 mt-0.5">{formatDate(selectedEmployee.joiningDate, 'Not Available')}</dd>
                     </div>
                     <div>
+                      <dt className="text-slate-400 font-medium text-[11px]">On-site Attendance Date</dt>
+                      <dd className="font-mono text-slate-800 mt-0.5">
+                        {selectedEmployee.onSiteAttendanceDate
+                          ? formatDate(selectedEmployee.onSiteAttendanceDate)
+                          : 'Not Set (Using Fallback)'}
+                      </dd>
+                    </div>
+                    <div>
                       <dt className="text-slate-400 font-medium text-[11px]">Last Farm Transfer Date</dt>
                       <dd className="font-mono text-slate-800 mt-0.5">
                         {formatDate(selectedEmployee.lastTransferDate || selectedEmployee.transferDate, 'No Transfers Recorded')}
@@ -2975,7 +3158,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                                   {formatDate(record.transferDate)}
                                 </td>
                                 <td className="px-3 py-2.5 font-mono font-bold text-slate-900 text-[11px]">
-                                  {formatDate(record.onSiteAttendanceDate || record.transferDate)}
+                                  {record.onSiteAttendanceDate ? formatDate(record.onSiteAttendanceDate) : '—'}
                                 </td>
                                 <td className="px-3 py-2.5 font-medium text-[11px] whitespace-nowrap">
                                   {spent.isCurrent ? (
@@ -3275,10 +3458,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 </label>
                 <DateInput
                   required
+                  preserveInvalidInput
                   value={editForm.joiningDate}
                   onChange={(e) => setEditForm({ ...editForm, joiningDate: e.target.value })}
+                  onValidityChange={(st: DateInputValidityState) =>
+                    setEditDateErrors((prev) => ({ ...prev, joiningDate: st.isValid ? undefined : st.error }))
+                  }
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
+                {editDateErrors.joiningDate && (
+                  <p className="text-[11px] text-rose-600 mt-1">{editDateErrors.joiningDate}</p>
+                )}
               </div>
 
               <div>
@@ -3286,10 +3476,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
                 <DateInput
+                  preserveInvalidInput
                   value={editForm.dateOfBirth}
                   onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
+                  onValidityChange={(st: DateInputValidityState) =>
+                    setEditDateErrors((prev) => ({ ...prev, dateOfBirth: st.isValid ? undefined : st.error }))
+                  }
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
+                {editDateErrors.dateOfBirth && (
+                  <p className="text-[11px] text-rose-600 mt-1">{editDateErrors.dateOfBirth}</p>
+                )}
               </div>
 
               <div>
@@ -3297,10 +3494,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   On-site Attendance Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
                 <DateInput
+                  preserveInvalidInput
                   value={editForm.onSiteAttendanceDate}
                   onChange={(e) => setEditForm({ ...editForm, onSiteAttendanceDate: e.target.value })}
+                  onValidityChange={(st: DateInputValidityState) =>
+                    setEditDateErrors((prev) => ({ ...prev, onSiteAttendanceDate: st.isValid ? undefined : st.error }))
+                  }
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
+                {editDateErrors.onSiteAttendanceDate && (
+                  <p className="text-[11px] text-rose-600 mt-1">{editDateErrors.onSiteAttendanceDate}</p>
+                )}
               </div>
 
               <div>
@@ -3308,10 +3512,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   Transfer Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
                 <DateInput
+                  preserveInvalidInput
                   value={editForm.transferDate}
                   onChange={(e) => setEditForm({ ...editForm, transferDate: e.target.value })}
+                  onValidityChange={(st: DateInputValidityState) =>
+                    setEditDateErrors((prev) => ({ ...prev, transferDate: st.isValid ? undefined : st.error }))
+                  }
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
+                {editDateErrors.transferDate && (
+                  <p className="text-[11px] text-rose-600 mt-1">{editDateErrors.transferDate}</p>
+                )}
               </div>
 
               <div>
@@ -3332,10 +3543,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   CNIC Expiry Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                 </label>
                 <DateInput
+                  preserveInvalidInput
                   value={editForm.cnicExpiryDate}
                   onChange={(e) => setEditForm({ ...editForm, cnicExpiryDate: e.target.value })}
+                  onValidityChange={(st: DateInputValidityState) =>
+                    setEditDateErrors((prev) => ({ ...prev, cnicExpiryDate: st.isValid ? undefined : st.error }))
+                  }
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
+                {editDateErrors.cnicExpiryDate && (
+                  <p className="text-[11px] text-rose-600 mt-1">{editDateErrors.cnicExpiryDate}</p>
+                )}
               </div>
 
               <div>
@@ -3598,10 +3816,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   </label>
                   <DateInput
                     required
+                    preserveInvalidInput
                     value={addForm.joiningDate}
                     onChange={(e) => setAddForm({ ...addForm, joiningDate: e.target.value })}
+                    onValidityChange={(st: DateInputValidityState) =>
+                      setAddDateErrors((prev) => ({ ...prev, joiningDate: st.isValid ? undefined : st.error }))
+                    }
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
+                  {addDateErrors.joiningDate && (
+                    <p className="text-[11px] text-rose-600 mt-1">{addDateErrors.joiningDate}</p>
+                  )}
                 </div>
 
                 <div>
@@ -3609,10 +3834,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     7. Date of Birth <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <DateInput
+                    preserveInvalidInput
                     value={addForm.dateOfBirth}
                     onChange={(e) => setAddForm({ ...addForm, dateOfBirth: e.target.value })}
+                    onValidityChange={(st: DateInputValidityState) =>
+                      setAddDateErrors((prev) => ({ ...prev, dateOfBirth: st.isValid ? undefined : st.error }))
+                    }
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
+                  {addDateErrors.dateOfBirth && (
+                    <p className="text-[11px] text-rose-600 mt-1">{addDateErrors.dateOfBirth}</p>
+                  )}
                 </div>
 
                 <div>
@@ -3620,10 +3852,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     8. On-site Attendance Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <DateInput
-                    value={addForm.onSiteAttendanceDate || addForm.lastTransferDate}
-                    onChange={(e) => setAddForm({ ...addForm, onSiteAttendanceDate: e.target.value, lastTransferDate: e.target.value })}
+                    preserveInvalidInput
+                    value={addForm.onSiteAttendanceDate}
+                    onChange={(e) => setAddForm({ ...addForm, onSiteAttendanceDate: e.target.value })}
+                    onValidityChange={(st: DateInputValidityState) =>
+                      setAddDateErrors((prev) => ({ ...prev, onSiteAttendanceDate: st.isValid ? undefined : st.error }))
+                    }
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
+                  {addDateErrors.onSiteAttendanceDate && (
+                    <p className="text-[11px] text-rose-600 mt-1">{addDateErrors.onSiteAttendanceDate}</p>
+                  )}
                 </div>
 
                 <div>
@@ -3645,10 +3884,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                     10. CNIC Expiry Date <span className="text-slate-400 font-normal text-[11px]">(Optional)</span>
                   </label>
                   <DateInput
+                    preserveInvalidInput
                     value={addForm.cnicExpiryDate}
                     onChange={(e) => setAddForm({ ...addForm, cnicExpiryDate: e.target.value })}
+                    onValidityChange={(st: DateInputValidityState) =>
+                      setAddDateErrors((prev) => ({ ...prev, cnicExpiryDate: st.isValid ? undefined : st.error }))
+                    }
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
+                  {addDateErrors.cnicExpiryDate && (
+                    <p className="text-[11px] text-rose-600 mt-1">{addDateErrors.cnicExpiryDate}</p>
+                  )}
                 </div>
 
                 <div>
@@ -3691,6 +3937,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                 <button
                   type="button"
                   onClick={() => {
+                    const firstAddDateError = Object.values(addDateErrors).find(Boolean);
+                    if (firstAddDateError) {
+                      setNotification({ type: 'error', text: firstAddDateError });
+                      return;
+                    }
                     const validation = validateEmployeeData(
                       addForm,
                       employees,
@@ -3755,9 +4006,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                   <div>
                     <span className="text-slate-500">8. On-site Attendance Date:</span>
                     <p className="text-slate-800">
-                      {addForm.onSiteAttendanceDate || addForm.lastTransferDate
-                        ? formatDate(addForm.onSiteAttendanceDate || addForm.lastTransferDate)
-                        : (addForm.joiningDate ? `${formatDate(addForm.joiningDate)} (Auto-derived from Joining Date)` : 'Not Provided')}
+                      {addForm.onSiteAttendanceDate
+                        ? formatDate(addForm.onSiteAttendanceDate)
+                        : (addForm.joiningDate ? `${formatDate(addForm.joiningDate)} (Joining Date fallback for Time Spent at Farm)` : 'Not Provided')}
                     </p>
                   </div>
                   <div>

@@ -1,11 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { collection, getDocs, doc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import {
   hasSubModulePermission,
-  canAccessFarm,
-  getAccessibleFarms,
   isInActiveFarmScope,
   filterByActiveFarmScope,
 } from '../utils/permissionUtils';
@@ -16,8 +14,9 @@ import {
 } from '../utils/farmQueryUtils';
 import { invalidateDashboardCache } from '../utils/dashboardCache';
 import { Employee, Farm, FarmTransferRecord, Designation } from '../types';
-import { formatDate } from '../utils/validation';
-import { calculateTimeSpentAtFarm } from '../utils/serviceCalculator';
+import { formatDate, parseDateToISO } from '../utils/validation';
+import { calculateTimeSpentAtFarm, calculateTimeInCurrentFarm } from '../utils/serviceCalculator';
+import { DateInput, DateInputValidityState } from './common/DateInput';
 import {
   ArrowRightLeft,
   Building2,
@@ -25,11 +24,21 @@ import {
   CheckCircle2,
   AlertTriangle,
   User,
+  ChevronDown,
+  X,
 } from 'lucide-react';
 
 interface EmployeeTransferModuleProps {
   preselectedEmpId?: string;
 }
+
+const getLocalTodayISO = (): string => {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+};
 
 export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ preselectedEmpId }) => {
   const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
@@ -38,7 +47,6 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
 
   // Master Data
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [farms, setFarms] = useState<Farm[]>([]);
   const [allFarmsList, setAllFarmsList] = useState<Farm[]>([]);
   const [allTransfers, setAllTransfers] = useState<FarmTransferRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,10 +56,27 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   const [newFarmId, setNewFarmId] = useState('');
   const [newDesignation, setNewDesignation] = useState('');
   const [designations, setDesignations] = useState<Designation[]>([]);
-  const [transferDate, setTransferDate] = useState(new Date().toISOString().split('T')[0]);
+  const [transferDate, setTransferDate] = useState(getLocalTodayISO);
   const [onSiteAttendanceDate, setOnSiteAttendanceDate] = useState('');
+  const [transferDateValidity, setTransferDateValidity] = useState<DateInputValidityState>({
+    isValid: true,
+    isEmpty: false,
+    rawText: '',
+  });
+  const [onsiteDateValidity, setOnsiteDateValidity] = useState<DateInputValidityState>({
+    isValid: false,
+    isEmpty: true,
+    rawText: '',
+  });
+  const [dateResetKey, setDateResetKey] = useState(0);
   const [transferRemarks, setTransferRemarks] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+
+  // Searchable Employee Dropdown State (Requirement 5 - NO magnifying glass icons per UI_DESIGN_RULES.md)
+  const [employeeDropdownOpen, setEmployeeDropdownOpen] = useState(false);
+  const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
+  const employeeDropdownRef = useRef<HTMLDivElement>(null);
+  const employeeSearchInputRef = useRef<HTMLInputElement>(null);
 
   // Notification Banner
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -59,6 +84,11 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   useEffect(() => {
     if (preselectedEmpId) {
       setSelectedEmpId(preselectedEmpId);
+      setNewFarmId('');
+      setOnSiteAttendanceDate('');
+      setTransferRemarks('');
+      setTransferDate(getLocalTodayISO());
+      setDateResetKey((k) => k + 1);
     }
   }, [preselectedEmpId]);
 
@@ -71,6 +101,37 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
     }
   }, [selectedEmpId, employees]);
 
+  // Close searchable employee dropdown on outside click or Escape key
+  useEffect(() => {
+    if (!employeeDropdownOpen) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      if (
+        employeeDropdownRef.current &&
+        !employeeDropdownRef.current.contains(event.target as Node)
+      ) {
+        setEmployeeDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setEmployeeDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [employeeDropdownOpen]);
+
+  // Focus search input when opening employee dropdown
+  useEffect(() => {
+    if (employeeDropdownOpen && employeeSearchInputRef.current) {
+      employeeSearchInputRef.current.focus();
+    }
+  }, [employeeDropdownOpen]);
+
   const loadData = async () => {
     if (!userProfile || !canViewTransfer) {
       setEmployees([]);
@@ -80,17 +141,22 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
     }
     setLoading(true);
     try {
-      // 1. Farms
+      // 1. Farms — dynamically retrieve ALL existing farms for Destination Farm dropdown (Requirement 1)
       const farmSnap = await getDocs(collection(db, 'Farms'));
-      const fetchedFarms = farmSnap.docs.map((d) => d.data() as Farm);
+      const fetchedFarms = farmSnap.docs.map((d) => {
+        const fd = d.data() as Farm;
+        return {
+          ...fd,
+          farmId: fd.farmId || d.id,
+        };
+      });
       setAllFarmsList(fetchedFarms);
-      setFarms(getAccessibleFarms(userProfile, fetchedFarms));
 
       // 2. Designations
       const desigSnap = await getDocs(collection(db, 'Designations'));
-      setDesignations(desigSnap.docs.map((d) => d.data() as Designation).filter(d => d.status === 'Active'));
+      setDesignations(desigSnap.docs.map((d) => d.data() as Designation).filter((d) => d.status === 'Active'));
 
-      // 3. Employees
+      // 3. Employees (strictly scoped to user's active farm assignment / scope)
       const rawEmployees = await queryByActiveFarmScope<Employee>(
         'Employees',
         'farm',
@@ -103,6 +169,10 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       if (selectedEmpId && !empList.some((e) => e.employeeId === selectedEmpId)) {
         setSelectedEmpId('');
         setNewFarmId('');
+        setNewDesignation('');
+        setOnSiteAttendanceDate('');
+        setEmployeeSearchQuery('');
+        setDateResetKey((k) => k + 1);
       }
 
       // 4. FarmTransferHistory (scoped to active farm selection and currently assigned employees)
@@ -114,7 +184,9 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
           isInActiveFarmScope(userProfile, selectedFarmId, t.previousFarmId) ||
           isInActiveFarmScope(userProfile, selectedFarmId, t.newFarmId)
       );
-      tfList.sort((a, b) => new Date(b.createdDate || b.transferDate || 0).getTime() - new Date(a.createdDate || a.transferDate || 0).getTime());
+      tfList.sort((a, b) =>
+        (b.transferDate || b.createdDate || '').localeCompare(a.transferDate || a.createdDate || '')
+      );
       setAllTransfers(tfList);
     } catch (err: any) {
       console.error('Error loading employee transfer data:', err);
@@ -129,17 +201,51 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   }, [userProfile, selectedFarmId, farmContextVersion, canViewTransfer]);
 
   const getFarmName = (farmId: string) => {
-    const f = allFarmsList.find((x) => x.farmId?.toLowerCase() === farmId?.toLowerCase())
-      || farms.find((x) => x.farmId?.toLowerCase() === farmId?.toLowerCase());
+    const f = allFarmsList.find((x) => x.farmId?.toLowerCase() === farmId?.toLowerCase());
     return f ? `${f.farmName} (${f.farmId})` : farmId;
   };
 
+  const activeEmployees = useMemo(
+    () => employees.filter((e) => (e.employmentStatus || 'Active') === 'Active'),
+    [employees]
+  );
+
+  const filteredEmployees = useMemo(() => {
+    const query = employeeSearchQuery.trim().toLowerCase();
+    if (!query) return activeEmployees;
+    return activeEmployees.filter((emp) => {
+      const id = (emp.employeeId || '').toLowerCase();
+      const name = (emp.employeeName || '').toLowerCase();
+      return id.includes(query) || name.includes(query);
+    });
+  }, [activeEmployees, employeeSearchQuery]);
+
   const selectedEmployee = employees.find((e) => e.employeeId === selectedEmpId);
+
+  const destinationFarms = useMemo(() => {
+    return allFarmsList.filter(
+      (f) => !selectedEmployee || f.farmId.trim().toLowerCase() !== (selectedEmployee.farm || '').trim().toLowerCase()
+    );
+  }, [allFarmsList, selectedEmployee]);
 
   // Selected employee's transfer records
   const selectedEmpTransfers = allTransfers.filter(
     (t) => t.employeeId && selectedEmpId && t.employeeId.trim().toLowerCase() === selectedEmpId.trim().toLowerCase()
   );
+
+  const handleSelectEmployeeForTransfer = (id: string) => {
+    setSelectedEmpId(id);
+    const emp = employees.find((x) => x.employeeId === id);
+    setNewFarmId('');
+    setNewDesignation(emp ? emp.designation : '');
+    setTransferDate(getLocalTodayISO());
+    setOnSiteAttendanceDate('');
+    setTransferRemarks('');
+    setNotification(null);
+    setDateResetKey((k) => k + 1);
+    setEmployeeDropdownOpen(false);
+    setEmployeeSearchQuery('');
+  };
 
   // Handle Transfer Submission
   const handleExecuteTransfer = async () => {
@@ -165,7 +271,10 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
     }
 
     if (!isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
-      setNotification({ type: 'error', text: `You are not authorized to transfer employees from farm "${selectedEmployee.farm}" in the active farm scope.` });
+      setNotification({
+        type: 'error',
+        text: `You are not authorized to transfer employees from farm "${selectedEmployee.farm}" in the active farm scope.`,
+      });
       setIsProcessing(false);
       return;
     }
@@ -177,28 +286,47 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
     }
 
     const canonicalDestFarmId =
-      resolveCanonicalFarmId(newFarmId, allFarmsList.length > 0 ? allFarmsList : farms) || newFarmId.trim();
+      resolveCanonicalFarmId(newFarmId, allFarmsList) || newFarmId.trim();
 
-    if (!canAccessFarm(userProfile, canonicalDestFarmId)) {
-      setNotification({ type: 'error', text: `You are not authorized to transfer employees to destination farm "${canonicalDestFarmId}".` });
+    const validDestFarm = allFarmsList.find(
+      (f) => f.farmId.trim().toLowerCase() === canonicalDestFarmId.toLowerCase()
+    );
+
+    if (!validDestFarm) {
+      setNotification({
+        type: 'error',
+        text: `Destination farm "${canonicalDestFarmId}" does not exist in the system.`,
+      });
       setIsProcessing(false);
       return;
     }
 
     if (canonicalDestFarmId.toLowerCase() === (selectedEmployee.farm || '').trim().toLowerCase()) {
-      setNotification({ type: 'error', text: 'Destination farm must be different from the employee\'s current farm.' });
+      setNotification({ type: 'error', text: "Destination farm must be different from the employee's current farm." });
       setIsProcessing(false);
       return;
     }
 
-    if (!transferDate) {
-      setNotification({ type: 'error', text: 'Please specify a valid Transfer Date.' });
+    const validTransferIso = transferDateValidity.isValid ? parseDateToISO(transferDate) : '';
+    if (!transferDate || !validTransferIso) {
+      setNotification({
+        type: 'error',
+        text:
+          transferDateValidity.error ||
+          'Please enter or pick a valid Transfer Date in DD/MM/YYYY format.',
+      });
       setIsProcessing(false);
       return;
     }
 
-    if (!onSiteAttendanceDate) {
-      setNotification({ type: 'error', text: 'Please select an On-site Attendance Date.' });
+    const validOnsiteIso = onsiteDateValidity.isValid ? parseDateToISO(onSiteAttendanceDate) : '';
+    if (!onSiteAttendanceDate || !validOnsiteIso) {
+      setNotification({
+        type: 'error',
+        text:
+          onsiteDateValidity.error ||
+          'Please enter or pick a valid On-site Attendance Date in DD/MM/YYYY format.',
+      });
       setIsProcessing(false);
       return;
     }
@@ -218,9 +346,11 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         newFarmId: canonicalDestFarmId,
         previousDesignation: selectedEmployee.designation,
         newDesignation: targetDesig,
-        transferDate: transferDate,
-        onSiteAttendanceDate: onSiteAttendanceDate,
-        transferRemarks: transferRemarks.trim() || `Transferred by ${userProfile?.fullName || 'Authorized Staff'} (${userProfile?.role || 'Staff'})`,
+        transferDate: validTransferIso,
+        onSiteAttendanceDate: validOnsiteIso,
+        transferRemarks:
+          transferRemarks.trim() ||
+          `Transferred by ${userProfile?.fullName || 'Authorized Staff'} (${userProfile?.role || 'Staff'})`,
         transferredBy: userProfile?.fullName || userProfile?.role || 'Authorized Staff',
         createdDate: now,
       };
@@ -231,24 +361,25 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       await updateDoc(doc(db, 'Employees', targetEmpDocId), {
         farm: canonicalDestFarmId,
         designation: targetDesig,
-        transferDate: transferDate,
-        lastTransferDate: transferDate,
-        onSiteAttendanceDate: onSiteAttendanceDate,
+        transferDate: validTransferIso,
+        lastTransferDate: validTransferIso,
+        onSiteAttendanceDate: validOnsiteIso,
         lastUpdated: now,
       });
       invalidateDashboardCache('employee-transfer-module');
 
       setNotification({
         type: 'success',
-        text: `Success: Employee ${selectedEmployee.employeeId} (${selectedEmployee.employeeName}) successfully transferred from ${selectedEmployee.farm} to ${canonicalDestFarmId} effective ${transferDate} (On-site Attendance: ${onSiteAttendanceDate}).`,
+        text: `Success: Employee ${selectedEmployee.employeeId} (${selectedEmployee.employeeName}) successfully transferred from ${selectedEmployee.farm} to ${canonicalDestFarmId} effective ${formatDate(validTransferIso)} (On-site Attendance: ${formatDate(validOnsiteIso)}).`,
       });
 
-      // Reset form fields
+      // Reset form fields cleanly
       setNewFarmId('');
       setNewDesignation('');
       setTransferRemarks('');
-      setTransferDate(new Date().toISOString().split('T')[0]);
+      setTransferDate(getLocalTodayISO());
       setOnSiteAttendanceDate('');
+      setDateResetKey((k) => k + 1);
 
       await loadData();
     } catch (err: any) {
@@ -270,6 +401,16 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       </div>
     );
   }
+
+  const isSubmitReady =
+    canTransfer &&
+    Boolean(selectedEmpId) &&
+    Boolean(newFarmId) &&
+    Boolean(transferDate) &&
+    Boolean(onSiteAttendanceDate) &&
+    transferDateValidity.isValid &&
+    onsiteDateValidity.isValid &&
+    !isProcessing;
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
@@ -338,37 +479,102 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
           </div>
 
           <div className="space-y-4">
-            {/* 1. Select Employee */}
-            <div>
+            {/* 1. Searchable Select Employee Dropdown (NO magnifying glass icon per UI_DESIGN_RULES.md) */}
+            <div ref={employeeDropdownRef} className="relative">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Select Employee <span className="text-rose-500">*</span>
               </label>
-              <select
-                value={selectedEmpId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedEmpId(id);
-                  const emp = employees.find((x) => x.employeeId === id);
-                  if (emp) {
-                    setNewDesignation(emp.designation);
-                  }
-                }}
-                disabled={!canTransfer}
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-medium"
+              <button
+                type="button"
+                disabled={!canTransfer && !canViewTransfer}
+                onClick={() => setEmployeeDropdownOpen((prev) => !prev)}
+                aria-expanded={employeeDropdownOpen}
+                aria-haspopup="listbox"
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-medium cursor-pointer"
               >
-                <option value="">Select Employee by ID or Name...</option>
-                {employees
-                  .filter((e) => (e.employmentStatus || 'Active') === 'Active')
-                  .map((emp) => (
-                    <option key={emp.employeeId} value={emp.employeeId}>
-                      {emp.employeeId} - {emp.employeeName} ({emp.designation} @ {emp.farm})
-                    </option>
-                  ))}
-              </select>
+                <span className={selectedEmployee ? 'text-slate-900 truncate' : 'text-slate-400 truncate'}>
+                  {selectedEmployee
+                    ? `${selectedEmployee.employeeId} - ${selectedEmployee.employeeName} (${selectedEmployee.designation} @ ${selectedEmployee.farm})`
+                    : 'Select Employee by ID or Name...'}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                    employeeDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {employeeDropdownOpen && (
+                <div className="absolute z-30 left-0 right-0 mt-1.5 bg-white border border-slate-300 rounded-xl shadow-lg overflow-hidden">
+                  <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+                    <div className="relative flex items-center">
+                      <input
+                        ref={employeeSearchInputRef}
+                        type="text"
+                        value={employeeSearchQuery}
+                        onChange={(e) => setEmployeeSearchQuery(e.target.value)}
+                        placeholder="Type Employee Name or ID..."
+                        aria-label="Filter employees by name or ID"
+                        autoComplete="off"
+                        className="w-full pl-3 pr-8 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      />
+                      {employeeSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmployeeSearchQuery('');
+                            employeeSearchInputRef.current?.focus();
+                          }}
+                          title="Clear search"
+                          className="absolute right-2 text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div role="listbox" className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                    {filteredEmployees.length === 0 ? (
+                      <div className="px-3.5 py-6 text-center text-xs text-slate-500 font-medium">
+                        No employees found
+                      </div>
+                    ) : (
+                      filteredEmployees.map((emp) => {
+                        const isSelected = emp.employeeId === selectedEmpId;
+                        return (
+                          <button
+                            key={emp.employeeId}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => handleSelectEmployeeForTransfer(emp.employeeId)}
+                            className={`w-full px-3.5 py-2.5 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
+                              isSelected
+                                ? 'bg-blue-50 text-blue-900 font-semibold'
+                                : 'text-slate-800 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono font-bold text-blue-700">{emp.employeeId}</span>
+                              <span className="mx-1.5 text-slate-300">—</span>
+                              <span className="font-semibold text-slate-900">{emp.employeeName}</span>
+                            </div>
+                            <span className="text-[11px] text-slate-500 shrink-0">
+                              {emp.designation} @ {emp.farm}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+
               <p className="text-[10px] text-slate-400 mt-1">Only active employees within your assigned farm scope are eligible for transfer.</p>
             </div>
 
-            {/* 2. Destination Farm */}
+            {/* 2. Destination Farm (All existing farms dynamically loaded from Firestore Farms collection) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Destination Farm <span className="text-rose-500">*</span>
@@ -380,13 +586,11 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-medium"
               >
                 <option value="">Select Destination GP Farm...</option>
-                {farms
-                  .filter((f) => !selectedEmployee || f.farmId.toLowerCase() !== (selectedEmployee.farm || '').trim().toLowerCase())
-                  .map((f) => (
-                    <option key={f.farmId} value={f.farmId}>
-                      {f.farmName} ({f.farmId}) — {f.farmLocation}
-                    </option>
-                  ))}
+                {destinationFarms.map((f) => (
+                  <option key={f.farmId} value={f.farmId}>
+                    {f.farmName} ({f.farmId}){f.farmLocation ? ` — ${f.farmLocation}` : ''}
+                  </option>
+                ))}
               </select>
               <p className="text-[10px] text-slate-400 mt-1">Select target Grand Parent farm location.</p>
             </div>
@@ -412,36 +616,62 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <p className="text-[10px] text-slate-400 mt-1">Defaults to current designation if left unchanged.</p>
             </div>
 
-            {/* 4. Transfer Date */}
+            {/* 4. Transfer Date (Calendar Picker + Manual DD/MM/YYYY Entry) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Transfer Date <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="date"
+              <DateInput
+                name="transferDate"
                 required
+                preserveInvalidInput
+                resetSignal={dateResetKey}
                 value={transferDate}
                 onChange={(e) => setTransferDate(e.target.value)}
+                onValidityChange={setTransferDateValidity}
                 disabled={!canTransfer || !selectedEmpId || isProcessing}
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-mono"
+                className={`px-3.5 py-2.5 bg-white border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 disabled:bg-slate-100 disabled:cursor-not-allowed font-mono ${
+                  !transferDateValidity.isEmpty && !transferDateValidity.isValid
+                    ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-slate-300 focus:ring-blue-500/20 focus:border-blue-500'
+                }`}
               />
-              <p className="text-[10px] text-slate-400 mt-1">Official effective date on which employee's farm transfer becomes effective.</p>
+              {!transferDateValidity.isEmpty && !transferDateValidity.isValid ? (
+                <p className="text-[11px] text-rose-600 font-medium mt-1">{transferDateValidity.error}</p>
+              ) : (
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Enter manually (DD/MM/YYYY) or use calendar picker. Official date on which transfer becomes effective.
+                </p>
+              )}
             </div>
 
-            {/* 5. On-site Attendance Date */}
+            {/* 5. On-site Attendance Date (Calendar Picker + Manual DD/MM/YYYY Entry) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 On-site Attendance Date <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="date"
+              <DateInput
+                name="onSiteAttendanceDate"
                 required
+                preserveInvalidInput
+                resetSignal={dateResetKey}
                 value={onSiteAttendanceDate}
                 onChange={(e) => setOnSiteAttendanceDate(e.target.value)}
+                onValidityChange={setOnsiteDateValidity}
                 disabled={!canTransfer || !selectedEmpId || isProcessing}
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed font-mono"
+                className={`px-3.5 py-2.5 bg-white border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 disabled:bg-slate-100 disabled:cursor-not-allowed font-mono ${
+                  !onsiteDateValidity.isEmpty && !onsiteDateValidity.isValid
+                    ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-slate-300 focus:ring-blue-500/20 focus:border-blue-500'
+                }`}
               />
-              <p className="text-[10px] text-slate-400 mt-1">Effective date from which attendance is considered effective at destination farm (Default: Empty).</p>
+              {!onsiteDateValidity.isEmpty && !onsiteDateValidity.isValid ? (
+                <p className="text-[11px] text-rose-600 font-medium mt-1">{onsiteDateValidity.error}</p>
+              ) : (
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Enter manually (DD/MM/YYYY) or use calendar picker. Effective attendance start date at destination farm.
+                </p>
+              )}
             </div>
 
             {/* 6. Transfer Remarks / Order Reference */}
@@ -464,9 +694,9 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <button
                 type="button"
                 onClick={handleExecuteTransfer}
-                disabled={!canTransfer || !selectedEmpId || !newFarmId || !transferDate || !onSiteAttendanceDate || isProcessing}
+                disabled={!isSubmitReady}
                 className={`px-6 py-2.5 rounded-xl font-semibold text-xs shadow-sm transition flex items-center justify-center gap-2 ${
-                  canTransfer && selectedEmpId && newFarmId && transferDate && onSiteAttendanceDate && !isProcessing
+                  isSubmitReady
                     ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
                     : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                 }`}
@@ -521,8 +751,12 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                   <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-1">
                     <span className="text-[10px] font-bold text-blue-800 uppercase tracking-wider block">Transfer Destination</span>
                     <p className="font-bold text-slate-900">{getFarmName(newFarmId)}</p>
-                    <p className="text-[11px] text-slate-700">Transfer Date: <strong className="font-mono">{transferDate}</strong></p>
-                    <p className="text-[11px] text-blue-900">On-site Attendance: <strong className="font-mono">{onSiteAttendanceDate || 'Not Selected'}</strong></p>
+                    <p className="text-[11px] text-slate-700">
+                      Transfer Date: <strong className="font-mono">{transferDate ? formatDate(transferDate) : 'Invalid / Pending'}</strong>
+                    </p>
+                    <p className="text-[11px] text-blue-900">
+                      On-site Attendance: <strong className="font-mono">{onSiteAttendanceDate ? formatDate(onSiteAttendanceDate) : 'Not Selected'}</strong>
+                    </p>
                   </div>
                 )}
               </div>
@@ -585,19 +819,29 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                 <tr>
                   <td colSpan={9} className="px-4 py-12 text-center text-slate-400 space-y-2">
                     <History className="w-8 h-8 mx-auto text-slate-300" />
-                    <p className="text-xs font-medium">No transfer history available for this employee.</p>
+                    <p className="text-xs font-medium text-slate-600">No transfer history records available for this employee.</p>
+                    {selectedEmployee && (
+                      <p className="text-[11px] text-slate-500">
+                        Employee has remained at <span className="font-semibold text-slate-700">{getFarmName(selectedEmployee.farm)}</span> since Joining Date ({formatDate(selectedEmployee.joiningDate)}). Time Spent at Farm: <span className="font-bold text-blue-700">{calculateTimeInCurrentFarm(selectedEmployee, allTransfers)}</span>.
+                      </p>
+                    )}
                   </td>
                 </tr>
               ) : (
                 selectedEmpTransfers.map((t) => {
                   const spentResult = calculateTimeSpentAtFarm(t, allTransfers, selectedEmployee);
+                  const isInitial = !t.previousFarmId || t.transferRemarks?.includes('Initial Farm Assignment');
                   return (
                     <tr key={t.transferId} className="hover:bg-slate-50/80 transition">
                       <td className="px-4 py-3 font-mono font-bold text-amber-600">{t.transferId}</td>
-                      <td className="px-4 py-3 font-medium text-slate-600">{getFarmName(t.previousFarmId)}</td>
+                      <td className="px-4 py-3 font-medium text-slate-600">
+                        {isInitial ? 'Initial Assignment' : getFarmName(t.previousFarmId)}
+                      </td>
                       <td className="px-4 py-3 font-bold text-emerald-700">{getFarmName(t.newFarmId)}</td>
                       <td className="px-4 py-3 font-mono text-slate-700">{formatDate(t.transferDate)}</td>
-                      <td className="px-4 py-3 font-mono font-semibold text-blue-900">{formatDate(t.onSiteAttendanceDate || t.transferDate)}</td>
+                      <td className="px-4 py-3 font-mono font-semibold text-blue-900">
+                        {t.onSiteAttendanceDate ? formatDate(t.onSiteAttendanceDate) : '—'}
+                      </td>
                       <td className="px-4 py-3 font-semibold text-blue-700 font-mono">{spentResult.durationText}</td>
                       <td className="px-4 py-3 text-slate-600">{t.transferredBy}</td>
                       <td className="px-4 py-3 text-slate-500 italic max-w-xs truncate" title={t.transferRemarks}>
@@ -613,10 +857,15 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         </div>
 
         <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500 flex items-center justify-between">
-          <span>{selectedEmployee ? `Showing ${selectedEmpTransfers.length} transfer record(s) for ${selectedEmployee.employeeName}` : 'Select an employee to view transfer history'}</span>
+          <span>
+            {selectedEmployee
+              ? `Showing ${selectedEmpTransfers.length} transfer record(s) for ${selectedEmployee.employeeName}`
+              : 'Select an employee to view transfer history'}
+          </span>
           <span>K&N's GP Poultry Farm Audit Trail</span>
         </div>
       </div>
     </div>
   );
 };
+

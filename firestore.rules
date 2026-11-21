@@ -145,9 +145,8 @@ service cloud.firestore {
         (ids.size() > 7 && ids[7] is string && ids[7].lower() == fLower);
     }
 
-    function uAssignedFarmOnly(u, farmId) {
-      return uIsActive(u) &&
-        farmId is string &&
+    function uHasFarmMatch(u, farmId) {
+      return farmId is string &&
         farmId != '' &&
         (
           (u.get('assignedFarmId', '') is string &&
@@ -164,8 +163,22 @@ service cloud.firestore {
         );
     }
 
+    function uAssignedFarmOnly(u, farmId) {
+      return uIsActive(u) && uHasFarmMatch(u, farmId);
+    }
+
     function uIsAssignedFarm(u, farmId) {
       return uHasAllFarms(u) || uAssignedFarmOnly(u, farmId);
+    }
+
+    function farmDocExists(farmId) {
+      return farmId is string &&
+        farmId != '' &&
+        (
+          exists(/databases/$(database)/documents/Farms/$(farmId)) ||
+          exists(/databases/$(database)/documents/Farms/$(farmId.upper())) ||
+          exists(/databases/$(database)/documents/Farms/$(farmId.lower()))
+        );
     }
 
     function uOptionalFarmAllowed(u, data) {
@@ -584,26 +597,38 @@ service cloud.firestore {
       );
     }
 
-    function writeEmployeeUpdateUser(u, reqData, resData) {
-      return (
-        empDocFarm(reqData).lower() == empDocFarm(resData).lower() &&
-        uIsAssignedFarm(u, empDocFarm(resData)) &&
+    function writeEmployeeUpdateNonPm(u, p, reqData, resData, srcFarm, dstFarm) {
+      return uHasFarmMatch(u, srcFarm) && (
         (
-          uHasSubModulePerm(u, 'employees', 'directory', 'edit') ||
-          uHasModulePerm(u, 'backup_restore', 'restore') ||
-          (
-            reqData.diff(resData).affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated']) &&
-            uCanWriteLeaveWorkflow(u)
+          dstFarm.lower() == srcFarm.lower() && (
+            rawHasSubModulePerm(p, 'employees', 'directory', 'edit') ||
+            rawHasModulePerm(p, 'backup_restore', 'restore') ||
+            (
+              reqData.diff(resData).affectedKeys().hasOnly(['dutyStatus', 'employeeStatus', 'lastUpdated']) &&
+              pCanWriteLeaveWorkflow(p)
+            )
+          )
+        ) ||
+        (
+          dstFarm.lower() != srcFarm.lower() && (
+            (
+              uHasFarmMatch(u, dstFarm) &&
+              rawHasModulePerm(p, 'backup_restore', 'restore')
+            ) ||
+            (
+              rawHasSubModulePerm(p, 'employees', 'farm_transfer', 'transfer') &&
+              (uHasFarmMatch(u, dstFarm) || farmDocExists(dstFarm)) &&
+              reqData.diff(resData).affectedKeys().hasOnly(['farm', 'designation', 'transferDate', 'lastTransferDate', 'onSiteAttendanceDate', 'lastUpdated'])
+            )
           )
         )
-      ) || (
-        empDocFarm(reqData).lower() != empDocFarm(resData).lower() &&
-        uIsAssignedFarm(u, empDocFarm(resData)) &&
-        uIsAssignedFarm(u, empDocFarm(reqData)) &&
-        (
-          uHasSubModulePerm(u, 'employees', 'farm_transfer', 'transfer') ||
-          uHasModulePerm(u, 'backup_restore', 'restore')
-        )
+      );
+    }
+
+    function writeEmployeeUpdateUser(u, reqData, resData) {
+      return uIsPm(u) || (
+        uIsActive(u) && 'permissions' in u && u.permissions is map &&
+        writeEmployeeUpdateNonPm(u, u.permissions, reqData, resData, empDocFarm(resData), empDocFarm(reqData))
       );
     }
 
@@ -848,26 +873,56 @@ service cloud.firestore {
     }
 
     function writeFarmTransferCreateUser(u, reqData) {
-      return uIsAssignedFarm(u, reqData.get('newFarmId', '')) && (
-        uIsPm(u) || (
-          uIsActive(u) && 'permissions' in u && u.permissions is map && (
-            (
-              uIsAssignedFarm(u, reqData.get('previousFarmId', '')) && (
-                rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') ||
+      return uIsPm(u) || (
+        uIsActive(u) && 'permissions' in u && u.permissions is map && (
+          (
+            reqData.get('previousFarmId', '') != '' &&
+            uHasFarmMatch(u, reqData.get('previousFarmId', '')) && (
+              (
+                rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') &&
+                (
+                  uHasFarmMatch(u, reqData.get('newFarmId', '')) ||
+                  farmDocExists(reqData.get('newFarmId', ''))
+                )
+              ) ||
+              (
+                uHasFarmMatch(u, reqData.get('newFarmId', '')) &&
                 rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
               )
-            ) ||
-            (
-              reqData.get('previousFarmId', '') == '' && (
-                rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'import') ||
-                rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'add') ||
-                rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') ||
-                rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
-              )
+            )
+          ) ||
+          (
+            reqData.get('previousFarmId', '') == '' &&
+            uHasFarmMatch(u, reqData.get('newFarmId', '')) && (
+              rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'import') ||
+              rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'add') ||
+              rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'edit') ||
+              rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') ||
+              rawHasModulePerm(u.permissions, 'backup_restore', 'restore')
             )
           )
         )
       );
+    }
+
+    function writeFarmTransferUpdateGate(resData, reqData) {
+      return isAuthenticated() && (
+        isBootstrapPmEmail() || (
+          exists(userDocPath()) &&
+          writeFarmTransferUpdateUser(getUserData(), resData, reqData)
+        )
+      );
+    }
+
+    function writeFarmTransferUpdateUser(u, resData, reqData) {
+      return uIsPm(u) ||
+        uHasModulePerm(u, 'backup_restore', 'restore') ||
+        (
+          uIsActive(u) &&
+          uHasSubModulePerm(u, 'employees', 'directory', 'edit') &&
+          uIsAssignedFarm(u, resData.get('newFarmId', '')) &&
+          reqData.diff(resData).affectedKeys().hasOnly(['onSiteAttendanceDate'])
+        );
     }
 
     function writeLeavesTxnUpdateGate(resData, reqData) {
@@ -881,16 +936,8 @@ service cloud.firestore {
 
     function writeLeavesTxnUpdateUser(u, resData, reqData) {
       return uExistingEmpRefFarmAllowed(u, resData) &&
-        uOptionalFarmAllowed(u, reqData) && (
-          uCanWriteLeaveWorkflow(u) ||
-          (
-            reqData.get('status', '') == 'Cancelled' &&
-            reqData.diff(resData).affectedKeys().hasOnly(['status', 'sanctioned', 'lastUpdated', 'remarks']) && (
-              uHasSubModulePerm(u, 'leaves', 'active_leaves', 'delete') ||
-              uHasSubModulePerm(u, 'leaves', 'leave_transactions', 'delete')
-            )
-          )
-        );
+        uOptionalFarmAllowed(u, reqData) &&
+        uCanWriteLeaveWorkflow(u);
     }
 
     function writeQuotaAdjustmentsCreateGate(reqData) {
@@ -1162,6 +1209,7 @@ service cloud.firestore {
           rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'view') ||
           rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') ||
           rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'view') ||
+          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'edit') ||
           rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete') ||
           rawHasModulePerm(u.permissions, 'backup_restore', 'export')
         )
@@ -1808,14 +1856,9 @@ service cloud.firestore {
     // 6. FarmTransferHistory Collection
     match /FarmTransferHistory/{transferId} {
       allow get: if getFarmTransferGate(resource);
-      allow list: if listFarmTransferGate() || (
-        isActiveUser() && (
-          hasSubModulePerm('employees', 'directory', 'view') ||
-          hasModulePerm('backup_restore', 'export')
-        )
-      );
+      allow list: if listFarmTransferGate();
       allow create: if writeFarmTransferCreateGate(request.resource.data);
-      allow update: if isProductionManager() || hasRestorePerm();
+      allow update: if writeFarmTransferUpdateGate(resource.data, request.resource.data);
       allow delete: if writeFarmTransferDeleteGate();
     }
 
@@ -1825,8 +1868,7 @@ service cloud.firestore {
       allow list: if listLeavesGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
-        isFarmScopedOnly() ||
-        isFarmIdScopedOnly()
+        isFarmAnyScopedOnly()
       );
       allow create: if writeLeavesTxnCreateGate(request.resource.data);
       allow update: if writeLeavesTxnUpdateGate(resource.data, request.resource.data);
@@ -1838,8 +1880,7 @@ service cloud.firestore {
       allow list: if listLeavesGate() && (
         hasAllFarmsAccess() ||
         ('employeeId' in resource.data && resource.data.employeeId is string) ||
-        isFarmScopedOnly() ||
-        isFarmIdScopedOnly()
+        isFarmAnyScopedOnly()
       );
       allow create: if writeLeavesTxnCreateGate(request.resource.data);
       allow update: if writeLeavesTxnUpdateGate(resource.data, request.resource.data);
