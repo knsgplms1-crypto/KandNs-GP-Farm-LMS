@@ -34,7 +34,6 @@ import {
   CheckCircle2,
   Calendar,
   Sparkles,
-  Search,
   RotateCcw,
   Check,
 } from 'lucide-react';
@@ -393,31 +392,31 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
     return (
       <div
         key={ev.eventId}
-        className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs hover:shadow-md transition space-y-4 flex flex-col justify-between"
+        className="bg-[#EAF3FF] border-2 border-[#173B73] rounded-2xl p-5 shadow-2xs hover:shadow-md transition space-y-4 flex flex-col justify-between"
       >
         <div className="space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <Moon className="w-4 h-4 text-purple-600 shrink-0" />
-                <h3 className="font-bold text-slate-900 text-sm">{ev.eventName}</h3>
+                <Moon className="w-4 h-4 text-[#173B73] shrink-0" />
+                <h3 className="font-bold text-[#0F294E] text-sm">{ev.eventName}</h3>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200 font-mono">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-[#173B73] border border-[#173B73]/35 font-mono">
                   {hYearLabel}
                 </span>
-                <span className="text-[10px] font-mono text-slate-500">{ev.holidayKey}</span>
+                <span className="text-[10px] font-mono text-slate-600">{ev.holidayKey}</span>
               </div>
             </div>
 
-            <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-purple-50 text-purple-900 border border-purple-200 shrink-0">
+            <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-white text-[#173B73] border border-[#173B73]/40 shrink-0">
               {days} {days === 1 ? 'Day' : 'Days'} Approved
             </span>
           </div>
 
           {/* Approved Calendar Dates List */}
-          <div className="p-3 bg-purple-50/40 border border-purple-100 rounded-xl space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] font-bold text-purple-900">
+          <div className="p-3 bg-white/85 border border-[#173B73]/25 rounded-xl space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-bold text-[#173B73]">
               <span className="uppercase tracking-wider">Approved Gregorian Calendar Dates</span>
               <span>{datesList.length} Date{datesList.length === 1 ? '' : 's'}</span>
             </div>
@@ -426,9 +425,9 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
               {datesList.map((dStr, idx) => (
                 <span
                   key={idx}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-purple-200 text-purple-900 text-xs font-mono font-bold shadow-2xs"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EAF3FF] border border-[#173B73]/35 text-[#173B73] text-xs font-mono font-bold shadow-2xs"
                 >
-                  <Calendar className="w-3 h-3 text-purple-500" />
+                  <Calendar className="w-3 h-3 text-[#173B73]" />
                   {formatDateToDDMonYYYY(dStr)}
                 </span>
               ))}
@@ -437,7 +436,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
         </div>
 
         {/* Card Footer & Actions */}
-        <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+        <div className="pt-3 border-t border-[#173B73]/20 flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
@@ -463,7 +462,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
             <button
               type="button"
               onClick={() => handleOpenEdit(ev, hYearLabel)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#173B73] hover:bg-[#1E4E96] active:bg-[#122E5B] text-[#FFFFFF] border border-[#0F2952] hover:border-[#173B73] focus:outline-none focus:ring-2 focus:ring-[#173B73]/35 rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
             >
               <Edit2 className="w-3.5 h-3.5" />
               <span>Edit Configuration</span>
@@ -480,7 +479,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Moon className="w-5 h-5 text-purple-600" />
+            <Moon className="w-5 h-5 text-[#173B73]" />
             Islamic Holiday Events Module
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -525,48 +524,47 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
       {/* Search Bar */}
       <div className="p-4 bg-white border border-slate-200 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
         <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search Islamic holiday events..."
-            className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
+            className="w-full pl-3 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#173B73]/20 focus:border-[#173B73] transition"
           />
         </div>
-        <div className="text-xs text-purple-700 font-bold bg-purple-50 px-3 py-1.5 rounded-xl border border-purple-200">
+        <div className="text-xs text-[#173B73] font-bold bg-[#EAF3FF] px-3 py-1.5 rounded-xl border border-[#173B73]/40">
           Current Hijri Year: {curHijriYear}
         </div>
       </div>
 
       {loading ? (
         <div className="p-12 text-center bg-white border border-slate-200 rounded-2xl">
-          <RefreshCw className="w-6 h-6 text-purple-600 animate-spin mx-auto mb-2" />
+          <RefreshCw className="w-6 h-6 text-[#173B73] animate-spin mx-auto mb-2" />
           <p className="text-xs text-slate-500">Loading Islamic Holiday Events...</p>
         </div>
       ) : (
         <div className="space-y-8">
           {/* SECTION A — Previous Hijri Year */}
-          <div className="space-y-4 p-5 rounded-2xl bg-amber-50/30 border border-amber-200">
-            <div className="flex items-center justify-between border-b border-amber-200 pb-3">
+          <div className="space-y-4 p-5 rounded-2xl bg-white border-2 border-[#000000]">
+            <div className="flex items-center justify-between border-b border-[#173B73]/20 pb-3">
               <div className="flex items-center gap-2">
-                <RotateCcw className="w-5 h-5 text-amber-700" />
+                <RotateCcw className="w-5 h-5 text-[#173B73]" />
                 <div>
-                  <h2 className="text-sm font-bold text-amber-950 uppercase tracking-wider">
+                  <h2 className="text-sm font-bold text-[#0F294E] uppercase tracking-wider">
                     Section A — Previous Hijri Year ({prevHijriYear})
                   </h2>
-                  <p className="text-[11px] text-amber-800/80">
+                  <p className="text-[11px] text-slate-600">
                     Historical event records and approved durations for {prevHijriYear}.
                   </p>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+              <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-[#EAF3FF] text-[#173B73] border border-[#173B73]/40">
                 {prevYearCards.length} Event Cards
               </span>
             </div>
 
             {prevYearCards.length === 0 ? (
-              <div className="p-8 text-center bg-white/80 border border-dashed border-amber-200 rounded-xl text-xs text-amber-800">
+              <div className="p-8 text-center bg-[#EAF3FF]/40 border border-dashed border-[#173B73]/40 rounded-xl text-xs text-[#173B73]">
                 No Islamic holiday cards found for previous Hijri year ({prevHijriYear}).
               </div>
             ) : (
@@ -577,26 +575,26 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
           </div>
 
           {/* SECTION B — Current Hijri Year */}
-          <div className="space-y-4 p-5 rounded-2xl bg-purple-50/30 border border-purple-200">
-            <div className="flex items-center justify-between border-b border-purple-200 pb-3">
+          <div className="space-y-4 p-5 rounded-2xl bg-white border-2 border-[#000000]">
+            <div className="flex items-center justify-between border-b border-[#173B73]/20 pb-3">
               <div className="flex items-center gap-2">
-                <Moon className="w-5 h-5 text-purple-700" />
+                <Moon className="w-5 h-5 text-[#173B73]" />
                 <div>
-                  <h2 className="text-sm font-bold text-purple-950 uppercase tracking-wider">
+                  <h2 className="text-sm font-bold text-[#0F294E] uppercase tracking-wider">
                     Section B — Current Hijri Year ({curHijriYear})
                   </h2>
-                  <p className="text-[11px] text-purple-800/80">
+                  <p className="text-[11px] text-slate-600">
                     Active event configurations and approved durations for {curHijriYear}.
                   </p>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-purple-100 text-purple-900 border border-purple-300">
+              <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-[#EAF3FF] text-[#173B73] border border-[#173B73]/40">
                 {curYearCards.length} Event Cards
               </span>
             </div>
 
             {curYearCards.length === 0 ? (
-              <div className="p-8 text-center bg-white/80 border border-dashed border-purple-200 rounded-xl text-xs text-purple-800">
+              <div className="p-8 text-center bg-[#EAF3FF]/40 border border-dashed border-[#173B73]/40 rounded-xl text-xs text-[#173B73]">
                 No Islamic holiday cards found for current Hijri year ({curHijriYear}).
               </div>
             ) : (
@@ -614,7 +612,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
           <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-slate-200 space-y-4 my-8">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Moon className="w-5 h-5 text-purple-600" />
+                <Moon className="w-5 h-5 text-[#173B73]" />
                 <span>Configure {formData.eventName} ({formData.hijriYear})</span>
               </h2>
               <button
@@ -641,7 +639,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                     type="text"
                     disabled
                     value={formData.hijriYear}
-                    className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-mono font-bold text-purple-900"
+                    className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-mono font-bold text-[#173B73]"
                   />
                 </div>
 
@@ -665,7 +663,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                     type="text"
                     value={formData.eventName}
                     onChange={(e) => setFormData({ ...formData, eventName: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 font-bold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#173B73]/20 focus:border-[#173B73] font-bold"
                     required
                   />
                 </div>
@@ -680,7 +678,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                     max={30}
                     value={formData.approvedDays}
                     onChange={(e) => handleApprovedDaysChange(parseInt(e.target.value, 10) || 1)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono font-extrabold text-purple-800 focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono font-extrabold text-[#173B73] focus:ring-2 focus:ring-[#173B73]/20 focus:border-[#173B73]"
                     required
                   />
                   <p className="text-[10px] text-slate-400 mt-0.5">Approved day count according to company policy.</p>
@@ -700,11 +698,11 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
               </div>
 
               {/* Dynamic Individual Date Fields Section */}
-              <div className="p-4 bg-purple-50/50 border border-purple-200/80 rounded-2xl space-y-3">
-                <div className="flex items-center justify-between pb-2 border-b border-purple-200/60">
+              <div className="p-4 bg-[#EAF3FF] border border-[#173B73]/40 rounded-2xl space-y-3">
+                <div className="flex items-center justify-between pb-2 border-b border-[#173B73]/20">
                   <div className="flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-purple-600" />
-                    <span className="text-xs font-bold text-slate-900">
+                    <Calendar className="w-4 h-4 text-[#173B73]" />
+                    <span className="text-xs font-bold text-[#0F294E]">
                       Approved Calendar Dates ({formData.approvedDays} {formData.approvedDays === 1 ? 'Day' : 'Days'})
                     </span>
                   </div>
@@ -712,7 +710,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleRecalculateSuggestions}
-                    className="inline-flex items-center gap-1 text-[11px] text-purple-700 hover:text-purple-900 font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-[#173B73] hover:text-[#1E4E96] font-semibold cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Auto-Suggest Dates</span>
@@ -725,8 +723,8 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-60 overflow-y-auto pr-1">
                   {Array.from({ length: formData.approvedDays }, (_, idx) => (
-                    <div key={idx} className="p-2.5 bg-white border border-purple-200/70 rounded-xl space-y-1 shadow-2xs">
-                      <label className="block text-[11px] font-bold text-purple-900">
+                    <div key={idx} className="p-2.5 bg-white border border-[#173B73]/30 rounded-xl space-y-1 shadow-2xs">
+                      <label className="block text-[11px] font-bold text-[#173B73]">
                         Day {idx + 1} Date <span className="text-rose-500">*</span>
                       </label>
                       <input
@@ -737,7 +735,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                           updated[idx] = e.target.value;
                           setFormData({ ...formData, gregorianDates: updated });
                         }}
-                        className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono font-medium focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
+                        className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono font-medium focus:ring-2 focus:ring-[#173B73]/20 focus:border-[#173B73]"
                         required
                       />
                     </div>
@@ -756,7 +754,7 @@ export const IslamicHolidayEventsSubmodule: React.FC = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold shadow-xs disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-2 bg-[#173B73] hover:bg-[#1E4E96] active:bg-[#122E5B] text-[#FFFFFF] border border-[#0F2952] hover:border-[#173B73] focus:outline-none focus:ring-2 focus:ring-[#173B73]/35 rounded-xl text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {saving ? 'Saving...' : 'Save Configuration'}
                 </button>

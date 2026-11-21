@@ -395,7 +395,7 @@ export const SettingsModule: React.FC = () => {
 
       {/* TAB 0: CHANGE PASSWORD */}
       {activeTab === 'changePassword' && canChangePassword && (
-        <div className="max-w-xl bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm">
+        <div className="max-w-xl bg-white border border-black rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm">
           <div className="flex items-center gap-3 pb-4 border-b border-slate-200">
             <div className="p-2.5 bg-blue-100 text-blue-700 rounded-xl">
               <ShieldCheck className="w-5 h-5" />
@@ -431,14 +431,13 @@ export const SettingsModule: React.FC = () => {
                 Current Password <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
                 <input
                   type={showCurrentPass ? 'text' : 'password'}
                   required
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   placeholder="Enter current password"
-                  className="w-full pl-9 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="w-full pl-3.5 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
                 <button
                   type="button"
@@ -455,7 +454,6 @@ export const SettingsModule: React.FC = () => {
                 New Password <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
-                <KeyRound className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
                 <input
                   type={showNewPass ? 'text' : 'password'}
                   required
@@ -463,7 +461,7 @@ export const SettingsModule: React.FC = () => {
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="At least 6 characters"
-                  className="w-full pl-9 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="w-full pl-3.5 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
                 <button
                   type="button"
@@ -480,7 +478,6 @@ export const SettingsModule: React.FC = () => {
                 Confirm New Password <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
-                <KeyRound className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
                 <input
                   type={showConfirmPass ? 'text' : 'password'}
                   required
@@ -488,7 +485,7 @@ export const SettingsModule: React.FC = () => {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter new password"
-                  className="w-full pl-9 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="w-full pl-3.5 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
                 <button
                   type="button"
@@ -516,7 +513,7 @@ export const SettingsModule: React.FC = () => {
 
       {/* TAB 0.5: CHANGE LOGIN ID */}
       {activeTab === 'changeLoginId' && canChangeLoginId && (
-        <div className="max-w-xl bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm">
+        <div className="max-w-xl bg-white border border-black rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm">
           <div className="flex items-center gap-3 pb-4 border-b border-slate-200">
             <div className="p-2.5 bg-blue-100 text-blue-700 rounded-xl">
               <ShieldCheck className="w-5 h-5" />
@@ -552,14 +549,13 @@ export const SettingsModule: React.FC = () => {
                 Current Login ID <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
                 <input
                   type="text"
                   required
                   value={currentLoginId}
                   onChange={(e) => setCurrentLoginId(e.target.value)}
                   placeholder="e.g. productionmanager"
-                  className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="w-full pl-3.5 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
               </div>
             </div>
@@ -569,14 +565,13 @@ export const SettingsModule: React.FC = () => {
                 New Login ID <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
-                <Shield className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
                 <input
                   type="text"
                   required
                   value={newLoginId}
                   onChange={(e) => setNewLoginId(e.target.value)}
                   placeholder="Letters, numbers, underscores"
-                  className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="w-full pl-3.5 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
               </div>
             </div>
@@ -586,14 +581,13 @@ export const SettingsModule: React.FC = () => {
                 Confirm New Login ID <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
-                <ShieldCheck className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
                 <input
                   type="text"
                   required
                   value={confirmNewLoginId}
                   onChange={(e) => setConfirmNewLoginId(e.target.value)}
                   placeholder="Re-enter new Login ID"
-                  className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="w-full pl-3.5 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
               </div>
             </div>
@@ -603,14 +597,13 @@ export const SettingsModule: React.FC = () => {
                 Current Password <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
-                <KeyRound className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
                 <input
                   type={showLoginIdPassword ? 'text' : 'password'}
                   required
                   value={loginIdPassword}
                   onChange={(e) => setLoginIdPassword(e.target.value)}
                   placeholder="Verify your identity with current password"
-                  className="w-full pl-9 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="w-full pl-3.5 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
                 <button
                   type="button"
