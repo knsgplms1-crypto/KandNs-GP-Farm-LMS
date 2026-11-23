@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   doc,
   WriteBatch,
@@ -42,6 +42,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ChevronDown,
 } from 'lucide-react';
 
 interface EmployeeQuotaSetupTabProps {
@@ -124,6 +125,28 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const [farmFilter, setFarmFilter] = useState<string>(defaultFarmFilter);
   const [setupStatusFilter, setSetupStatusFilter] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState<number>(1);
+
+  // Financial Year custom dropdown state & outside click listener
+  const [fyDropdownOpen, setFyDropdownOpen] = useState<boolean>(false);
+  const fyDropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (fyDropdownRef.current && !fyDropdownRef.current.contains(event.target as Node)) {
+        setFyDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, []);
+
+  const currentSelectedFY = useMemo(() => {
+    return financialYears.find((f) => f.id === wizardFYId) || null;
+  }, [financialYears, wizardFYId]);
+  const selectedFYDisplayName = currentSelectedFY ? (currentSelectedFY.yearName || currentSelectedFY.id) : wizardFYId;
+  const isSelectedFYCurrent = currentSelectedFY?.status === 'Current';
 
   useEffect(() => {
     setFarmFilter(defaultFarmFilter);
@@ -962,25 +985,92 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
               </select>
             </div>
 
-            {/* Filter 3: Select Financial Year (Compact Width) */}
-            <div className="col-span-2 md:col-span-3 min-w-0">
+            {/* Filter 3: Select Financial Year (Compact Width with Clean Badge Display) */}
+            <div className="col-span-2 md:col-span-3 min-w-0 relative" ref={fyDropdownRef}>
               <label className="block text-xs font-bold text-slate-700 mb-1 truncate">
                 Select Financial Year <span className="text-rose-500">*</span>
               </label>
+
+              {/* Accessible Hidden Native Select for Semantic / Form Compatibility */}
               <select
+                aria-hidden="true"
+                tabIndex={-1}
                 value={wizardFYId}
                 onChange={(e) => {
                   setWizardFYId(e.target.value);
                   onSelectFY(e.target.value);
                 }}
-                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
+                className="sr-only"
               >
                 {financialYears.map((fy) => (
                   <option key={fy.id} value={fy.id}>
-                    {fy.yearName} ({fy.id}) • {fy.startDate} to {fy.endDate} {fy.status === 'Current' ? '[Current]' : ''}
+                    {fy.yearName || fy.id}
                   </option>
                 ))}
               </select>
+
+              {/* Custom Styled Dropdown Button */}
+              <button
+                type="button"
+                onClick={() => setFyDropdownOpen((prev) => !prev)}
+                aria-haspopup="listbox"
+                aria-expanded={fyDropdownOpen}
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer flex items-center justify-between gap-2 shadow-2xs"
+              >
+                <div className="flex items-center gap-2 min-w-0 truncate">
+                  <span className="truncate">{selectedFYDisplayName}</span>
+                  {isSelectedFYCurrent && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 leading-none shrink-0">
+                      Current
+                    </span>
+                  )}
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-150 ${
+                    fyDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {/* Dropdown Options Menu */}
+              {fyDropdownOpen && (
+                <div
+                  role="listbox"
+                  className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-50 py-1 max-h-60 overflow-y-auto"
+                >
+                  {financialYears.map((fy) => {
+                    const isSelected = fy.id === wizardFYId;
+                    const isCurrent = fy.status === 'Current';
+                    const displayName = fy.yearName || fy.id;
+
+                    return (
+                      <button
+                        key={fy.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setWizardFYId(fy.id);
+                          onSelectFY(fy.id);
+                          setFyDropdownOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-blue-50 text-blue-900 font-bold'
+                            : 'text-slate-800 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="truncate">{displayName}</span>
+                        {isCurrent && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 leading-none shrink-0 ml-auto">
+                            Current
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

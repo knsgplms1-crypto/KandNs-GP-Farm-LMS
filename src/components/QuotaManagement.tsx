@@ -30,7 +30,6 @@ import {
   Designation,
 } from '../types';
 import {
-  LayoutDashboard,
   Users,
   Coins,
   ArrowRight,
@@ -44,7 +43,6 @@ import {
 import { INITIAL_DEFAULT_FINANCIAL_YEARS } from './quota/quotaUtils';
 import { reconcileEmployeeQuotasList } from '../utils/leaveCalculations';
 import { withExponentialBackoff } from '../utils/firestoreUtils';
-import { QuotaDashboardTab } from './quota/QuotaDashboardTab';
 import { EmployeeQuotaSetupTab } from './quota/EmployeeQuotaSetupTab';
 import { CarryForwardTab } from './quota/CarryForwardTab';
 import { FinancialYearTab } from './quota/FinancialYearTab';
@@ -90,10 +88,10 @@ export const QuotaManagement: React.FC = () => {
     canViewFY ||
     canManageFY;
 
-  // EXACT 4 Modules in exact order
+  // Exactly 3 Submodules in exact order: 1. Employee Quota Setup, 2. Carry Forward, 3. Financial Year Management
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'setup' | 'carry_forward' | 'fy'
-  >('dashboard');
+    'setup' | 'carry_forward' | 'fy'
+  >('setup');
 
   // Navigation Filter Context
   const [navTargetFilter, setNavTargetFilter] = useState<any>(null);
@@ -629,20 +627,18 @@ export const QuotaManagement: React.FC = () => {
     const canTabCF = canViewCarryForward || canCarryForward;
     const canTabFY = canViewFY || canManageFY;
 
-    if (activeTab === 'dashboard' && !canViewDashboard) {
+    if (activeTab === 'setup' && !canTabSetup) {
+      if (canTabCF) setActiveTab('carry_forward');
+      else if (canTabFY) setActiveTab('fy');
+    } else if (activeTab === 'carry_forward' && !canTabCF) {
+      if (canTabSetup) setActiveTab('setup');
+      else if (canTabFY) setActiveTab('fy');
+    } else if (activeTab === 'fy' && !canTabFY) {
       if (canTabSetup) setActiveTab('setup');
       else if (canTabCF) setActiveTab('carry_forward');
-      else if (canTabFY) setActiveTab('fy');
-    } else if (activeTab === 'setup' && !canTabSetup) {
-      setActiveTab(canViewDashboard ? 'dashboard' : canTabCF ? 'carry_forward' : 'fy');
-    } else if (activeTab === 'carry_forward' && !canTabCF) {
-      setActiveTab(canViewDashboard ? 'dashboard' : canTabSetup ? 'setup' : 'fy');
-    } else if (activeTab === 'fy' && !canTabFY) {
-      setActiveTab(canViewDashboard ? 'dashboard' : canTabSetup ? 'setup' : 'carry_forward');
     }
   }, [
     activeTab,
-    canViewDashboard,
     canViewSetup,
     canSetupQuota,
     canAdjustQuota,
@@ -651,19 +647,6 @@ export const QuotaManagement: React.FC = () => {
     canViewFY,
     canManageFY,
   ]);
-
-  const currentFY =
-    financialYears.find((f) => f.id === selectedFYId) ||
-    financialYears.find((f) => f.status === 'Current') ||
-    null;
-
-  // Handle Tab Navigation from Dashboard Cards
-  const handleDashboardNavigate = (tab: any, filterState?: any) => {
-    setActiveTab(tab);
-    if (filterState) {
-      setNavTargetFilter(filterState);
-    }
-  };
 
   if (userProfile && !canAccessAnyQuotaTab) {
     return (
@@ -687,7 +670,7 @@ export const QuotaManagement: React.FC = () => {
             Quota Management System
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Year-based Quota Architecture: Dashboard, Employee Quota Setup, Carry Forward, and Financial Year Management.
+            Year-based Quota Architecture: Employee Quota Setup, Carry Forward, and Financial Year Management.
           </p>
         </div>
 
@@ -762,25 +745,8 @@ export const QuotaManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Exactly 4 Main Modules Navigation Tabs in Exact Order */}
+      {/* Exactly 3 Submodules Navigation Tabs in Exact Order */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200">
-        {canViewDashboard && (
-          <button
-            onClick={() => {
-              setActiveTab('dashboard');
-              setNavTargetFilter(null);
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-              activeTab === 'dashboard'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <LayoutDashboard className="w-4 h-4" />
-            <span>1. Dashboard</span>
-          </button>
-        )}
-
         {(canViewSetup || canSetupQuota || canAdjustQuota) && (
           <button
             onClick={() => {
@@ -794,7 +760,7 @@ export const QuotaManagement: React.FC = () => {
             }`}
           >
             <Users className="w-4 h-4" />
-            <span>2. Employee Quota Setup</span>
+            <span>Employee Quota Setup</span>
           </button>
         )}
 
@@ -811,7 +777,7 @@ export const QuotaManagement: React.FC = () => {
             }`}
           >
             <ArrowRight className="w-4 h-4" />
-            <span>3. Carry Forward</span>
+            <span>Carry Forward</span>
           </button>
         )}
 
@@ -828,7 +794,7 @@ export const QuotaManagement: React.FC = () => {
             }`}
           >
             <Calendar className="w-4 h-4" />
-            <span>4. Financial Year Management</span>
+            <span>Financial Year Management</span>
           </button>
         )}
       </div>
@@ -848,20 +814,7 @@ export const QuotaManagement: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* Module 1: Dashboard */}
-          {activeTab === 'dashboard' && canViewDashboard && (
-            <QuotaDashboardTab
-              currentFY={currentFY}
-              allFYs={financialYears}
-              selectedFYId={selectedFYId}
-              onSelectFY={setSelectedFYId}
-              employees={employees}
-              quotaSetups={quotaSetups}
-              carryForwardRecords={carryForwardRecords}
-              onNavigateTab={handleDashboardNavigate}
-              isPM={effectiveAllFarms}
-            />
-          )}
+
 
           {/* Module 2: Employee Quota Setup */}
           {activeTab === 'setup' && (canViewSetup || canSetupQuota || canAdjustQuota) && (
