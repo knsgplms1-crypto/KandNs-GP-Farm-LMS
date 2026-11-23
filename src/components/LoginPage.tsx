@@ -13,7 +13,12 @@ import { doc, setDoc, getDocs, collection, query, where, limit } from 'firebase/
 import { auth, db, firebaseAppConfig } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { getDefaultRolePermissions } from '../utils/permissionUtils';
-import { signInWithLoginIdOrEmail, sendPasswordResetLink, mapAuthErrorMessage } from '../services/authService';
+import {
+  signInWithLoginIdOrEmail,
+  sendPasswordResetLink,
+  mapAuthErrorMessage,
+  checkAuthoritativeUserExistence,
+} from '../services/authService';
 import {
   ShieldAlert,
   LogIn,
@@ -31,6 +36,9 @@ import {
   ArrowLeft,
   Lock,
   RefreshCw,
+  WifiOff,
+  AlertTriangle,
+  Loader2,
 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
@@ -40,9 +48,14 @@ export const LoginPage: React.FC = () => {
     setAuthError,
     refreshAuth,
     bootstrapMasterDataIfMissing,
+    setupDetectionState = 'LOADING',
+    setupDetectionError = null,
+    recheckSetupState,
   } = useAuth();
 
   const [mode, setMode] = useState<'login' | 'firstAdmin'>('login');
+  const [retrying, setRetrying] = useState(false);
+  const [bypassToStandardLogin, setBypassToStandardLogin] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -88,12 +101,40 @@ export const LoginPage: React.FC = () => {
     }
   }, []);
 
-  // Auto-switch to firstAdmin registration mode if initial admin setup is required
+  // Auto-switch to firstAdmin registration mode ONLY when authoritative check confirms zero users exist
   useEffect(() => {
-    if (firstAdminNeeded) {
+    if (setupDetectionState === 'NO_USERS_CONFIRMED' && firstAdminNeeded) {
       setMode('firstAdmin');
+      setBypassToStandardLogin(false);
+    } else if (setupDetectionState === 'USERS_EXIST') {
+      setMode('login');
+      setBypassToStandardLogin(false);
     }
-  }, [firstAdminNeeded]);
+  }, [setupDetectionState, firstAdminNeeded]);
+
+  const handleManualRetry = async () => {
+    setRetrying(true);
+    setFormMessage(null);
+    setAuthError(null);
+    try {
+      if (recheckSetupState) {
+        const res = await recheckSetupState();
+        if (res.state === 'USERS_EXIST') {
+          setMode('login');
+          setBypassToStandardLogin(false);
+        } else if (res.state === 'NO_USERS_CONFIRMED') {
+          setMode('firstAdmin');
+          setBypassToStandardLogin(false);
+        }
+      } else {
+        await refreshAuth();
+      }
+    } catch (e: any) {
+      console.warn('Manual retry notice:', e);
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   // Mask email helper for secure UI feedback (e.g. s***d@knsgp.com)
   const maskEmail = (emailStr: string) => {
@@ -387,17 +428,26 @@ export const LoginPage: React.FC = () => {
 
     setLoading(true);
     try {
-      // Re-verify that NO Production Manager exists in Firestore
-      const usersRef = collection(db, 'Users');
-      const q = query(usersRef, where('role', '==', 'Production Manager'), limit(1));
-      const snapshot = await getDocs(q);
-      if (!snapshot.empty) {
+      // Authoritative recheck: verify ABSENCE OF ANY REGISTERED USERS in Firebase immediately prior to registration
+      const verification = await checkAuthoritativeUserExistence({ skipCache: true, timeoutMs: 6000 });
+      if (verification.state !== 'NO_USERS_CONFIRMED' || verification.hasUsers) {
+        const errorText =
+          verification.state === 'OFFLINE'
+            ? 'Network connection lost. Cannot register Production Manager while offline.'
+            : verification.state === 'ERROR'
+            ? `Security check failed: ${verification.error || 'Could not verify database state.'}`
+            : 'Initial registration is closed because registered users already exist in the system.';
+
         setFormMessage({
           type: 'error',
-          text: 'An authorized Production Manager already exists. First-admin registration is closed.',
+          text: errorText,
         });
         setMode('login');
-        await refreshAuth();
+        if (recheckSetupState) {
+          await recheckSetupState();
+        } else {
+          await refreshAuth();
+        }
         setLoading(false);
         return;
       }
@@ -454,7 +504,11 @@ export const LoginPage: React.FC = () => {
       // Bootstrap initial authoritative master data
       await bootstrapMasterDataIfMissing();
 
-      // Refresh auth state
+      // Refresh auth state and permanently seal initial setup route
+      setMode('login');
+      if (recheckSetupState) {
+        await recheckSetupState();
+      }
       await refreshAuth();
       setFormMessage({
         type: 'success',
@@ -547,8 +601,86 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
 
-            {/* Mode 1: First-Time Production Manager Registration */}
-            {mode === 'firstAdmin' && firstAdminNeeded ? (
+            {/* State 1: LOADING */}
+            {setupDetectionState === 'LOADING' ? (
+              <div className="py-10 flex flex-col items-center justify-center space-y-3 text-slate-600">
+                <Loader2 className="w-8 h-8 text-[#E31B23] animate-spin" />
+                <p className="text-xs uppercase tracking-wider font-semibold text-slate-600">
+                  Checking system initialization...
+                </p>
+                <span className="text-[11px] text-slate-400">Verifying secure Firebase connection</span>
+              </div>
+            ) : setupDetectionState === 'OFFLINE' && !bypassToStandardLogin ? (
+              /* State 2: OFFLINE */
+              <div className="py-6 px-2 flex flex-col items-center text-center space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shadow-xs">
+                  <WifiOff className="w-6 h-6 text-amber-600" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-base font-bold text-slate-900">Network Connection Unavailable</h2>
+                  <p className="text-xs text-slate-600 max-w-xs leading-relaxed">
+                    Unable to connect to Firebase. Initial system setup is locked while offline.
+                  </p>
+                  {setupDetectionError && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 rounded-lg p-2 border border-amber-200/80 max-w-xs">
+                      {setupDetectionError}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleManualRetry}
+                  disabled={retrying}
+                  className="w-full sm:w-auto min-w-[200px] py-2.5 px-5 bg-[#E31B23] hover:bg-[#c4161d] active:bg-[#a81318] text-white font-semibold text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${retrying ? 'animate-spin' : ''}`} />
+                  {retrying ? 'Retrying Connection...' : 'Retry Connection'}
+                </button>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBypassToStandardLogin(true)}
+                    className="text-xs text-slate-500 hover:text-slate-800 transition underline underline-offset-2 cursor-pointer"
+                  >
+                    Continue to Standard Login
+                  </button>
+                </div>
+              </div>
+            ) : setupDetectionState === 'ERROR' && !bypassToStandardLogin ? (
+              /* State 3: TIMEOUT / FIREBASE ERROR */
+              <div className="py-6 px-2 flex flex-col items-center text-center space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shadow-xs">
+                  <AlertTriangle className="w-6 h-6 text-rose-600" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-base font-bold text-slate-900">
+                    {setupDetectionError?.toLowerCase().includes('timeout') ? 'Connection Timeout' : 'Service Connection Error'}
+                  </h2>
+                  <p className="text-xs text-slate-600 max-w-xs leading-relaxed">
+                    {setupDetectionError || 'A temporary Firebase error occurred. Initial setup remains locked for security.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleManualRetry}
+                  disabled={retrying}
+                  className="w-full sm:w-auto min-w-[200px] py-2.5 px-5 bg-[#E31B23] hover:bg-[#c4161d] active:bg-[#a81318] text-white font-semibold text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${retrying ? 'animate-spin' : ''}`} />
+                  {retrying ? 'Retrying Verification...' : 'Retry Verification'}
+                </button>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBypassToStandardLogin(true)}
+                    className="text-xs text-slate-500 hover:text-slate-800 transition underline underline-offset-2 cursor-pointer"
+                  >
+                    Continue to Standard Login
+                  </button>
+                </div>
+              </div>
+            ) : mode === 'firstAdmin' && firstAdminNeeded && setupDetectionState === 'NO_USERS_CONFIRMED' ? (
+              /* State 4: NO USERS CONFIRMED -> Mode 1: First-Time Production Manager Registration */
               <form onSubmit={handleFirstAdminRegister} className="space-y-4">
                 <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl">
                   <p className="text-xs text-blue-800 leading-relaxed font-medium">
@@ -748,8 +880,8 @@ export const LoginPage: React.FC = () => {
                   {loading ? 'Authenticating...' : 'Sign In to Portal'}
                 </button>
 
-                {/* First-Time Setup button ONLY when firstAdminNeeded is true */}
-                {firstAdminNeeded && (
+                {/* First-Time Setup button ONLY when firstAdminNeeded is true AND confirmed zero users exist */}
+                {firstAdminNeeded && setupDetectionState === 'NO_USERS_CONFIRMED' && (
                   <div className="pt-4 border-t border-slate-200 text-center">
                     <button
                       type="button"

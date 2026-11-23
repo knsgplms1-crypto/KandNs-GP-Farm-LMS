@@ -34,7 +34,12 @@ import { resolveCanonicalFarmId, resolveCanonicalFarmList } from '../utils/farmQ
 import { clearDashboardCache } from '../utils/dashboardCache';
 import { parseApiJsonResponse } from '../utils/apiResponse';
 
-import { isSystemInitialized } from '../services/authService';
+import {
+  isSystemInitialized,
+  checkAuthoritativeUserExistence,
+  UserExistenceState,
+  UserExistenceCheckResult,
+} from '../services/authService';
 
 let masterFarmsCache: Farm[] | null = null;
 let masterFarmsPromise: Promise<Farm[]> | null = null;
@@ -88,6 +93,9 @@ interface AuthContextType {
   userProfile: UserProfile | null;
   loading: boolean;
   firstAdminNeeded: boolean;
+  setupDetectionState: UserExistenceState;
+  setupDetectionError: string | null;
+  recheckSetupState: () => Promise<UserExistenceCheckResult>;
   systemSettings: WebsiteSystemSettings | null;
   assignedFarm: Farm | null;
   accessibleFarms: Farm[];
@@ -113,6 +121,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [firstAdminNeeded, setFirstAdminNeeded] = useState<boolean>(false);
+  const [setupDetectionState, setSetupDetectionState] = useState<UserExistenceState>('LOADING');
+  const [setupDetectionError, setSetupDetectionError] = useState<string | null>(null);
   const [systemSettings, setSystemSettings] = useState<WebsiteSystemSettings | null>(null);
   const [assignedFarm, setAssignedFarm] = useState<Farm | null>(null);
   const [accessibleFarms, setAccessibleFarms] = useState<Farm[]>([]);
@@ -185,6 +195,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setSystemSettings(data);
           if (data.isInitialized === true) {
             systemInitResolvedTrueRef.current = true;
+            setSetupDetectionState('USERS_EXIST');
+            setSetupDetectionError(null);
             setFirstAdminNeeded(false);
             return;
           }
@@ -192,15 +204,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setSystemSettings(INITIAL_SYSTEM_SETTINGS);
         }
 
-        const initialized = await isSystemInitialized();
-        const needed = !initialized;
-        if (initialized) {
-          systemInitResolvedTrueRef.current = true;
+        const res = await checkAuthoritativeUserExistence({ skipCache: forceRefresh });
+        setSetupDetectionState(res.state);
+        setSetupDetectionError(res.error || null);
+
+        if (res.state === 'NO_USERS_CONFIRMED') {
+          setFirstAdminNeeded(true);
+        } else {
+          setFirstAdminNeeded(false);
+          if (res.state === 'USERS_EXIST') {
+            systemInitResolvedTrueRef.current = true;
+          }
         }
-        setFirstAdminNeeded(needed);
       } catch (err: any) {
         console.warn('Notice loading system settings and initialization status:', err);
         setSystemSettings((prev) => prev || INITIAL_SYSTEM_SETTINGS);
+        setSetupDetectionState('ERROR');
+        setSetupDetectionError(err?.message || 'Temporary service error');
         setFirstAdminNeeded(false);
       } finally {
         settingsLoadPromiseRef.current = null;
@@ -212,24 +232,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return promise;
   };
 
+  const recheckSetupState = async (): Promise<UserExistenceCheckResult> => {
+    setSetupDetectionState('LOADING');
+    setSetupDetectionError(null);
+    try {
+      const res = await checkAuthoritativeUserExistence({ skipCache: true });
+      setSetupDetectionState(res.state);
+      setSetupDetectionError(res.error || null);
+      if (res.state === 'NO_USERS_CONFIRMED') {
+        setFirstAdminNeeded(true);
+      } else {
+        setFirstAdminNeeded(false);
+        if (res.state === 'USERS_EXIST') {
+          systemInitResolvedTrueRef.current = true;
+        }
+      }
+      return res;
+    } catch (err: any) {
+      const errRes: UserExistenceCheckResult = {
+        state: 'ERROR',
+        hasUsers: false,
+        error: err?.message || 'Failed to verify system status with Firebase.',
+      };
+      setSetupDetectionState('ERROR');
+      setSetupDetectionError(errRes.error || null);
+      setFirstAdminNeeded(false);
+      return errRes;
+    }
+  };
+
   const checkFirstAdminNeeded = async () => {
     if (systemInitResolvedTrueRef.current) {
+      setSetupDetectionState('USERS_EXIST');
+      setSetupDetectionError(null);
       setFirstAdminNeeded(false);
       return false;
     }
-    try {
-      const initialized = await isSystemInitialized();
-      const needed = !initialized;
-      if (initialized) {
-        systemInitResolvedTrueRef.current = true;
-      }
-      setFirstAdminNeeded(needed);
-      return needed;
-    } catch (err: any) {
-      console.warn('Notice checking initial admin setup status:', err);
-      setFirstAdminNeeded(false);
-      return false;
-    }
+    const res = await recheckSetupState();
+    return res.state === 'NO_USERS_CONFIRMED';
   };
 
   const bootstrapMasterDataIfMissing = async () => {
@@ -794,7 +834,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     });
 
+    const handleOnline = () => {
+      console.log('[AUTH] Internet reconnection detected. Rechecking Firebase user existence...');
+      void recheckSetupState();
+    };
+    window.addEventListener('online', handleOnline);
+
     return () => {
+      window.removeEventListener('online', handleOnline);
       clearProfileListener();
       unsubscribe();
     };
@@ -828,6 +875,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       clearProfileListener();
       activeAuthUidRef.current = null;
+      systemInitResolvedTrueRef.current = false;
       const usersSnap = await getDocs(collection(db, 'Users'));
 
       for (const userDoc of usersSnap.docs) {
@@ -836,6 +884,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } catch (delErr) {
           console.warn(`[USER RESET] Failed to delete user profile ${userDoc.id}:`, delErr);
         }
+      }
+
+      try {
+        await setDoc(
+          doc(db, 'WebsiteSystemSettings', 'main'),
+          { isInitialized: false, initializedAt: null },
+          { merge: true }
+        );
+      } catch (settingsResetErr) {
+        console.warn('[USER RESET] Notice resetting system settings:', settingsResetErr);
       }
 
       if (auth.currentUser) {
@@ -855,8 +913,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSelectedFarmIdState('');
       setAuthError(null);
 
-      setFirstAdminNeeded(true);
-      await checkFirstAdminNeeded();
+      await recheckSetupState();
     } catch (err) {
       console.error('[USER RESET] Error during user system reset:', err);
       throw err;
@@ -870,6 +927,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userProfile,
         loading,
         firstAdminNeeded,
+        setupDetectionState,
+        setupDetectionError,
+        recheckSetupState,
         systemSettings,
         assignedFarm,
         accessibleFarms,

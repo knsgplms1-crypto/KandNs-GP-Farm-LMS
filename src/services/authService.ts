@@ -58,43 +58,172 @@ export function mapAuthErrorMessage(error: any): string {
   return error.message || 'Authentication failed. Please verify your details and try again.';
 }
 
+export type UserExistenceState =
+  | 'LOADING'
+  | 'NO_USERS_CONFIRMED'
+  | 'USERS_EXIST'
+  | 'OFFLINE'
+  | 'ERROR'
+  | 'UNKNOWN';
+
+export interface UserExistenceCheckResult {
+  state: UserExistenceState;
+  hasUsers: boolean;
+  error?: string | null;
+  errorCode?: string;
+  isOffline?: boolean;
+  isTimeout?: boolean;
+}
+
+export interface AuthoritativeCheckOptions {
+  timeoutMs?: number;
+  skipCache?: boolean;
+  isOnlineFn?: () => boolean;
+  overrideDb?: any;
+}
+
 /**
- * Checks if the system has been initialized with a Production Manager.
- * Initialization state is permanently recorded in WebsiteSystemSettings/main.
+ * Authoritatively verifies whether registered users exist in Firebase.
+ * GUARANTEE: Returns NO_USERS_CONFIRMED ONLY when Firebase successfully confirms zero users exist.
+ * Network errors, timeouts, offline mode, permission errors, and failed requests NEVER return NO_USERS_CONFIRMED.
  */
-export async function isSystemInitialized(): Promise<boolean> {
-  try {
-    // 1. Check system settings record
-    const settingsDoc = await getDoc(doc(db, 'WebsiteSystemSettings', 'main'));
-    if (settingsDoc.exists() && settingsDoc.data().isInitialized === true) {
-      return true;
+export async function checkAuthoritativeUserExistence(
+  options?: AuthoritativeCheckOptions
+): Promise<UserExistenceCheckResult> {
+  const isOnline = options?.isOnlineFn
+    ? options.isOnlineFn()
+    : (typeof navigator === 'undefined' || navigator.onLine !== false);
+
+  if (!isOnline) {
+    return {
+      state: 'OFFLINE',
+      hasUsers: false,
+      isOffline: true,
+      error: 'Network connection unavailable. Operating in offline mode.',
+      errorCode: 'OFFLINE',
+    };
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 8000;
+  const targetDb = options?.overrideDb || db;
+
+  const performCheck = async (): Promise<UserExistenceCheckResult> => {
+    // 1. Check if system was permanently marked as initialized in WebsiteSystemSettings/main
+    const settingsDoc = await getDoc(doc(targetDb, 'WebsiteSystemSettings', 'main'));
+    if (settingsDoc.exists() && settingsDoc.data()?.isInitialized === true) {
+      return {
+        state: 'USERS_EXIST',
+        hasUsers: true,
+      };
     }
 
-    // 2. Check if any Production Manager profile exists in Users collection
-    const usersRef = collection(db, 'Users');
-    const q = query(usersRef, where('role', '==', 'Production Manager'), limit(1));
-    const snapshot = await getDocs(q);
+    // 2. Query Users collection with limit(1) (conforming to firestore.rules allow list)
+    const usersRef = collection(targetDb, 'Users');
+    const usersSnap = await getDocs(query(usersRef, limit(1)));
 
-    if (!snapshot.empty) {
-      // Mark system as initialized in WebsiteSystemSettings/main permanently if authenticated
+    if (!usersSnap.empty) {
+      // Mark system as initialized in WebsiteSystemSettings/main if authenticated
       if (auth.currentUser) {
         try {
           await setDoc(
-            doc(db, 'WebsiteSystemSettings', 'main'),
+            doc(targetDb, 'WebsiteSystemSettings', 'main'),
             { isInitialized: true, initializedAt: new Date().toISOString() },
             { merge: true }
           );
-        } catch (e) {
-          console.warn('Notice setting initial flag:', e);
+        } catch {
+          // ignore background metadata write error
         }
       }
-      return true;
+      return {
+        state: 'USERS_EXIST',
+        hasUsers: true,
+      };
     }
 
-    return false;
+    // Both Firebase reads succeeded authoritatively and confirmed ZERO users exist
+    return {
+      state: 'NO_USERS_CONFIRMED',
+      hasUsers: false,
+    };
+  };
+
+  let timer: any;
+  const timeoutPromise = new Promise<UserExistenceCheckResult>((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`Firebase request timed out after ${timeoutMs / 1000} seconds.`);
+      (err as any).code = 'deadline-exceeded';
+      reject(err);
+    }, timeoutMs);
+  });
+
+  try {
+    const result = await Promise.race([performCheck(), timeoutPromise]);
+    return result;
+  } catch (err: any) {
+    const errCode = String(err?.code || '').toLowerCase();
+    const errMessage = String(err?.message || err || '').toLowerCase();
+
+    const isOfflineErr =
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      errCode.includes('unavailable') ||
+      errCode.includes('offline') ||
+      errMessage.includes('offline') ||
+      errMessage.includes('unavailable') ||
+      errMessage.includes('network-request-failed') ||
+      errMessage.includes('failed-precondition') ||
+      errMessage.includes('client is offline');
+
+    if (isOfflineErr) {
+      return {
+        state: 'OFFLINE',
+        hasUsers: false,
+        isOffline: true,
+        error: 'Network connection unavailable. Please check your internet connection.',
+        errorCode: errCode || 'OFFLINE',
+      };
+    }
+
+    const isTimeoutErr =
+      errCode.includes('deadline-exceeded') ||
+      errMessage.includes('timeout') ||
+      errMessage.includes('timed out');
+
+    if (isTimeoutErr) {
+      return {
+        state: 'ERROR',
+        hasUsers: false,
+        isTimeout: true,
+        error: 'Firebase request timed out while verifying system status. Please retry.',
+        errorCode: 'TIMEOUT',
+      };
+    }
+
+    return {
+      state: 'ERROR',
+      hasUsers: false,
+      error: err?.message || 'Failed to verify system status with Firebase.',
+      errorCode: errCode || 'FIREBASE_ERROR',
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Checks if the system has been initialized with a Production Manager.
+ * Initialization state is permanently recorded in WebsiteSystemSettings/main.
+ * FAILS CLOSED: Returns true on errors or timeouts to prevent unauthorized setup exposure.
+ */
+export async function isSystemInitialized(): Promise<boolean> {
+  try {
+    const res = await checkAuthoritativeUserExistence();
+    if (res.state === 'NO_USERS_CONFIRMED') {
+      return false;
+    }
+    return true;
   } catch (err) {
     console.warn('Notice checking system initialization:', err);
-    return false;
+    return true; // Fail-closed
   }
 }
 

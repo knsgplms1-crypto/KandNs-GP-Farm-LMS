@@ -10,7 +10,7 @@
     "start": "tsx server.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/islamicHolidayAutomaticTransition.test.ts && tsx tests/monthOffReassignmentAndDeletionPerformance.test.ts && tsx tests/designationMonthlyOffConfiguration.test.ts && tsx tests/leaveOverlapRegression.test.ts && tsx tests/generalUserAuthAndPermissions.test.ts && tsx tests/dashboardReadOptimization.test.ts && tsx tests/apiResponseAndBackendConfig.test.ts && tsx tests/systemUserManagement.test.ts"
+    "test": "tsx tests/islamicHolidayAutomaticTransition.test.ts && tsx tests/monthOffReassignmentAndDeletionPerformance.test.ts && tsx tests/designationMonthlyOffConfiguration.test.ts && tsx tests/leaveOverlapRegression.test.ts && tsx tests/generalUserAuthAndPermissions.test.ts && tsx tests/dashboardReadOptimization.test.ts && tsx tests/apiResponseAndBackendConfig.test.ts && tsx tests/systemUserManagement.test.ts && tsx tests/initialSetupDetectionAndAuthStates.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
