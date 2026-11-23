@@ -28,7 +28,6 @@ import {
   AlertTriangle,
   UserCheck,
   Clock,
-  RotateCcw,
 } from 'lucide-react';
 
 interface DashboardProps {
@@ -163,28 +162,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
     return formatDate(rec.leaveStartDate);
   };
 
-  // Recently Returned Closures (Top 5)
-  const recentClosures = allClosures.slice(0, 5);
-
   return (
     <div className="bg-white min-h-full -m-4 sm:-m-6 md:-m-8 p-4 sm:p-6 md:p-8 space-y-5 font-sans">
-      {/* Dashboard Header - Red background #E52B2B, 3 Left-Aligned Typography Lines */}
-      <div className="bg-[#E52B2B] border border-red-800 p-6 sm:p-7 rounded-2xl shadow-lg text-white space-y-1.5">
-        {/* LINE 1 — MAIN COMPANY TITLE */}
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight drop-shadow-xs">
-          K&N's GP Poultry Farms
-        </h1>
-
-        {/* LINE 2 — SYSTEM TITLE */}
-        <h2 className="text-lg sm:text-xl font-bold text-[#FFD43B] tracking-tight">
-          Leave Management System
-        </h2>
-
-        {/* LINE 3 — DESCRIPTION */}
-        <p className="text-xs sm:text-sm font-medium text-white max-w-3xl leading-relaxed pt-0.5">
-          Real-time oversight across all Grand Parent poultry farms, staff active duty, leaves, and overdue rosters.
-        </p>
-      </div>
 
       {fetchError && (
         <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 flex items-center gap-2 font-medium dashboard-section-shadow">
@@ -349,12 +328,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
         </div>
       </div>
 
-      {/* Overdue Leaves List Table */}
+      {/* Overdue Leaves Details Table */}
       <div className="bg-white border border-[#D1D5DB] rounded-2xl p-6 space-y-4 dashboard-section-shadow">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <CalendarCheck className="w-5 h-5 text-blue-600" />
-            Overdue Leaves List
+            Overdue Leaves Details
           </h2>
           <button
             onClick={() => onNavigate('Leave Management', 'active_leaves')}
@@ -382,12 +361,20 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
               {unclosedOverdueItems.map(({ record: l, overdueDays }) => {
                 const emp = employees.find((e) => e.employeeId === l.employeeId);
                 const empName = l.employeeName || emp?.employeeName || l.employeeId;
+                const empId = l.employeeId || emp?.employeeId || '';
                 const farmName = getFarmDisplayName(l.farmId || emp?.farm);
                 const desig = l.designation || emp?.designation || '—';
 
                 return (
                   <tr key={l.leaveId} className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3 font-bold text-slate-900">{empName}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-slate-900">{empName}</div>
+                      {empId && (
+                        <div className="text-[11px] font-bold text-blue-900 font-mono tracking-wide mt-0.5">
+                          {empId}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 font-medium text-slate-700">{farmName}</td>
                     <td className="px-4 py-3 text-slate-600">{desig}</td>
                     <td className="px-4 py-3 font-mono text-slate-700">{formatDate(l.leaveStartDate)}</td>
@@ -410,83 +397,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-xs text-slate-400 italic">
                     No overdue leave records without closure found.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Recently Return Employees List Table */}
-      <div className="bg-white border border-[#D1D5DB] rounded-2xl p-6 space-y-4 dashboard-section-shadow">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
-            <RotateCcw className="w-5 h-5 text-emerald-600" />
-            Recently Return Employees List
-          </h2>
-          <button
-            onClick={() => onNavigate('Leave Management', 'closure')}
-            className="text-xs text-blue-600 hover:text-blue-700 font-bold cursor-pointer hover:underline"
-          >
-            View Return Closures →
-          </button>
-        </div>
-
-        <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
-          <table className="w-full text-left text-xs border-collapse bg-white">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px] font-bold">
-                <th className="px-4 py-3">Employee Name</th>
-                <th className="px-4 py-3">Farm</th>
-                <th className="px-4 py-3">Designation</th>
-                <th className="px-4 py-3">Return Date</th>
-                <th className="px-4 py-3 text-center">Return Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-medium text-slate-800 bg-white">
-              {recentClosures.map((c) => {
-                const emp = employees.find((e) => e.employeeId === c.employeeId);
-                const rec = leaveRecords.find((r) => r.leaveId === c.leaveId);
-                const empName = (c as any).employeeName || emp?.employeeName || c.employeeId;
-                const farmName = getFarmDisplayName((c as any).farmId || rec?.farmId || emp?.farm);
-                const desig = (c as any).designation || rec?.designation || emp?.designation || '—';
-
-                const displayReturnStatus =
-                  c.returnStatus === 'On Time'
-                    ? 'On Time'
-                    : c.returnStatus === 'Early'
-                    ? 'Early Return'
-                    : 'Late / Overdue';
-
-                return (
-                  <tr key={c.returnId} className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3 font-bold text-slate-900">{empName}</td>
-                    <td className="px-4 py-3 font-medium text-slate-700">{farmName}</td>
-                    <td className="px-4 py-3 text-slate-600">{desig}</td>
-                    <td className="px-4 py-3 font-mono text-slate-800 font-semibold">
-                      {formatDate(c.actualReturnDate)}
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <span
-                        className={`inline-block px-2.5 py-1 rounded-md text-[11px] font-bold border ${
-                          c.returnStatus === 'On Time'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : c.returnStatus === 'Early'
-                            ? 'bg-blue-50 text-blue-700 border-blue-200'
-                            : 'bg-rose-50 text-rose-700 border-rose-200'
-                        }`}
-                      >
-                        {displayReturnStatus}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-              {recentClosures.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-xs text-slate-400 italic">
-                    No return closures logged yet.
                   </td>
                 </tr>
               )}

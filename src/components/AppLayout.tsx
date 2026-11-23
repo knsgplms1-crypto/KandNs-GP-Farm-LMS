@@ -216,6 +216,47 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
     logout,
   } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const mainRef = React.useRef<HTMLElement>(null);
+
+  const scrollToTop = React.useCallback(() => {
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+    if (typeof document !== 'undefined') {
+      if (document.documentElement) {
+        document.documentElement.scrollTop = 0;
+      }
+      if (document.body) {
+        document.body.scrollTop = 0;
+      }
+    }
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  const handleToggleMobileMenu = () => {
+    if (!mobileMenuOpen) {
+      // 1. Automatically scroll the Main Page to the very top
+      scrollToTop();
+      // 2. Open the Hamburger Menu dropdown
+      setMobileMenuOpen(true);
+    } else {
+      setMobileMenuOpen(false);
+    }
+  };
+
+  React.useEffect(() => {
+    if (mobileMenuOpen) {
+      scrollToTop();
+      const frameId = requestAnimationFrame(() => {
+        scrollToTop();
+      });
+      return () => cancelAnimationFrame(frameId);
+    }
+  }, [mobileMenuOpen, scrollToTop]);
 
   const userRole = userProfile?.role || 'General User';
   const assignedIds = getUserAssignedFarmIds(userProfile);
@@ -272,20 +313,22 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
   };
 
   return (
-    <div className="min-h-screen bg-white text-slate-900 flex flex-col md:flex-row font-sans selection:bg-[#E52B2B] selection:text-white">
+    <div className="min-h-screen bg-white text-slate-900 flex flex-col md:flex-row font-sans selection:bg-[#DC2025] selection:text-white">
       {/* Mobile Top Header */}
-      <div className="md:hidden flex items-center justify-between px-4 py-3 bg-[#E52B2B] border-b border-red-800 sticky top-0 z-50 text-white shadow-md">
+      <div className="md:hidden flex items-center justify-between px-4 py-3 bg-[#DC2025] border-b border-red-800 sticky top-0 z-50 text-white shadow-md">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-white text-[#E52B2B] flex items-center justify-center font-black text-xs shadow-xs">
-            K&N
-          </div>
+          <img
+            src="/images/icon03.png"
+            alt="K&N's GP Poultry Farms"
+            className="h-8 sm:h-9 w-auto max-w-[52px] object-contain shrink-0"
+          />
           <div>
-            <h1 className="text-xs font-bold text-white tracking-tight uppercase">K&N's GP Poultry Farms</h1>
+            <h1 className="text-xs font-bold text-white tracking-tight">K&N's GP Poultry Farms</h1>
             <p className="text-[10px] text-[#FFD43B] font-semibold">Leave Management System</p>
           </div>
         </div>
         <button
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          onClick={handleToggleMobileMenu}
           className="p-2 rounded-lg bg-red-800/80 text-white hover:bg-red-900 transition"
         >
           {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -296,7 +339,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
       <aside
         className={`${
           mobileMenuOpen ? 'block' : 'hidden'
-        } md:block w-full md:w-64 bg-[#E52B2B] md:min-h-screen flex flex-col shrink-0 z-40 shadow-[6px_0_20px_rgba(0,0,0,0.25)] border-r border-[#8B0000]/30`}
+        } md:block w-full md:w-64 bg-[#DC2025] md:min-h-screen flex flex-col shrink-0 z-40 shadow-[6px_0_20px_rgba(0,0,0,0.25)] border-r border-[#8B0000]/30`}
       >
         <div className="p-3 space-y-3">
           {/* USER PROFILE SECTION - Very Top of Left Sidebar */}
@@ -408,7 +451,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
+      <main ref={mainRef} className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto">
         <div className="p-4 sm:p-6 md:p-8 flex-1">{children}</div>
       </main>
     </div>
