@@ -88,10 +88,38 @@ export const QuotaManagement: React.FC = () => {
     canViewFY ||
     canManageFY;
 
-  // Exactly 3 Submodules in exact order: 1. Employee Quota Setup, 2. Carry Forward, 3. Financial Year Management
-  const [activeTab, setActiveTab] = useState<
-    'setup' | 'carry_forward' | 'fy'
-  >('setup');
+  type QuotaTabId = 'setup' | 'carry_forward' | 'fy';
+
+  // Dynamic Quota Management Sub-Modules definition for existing and future submodules
+  interface QuotaSubModuleItem {
+    id: QuotaTabId | string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    visible: boolean;
+  }
+
+  const [activeTab, setActiveTab] = useState<QuotaTabId>('setup');
+
+  const quotaSubModules: QuotaSubModuleItem[] = [
+    {
+      id: 'setup',
+      label: 'Employee Quota Setup',
+      icon: Users,
+      visible: Boolean(canViewSetup || canSetupQuota || canAdjustQuota),
+    },
+    {
+      id: 'carry_forward',
+      label: 'Carry Forward',
+      icon: ArrowRight,
+      visible: Boolean(canViewCarryForward || canCarryForward),
+    },
+    {
+      id: 'fy',
+      label: 'Financial Year Management',
+      icon: Calendar,
+      visible: Boolean(canViewFY || canManageFY),
+    },
+  ];
 
   // Navigation Filter Context
   const [navTargetFilter, setNavTargetFilter] = useState<any>(null);
@@ -745,58 +773,33 @@ export const QuotaManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Exactly 3 Submodules Navigation Tabs in Exact Order */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200">
-        {(canViewSetup || canSetupQuota || canAdjustQuota) && (
-          <button
-            onClick={() => {
-              setActiveTab('setup');
-              setNavTargetFilter(null);
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-              activeTab === 'setup'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>Employee Quota Setup</span>
-          </button>
-        )}
+      {/* Fully Responsive Quota Management Sub-Modules Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pb-2 md:pb-1 border-b border-slate-200">
+        {quotaSubModules
+          .filter((sub) => sub.visible)
+          .map((sub) => {
+            const Icon = sub.icon;
+            const isActive = activeTab === sub.id;
 
-        {(canViewCarryForward || canCarryForward) && (
-          <button
-            onClick={() => {
-              setActiveTab('carry_forward');
-              setNavTargetFilter(null);
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-              activeTab === 'carry_forward'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <ArrowRight className="w-4 h-4" />
-            <span>Carry Forward</span>
-          </button>
-        )}
-
-        {(canViewFY || canManageFY) && (
-          <button
-            onClick={() => {
-              setActiveTab('fy');
-              setNavTargetFilter(null);
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-              activeTab === 'fy'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Calendar className="w-4 h-4" />
-            <span>Financial Year Management</span>
-          </button>
-        )}
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(sub.id as QuotaTabId);
+                  setNavTargetFilter(null);
+                }}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{sub.label}</span>
+              </button>
+            );
+          })}
       </div>
 
       {/* Subtle Background Refresh Progress Indicator */}

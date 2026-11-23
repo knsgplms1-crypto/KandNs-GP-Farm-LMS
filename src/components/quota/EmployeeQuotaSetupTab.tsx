@@ -33,7 +33,6 @@ import { removeUndefinedFields } from '../../utils/formUtils';
 import { commitChunkedOperations } from '../../utils/firestoreUtils';
 import { ResetQuotaModal } from './ResetQuotaModal';
 import {
-  Users,
   CheckCircle2,
   AlertTriangle,
   X,
@@ -904,20 +903,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           VIEW A: MAIN EMPLOYEE QUOTA SETUP PAGE (Always mounted to preserve state & scroll)
           ========================================================================= */}
       <div className="space-y-6" aria-hidden={Boolean(isWizardActive && selectedEmployee)}>
-        {/* Top Banner & Module Info */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Users className="w-5 h-5 text-blue-600" />
-                <span>Employee Quota Setup</span>
-              </h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Manage and configure Annual Leave (AL), Casual Leave (CL), and Sick Leave (SL) quotas for employees. Select an employee and click &quot;Quota Setup&quot; to configure quotas.
-              </p>
-            </div>
-          </div>
-        </div>
 
         {/* Feedback Notifications (Shown on main page when overlay is closed) */}
         {!isWizardActive && notification && (
