@@ -752,9 +752,9 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                     </div>
                   </th>
 
-                  {/* 4. Duty Status (Separator 1: Grey vertical line immediately after Duty Status column) */}
+                  {/* 4. Duty Status */}
                   <th
-                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap border-r-2 border-slate-300"
+                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
                     onClick={() => handleSort('dutyStatus')}
                   >
                     <div className="flex items-center gap-1">
@@ -768,15 +768,15 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                   </th>
 
                   {/* 5. Details */}
-                  <th className="bg-sky-100 text-black font-bold px-3 py-2.5 whitespace-nowrap">
+                  <th className="bg-sky-100 text-black font-bold px-3 py-2.5 whitespace-nowrap text-center">
                     Details
                   </th>
                 </tr>
               </thead>
 
-              <tbody className="divide-y divide-slate-100 text-slate-800">
+              <tbody className="divide-y divide-slate-200 text-slate-800">
                 {paginatedRows.length === 0 ? (
-                  <tr>
+                  <tr className="border-b border-slate-200">
                     <td colSpan={5} className="py-12 text-center text-slate-400 italic">
                       No matching employee duty records found. Try adjusting your filters.
                     </td>
@@ -786,7 +786,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                     const isOnDuty = row.dutyStatus === 'On Duty';
 
                     return (
-                      <tr key={row.employeeId} className="hover:bg-slate-50/80 transition">
+                      <tr key={row.employeeId} className="border-b border-slate-200 hover:bg-slate-50/80 transition">
                         {/* 1. Employee Column */}
                         <td className="px-3.5 py-2.5 whitespace-nowrap">
                           <div className="font-bold text-slate-900">{row.employeeName}</div>
@@ -805,8 +805,8 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                           {row.designation}
                         </td>
 
-                        {/* 4. Duty Status Column (Separator 1 immediately after) */}
-                        <td className="px-3 py-2.5 whitespace-nowrap border-r-2 border-slate-300">
+                        {/* 4. Duty Status Column */}
+                        <td className="px-3 py-2.5 whitespace-nowrap">
                           <span
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                               isOnDuty
