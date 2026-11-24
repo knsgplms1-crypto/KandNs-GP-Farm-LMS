@@ -2605,15 +2605,12 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             </div>
           </div>
 
-          {/* Table Header Bar: Employee Record Count & Informational Text immediately ABOVE the table */}
+          {/* Table Header Bar: Employee Record Count immediately ABOVE the table */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1 pt-1 text-xs text-slate-600 font-medium">
             <div className="flex items-center gap-2">
               <span className="font-bold text-slate-900 bg-white border border-slate-200 px-3 py-1 rounded-xl shadow-2xs">
                 Showing {sortedEmployees.length} of {employees.length} employees
               </span>
-            </div>
-            <div className="text-[11px] text-slate-500 font-medium italic">
-              NGP Poultry Farm Record System, Click any row to view profile
             </div>
           </div>
 
@@ -2623,16 +2620,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
               <table className="w-full text-left text-xs text-slate-700 border-collapse">
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] border-b border-slate-200">
                   <tr>
-                    <th
-                      onClick={() => handleSort('employeeId')}
-                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
-                      title="Click to sort by Employee ID"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span>Employee ID</span>
-                        {renderSortIcon('employeeId')}
-                      </div>
-                    </th>
                     <th
                       onClick={() => handleSort('employeeName')}
                       className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
@@ -2644,6 +2631,16 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       </div>
                     </th>
                     <th
+                      onClick={() => handleSort('employeeId')}
+                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
+                      title="Click to sort by Employee ID"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span>Employee Info</span>
+                        {renderSortIcon('employeeId')}
+                      </div>
+                    </th>
+                    <th
                       onClick={() => handleSort('farm')}
                       className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
                       title="Click to sort by Farm"
@@ -2651,16 +2648,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       <div className="flex items-center gap-1.5">
                         <span>Farm</span>
                         {renderSortIcon('farm')}
-                      </div>
-                    </th>
-                    <th
-                      onClick={() => handleSort('designation')}
-                      className="px-4 py-3 font-semibold cursor-pointer select-none hover:bg-slate-100 transition"
-                      title="Click to sort by Designation"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span>Designation</span>
-                        {renderSortIcon('designation')}
                       </div>
                     </th>
                     <th
@@ -2693,19 +2680,19 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                         {renderSortIcon('age')}
                       </div>
                     </th>
-                    <th className="px-4 py-3 font-semibold text-right select-none">Actions</th>
+                    <th className="px-4 py-3 font-semibold text-center select-none">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                         Loading employee records...
                       </td>
                     </tr>
                   ) : sortedEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                         No employees found matching the specified filters.
                       </td>
                     </tr>
@@ -2719,9 +2706,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                             idx % 2 === 0 ? 'bg-white' : 'bg-blue-50/20'
                           } hover:bg-blue-100/40`}
                         >
-                          <td className="px-4 py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
-                            {emp.employeeId}
-                          </td>
                           <td className="px-4 py-2.5 font-medium text-slate-900">
                             <div className="flex flex-col items-start gap-0.5">
                               <span className="font-semibold text-slate-900 text-xs">{emp.employeeName}</span>
@@ -2752,12 +2736,21 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                               </span>
                             </div>
                           </td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex flex-col items-start gap-0.5">
+                              <span className="font-mono font-bold text-green-700 text-xs">
+                                {emp.employeeId}
+                              </span>
+                              <span className="text-blue-700 font-medium text-[11px]">
+                                {emp.designation}
+                              </span>
+                            </div>
+                          </td>
                           <td className="px-4 py-3">
                             <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] text-slate-700 font-medium">
                               {getFarmDisplayName(emp.farm)}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-slate-600">{emp.designation}</td>
                           <td className="px-4 py-3 text-slate-600 font-mono text-[11px]">{formatDate(emp.joiningDate)}</td>
                           <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
                             {calculateTotalService(emp.joiningDate)}
@@ -2765,8 +2758,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                           <td className="px-4 py-3 text-slate-700 font-medium text-[11px] whitespace-nowrap">
                             {calculateTotalAge(emp.dateOfBirth)}
                           </td>
-                          <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center justify-end gap-2">
+                          <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center justify-center">
                               <button
                                 type="button"
                                 onClick={() => handleSelectEmployee(emp)}
@@ -2775,20 +2768,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                                 <Eye className="w-3.5 h-3.5 text-emerald-600" />
                                 <span>Profile</span>
                               </button>
-                              {canTransferEmployee && !isGuest && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setTransferEmpId(emp.employeeId);
-                                    setActiveSubTab('transfer');
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border border-blue-200 hover:border-blue-300 font-semibold text-xs transition cursor-pointer shadow-2xs"
-                                  title="Transfer Employee"
-                                >
-                                  <ArrowRightLeft className="w-3.5 h-3.5 text-blue-600" />
-                                  <span>Transfer</span>
-                                </button>
-                              )}
                             </div>
                           </td>
                         </tr>
