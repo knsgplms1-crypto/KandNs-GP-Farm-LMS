@@ -251,9 +251,6 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                 {totalCount} Records
               </span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Current operational leaves, scheduled departures, and open overdue leaves awaiting formal closure.
-            </p>
           </div>
         </div>
 
@@ -403,13 +400,13 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                     </div>
                   </th>
 
-                  {/* 5. Leave End Date */}
+                  {/* 5. End Date */}
                   <th
                     className="px-3 py-3 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
                     onClick={() => handleSort('leaveEndDate')}
                   >
                     <div className="flex items-center gap-1">
-                      <span>Leave End Date</span>
+                      <span>End Date</span>
                       {sortField === 'leaveEndDate' ? (
                         <span className="text-blue-600 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
@@ -418,13 +415,13 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                     </div>
                   </th>
 
-                  {/* 6. Assigned Days */}
+                  {/* 6. Days */}
                   <th
                     className="px-3 py-3 text-right cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
                     onClick={() => handleSort('assignedDays')}
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Assigned Days</span>
+                      <span>Days</span>
                       {sortField === 'assignedDays' ? (
                         <span className="text-blue-600 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
@@ -449,7 +446,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                   </th>
 
                   {/* 8. Row Actions */}
-                  <th className="px-3.5 py-3 text-right whitespace-nowrap">Row Actions</th>
+                  <th className="px-3.5 py-3 text-center whitespace-nowrap">Row Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -475,8 +472,11 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                         {/* 2. Employee */}
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <div className="font-bold text-slate-900">{rec.employeeName}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">
-                            {rec.employeeId} · {rec.designation}
+                          <div className="text-[10px] text-blue-700 font-mono">
+                            {rec.employeeId}
+                          </div>
+                          <div className="text-[10px] text-blue-700 font-mono">
+                            {rec.designation}
                           </div>
                         </td>
 
@@ -516,24 +516,24 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                         </td>
 
                         {/* 8. Row Actions */}
-                        <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* Button 1: Preview (Blue, Text Only, Natural Width) */}
+                        <td className="px-3.5 py-2.5 text-center whitespace-nowrap">
+                          <div className="inline-grid grid-cols-1 gap-1 min-w-[104px]">
+                            {/* Button 1: Preview (Blue, Text Only, Stacked Top) */}
                             <button
                               type="button"
                               onClick={() => onView(rec)}
-                              className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition cursor-pointer inline-flex items-center justify-center text-[11px] font-semibold shrink-0"
+                              className="w-full h-6 px-2.5 py-0.5 leading-none rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition cursor-pointer inline-flex items-center justify-center text-[11px] font-semibold whitespace-nowrap"
                               title="Preview"
                             >
                               <span>Preview</span>
                             </button>
 
-                            {/* Button 2: Return Closure (Green, Text Only, Natural Width) */}
+                            {/* Button 2: Return Closure (Green, Text Only, Stacked Below Preview) */}
                             {!isGuest && canCloseLeaves && (!userProfile || isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) && (
                               <button
                                 type="button"
                                 onClick={() => onReturn(rec)}
-                                className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition cursor-pointer inline-flex items-center justify-center text-[11px] font-semibold shrink-0"
+                                className="w-full h-6 px-2.5 py-0.5 leading-none rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition cursor-pointer inline-flex items-center justify-center text-[11px] font-semibold whitespace-nowrap"
                                 title="Return Closure"
                               >
                                 <span>Return Closure</span>

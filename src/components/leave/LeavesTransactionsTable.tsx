@@ -728,9 +728,6 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                 {sortedRecords.length} Historical Records
               </span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Comprehensive audit trail of all persisted leave transactions, extensions, and completed returns.
-            </p>
           </div>
 
           <div className="flex items-center gap-2">
@@ -942,13 +939,13 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                     </div>
                   </th>
 
-                  {/* 6. Leave End Date */}
+                  {/* 6. End Date */}
                   <th
                     onClick={() => handleSort('leaveEndDate')}
                     className="px-2.5 py-2.5 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
                   >
                     <div className="flex items-center gap-1">
-                      <span>Leave End Date</span>
+                      <span>End Date</span>
                       {sortField === 'leaveEndDate' ? (
                         <span className="text-blue-600 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
                       ) : (
@@ -988,7 +985,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                   </th>
 
                   {/* 9. Actions */}
-                  <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Actions</th>
+                  <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1053,7 +1050,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                         {/* 3. Employee */}
                         <td className="px-2.5 py-2 whitespace-nowrap">
                           <div className="font-bold text-slate-900">{rec.employeeName}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">
+                          <div className="text-[10px] text-blue-700 font-mono">
                             {rec.designation}
                           </div>
                         </td>
@@ -1106,41 +1103,45 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                         </td>
 
                         {/* 9. Actions - Renamed Inspect to Preview, SVG icon removed per Change 3.4 */}
-                        <td className="px-2.5 py-2 text-right whitespace-nowrap space-x-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setInspectRecord(rec);
-                              onView(rec);
-                            }}
-                            className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold transition cursor-pointer"
-                            title="Preview Transaction Details"
-                          >
-                            <span>Preview</span>
-                          </button>
+                        <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                          <div className="inline-flex flex-col items-center gap-1.5">
+                            {isApplicableForReturn && (
+                              <button
+                                type="button"
+                                onClick={() => onReturn && onReturn(rec)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
+                                title="Initiate Leave Return Closure"
+                              >
+                                <CheckSquare className="w-3.5 h-3.5" />
+                                <span>Return Closure</span>
+                              </button>
+                            )}
 
-                          {isApplicableForReturn && (
-                            <button
-                              type="button"
-                              onClick={() => onReturn && onReturn(rec)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
-                              title="Initiate Leave Return Closure"
-                            >
-                              <CheckSquare className="w-3.5 h-3.5" />
-                              <span>Return Closure</span>
-                            </button>
-                          )}
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInspectRecord(rec);
+                                  onView(rec);
+                                }}
+                                className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold transition cursor-pointer"
+                                title="Preview Transaction Details"
+                              >
+                                <span>Preview</span>
+                              </button>
 
-                          {!isGuest && canDeleteLeaves && (!userProfile || isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) && (
-                            <button
-                              type="button"
-                              onClick={() => onDelete(rec)}
-                              className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
-                              title="Delete Transaction & Restore Balance"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                              {!isGuest && canDeleteLeaves && (!userProfile || isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDelete(rec)}
+                                  className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
+                                  title="Delete Transaction & Restore Balance"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         </td>
                       </tr>
                     );
