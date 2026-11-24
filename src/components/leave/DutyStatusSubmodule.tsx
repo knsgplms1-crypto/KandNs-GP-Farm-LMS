@@ -55,15 +55,51 @@ export interface EmployeeDutyRow {
 }
 
 type SortField =
+  | 'default'
   | 'employee'
   | 'farm'
   | 'designation'
-  | 'dutyStatus'
-  | 'lastReturnDate'
-  | 'daysOnDuty'
-  | 'totalLeaveDays'
-  | 'leaveStatus'
-  | 'expectedReturnDate';
+  | 'dutyStatus';
+
+export function getPakistanTodayISO(now: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Karachi',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Fallback to local calendar date if Intl timeZone formatting is unavailable
+  }
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function normalizeValidIsoDate(val?: string | null): string {
+  if (!val) return '';
+  const iso = parseDateToISO(val);
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    isNaN(dt.getTime()) ||
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return '';
+  }
+  return iso;
+}
 
 export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
   employees,
@@ -76,28 +112,33 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
   isGuest,
   userFarmId,
 }) => {
-  // Current ISO date (Asia/Karachi local date standard in system)
-  const todayIso = useMemo(() => {
-    const d = new Date();
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-  }, []);
+  // Current ISO date (Asia/Karachi Pakistan local date standard)
+  const todayIso = useMemo(() => getPakistanTodayISO(), []);
 
   const tomorrowIso = useMemo(() => {
     return getNextCalendarDay(todayIso);
   }, [todayIso]);
 
   const formatExpectedReturnDate = (isoDate: string) => {
-    if (!isoDate) return '—';
-    if (isoDate === todayIso) {
-      return <span className="text-emerald-700 font-bold">TODAY</span>;
+    const validIso = normalizeValidIsoDate(isoDate);
+    if (!validIso) return <span className="text-black font-mono">—</span>;
+    if (validIso < todayIso) {
+      return <span className="text-black font-mono font-medium">{formatDate(validIso)}</span>;
     }
-    if (isoDate === tomorrowIso) {
-      return <span className="text-blue-700 font-bold">TOMORROW</span>;
+    if (validIso === todayIso) {
+      return <span className="text-green-700 font-bold">Today</span>;
     }
-    return formatDate(isoDate);
+    if (validIso === tomorrowIso) {
+      return <span className="text-blue-700 font-bold">Tomorrow</span>;
+    }
+    return <span className="text-black font-mono font-medium">{formatDate(validIso)}</span>;
+  };
+
+  const getLeaveStatusColorClass = (status: 'Active' | 'Scheduled' | 'Overdue' | null) => {
+    if (status === 'Overdue') return 'text-red-600 font-bold';
+    if (status === 'Active') return 'text-green-700 font-bold';
+    if (status === 'Scheduled') return 'text-blue-700 font-bold';
+    return 'text-slate-700 font-medium';
   };
 
   const { userProfile, selectedFarmId } = useAuth();
@@ -122,8 +163,8 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
     setFarmFilter(defaultFarmFilter);
   }, [defaultFarmFilter]);
 
-  // 2. Sorting state (Default sorting: expectedReturnDate with nearest date first)
-  const [sortField, setSortField] = useState<SortField>('expectedReturnDate');
+  // 2. Sorting state (Default sorting: On Leave first by Expected Return Date asc, then On Duty by Last Return Date desc)
+  const [sortField, setSortField] = useState<SortField>('default');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   // 3. Pagination state (Fixed page size of 100)
@@ -409,9 +450,47 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
     });
   }, [allEmployeeDutyRows, searchTerm, farmFilter, designationFilter, dutyStatusFilter, leaveStatusFilter, minDaysOnDuty]);
 
-  // Apply Sorting across all columns
+  // Apply Sorting across all rows (before pagination)
   const sortedRows = useMemo(() => {
     return [...filteredRows].sort((a, b) => {
+      if (sortField === 'default') {
+        // 1st Priority — Duty Status: On Leave first, On Duty second
+        if (a.dutyStatus !== b.dutyStatus) {
+          return a.dutyStatus === 'On Leave' ? -1 : 1;
+        }
+
+        // 2nd Priority — On Leave employees: Expected Return Date ascending chronological order
+        if (a.dutyStatus === 'On Leave' && b.dutyStatus === 'On Leave') {
+          const dateA = normalizeValidIsoDate(a.expectedReturnDateIso);
+          const dateB = normalizeValidIsoDate(b.expectedReturnDateIso);
+          if (dateA && dateB) {
+            const dateCmp = dateA.localeCompare(dateB);
+            if (dateCmp !== 0) return dateCmp;
+          } else if (dateA && !dateB) {
+            return -1;
+          } else if (!dateA && dateB) {
+            return 1;
+          }
+        }
+
+        // 3rd Priority — On Duty employees: Last Return Date descending (most recent first)
+        if (a.dutyStatus === 'On Duty' && b.dutyStatus === 'On Duty') {
+          const retA = normalizeValidIsoDate(a.lastReturnDateIso);
+          const retB = normalizeValidIsoDate(b.lastReturnDateIso);
+          if (retA && retB) {
+            const retCmp = retB.localeCompare(retA);
+            if (retCmp !== 0) return retCmp;
+          } else if (retA && !retB) {
+            return -1;
+          } else if (!retA && retB) {
+            return 1;
+          }
+        }
+
+        // Tie-breaker: Employee Name ascending
+        return a.employeeName.localeCompare(b.employeeName, undefined, { numeric: true, sensitivity: 'base' });
+      }
+
       let cmp = 0;
 
       switch (sortField) {
@@ -429,47 +508,6 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
         }
         case 'dutyStatus': {
           cmp = a.dutyStatus.localeCompare(b.dutyStatus);
-          break;
-        }
-        case 'lastReturnDate': {
-          const valA = a.lastReturnDateIso;
-          const valB = b.lastReturnDateIso;
-          if (valA && valB) cmp = valA.localeCompare(valB);
-          else if (valA) cmp = -1;
-          else if (valB) cmp = 1;
-          else cmp = 0;
-          break;
-        }
-        case 'daysOnDuty': {
-          const valA = a.daysOnDuty ?? -1;
-          const valB = b.daysOnDuty ?? -1;
-          cmp = valA - valB;
-          break;
-        }
-        case 'totalLeaveDays': {
-          const valA = a.totalLeaveDays ?? -1;
-          const valB = b.totalLeaveDays ?? -1;
-          cmp = valA - valB;
-          break;
-        }
-        case 'leaveStatus': {
-          const valA = a.leaveStatus || '';
-          const valB = b.leaveStatus || '';
-          cmp = valA.localeCompare(valB);
-          break;
-        }
-        case 'expectedReturnDate': {
-          const dateA = a.expectedReturnDateIso;
-          const dateB = b.expectedReturnDateIso;
-          if (dateA && dateB) {
-            cmp = dateA.localeCompare(dateB);
-          } else if (dateA && !dateB) {
-            cmp = -1;
-          } else if (!dateA && dateB) {
-            cmp = 1;
-          } else {
-            cmp = 0;
-          }
           break;
         }
         default:
@@ -490,7 +528,7 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
       setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortField(field);
-      setSortOrder(field === 'expectedReturnDate' ? 'asc' : 'asc');
+      setSortOrder('asc');
     }
     setCurrentPage(1);
   };
@@ -729,79 +767,9 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                     </div>
                   </th>
 
-                  {/* 5. Last Return Date */}
-                  <th
-                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
-                    onClick={() => handleSort('lastReturnDate')}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Last Return Date</span>
-                      {sortField === 'lastReturnDate' ? (
-                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
-                      )}
-                    </div>
-                  </th>
-
-                  {/* 6. Duty Days (Separator 2: Grey vertical line immediately after Duty Days column) */}
-                  <th
-                    className="bg-sky-100 text-black font-bold px-3 py-2.5 text-right cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap border-r-2 border-slate-300"
-                    onClick={() => handleSort('daysOnDuty')}
-                  >
-                    <div className="flex items-center justify-end gap-1">
-                      <span>Duty Days</span>
-                      {sortField === 'daysOnDuty' ? (
-                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
-                      )}
-                    </div>
-                  </th>
-
-                  {/* 7. Leave Days */}
-                  <th
-                    className="bg-sky-100 text-black font-bold px-3 py-2.5 text-right cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
-                    onClick={() => handleSort('totalLeaveDays')}
-                  >
-                    <div className="flex items-center justify-end gap-1">
-                      <span>Leave Days</span>
-                      {sortField === 'totalLeaveDays' ? (
-                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
-                      )}
-                    </div>
-                  </th>
-
-                  {/* 8. Leave Status */}
-                  <th
-                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
-                    onClick={() => handleSort('leaveStatus')}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Leave Status</span>
-                      {sortField === 'leaveStatus' ? (
-                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
-                      )}
-                    </div>
-                  </th>
-
-                  {/* 9. Expected Return Date */}
-                  <th
-                    className="bg-sky-100 text-black font-bold px-3 py-2.5 cursor-pointer hover:bg-sky-200/80 transition whitespace-nowrap"
-                    onClick={() => handleSort('expectedReturnDate')}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Expected Return Date</span>
-                      {sortField === 'expectedReturnDate' ? (
-                        <span className="text-blue-800 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-500" />
-                      )}
-                    </div>
+                  {/* 5. Details */}
+                  <th className="bg-sky-100 text-black font-bold px-3 py-2.5 whitespace-nowrap">
+                    Details
                   </th>
                 </tr>
               </thead>
@@ -809,21 +777,20 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
               <tbody className="divide-y divide-slate-100 text-slate-800">
                 {paginatedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-slate-400 italic">
+                    <td colSpan={5} className="py-12 text-center text-slate-400 italic">
                       No matching employee duty records found. Try adjusting your filters.
                     </td>
                   </tr>
                 ) : (
                   paginatedRows.map((row) => {
                     const isOnDuty = row.dutyStatus === 'On Duty';
-                    const isOnLeave = row.dutyStatus === 'On Leave';
 
                     return (
                       <tr key={row.employeeId} className="hover:bg-slate-50/80 transition">
                         {/* 1. Employee Column */}
                         <td className="px-3.5 py-2.5 whitespace-nowrap">
                           <div className="font-bold text-slate-900">{row.employeeName}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">
+                          <div className="text-[10px] text-blue-800 font-mono">
                             {row.employeeId}
                           </div>
                         </td>
@@ -851,43 +818,43 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                           </span>
                         </td>
 
-                        {/* 5. Last Return Date Column */}
-                        <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                          {isOnDuty ? (row.lastReturnDateIso ? formatDate(row.lastReturnDateIso) : '—') : ''}
-                        </td>
-
-                        {/* 6. Duty Days Column (Separator 2 immediately after) */}
-                        <td className="px-3 py-2.5 font-mono text-right font-bold text-slate-900 whitespace-nowrap border-r-2 border-slate-300">
-                          {isOnDuty ? (row.daysOnDuty !== null ? row.daysOnDuty : '—') : ''}
-                        </td>
-
-                        {/* 7. Leave Days Column */}
-                        <td className="px-3 py-2.5 font-mono text-right font-bold text-slate-900 whitespace-nowrap">
-                          {isOnLeave ? (row.totalLeaveDays !== null ? row.totalLeaveDays : '—') : ''}
-                        </td>
-
-                        {/* 8. Leave Status Column */}
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {isOnLeave && row.leaveStatus ? (
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                row.leaveStatus === 'Active'
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : row.leaveStatus === 'Overdue'
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-blue-50 text-blue-700 border-blue-200'
-                              }`}
-                            >
-                              {row.leaveStatus}
-                            </span>
+                        {/* 5. Details Column */}
+                        <td className="px-3 py-2.5 text-xs min-w-[220px]">
+                          {isOnDuty ? (
+                            <div className="space-y-1">
+                              <div className="whitespace-nowrap">
+                                <span className="text-slate-500 font-medium">Last Return Date:</span>{' '}
+                                <span className="font-mono text-slate-800 font-semibold">
+                                  {row.lastReturnDateIso ? formatDate(row.lastReturnDateIso) : '—'}
+                                </span>
+                              </div>
+                              <div className="whitespace-nowrap">
+                                <span className="text-slate-500 font-medium">Duty Days:</span>{' '}
+                                <span className="font-mono font-bold text-slate-900">
+                                  {row.daysOnDuty !== null ? row.daysOnDuty : '—'}
+                                </span>
+                              </div>
+                            </div>
                           ) : (
-                            ''
+                            <div className="space-y-1">
+                              <div className="whitespace-nowrap">
+                                <span className="text-slate-500 font-medium">Leave Days:</span>{' '}
+                                <span className="font-mono font-bold text-slate-900">
+                                  {row.totalLeaveDays !== null ? row.totalLeaveDays : '—'}
+                                </span>
+                              </div>
+                              <div className="whitespace-nowrap">
+                                <span className="text-slate-500 font-medium">Leave Status:</span>{' '}
+                                <span className={getLeaveStatusColorClass(row.leaveStatus)}>
+                                  {row.leaveStatus || '—'}
+                                </span>
+                              </div>
+                              <div className="whitespace-nowrap">
+                                <span className="text-slate-500 font-medium">Expected Return Date:</span>{' '}
+                                {formatExpectedReturnDate(row.expectedReturnDateIso)}
+                              </div>
+                            </div>
                           )}
-                        </td>
-
-                        {/* 9. Expected Return Date Column */}
-                        <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                          {isOnLeave ? formatExpectedReturnDate(row.expectedReturnDateIso) : ''}
                         </td>
                       </tr>
                     );
