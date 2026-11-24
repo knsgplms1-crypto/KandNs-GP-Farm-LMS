@@ -879,22 +879,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                     </div>
                   </th>
 
-                  {/* 2. Employee ID */}
-                  <th
-                    onClick={() => handleSort('employeeId')}
-                    className="px-2.5 py-2.5 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Employee ID</span>
-                      {sortField === 'employeeId' ? (
-                        <span className="text-blue-600 font-bold">{sortOrder === 'asc' ? '↑' : '↓'}</span>
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                      )}
-                    </div>
-                  </th>
-
-                  {/* 3. Employee */}
+                  {/* 2. Employee */}
                   <th
                     onClick={() => handleSort('employeeName')}
                     className="px-2.5 py-2.5 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap"
@@ -991,7 +976,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
               <tbody className="divide-y divide-slate-100 text-slate-800">
                 {isInvalidMonthRange ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-slate-500">
+                    <td colSpan={8} className="py-12 text-center text-slate-500">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <AlertCircle className="w-8 h-8 text-rose-500" />
                         <p className="text-sm font-semibold text-rose-700">Invalid Month Range</p>
@@ -1011,7 +996,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                   </tr>
                 ) : sortedRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-slate-400 italic">
+                    <td colSpan={8} className="py-12 text-center text-slate-400 italic">
                       No leave transactions found matching current criteria.
                     </td>
                   </tr>
@@ -1033,6 +1018,13 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                       employees.find((e) => e.employeeName === rec.employeeName)?.employeeId ||
                       '—';
 
+                    const authoritativeDesignation =
+                      rec.designation ||
+                      employees.find(
+                        (e) => e.employeeId === authoritativeEmployeeId || e.employeeName === rec.employeeName
+                      )?.designation ||
+                      '';
+
                     return (
                       <tr key={rec.leaveId} className="hover:bg-slate-50/80 transition">
                         {/* 1. Leave ID - Simple plain text without Copy icon or extra elements */}
@@ -1042,17 +1034,17 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                           </span>
                         </td>
 
-                        {/* 2. Employee ID */}
-                        <td className="px-2.5 py-2 font-mono font-semibold text-slate-700 whitespace-nowrap">
-                          {authoritativeEmployeeId}
-                        </td>
-
-                        {/* 3. Employee */}
+                        {/* 2. Employee */}
                         <td className="px-2.5 py-2 whitespace-nowrap">
                           <div className="font-bold text-slate-900">{rec.employeeName}</div>
-                          <div className="text-[10px] text-blue-700 font-mono">
-                            {rec.designation}
+                          <div className="text-[10px] text-green-800 font-mono font-semibold">
+                            {authoritativeEmployeeId}
                           </div>
+                          {authoritativeDesignation && (
+                            <div className="text-[10px] text-blue-700 font-mono">
+                              {authoritativeDesignation}
+                            </div>
+                          )}
                         </td>
 
                         {/* 4. Farm */}
