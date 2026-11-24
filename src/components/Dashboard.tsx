@@ -193,8 +193,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
 
         {/* On Duty */}
         <div
-          onClick={() => canNavEmployees && onNavigate('Employee Management', 'Present/Active')}
-          className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavEmployees ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
+          onClick={() => canNavLeaves && onNavigate('Leave Management', 'duty_status')}
+          className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavLeaves ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">On Duty</span>
@@ -210,7 +210,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
 
         {/* On Leave */}
         <div
-          onClick={() => canNavLeaves && onNavigate('Leave Management', 'active_leaves')}
+          onClick={() => canNavLeaves && onNavigate('Leave Management', 'duty_status')}
           className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavLeaves ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
         >
           <div className="flex items-center justify-between">
@@ -227,7 +227,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
 
         {/* Overdue */}
         <div
-          onClick={() => canNavLeaves && onNavigate('Leave Management', 'closure')}
+          onClick={() => canNavLeaves && onNavigate('Leave Management', 'duty_status')}
           className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavLeaves ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
         >
           <div className="flex items-center justify-between">

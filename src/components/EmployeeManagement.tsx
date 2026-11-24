@@ -176,8 +176,17 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   const defaultSingleFarm =
     effectiveFarmScope !== 'ALL' && effectiveFarmScope.length === 1 ? effectiveFarmScope[0] : '';
 
+  type EmployeeSubTabId = 'list' | 'add' | 'bulk' | 'delete' | 'transfer';
+
+  interface EmployeeNavigationTab {
+    id: EmployeeSubTabId | string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    visible: boolean;
+  }
+
   // Tabs / Views
-  const [activeSubTab, setActiveSubTab] = useState<'list' | 'add' | 'bulk' | 'delete' | 'transfer'>(() =>
+  const [activeSubTab, setActiveSubTab] = useState<EmployeeSubTabId>(() =>
     canViewEmployees
       ? 'list'
       : canAddEmployee
@@ -191,6 +200,27 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
       : 'list'
   );
   const [transferEmpId, setTransferEmpId] = useState<string>('');
+
+  const employeeNavigationTabs: EmployeeNavigationTab[] = [
+    {
+      id: 'list',
+      label: 'All Employees',
+      icon: Users,
+      visible: Boolean(canViewEmployees),
+    },
+    {
+      id: 'add',
+      label: 'Add Employee',
+      icon: UserPlus,
+      visible: Boolean(canAddEmployee && !isGuest),
+    },
+    {
+      id: 'bulk',
+      label: 'Bulk Import',
+      icon: FileSpreadsheet,
+      visible: Boolean(canImportEmployees && !isGuest),
+    },
+  ];
 
   useEffect(() => {
     const firstAllowedTab: 'list' | 'add' | 'bulk' | 'delete' | 'transfer' = canViewEmployees
@@ -2378,65 +2408,43 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
       {/* Header Banner */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shadow-sm">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shadow-sm shrink-0">
             <Users className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">Employee Management Module</h1>
-            <p className="text-xs text-slate-500">
-              Manage K&N's Grand Parent poultry farm staff records, profiles, and employment statuses.
-            </p>
+            <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">Employee Management</h1>
           </div>
         </div>
 
         {/* Action Tabs Switcher */}
-        <div className="flex items-center gap-2">
-          {canViewEmployees && (
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('list')}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                activeSubTab === 'list'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>All Employees</span>
-            </button>
-          )}
-
-          {canAddEmployee && !isGuest && (
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('add')}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                activeSubTab === 'add'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Add Employee</span>
-            </button>
-          )}
-          {canImportEmployees && !isGuest && (
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('bulk')}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                activeSubTab === 'bulk'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-              }`}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Bulk Import</span>
-            </button>
-          )}
-        </div>
+        <nav
+          aria-label="Employee Management navigation"
+          className="flex flex-wrap items-center gap-2 max-w-full"
+        >
+          {employeeNavigationTabs
+            .filter((tab) => tab.visible)
+            .map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeSubTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveSubTab(tab.id as EmployeeSubTabId)}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                    isActive
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+        </nav>
       </div>
 
       {/* Notification Banner */}
