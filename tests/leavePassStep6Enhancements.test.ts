@@ -317,7 +317,8 @@ function runSuite() {
 
   assert(viewModalSrc.includes('LeavePassDocument'), 'ViewLeaveModal renders LeavePassDocument for Leave Without Closure & Leave Transactions');
   assert(viewModalSrc.includes('downloadLeavePassPdf'), 'ViewLeaveModal uses downloadLeavePassPdf');
-  assert(viewModalSrc.includes('Download PDF'), 'ViewLeaveModal header displays Download PDF button');
+  assert(viewModalSrc.includes('onDownloadPdf={handleDownloadPdf}'), 'ViewLeaveModal passes handleDownloadPdf to LeavePassDocument');
+  assert(!viewModalSrc.includes('Download PDF'), 'ViewLeaveModal must not render duplicate header Download PDF button');
   assert(!viewModalSrc.includes('window.print'), 'ViewLeaveModal must not call window.print()');
   assert(!viewModalSrc.includes('LeavePassPrintPortal'), 'ViewLeaveModal must not mount print portal');
 
