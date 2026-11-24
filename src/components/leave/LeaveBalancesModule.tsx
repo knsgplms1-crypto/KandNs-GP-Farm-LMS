@@ -2042,26 +2042,6 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-300">
-              <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Financial Year:</span>
-              <select
-                value={selectedFY}
-                onChange={(e) => setSelectedFY(e.target.value)}
-                className="bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer shadow-2xs"
-                aria-label="Select Financial Year"
-              >
-                {Array.from(new Set([selectedFY, defaultFY, ...availableFYs]))
-                  .filter(Boolean)
-                  .sort((a, b) => b.localeCompare(a))
-                  .map((fy, idx) => (
-                    <option key={`fy-${fy}-${idx}`} value={fy}>
-                      {fy} {fy === defaultFY ? '(Current)' : ''}
-                    </option>
-                  ))}
-              </select>
-            </div>
-
             <button
               type="button"
               onClick={fetchSupplementaryData}
@@ -2232,12 +2212,26 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
 
         return (
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-              <span className="text-xs font-bold text-slate-700">
-                Active Staff Roster ({totalBalanceRecords} Employee{totalBalanceRecords === 1 ? '' : 's'})
-              </span>
-              <span className="text-[11px] font-mono text-slate-400">
-                Financial Year: {selectedFY}
+            <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-slate-50/50">
+              <div className="flex items-center">
+                <select
+                  value={selectedFY}
+                  onChange={(e) => setSelectedFY(e.target.value)}
+                  className="bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer shadow-2xs"
+                  aria-label="Select Financial Year"
+                >
+                  {Array.from(new Set([selectedFY, defaultFY, ...availableFYs]))
+                    .filter(Boolean)
+                    .sort((a, b) => b.localeCompare(a))
+                    .map((fy, idx) => (
+                      <option key={`fy-${fy}-${idx}`} value={fy}>
+                        {fy} {fy === defaultFY ? '(Current)' : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
+                Filtered Records: <strong className="font-mono text-blue-700">{totalBalanceRecords}</strong>
               </span>
             </div>
 
@@ -2246,19 +2240,18 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] tracking-wider font-bold select-none">
                     {renderSortHeader('employeeId', 'Employee ID', 'left', 'w-32 whitespace-nowrap')}
-                    {renderSortHeader('employeeName', 'Employee Name', 'left', 'w-48')}
+                    {renderSortHeader('employeeName', 'Name', 'left', 'w-56')}
                     {renderSortHeader('farm', 'Farm', 'left', 'w-32')}
-                    {renderSortHeader('designation', 'Designation', 'left', 'w-44')}
-                    {renderSortHeader('alRemaining', 'AL Balance', 'right', 'w-28 whitespace-nowrap')}
-                    {renderSortHeader('clRemaining', 'CL Balance', 'right', 'w-28 whitespace-nowrap')}
-                    {renderSortHeader('slRemaining', 'SL Balance', 'right', 'w-28 whitespace-nowrap')}
+                    {renderSortHeader('alRemaining', 'AL', 'right', 'w-28 whitespace-nowrap')}
+                    {renderSortHeader('clRemaining', 'CL', 'right', 'w-28 whitespace-nowrap')}
+                    {renderSortHeader('slRemaining', 'SL', 'right', 'w-28 whitespace-nowrap')}
                     <th className="px-3.5 py-3 text-center whitespace-nowrap w-32 cursor-default text-slate-600 font-bold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
                   {paginatedEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
                         No active employees match the selected filter criteria.
                       </td>
                     </tr>
@@ -2273,9 +2266,14 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                             {emp.employeeId}
                           </td>
 
-                          {/* 2. Employee Name */}
-                          <td className="px-3 py-3 font-bold text-slate-900 break-words">
-                            {emp.employeeName}
+                          {/* 2. Name & Designation */}
+                          <td className="px-3 py-3 break-words">
+                            <div className="font-bold text-slate-900">{emp.employeeName}</div>
+                            {emp.designation && (
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                {emp.designation}
+                              </div>
+                            )}
                           </td>
 
                           {/* 3. Farm */}
@@ -2283,12 +2281,7 @@ export const LeaveBalancesModule: React.FC<LeaveBalancesModuleProps> = ({
                             {emp.farm}
                           </td>
 
-                          {/* 4. Designation */}
-                          <td className="px-3 py-3 text-slate-600 break-words">
-                            {emp.designation}
-                          </td>
-
-                          {/* 5. AL Balance */}
+                          {/* 4. AL */}
                           <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
                             {cardBalances.isALConfigured ? (
                               <span className="font-extrabold text-blue-900 text-sm">
