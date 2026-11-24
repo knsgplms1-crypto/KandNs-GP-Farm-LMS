@@ -556,9 +556,6 @@ export const DutyStatusSubmodule: React.FC<DutyStatusSubmoduleProps> = ({
                 {totalMatchingCount} Employees
               </span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Consolidated real-time operational roster showing active employee duty status, last return dates, days on duty, and active leave records.
-            </p>
           </div>
         </div>
 

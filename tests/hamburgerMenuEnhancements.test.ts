@@ -11,16 +11,16 @@ const appLayoutSrc = fs.readFileSync(appLayoutPath, 'utf8');
 // TEST 1: Text Correction
 console.log('Test 1: Verifying Text Correction...');
 assert.ok(
-  appLayoutSrc.includes('<h1 className="text-xs font-bold text-white tracking-tight">K&N\'s GP Poultry Farms</h1>'),
-  'First line displays exactly "K&N\'s GP Poultry Farms" without uppercase text transform'
+  appLayoutSrc.includes('<h1 className="text-[16px] font-bold text-white tracking-tight">K&N\'s GP Poultry Farms</h1>'),
+  'First line displays exactly "K&N\'s GP Poultry Farms" at 16px without uppercase text transform'
 );
 assert.ok(
   !appLayoutSrc.includes('tracking-tight uppercase">K&N\'s GP Poultry Farms'),
   'The uppercase CSS class has been removed so "s" is rendered in lowercase'
 );
 assert.ok(
-  appLayoutSrc.includes('<p className="text-[10px] text-[#FFD43B] font-semibold">Leave Management System</p>'),
-  'Second line displays exactly "Leave Management System" unchanged'
+  appLayoutSrc.includes('<p className="text-[12px] text-[#FFD43B] font-semibold">Leave Management System</p>'),
+  'Second line displays exactly "Leave Management System" at 12px'
 );
 console.log('✓ TEST 1 PASSED: Text correction matches exactly "K&N\'s GP Poultry Farms" and "Leave Management System"');
 

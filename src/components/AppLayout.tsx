@@ -323,8 +323,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ currentModule, onNavigate,
             className="h-8 sm:h-9 w-auto max-w-[52px] object-contain shrink-0"
           />
           <div>
-            <h1 className="text-xs font-bold text-white tracking-tight">K&N's GP Poultry Farms</h1>
-            <p className="text-[10px] text-[#FFD43B] font-semibold">Leave Management System</p>
+            <h1 className="text-[16px] font-bold text-white tracking-tight">K&N's GP Poultry Farms</h1>
+            <p className="text-[12px] text-[#FFD43B] font-semibold">Leave Management System</p>
           </div>
         </div>
         <button
