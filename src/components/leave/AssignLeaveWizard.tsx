@@ -712,6 +712,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (empChanged || fyChanged) {
       prevSelectedEmpIdRef.current = selectedEmpId;
       prevTargetFYIdRef.current = targetFYId;
+      setQuotaSetupChecked(false);
+      setEmployeeQuotaSetup(null);
       setSelectedMonthlyOffTokens([]);
       setSelectedGazettedTokens([]);
       setMoInputValues({});
@@ -2452,6 +2454,22 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         return copy;
       });
     }
+  };
+
+  // Resolve employee's assigned Farm Name from Farms collection
+  const getEmployeeFarmName = (emp: Employee | null): string => {
+    if (!emp) return '—';
+    const rawFarmRef = String(emp.farm || emp.farmId || '').trim();
+    if (!rawFarmRef) return '—';
+    const refLower = rawFarmRef.toLowerCase();
+    const matchedFarm = (farms || []).find(
+      (f) =>
+        String(f.farmId || '').trim().toLowerCase() === refLower ||
+        String((f as any).id || '').trim().toLowerCase() === refLower ||
+        String((f as any).docId || '').trim().toLowerCase() === refLower ||
+        String(f.farmName || '').trim().toLowerCase() === refLower
+    );
+    return matchedFarm?.farmName || rawFarmRef;
   };
 
   // Step 1 Validation
@@ -4648,9 +4666,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               <User className="w-4 h-4 text-blue-600" />
               Step 1 — Employee & Basic Leave Information
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Select the employee and specify starting dates and authorization parameters.
-            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -4813,36 +4828,22 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       Change
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-blue-200/60 text-slate-700">
+                  <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-blue-200/60">
                     <div>
-                      <span className="text-slate-500 block text-[10px]">Assigned Farm:</span>
-                      <strong className="text-slate-900">{selectedEmployee.farm}</strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block text-[10px]">Designation:</span>
-                      <strong className="text-slate-900">{selectedEmployee.designation}</strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block text-[10px]">Employee Status:</span>
-                      <span
-                        className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          (selectedEmployee.employeeStatus || selectedEmployee.employmentStatus) === 'Inactive'
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
-                        {selectedEmployee.employeeStatus || selectedEmployee.employmentStatus || 'Active'}
+                      <span className="block text-[11px] font-bold text-[#000000] mb-0.5">Assigned Farm:</span>
+                      <span className="block text-xs font-semibold text-[#2563EB]">
+                        {getEmployeeFarmName(selectedEmployee)}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block text-[10px]">Duty Status:</span>
-                      <span
-                        className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          dutyStatusInfo.isOnLeave || dutyStatusInfo.isOverdue
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
+                      <span className="block text-[11px] font-bold text-[#000000] mb-0.5">Designation:</span>
+                      <span className="block text-xs font-semibold text-[#2563EB]">
+                        {selectedEmployee.designation || '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-bold text-[#000000] mb-0.5">Duty Status:</span>
+                      <span className="block text-xs font-semibold text-[#2563EB]">
                         {dutyStatusInfo.isOnLeave
                           ? 'On Leave'
                           : dutyStatusInfo.isOverdue
@@ -4851,8 +4852,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block text-[10px]">Joining Date:</span>
-                      <span className="font-mono">{selectedEmployee.joiningDate || '—'}</span>
+                      <span className="block text-[11px] font-bold text-[#000000] mb-0.5">Joining Date:</span>
+                      <span className="block text-xs font-semibold text-[#2563EB]">
+                        {formatPeriodDate(selectedEmployee.joiningDate) || '—'}
+                      </span>
                     </div>
                     {(() => {
                       const alType = leaveTypes.find(
@@ -4887,21 +4890,33 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                       if (employeeQuotaSetup && (employeeQuotaSetup.isCompleted || employeeQuotaSetup.status === 'Completed')) {
                         return (
-                          <div className="col-span-2 pt-2 border-t border-blue-200/40 space-y-1 text-xs">
-                            <div className="font-medium text-slate-700">
-                              Quota Setup for Financial Year: <span className="font-bold text-slate-900">{targetFYId}</span> — <span className="font-bold text-emerald-700">Configured</span>
+                          <div className="col-span-2 pt-2.5 border-t border-blue-200/50 space-y-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <span className="font-bold text-[#000000]">
+                                Quota Setup ({targetFYId})
+                              </span>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                Configured
+                              </span>
                             </div>
-                            <div className="text-slate-700">
-                              <span className="font-medium text-slate-600">AL Remaining Balance: </span>
-                              <strong className="font-mono font-bold text-slate-900">{formatBalDisplay(alType, alBal)}</strong>
-                            </div>
-                            <div className="text-slate-700">
-                              <span className="font-medium text-slate-600">CL Remaining Balance: </span>
-                              <strong className="font-mono font-bold text-slate-900">{formatBalDisplay(clType, clBal)}</strong>
-                            </div>
-                            <div className="text-slate-700">
-                              <span className="font-medium text-slate-600">SL Remaining Balance: </span>
-                              <strong className="font-mono font-bold text-slate-900">{formatBalDisplay(slType, slBal)}</strong>
+                            <div className="space-y-1">
+                              <div className="font-bold text-[#000000]">
+                                Remaining Balance:
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                                <div className="flex items-center gap-1 whitespace-nowrap">
+                                  <span className="font-semibold text-[#000000]">AL:</span>
+                                  <span className="font-bold text-[#2563EB]">{formatBalDisplay(alType, alBal)}</span>
+                                </div>
+                                <div className="flex items-center gap-1 whitespace-nowrap">
+                                  <span className="font-semibold text-[#000000]">CL:</span>
+                                  <span className="font-bold text-[#2563EB]">{formatBalDisplay(clType, clBal)}</span>
+                                </div>
+                                <div className="flex items-center gap-1 whitespace-nowrap">
+                                  <span className="font-semibold text-[#000000]">SL:</span>
+                                  <span className="font-bold text-[#2563EB]">{formatBalDisplay(slType, slBal)}</span>
+                                </div>
+                              </div>
                             </div>
                           </div>
                         );
@@ -4909,10 +4924,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                       if (quotaSetupChecked) {
                         return (
-                          <div className="col-span-2 pt-2 border-t border-blue-200/40">
-                            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl flex items-center gap-2 text-rose-800 font-semibold text-xs">
-                              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                              <span>Cards Leave quota for Selected financial year of this employee is not configured</span>
+                          <div className="col-span-2 pt-2.5 border-t border-blue-200/50">
+                            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-900">
+                              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                              <div className="space-y-0.5">
+                                <span className="font-bold block text-amber-950">Leave Quota Not Configured</span>
+                                <p className="text-[11px] text-amber-800 leading-snug">
+                                  Leave quota has not been configured for the selected employee for Financial Year ({targetFYId}).
+                                </p>
+                              </div>
                             </div>
                           </div>
                         );
