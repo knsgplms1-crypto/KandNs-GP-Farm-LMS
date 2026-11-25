@@ -440,9 +440,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       )}
 
       {/* SECTION 1: EMPLOYEE TRANSFER */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Form */}
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
           <div className="border-b border-slate-100 pb-3">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <ArrowRightLeft className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
@@ -684,64 +682,6 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
                   {isProcessing ? 'Processing Transfer...' : 'Transfer Employee'}
                 </span>
               </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Col: Selected Employee Card Preview */}
-        <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-            <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider border-b border-slate-100 pb-2.5 flex items-center gap-2">
-              <User className="w-4 h-4 text-blue-600" />
-              Employee Transfer Profile Preview
-            </h3>
-
-            {selectedEmployee ? (
-              <div className="space-y-3 text-xs">
-                <div className="p-3 bg-blue-50/60 border border-blue-100 rounded-xl space-y-1">
-                  <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider block">Selected Staff</span>
-                  <p className="font-bold text-slate-900 text-sm">{selectedEmployee.employeeName}</p>
-                  <p className="font-mono font-semibold text-blue-700">{selectedEmployee.employeeId}</p>
-                </div>
-
-                <div className="space-y-2 pt-1">
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-500">Current Farm:</span>
-                    <span className="font-semibold text-slate-900">{getFarmName(selectedEmployee.farm)}</span>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-500">Designation:</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.designation}</span>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-500">Joining Date:</span>
-                    <span className="font-mono text-slate-700">{formatDate(selectedEmployee.joiningDate)}</span>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-500">Employment Status:</span>
-                    <span className="font-semibold text-emerald-600">{selectedEmployee.employmentStatus || 'Active'}</span>
-                  </div>
-                </div>
-
-                {newFarmId && (
-                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-1">
-                    <span className="text-[10px] font-bold text-blue-800 uppercase tracking-wider block">Transfer Destination</span>
-                    <p className="font-bold text-slate-900">{getFarmName(newFarmId)}</p>
-                    <p className="text-[11px] text-slate-700">
-                      Transfer Date: <strong className="font-mono">{transferDate ? formatDate(transferDate) : 'Invalid / Pending'}</strong>
-                    </p>
-                    <p className="text-[11px] text-blue-900">
-                      On-site Attendance: <strong className="font-mono">{onSiteAttendanceDate ? formatDate(onSiteAttendanceDate) : 'Not Selected'}</strong>
-                    </p>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="py-12 text-center text-slate-400 space-y-2">
-                <User className="w-8 h-8 mx-auto text-slate-300" />
-                <p className="text-xs">Select an employee from the dropdown to preview transfer details.</p>
-              </div>
-            )}
           </div>
         </div>
       </div>
