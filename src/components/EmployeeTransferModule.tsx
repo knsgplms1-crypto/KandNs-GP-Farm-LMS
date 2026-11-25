@@ -19,7 +19,6 @@ import { calculateTimeSpentAtFarm, calculateTimeInCurrentFarm } from '../utils/s
 import { DateInput, DateInputValidityState } from './common/DateInput';
 import {
   ArrowRightLeft,
-  Building2,
   History,
   CheckCircle2,
   AlertTriangle,
@@ -402,32 +401,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
     );
   }
 
-  const isSubmitReady =
-    canTransfer &&
-    Boolean(selectedEmpId) &&
-    Boolean(newFarmId) &&
-    Boolean(transferDate) &&
-    Boolean(onSiteAttendanceDate) &&
-    transferDateValidity.isValid &&
-    onsiteDateValidity.isValid &&
-    !isProcessing;
-
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
-      {/* Module Title Banner */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shadow-sm">
-            <ArrowRightLeft className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">Employee Farm Transfer Module</h1>
-            <p className="text-xs text-slate-500">
-              Manage cross-farm transfers for K&N's Grand Parent Poultry Farms with complete historical audit trail.
-            </p>
-          </div>
-        </div>
-      </div>
 
       {/* Notification Banner */}
       {notification && (
@@ -464,18 +439,15 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         </div>
       )}
 
-      {/* SECTION 1: TRANSFER EMPLOYEE TO ANOTHER GRAND PARENT FARM */}
+      {/* SECTION 1: EMPLOYEE TRANSFER */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left 2 Cols: Form */}
         <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
           <div className="border-b border-slate-100 pb-3">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-blue-600" />
-              Transfer Employee to Another Grand Parent Farm
+              <ArrowRightLeft className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+              <span>Employee Transfer</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Select an employee and destination farm. Leave quotas, balances, and historical records remain preserved while the employee farm assignment is updated.
-            </p>
           </div>
 
           <div className="space-y-4">
@@ -694,19 +666,23 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
               <button
                 type="button"
                 onClick={handleExecuteTransfer}
-                disabled={!isSubmitReady}
+                disabled={!canTransfer || isProcessing}
                 className={`px-6 py-2.5 rounded-xl font-semibold text-xs shadow-sm transition flex items-center justify-center gap-2 ${
-                  isSubmitReady
-                    ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
-                    : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                  !canTransfer
+                    ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                    : isProcessing
+                      ? 'bg-[#2563EB] bg-blue-600 text-white cursor-wait'
+                      : 'bg-[#2563EB] bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
                 }`}
               >
                 {isProcessing ? (
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
                 ) : (
-                  <ArrowRightLeft className="w-4 h-4" />
+                  <ArrowRightLeft className="w-4 h-4 text-white" />
                 )}
-                <span>{isProcessing ? 'Processing Transfer...' : 'Transfer Employee'}</span>
+                <span className={canTransfer ? 'text-white' : ''}>
+                  {isProcessing ? 'Processing Transfer...' : 'Transfer Employee'}
+                </span>
               </button>
             </div>
           </div>
