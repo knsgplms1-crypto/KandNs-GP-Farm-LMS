@@ -115,6 +115,7 @@ import {
   getPreviousCalendarDay,
   getRecordActualLeaveEndDate,
   calculateSmartDefaultLeaveStartDate,
+  MONTH_NAMES_SHORT,
 } from '../../utils/dateUtils';
 import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
@@ -4107,7 +4108,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             </span>
           </div>
 
-          {isAL ? (
+          {isAL && (
             <>
               {/* 4. Number of Leaves Encashed */}
               <div className="flex justify-between items-center gap-2">
@@ -4122,56 +4123,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   }`}
                 >
                   {encashedDisplay}
-                </span>
-              </div>
-
-              {/* 5. Available Balance */}
-              <div className="flex justify-between items-center gap-2">
-                <span className={`font-semibold text-[11px] ${cardStatusStyle.innerLabelColor}`}>Available Balance</span>
-                <span
-                  className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
-                    isUnlimited
-                      ? isSelected ? 'text-black' : 'text-emerald-800'
-                      : !selectedEmployee
-                      ? 'text-slate-400'
-                      : remaining > 0
-                      ? cardStatusStyle.innerValueColor
-                      : 'text-slate-400'
-                  }`}
-                >
-                  {availableDisplay}
-                </span>
-              </div>
-            </>
-          ) : (
-            <>
-              {/* 4. Available Balance */}
-              <div className="flex justify-between items-center gap-2">
-                <span className={`font-semibold text-[11px] ${cardStatusStyle.innerLabelColor}`}>Available Balance</span>
-                <span
-                  className={`font-mono font-bold tabular-nums text-xs shrink-0 ${
-                    isUnlimited
-                      ? isSelected ? 'text-black' : 'text-emerald-800'
-                      : !selectedEmployee
-                      ? 'text-slate-400'
-                      : remaining > 0
-                      ? cardStatusStyle.innerValueColor
-                      : 'text-slate-400'
-                  }`}
-                >
-                  {availableDisplay}
-                </span>
-              </div>
-
-              {/* 5. Currently Assigned */}
-              <div className="flex justify-between items-center gap-2">
-                <span className={`font-semibold text-[11px] ${cardStatusStyle.innerLabelColor}`}>Currently Assigned</span>
-                <span
-                  className={`font-mono font-extrabold tabular-nums text-xs shrink-0 ${
-                    assignedNumber > 0 ? cardStatusStyle.innerValueColor : 'text-slate-500'
-                  }`}
-                >
-                  {assignedDisplay}
                 </span>
               </div>
             </>
@@ -5231,6 +5182,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 );
                 const isMultiAllowance = employeeMoAllowance > 1;
                 const monthName = getMonthTokenDisplayName(token);
+                const monthDisplayLabel = (() => {
+                  const base = token.split('_')[0];
+                  const parts = base.split('-');
+                  if (parts.length !== 2) return monthName;
+                  const year = parts[0];
+                  const monthIdx = parseInt(parts[1], 10) - 1;
+                  const shortMonth = MONTH_NAMES_SHORT[monthIdx];
+                  if (!shortMonth || !year) return monthName;
+                  return `${shortMonth} - Off (${year})`;
+                })();
                 const moMinService = getMonthlyOffMinimumServiceDays(leaveTypes, token);
                 const totalServiceDays = selectedEmployee?.joiningDate
                   ? calculateEmployeeServiceDays(selectedEmployee.joiningDate, leaveStartDate)
@@ -5467,8 +5428,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0 flex-1">
-                          <span className={`font-bold text-sm leading-snug truncate block ${cardStyle.titleColor}`} title={monthName}>
-                            {monthName}
+                          <span className={`font-bold text-sm leading-snug truncate block ${cardStyle.titleColor}`} title={monthDisplayLabel}>
+                            {monthDisplayLabel}
                           </span>
                         </div>
                       </div>
@@ -6038,9 +5999,25 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           />
                         )}
                         <div className="min-w-0">
-                          <span className={`font-bold text-sm block leading-snug truncate ${cardStyle.titleColor}`} title={ev.eventName}>
-                            {ev.eventName}
-                          </span>
+                          {(() => {
+                            const gazDisplayLabel = (() => {
+                              const iso = parseDateToISO(gregDate);
+                              if (!iso) return ev.eventName;
+                              const parts = iso.split('-');
+                              if (parts.length !== 3) return ev.eventName;
+                              const year = parts[0];
+                              const monthIdx = parseInt(parts[1], 10) - 1;
+                              const day = parseInt(parts[2], 10);
+                              const shortMonth = MONTH_NAMES_SHORT[monthIdx];
+                              if (!shortMonth || isNaN(day) || !year) return ev.eventName;
+                              return `${day} ${shortMonth} - GL (${year})`;
+                            })();
+                            return (
+                              <span className={`font-bold text-sm block leading-snug truncate ${cardStyle.titleColor}`} title={gazDisplayLabel}>
+                                {gazDisplayLabel}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
 
