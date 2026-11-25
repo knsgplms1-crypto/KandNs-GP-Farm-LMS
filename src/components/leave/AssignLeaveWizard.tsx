@@ -121,6 +121,7 @@ import { DateInput } from '../common/DateInput';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { withExponentialBackoff, logFirestoreError, OperationType } from '../../utils/firestoreUtils';
 import { LeavePassDocument, LeavePassBreakdownGroup } from './LeavePassDocument';
+import { WizardMessageModal, WizardMessageModalData } from './WizardMessageModal';
 import { downloadLeavePassPdf } from '../../utils/leavePassPdf';
 import {
   buildLeavePassBalanceDetails,
@@ -137,7 +138,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock,
-  ShieldCheck,
   Building2,
   FileCheck,
   RotateCcw,
@@ -158,10 +158,13 @@ interface AssignLeaveWizardProps {
   allLeaveRecords: LeaveRecord[];
   isPM: boolean;
   userFarmId: string;
-  onSuccess: (msg: string) => void;
+  onSuccess: (msg: string, options?: { silentBanner?: boolean }) => void;
+  onCancel?: () => void;
   onNavigateToActive?: () => void;
   preselectedEmployeeId?: string;
 }
+
+type QueuedWizardModal = WizardMessageModalData & { dedupeKey?: string };
 
 export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   employees,
@@ -171,6 +174,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   isPM,
   userFarmId,
   onSuccess,
+  onCancel,
   preselectedEmployeeId,
 }) => {
   const { userProfile, selectedFarmId } = useAuth();
@@ -224,7 +228,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         setSelectedEmpId(emp.employeeId);
         setSelectedEmployee(emp);
         setEmpSearchFilter(`${emp.employeeName} (${emp.employeeId})`);
-        setStepError(null);
       }
     } else if (preselectedEmployeeId && employees.length > 0 && (!selectedEmpId || !selectedEmployee)) {
       const emp = employees.find((e) => e.employeeId === preselectedEmployeeId);
@@ -233,7 +236,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         setSelectedEmpId(emp.employeeId);
         setSelectedEmployee(emp);
         setEmpSearchFilter(`${emp.employeeName} (${emp.employeeId})`);
-        setStepError(null);
       }
     }
   }, [preselectedEmployeeId, employees, selectedEmpId, selectedEmployee]);
@@ -276,7 +278,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   } | null>(null);
   const [forfeiting, setForfeiting] = useState(false);
   const [unforfeiting, setUnforfeiting] = useState(false);
-  const [stepSuccess, setStepSuccess] = useState<string | null>(null);
 
   // Authoritative Annual Leave Encashment state
   const [employeeEncashments, setEmployeeEncashments] = useState<Record<string, LeaveEncashmentRecord>>({});
@@ -291,6 +292,68 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [moInputValues, setMoInputValues] = useState<Record<string, string>>({});
   const [moInputErrors, setMoInputErrors] = useState<Record<string, string>>({});
 
+  // Centralized Modal Queue State & Helpers
+  const [modals, setModals] = useState<QueuedWizardModal[]>([]);
+  const activeModal = modals[0] || null;
+  const quotaLoadErrorRef = React.useRef(false);
+  const warnedQuotaKeyRef = React.useRef<string | null>(null);
+  const warnedOverlapKeyRef = React.useRef<string | null>(null);
+  const warnedIneligibleStepRef = React.useRef<string | null>(null);
+  const warnedStep6InvalidKeyRef = React.useRef<string | null>(null);
+
+  const enqueueModal = React.useCallback((modal: QueuedWizardModal) => {
+    setModals((prev) => {
+      const key = modal.dedupeKey || `${modal.category}:${modal.title}:${modal.message}`;
+      const exists = prev.some((m) => (m.dedupeKey || `${m.category}:${m.title}:${m.message}`) === key);
+      if (exists) return prev;
+      return [...prev, modal];
+    });
+  }, []);
+
+  const dismissActiveModal = React.useCallback(() => {
+    setModals((prev) => prev.slice(1));
+  }, []);
+
+  const clearAllModals = React.useCallback(() => {
+    setModals([]);
+  }, []);
+
+  const showErrorModal = React.useCallback(
+    (message: string, title = 'Validation Error', extra?: Partial<QueuedWizardModal>) => {
+      enqueueModal({
+        category: 'error',
+        title,
+        message,
+        ...extra,
+      });
+    },
+    [enqueueModal]
+  );
+
+  const showWarningModal = React.useCallback(
+    (message: string, title = 'Warning', extra?: Partial<QueuedWizardModal>) => {
+      enqueueModal({
+        category: 'warning',
+        title,
+        message,
+        ...extra,
+      });
+    },
+    [enqueueModal]
+  );
+
+  const showSuccessModal = React.useCallback(
+    (message: string, title = 'Transaction Successful', extra?: Partial<QueuedWizardModal>) => {
+      enqueueModal({
+        category: 'success',
+        title,
+        message,
+        ...extra,
+      });
+    },
+    [enqueueModal]
+  );
+
   // Close 3-dot dropdown menu on outside click
   useEffect(() => {
     const handleOutsideClick = () => {
@@ -304,12 +367,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const handleConfirmForfeit = async (reason?: string) => {
     if (!selectedEmployee || !forfeitTarget) return;
     if (!canAssignLeaves || !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
-      setStepError('Access denied: you do not have permission or farm access to modify leave opportunities for this employee.');
+      setForfeitTarget(null);
+      showErrorModal(
+        'Access denied: you do not have permission or farm access to modify leave opportunities for this employee.',
+        'Access Denied'
+      );
       return;
     }
     setForfeiting(true);
-    setStepError(null);
-    setStepSuccess(null);
     try {
       const docId = `${selectedEmployee.employeeId}_${forfeitTarget.opportunityId}`;
       const rec: LeaveForfeitureRecord = {
@@ -373,14 +438,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       }
 
       const successMsg = `Leave opportunity "${forfeitTarget.leaveTypeName}" successfully forfeited.`;
-      setStepSuccess(successMsg);
-      if (onSuccess) {
-        onSuccess(successMsg);
-      }
       setForfeitTarget(null);
+      showSuccessModal(successMsg, 'Leave Opportunity Forfeited');
+      if (onSuccess) {
+        onSuccess(successMsg, { silentBanner: true });
+      }
     } catch (err: any) {
       console.error('Error recording forfeiture:', err);
-      setStepError(`Failed to forfeit opportunity: ${err.message || 'Unknown error'}`);
+      setForfeitTarget(null);
+      showErrorModal(`Failed to forfeit opportunity: ${err.message || 'Unknown error'}`, 'Forfeiture Failed');
     } finally {
       setForfeiting(false);
     }
@@ -399,18 +465,19 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     hNum?: number
   ) => {
     if (!selectedEmployee || !targetId) {
-      setStepError('Cannot un-forfeit: missing employee or opportunity reference.');
+      showErrorModal('Cannot un-forfeit: missing employee or opportunity reference.', 'Restore Error');
       return;
     }
     if (!canAssignLeaves || !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
-      setStepError('Access denied: you do not have permission or farm access to restore leave opportunities for this employee.');
+      showErrorModal(
+        'Access denied: you do not have permission or farm access to restore leave opportunities for this employee.',
+        'Access Denied'
+      );
       return;
     }
     if (unforfeiting || forfeiting) return;
 
     setUnforfeiting(true);
-    setStepError(null);
-    setStepSuccess(null);
 
     const docId = `${selectedEmployee.employeeId}_${targetId}`;
     try {
@@ -511,13 +578,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
       const displayName = name || targetId;
       const successMsg = `Leave opportunity "${displayName}" successfully un-forfeited! It is now restored and available for assignment.`;
-      setStepSuccess(successMsg);
+      showSuccessModal(successMsg, 'Leave Opportunity Restored');
       if (onSuccess) {
-        onSuccess(successMsg);
+        onSuccess(successMsg, { silentBanner: true });
       }
     } catch (err: any) {
       console.error('Error removing forfeiture:', err);
-      setStepError(`Failed to un-forfeit opportunity: ${err.message || 'Unknown error'}`);
+      showErrorModal(`Failed to un-forfeit opportunity: ${err.message || 'Unknown error'}`, 'Restore Failed');
     } finally {
       setUnforfeiting(false);
     }
@@ -574,8 +641,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setEmpSearchFilter(`${emp.employeeName} (${emp.employeeId})`);
     setIsSuggestionsOpen(false);
     setHighlightedIndex(-1);
-    setStepError(null);
-    setPendingClosureError(null);
+    warnedQuotaKeyRef.current = null;
+    warnedOverlapKeyRef.current = null;
   };
 
   // Handle clearing selected employee & search query
@@ -585,8 +652,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setEmpSearchFilter('');
     setIsSuggestionsOpen(false);
     setHighlightedIndex(-1);
-    setStepError(null);
-    setPendingClosureError(null);
+    warnedQuotaKeyRef.current = null;
+    warnedOverlapKeyRef.current = null;
     searchInputRef.current?.focus();
   };
 
@@ -621,19 +688,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
   // Validation / Submission state
   const [submitting, setSubmitting] = useState(false);
-  const [stepError, setStepError] = useState<string | null>(null);
   const [verifyingClosures, setVerifyingClosures] = useState(false);
-  const [pendingClosureError, setPendingClosureError] = useState<{
-    title: string;
-    message: string;
-    records: Array<{
-      leaveId: string;
-      leaveStartDate: string;
-      leaveEndDate?: string;
-      expectedReturnDate: string;
-      status: string;
-    }>;
-  } | null>(null);
 
   // Fetch holiday events and designation monthly off configs on mount
   useEffect(() => {
@@ -695,8 +750,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         return next;
       });
       setEditingAllocatedDays({});
-      setStepError(null);
-      setPendingClosureError(null);
+      warnedOverlapKeyRef.current = null;
     }
   }, [leaveStartDate]);
 
@@ -712,6 +766,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (empChanged || fyChanged) {
       prevSelectedEmpIdRef.current = selectedEmpId;
       prevTargetFYIdRef.current = targetFYId;
+      quotaLoadErrorRef.current = false;
+      warnedQuotaKeyRef.current = null;
       setQuotaSetupChecked(false);
       setEmployeeQuotaSetup(null);
       setSelectedMonthlyOffTokens([]);
@@ -737,8 +793,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         });
         setEditingAllocatedDays({});
       }
-      setStepError(null);
-      setPendingClosureError(null);
     }
 
     if (!selectedEmpId) {
@@ -763,12 +817,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setAllocatedDays({});
       setEditingAllocatedDays({});
       setIslamicDayCounts({});
-      setStepError(null);
       return () => {
         isCancelled = true;
       };
     }
-
 
     const emp = employees.find((e) => e.employeeId === selectedEmpId);
     setSelectedEmployee(emp || null);
@@ -778,6 +830,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setMoInputErrors({});
 
     if (emp) {
+      quotaLoadErrorRef.current = false;
       const setupDocId = `${emp.employeeId}_${targetFYId}`;
       const handleDependencyError = (
         colName: string,
@@ -787,9 +840,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       ) => {
         if (isCancelled) return;
         logFirestoreError(err, opType, `${colName}/${emp.employeeId}`, auth.currentUser);
+        if (colName === 'EmployeeQuotaSetups') {
+          quotaLoadErrorRef.current = true;
+        }
         if (isCritical) {
-          setStepError(
-            `Unable to load required ${colName} data (${err?.code || 'error'}: ${err?.message || 'Permission or network failure'}). Leave balance calculation cannot proceed safely.`
+          showErrorModal(
+            `Unable to load required ${colName} data (${err?.code || 'error'}: ${err?.message || 'Permission or network failure'}). Leave balance calculation cannot proceed safely.`,
+            'Data Load Error'
           );
         }
       };
@@ -2298,7 +2355,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         delete next[token];
         return next;
       });
-      setStepError(null);
       setMonthlyOffQuantityForMonth(token, 0, availableTokens);
       return;
     }
@@ -2307,7 +2363,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (!/^\d+$/.test(rawValue.trim())) {
       const errMsg = 'Only positive whole numbers are allowed.';
       setMoInputErrors((prev) => ({ ...prev, [token]: errMsg }));
-      setStepError(errMsg);
+      showErrorModal(errMsg, 'Invalid Monthly Off Input', {
+        dedupeKey: `mo_input:${token}:${errMsg}`,
+      });
       setMonthlyOffQuantityForMonth(token, 0, availableTokens);
       return;
     }
@@ -2318,7 +2376,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (num > employeeMoAllowance) {
       const errMsg = `Entered quantity (${num}) exceeds designation maximum allowance of ${employeeMoAllowance} day(s).`;
       setMoInputErrors((prev) => ({ ...prev, [token]: errMsg }));
-      setStepError(errMsg);
+      showErrorModal(errMsg, 'Invalid Monthly Off Input', {
+        dedupeKey: `mo_input:${token}:${errMsg}`,
+      });
       setMonthlyOffQuantityForMonth(token, 0, availableTokens);
       return;
     }
@@ -2327,7 +2387,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (num > availableCount) {
       const errMsg = `Entered quantity (${num}) exceeds available balance of ${availableCount} day(s).`;
       setMoInputErrors((prev) => ({ ...prev, [token]: errMsg }));
-      setStepError(errMsg);
+      showErrorModal(errMsg, 'Invalid Monthly Off Input', {
+        dedupeKey: `mo_input:${token}:${errMsg}`,
+      });
       setMonthlyOffQuantityForMonth(token, 0, availableTokens);
       return;
     }
@@ -2338,7 +2400,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       delete next[token];
       return next;
     });
-    setStepError(null);
     setMonthlyOffQuantityForMonth(token, num, availableTokens);
   };
 
@@ -2475,24 +2536,31 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   // Step 1 Validation
   const validateStep1 = () => {
     if (!selectedEmployee) {
-      setStepError('Please select an employee to assign leave.');
+      showErrorModal('Please select an employee to assign leave.', 'Employee Selection Required');
       return false;
     }
     if (!leaveStartDate) {
-      setStepError('Please select a valid leave start date.');
+      showErrorModal('Please select a valid leave start date.', 'Invalid Date Selection');
       return false;
     }
     if (leaveStartDate < currentFYStartDate) {
-      setStepError(
-        `Invalid Leave Start Date: Selecting dates belonging to a previous, closed financial year (prior to ${currentFYStartDate}) is not permitted.`
+      showErrorModal(
+        `Invalid Leave Start Date: Selecting dates belonging to a previous, closed financial year (prior to ${currentFYStartDate}) is not permitted.`,
+        'Invalid Date Selection'
       );
       return false;
     }
     if (comprehensiveOverlap) {
-      setStepError(comprehensiveOverlap.errorMessage);
+      showWarningModal(comprehensiveOverlap.errorMessage, 'Conflicting Leave Record', {
+        dedupeKey: `overlap_block:${selectedEmployee.employeeId}:${leaveStartDate}`,
+        employeeSummary: {
+          employeeName: selectedEmployee.employeeName,
+          employeeId: selectedEmployee.employeeId,
+          farm: selectedEmployee.farm,
+        },
+      });
       return false;
     }
-    setStepError(null);
     return true;
   };
 
@@ -2505,13 +2573,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     for (const lt of typesList) {
       const days = allocatedDays[lt.leaveTypeId] || 0;
       if (days > 0 && isQuotaBasedLeaveType(lt) && !isQuotaConfigured) {
-        setStepError(
-          'Leave Quota Not Configured. Please configure this employee\'s Leave Quota in Quota Management before assigning leave.'
+        showErrorModal(
+          'Leave Quota Not Configured. Please configure this employee\'s Leave Quota in Quota Management before assigning leave.',
+          'Leave Quota Required'
         );
         return false;
       }
     }
-
 
     // 1. Enforce Minimum Service Days requirement for any entered leave type
     for (const lt of typesList) {
@@ -2519,8 +2587,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (days > 0) {
         const serviceCheck = checkLeaveServiceEligibility(selectedEmployee, lt);
         if (!serviceCheck.eligible) {
-          setStepError(
-            `Eligibility Requirement Blocked: Employee "${selectedEmployee?.employeeName}" does not meet the Minimum Service Days requirement for "${lt.leaveTypeName}". Required: ${serviceCheck.requiredDays} days of service, but employee currently has ${serviceCheck.currentServiceDays} day${serviceCheck.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${selectedEmployee?.joiningDate || 'N/A'}). Please clear or remove the entered days (${days}) for "${lt.leaveTypeName}" to continue.`
+          showErrorModal(
+            `Eligibility Requirement Blocked: Employee "${selectedEmployee?.employeeName}" does not meet the Minimum Service Days requirement for "${lt.leaveTypeName}". Required: ${serviceCheck.requiredDays} days of service, but employee currently has ${serviceCheck.currentServiceDays} day${serviceCheck.currentServiceDays === 1 ? '' : 's'} (Joining Date: ${selectedEmployee?.joiningDate || 'N/A'}). Please clear or remove the entered days (${days}) for "${lt.leaveTypeName}" to continue.`,
+            'Eligibility Requirement Blocked'
           );
           return false;
         }
@@ -2532,7 +2601,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       if (isEidIslamicCategory(lt)) continue; // Validated in Section 5 with two-pool support
       const days = allocatedDays[lt.leaveTypeId] || 0;
       if (days > 0) {
-        const bal = employeeBalances[lt.leaveTypeId];
         const isUnlimited = lt.quotaType === 'Unlimited';
         const isMonthlyOff = lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID;
         const isGaz = isGazettedCategory(lt);
@@ -2551,11 +2619,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           : getCardLeaveRemainingBalance(lt);
 
         if (!isUnlimited && days > remaining) {
-          setStepError(`Requested days (${days}) for ${lt.leaveTypeName} exceed available balance (${remaining}).`);
+          showErrorModal(`Requested days (${days}) for ${lt.leaveTypeName} exceed available balance (${remaining}).`, 'Insufficient Leave Balance');
           return false;
         }
         if (!isUnlimited && !isGaz && lt.maxAllowedPerRequest && days > lt.maxAllowedPerRequest) {
-          setStepError(`Maximum allowed days per request for ${lt.leaveTypeName} is ${lt.maxAllowedPerRequest} days.`);
+          showErrorModal(`Maximum allowed days per request for ${lt.leaveTypeName} is ${lt.maxAllowedPerRequest} days.`, 'Leave Duration Limit Exceeded');
           return false;
         }
       }
@@ -2565,21 +2633,24 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (typesList.some((lt) => lt.leaveTypeId === MONTHLY_OFF_LEAVE_TYPE_ID)) {
       if (Object.keys(moInputErrors).length > 0) {
         const firstErr = Object.values(moInputErrors)[0];
-        setStepError(firstErr || 'Please resolve invalid Monthly Off quantity inputs before proceeding.');
+        showErrorModal(firstErr || 'Please resolve invalid Monthly Off quantity inputs before proceeding.', 'Invalid Monthly Off Input');
         return false;
       }
       const moDays = allocatedDays[MONTHLY_OFF_LEAVE_TYPE_ID] || 0;
       if ((moDays > 0 || selectedMonthlyOffTokens.length > 0) && (selectedEmployee as any)?.monthlyOffEligible === false) {
-        setStepError('This employee is configured as Not Eligible for Monthly Off in Employee Leave Setup.');
+        showErrorModal('This employee is configured as Not Eligible for Monthly Off in Employee Leave Setup.', 'Eligibility Requirement Blocked');
         return false;
       }
       if (moDays > 0 || selectedMonthlyOffTokens.length > 0) {
         if (!monthlyOffSchedule) {
-          setStepError('Monthly Off schedule could not be computed for this employee.');
+          showErrorModal('Monthly Off schedule could not be computed for this employee.', 'Validation Error');
           return false;
         }
         if (selectedMonthlyOffTokens.length !== moDays) {
-          setStepError(`Monthly Off selection mismatch: requested ${moDays} day(s), but selected ${selectedMonthlyOffTokens.length} month entitlement(s). Please select the exact month(s).`);
+          showErrorModal(
+            `Monthly Off selection mismatch: requested ${moDays} day(s), but selected ${selectedMonthlyOffTokens.length} month entitlement(s). Please select the exact month(s).`,
+            'Validation Error'
+          );
           return false;
         }
         const tokenVal = validateMonthlyOffTokensSelection({
@@ -2588,7 +2659,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           requestedDays: moDays,
         });
         if (!tokenVal.valid) {
-          setStepError(tokenVal.errorMessage || 'Invalid Monthly Off entitlement month selection.');
+          showErrorModal(tokenVal.errorMessage || 'Invalid Monthly Off entitlement month selection.', 'Validation Error');
           return false;
         }
       }
@@ -2599,11 +2670,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (hasGazettedInStep && gazettedSchedule) {
       const gazDays = calculateSubtotal(gazettedLeaves);
       if ((gazDays > 0 || selectedGazettedTokens.length > 0) && (selectedEmployee as any)?.gazettedEligible === false) {
-        setStepError('This employee is configured as Not Eligible for Gazetted Holidays in Employee Leave Setup.');
+        showErrorModal('This employee is configured as Not Eligible for Gazetted Holidays in Employee Leave Setup.', 'Eligibility Requirement Blocked');
         return false;
       }
       if (selectedGazettedTokens.length !== gazDays) {
-        setStepError(`Gazetted holiday selection mismatch: requested ${gazDays} day(s), but selected ${selectedGazettedTokens.length} entitlement token(s). Please select the exact holiday entitlement(s).`);
+        showErrorModal(
+          `Gazetted holiday selection mismatch: requested ${gazDays} day(s), but selected ${selectedGazettedTokens.length} entitlement token(s). Please select the exact holiday entitlement(s).`,
+          'Validation Error'
+        );
         return false;
       }
       const gazVal = validateGazettedEntitlementsSelection({
@@ -2612,7 +2686,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         requestedDays: gazDays,
       });
       if (!gazVal.valid) {
-        setStepError(gazVal.errorMessage || 'Invalid Gazetted holiday entitlement selection.');
+        showErrorModal(gazVal.errorMessage || 'Invalid Gazetted holiday entitlement selection.', 'Validation Error');
         return false;
       }
     }
@@ -2622,7 +2696,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (hasIslamicInStep) {
       const eidDays = calculateSubtotal(typesList.filter(isEidIslamicCategory));
       if (eidDays > 0 && (selectedEmployee as any)?.islamicEligible === false) {
-        setStepError('This employee is configured as Not Eligible for Islamic Holidays in Employee Leave Setup.');
+        showErrorModal('This employee is configured as Not Eligible for Islamic Holidays in Employee Leave Setup.', 'Eligibility Requirement Blocked');
         return false;
       }
       for (const lt of typesList.filter(isEidIslamicCategory)) {
@@ -2630,8 +2704,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         if (requested > 0) {
           const isUnlimited = lt.quotaType === 'Unlimited';
           if (!isUnlimited && lt.maxAllowedPerRequest && requested > lt.maxAllowedPerRequest) {
-            setStepError(
-              `Maximum allowed days per request for "${lt.leaveTypeName}" is ${lt.maxAllowedPerRequest} days (requested: ${requested}).`
+            showErrorModal(
+              `Maximum allowed days per request for "${lt.leaveTypeName}" is ${lt.maxAllowedPerRequest} days (requested: ${requested}).`,
+              'Leave Duration Limit Exceeded'
             );
             return false;
           }
@@ -2642,8 +2717,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           const cfRequested = allocatedDays[cfEnt.token] || 0;
           if (cfRequested > 0) {
             if (cfEnt.maxAllowedPerRequest && cfRequested > cfEnt.maxAllowedPerRequest) {
-              setStepError(
-                `Maximum allowed days per request for "${cfEnt.leaveTypeName} (${cfEnt.sourceLabel})" is ${cfEnt.maxAllowedPerRequest} days (requested: ${cfRequested}).`
+              showErrorModal(
+                `Maximum allowed days per request for "${cfEnt.leaveTypeName} (${cfEnt.sourceLabel})" is ${cfEnt.maxAllowedPerRequest} days (requested: ${cfRequested}).`,
+                'Leave Duration Limit Exceeded'
               );
               return false;
             }
@@ -2652,7 +2728,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       }
     }
 
-    setStepError(null);
     return true;
   };
 
@@ -2923,12 +2998,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     if (overlapResult) {
       return {
         ok: false,
+        isWarning: true,
         message: overlapResult.errorMessage,
       };
     }
     if (comprehensiveOverlap) {
       return {
         ok: false,
+        isWarning: true,
         message: comprehensiveOverlap.errorMessage,
       };
     }
@@ -2937,16 +3014,152 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     return { ok: true };
   };
 
+  // Proactive Warning Modal: Leave Quota Not Configured (Step 1, non-blocking)
+  useEffect(() => {
+    if (currentStep !== 1 || !selectedEmpId || !selectedEmployee || !quotaSetupChecked || quotaLoadErrorRef.current) {
+      return;
+    }
+    const isQuotaConfigured =
+      employeeQuotaSetup !== null &&
+      (employeeQuotaSetup.isCompleted || employeeQuotaSetup.status === 'Completed');
+    if (isQuotaConfigured) {
+      warnedQuotaKeyRef.current = null;
+      return;
+    }
+    const key = `${selectedEmpId}_${targetFYId}`;
+    if (warnedQuotaKeyRef.current !== key) {
+      warnedQuotaKeyRef.current = key;
+      showWarningModal(
+        `Leave quota has not been configured for the selected employee for Financial Year (${targetFYId}).`,
+        'Leave Quota Not Configured',
+        {
+          dedupeKey: `quota_not_configured:${key}`,
+          employeeSummary: {
+            employeeName: selectedEmployee.employeeName,
+            employeeId: selectedEmployee.employeeId,
+            farm: selectedEmployee.farm,
+          },
+        }
+      );
+    }
+  }, [currentStep, selectedEmpId, selectedEmployee, quotaSetupChecked, employeeQuotaSetup, targetFYId, showWarningModal]);
+
+  // Proactive Warning Modal: Conflicting Leave Record (Step 1)
+  useEffect(() => {
+    if (currentStep !== 1 || !selectedEmpId || !selectedEmployee || !comprehensiveOverlap) {
+      if (!comprehensiveOverlap) warnedOverlapKeyRef.current = null;
+      return;
+    }
+    const key = `${selectedEmpId}_${leaveStartDate}_${comprehensiveOverlap.errorMessage}`;
+    if (warnedOverlapKeyRef.current !== key) {
+      warnedOverlapKeyRef.current = key;
+      showWarningModal(comprehensiveOverlap.errorMessage, 'Conflicting Leave Record', {
+        dedupeKey: `overlap:${selectedEmpId}:${leaveStartDate}`,
+        employeeSummary: {
+          employeeName: selectedEmployee.employeeName,
+          employeeId: selectedEmployee.employeeId,
+          farm: selectedEmployee.farm,
+        },
+      });
+    }
+  }, [currentStep, selectedEmpId, selectedEmployee, leaveStartDate, comprehensiveOverlap, showWarningModal]);
+
+  // Proactive Warning Modal: Employee Category Ineligibility (Step 4 & Step 5)
+  useEffect(() => {
+    if (!selectedEmployee) {
+      warnedIneligibleStepRef.current = null;
+      return;
+    }
+    if (currentStep === 4 && (selectedEmployee as any)?.gazettedEligible === false) {
+      const key = `step4_${selectedEmployee.employeeId}`;
+      if (warnedIneligibleStepRef.current !== key) {
+        warnedIneligibleStepRef.current = key;
+        showWarningModal(
+          `Employee ${selectedEmployee.employeeName} is configured as Not Eligible for Gazetted Leaves in Employee Leave Setup. Selection is disabled.`,
+          'Gazetted Leaves Not Eligible',
+          {
+            dedupeKey: key,
+            employeeSummary: {
+              employeeName: selectedEmployee.employeeName,
+              employeeId: selectedEmployee.employeeId,
+              farm: selectedEmployee.farm,
+            },
+          }
+        );
+      }
+    } else if (currentStep === 5 && (selectedEmployee as any)?.islamicEligible === false) {
+      const key = `step5_${selectedEmployee.employeeId}`;
+      if (warnedIneligibleStepRef.current !== key) {
+        warnedIneligibleStepRef.current = key;
+        showWarningModal(
+          `Employee ${selectedEmployee.employeeName} is configured as Not Eligible for Islamic Holidays in Employee Leave Setup. Selection is disabled.`,
+          'Islamic Holidays Not Eligible',
+          {
+            dedupeKey: key,
+            employeeSummary: {
+              employeeName: selectedEmployee.employeeName,
+              employeeId: selectedEmployee.employeeId,
+              farm: selectedEmployee.farm,
+            },
+          }
+        );
+      }
+    } else if (currentStep !== 4 && currentStep !== 5) {
+      warnedIneligibleStepRef.current = null;
+    }
+  }, [currentStep, selectedEmployee, showWarningModal]);
+
+  // Proactive Modal on Step 6 if final leave pass validation fails
+  useEffect(() => {
+    if (currentStep !== 6 || leavePassValidation.valid) {
+      warnedStep6InvalidKeyRef.current = null;
+      return;
+    }
+    const errText = leavePassValidation.error || 'One or more leave validation constraints are not satisfied.';
+    const key = `${selectedEmployee?.employeeId || 'none'}_${errText}`;
+    if (warnedStep6InvalidKeyRef.current !== key) {
+      warnedStep6InvalidKeyRef.current = key;
+      if (/overlap|conflict/i.test(errText)) {
+        showWarningModal(errText, 'Conflicting Leave Record', { dedupeKey: `step6_invalid:${key}` });
+      } else {
+        showErrorModal(errText, 'Validation Block', { dedupeKey: `step6_invalid:${key}` });
+      }
+    }
+  }, [currentStep, leavePassValidation, selectedEmployee, showWarningModal, showErrorModal]);
+
+  const resetWizardFormFields = React.useCallback(() => {
+    setCurrentStep(1);
+    setSelectedEmpId('');
+    setSelectedEmployee(null);
+    setEmployeeEncashments({});
+    setAllocatedDays({});
+    setEditingAllocatedDays({});
+    setSelectedMonthlyOffTokens([]);
+    setSelectedGazettedTokens([]);
+    setMoInputValues({});
+    setMoInputErrors({});
+    setIslamicDayCounts({});
+    setRemarks('');
+    setBookNo('');
+    setSerialNo('');
+    setEmpSearchFilter('');
+    setIsSuggestionsOpen(false);
+    setHighlightedIndex(-1);
+    setForfeitTarget(null);
+    setUnforfeitTarget(null);
+    warnedQuotaKeyRef.current = null;
+    warnedOverlapKeyRef.current = null;
+    warnedIneligibleStepRef.current = null;
+    warnedStep6InvalidKeyRef.current = null;
+  }, []);
+
   // Step Navigation Handlers
   const handleNext = async () => {
-    setStepError(null);
-    setPendingClosureError(null);
-
     if (currentStep === 1) {
       if (!validateStep1()) return;
 
       if (!selectedEmployee) {
-        setStepError('Please select an employee to assign leave.');
+        showErrorModal('Please select an employee to assign leave.', 'Employee Selection Required');
         return;
       }
     } else if (currentStep === 2) {
@@ -2958,18 +3171,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     } else if (currentStep === 5) {
       if (!validateCategoryStep(eidLeaves)) return;
       if (totalAssignedDays <= 0) {
-        setStepError('Please allocate at least 1 day in at least one category before proceeding to Leave Pass.');
+        showErrorModal(
+          'Please allocate at least 1 day in at least one category before proceeding to Leave Pass.',
+          'Invalid Leave Duration'
+        );
         return;
       }
       // Re-verify all entered leave types across all categories for minimum service days
       const allCheck = validateLeaveAllocationsServiceEligibility(selectedEmployee, allocatedDays, leaveTypes);
       if (!allCheck.valid) {
-        setStepError(allCheck.errorMessage || 'Minimum service days validation failed.');
+        showErrorModal(allCheck.errorMessage || 'Minimum service days validation failed.', 'Eligibility Requirement Blocked');
         return;
       }
 
       if (!selectedEmployee) {
-        setStepError('Please select an employee to assign leave.');
+        showErrorModal('Please select an employee to assign leave.', 'Employee Selection Required');
         return;
       }
 
@@ -3018,19 +3234,27 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             ? 'This employee has existing leave records without completed closures. Please complete all previous leave closures before assigning a new leave.'
             : 'This employee has an existing leave record without a completed closure. Please complete the previous leave closure before assigning a new leave.';
 
-          setPendingClosureError({
-            title,
-            message,
+          showWarningModal(message, title, {
+            dedupeKey: `pending_closure:${selectedEmployee.employeeId}`,
+            employeeSummary: {
+              employeeName: selectedEmployee.employeeName,
+              employeeId: selectedEmployee.employeeId,
+              farm: selectedEmployee.farm,
+            },
             records: formattedRecords,
+            secondaryAction: { label: 'Close', variant: 'secondary' },
+            primaryAction: { label: 'OK', variant: 'primary' },
           });
 
-          setStepError(null);
           setVerifyingClosures(false);
           return;
         }
       } catch (err: any) {
         console.error('Error verifying previous leave closures:', err);
-        setStepError('Failed to verify previous leave closure status. Please check your network connection and try again.');
+        showErrorModal(
+          'Failed to verify previous leave closure status. Please check your network connection and try again.',
+          'Verification Failed'
+        );
         setVerifyingClosures(false);
         return;
       }
@@ -3040,28 +3264,41 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   };
 
   const handleBack = () => {
-    setStepError(null);
     setCurrentStep((prev) => Math.max(1, prev - 1));
+  };
+
+  const handleCancelWizard = () => {
+    clearAllModals();
+    resetWizardFormFields();
+    if (onCancel) {
+      onCancel();
+    }
   };
 
   // Final Safe Atomic Submission
   const handleConfirmAndAssign = async () => {
     if (!canAssignLeaves) {
-      setStepError('Permission denied: you do not have permission to assign leaves.');
+      showErrorModal('Permission denied: you do not have permission to assign leaves.', 'Access Denied');
       return;
     }
     if (!selectedEmployee) return;
     if (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
-      setStepError(`Access denied: you do not have farm-level access to assign leaves for Farm "${selectedEmployee.farm}".`);
+      showErrorModal(
+        `Access denied: you do not have farm-level access to assign leaves for Farm "${selectedEmployee.farm}".`,
+        'Access Denied'
+      );
       return;
     }
-    setStepError(null);
     setSubmitting(true);
 
     try {
       const val = await validateFullAssignment();
       if (!val.ok) {
-        setStepError(val.message || 'Validation failed.');
+        if (val.isWarning) {
+          showWarningModal(val.message || 'Conflicting leave record detected.', 'Conflicting Leave Record');
+        } else {
+          showErrorModal(val.message || 'Validation failed.', 'Validation Error');
+        }
         setSubmitting(false);
         return;
       }
@@ -3088,7 +3325,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const gazDaysTotal = calculateSubtotal(gazettedLeaves);
       if (gazDaysTotal > 0 || selectedGazettedTokens.length > 0) {
         if (selectedGazettedTokens.length !== gazDaysTotal) {
-          setStepError(`Gazetted holiday selection mismatch: requested ${gazDaysTotal} day(s), but selected ${selectedGazettedTokens.length} token(s).`);
+          showErrorModal(
+            `Gazetted holiday selection mismatch: requested ${gazDaysTotal} day(s), but selected ${selectedGazettedTokens.length} token(s).`,
+            'Validation Error'
+          );
           setSubmitting(false);
           return;
         }
@@ -3113,7 +3353,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         });
 
         if (!freshGazVal.valid) {
-          setStepError(freshGazVal.errorMessage || 'Selected Gazetted entitlement is no longer available.');
+          showWarningModal(
+            freshGazVal.errorMessage || 'Selected Gazetted entitlement is no longer available.',
+            'Duplicate Transaction Warning'
+          );
           setSubmitting(false);
           return;
         }
@@ -3123,7 +3366,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       const moDaysTotal = allocatedDays[MONTHLY_OFF_LEAVE_TYPE_ID] || 0;
       if (moDaysTotal > 0 || selectedMonthlyOffTokens.length > 0) {
         if (selectedMonthlyOffTokens.length !== moDaysTotal) {
-          setStepError(`Monthly Off selection mismatch: requested ${moDaysTotal} day(s), but selected ${selectedMonthlyOffTokens.length} month(s).`);
+          showErrorModal(
+            `Monthly Off selection mismatch: requested ${moDaysTotal} day(s), but selected ${selectedMonthlyOffTokens.length} month(s).`,
+            'Validation Error'
+          );
           setSubmitting(false);
           return;
         }
@@ -3150,7 +3396,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         });
 
         if (!freshMoVal.valid) {
-          setStepError(freshMoVal.errorMessage || 'Selected Monthly Off entitlement is no longer available.');
+          showWarningModal(
+            freshMoVal.errorMessage || 'Selected Monthly Off entitlement is no longer available.',
+            'Duplicate Transaction Warning'
+          );
           setSubmitting(false);
           return;
         }
@@ -3218,8 +3467,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           });
 
           if (isAlreadyAssigned || (!isUnlimited && requested > remaining)) {
-            setStepError(
-              `Authoritative Duplicate Check Failed: "${displayName}" has already been assigned or exceeds available entitlement (${remaining} day(s) remaining).`
+            showWarningModal(
+              `Authoritative Duplicate Check Failed: "${displayName}" has already been assigned or exceeds available entitlement (${remaining} day(s) remaining).`,
+              'Duplicate Transaction Warning'
             );
             setSubmitting(false);
             return;
@@ -3246,8 +3496,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         for (const tok of selectedMonthlyOffTokens) {
           if (alreadyConsumedTokens.has(tok)) {
             const displayMonth = getMonthlyOffDisplayName({ consumedEntitlements: [tok] });
-            setStepError(
-              `Authoritative Duplicate Check Failed: Monthly Off for ${displayMonth} (${tok}) has already been assigned to this employee.`
+            showWarningModal(
+              `Authoritative Duplicate Check Failed: Monthly Off for ${displayMonth} (${tok}) has already been assigned to this employee.`,
+              'Duplicate Transaction Warning'
             );
             setSubmitting(false);
             return;
@@ -3272,8 +3523,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
         for (const tok of selectedGazettedTokens) {
           if (alreadyConsumedGaz.has(tok)) {
-            setStepError(
-              `Authoritative Duplicate Check Failed: Gazetted Holiday entitlement (${tok}) has already been assigned to this employee.`
+            showWarningModal(
+              `Authoritative Duplicate Check Failed: Gazetted Holiday entitlement (${tok}) has already been assigned to this employee.`,
+              'Duplicate Transaction Warning'
             );
             setSubmitting(false);
             return;
@@ -3290,21 +3542,21 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           employeeForfeitures[baseMonth] ||
           employeeForfeitures[`${selectedEmployee.employeeId}_${baseMonth}`]
         ) {
-          setStepError(`Cannot assign leave: Monthly Off entitlement (${tok}) has been permanently forfeited.`);
+          showErrorModal(`Cannot assign leave: Monthly Off entitlement (${tok}) has been permanently forfeited.`, 'Transaction Blocked');
           setSubmitting(false);
           return;
         }
       }
       for (const tok of selectedGazettedTokens) {
         if (employeeForfeitures[tok] || employeeForfeitures[`${selectedEmployee.employeeId}_${tok}`]) {
-          setStepError(`Cannot assign leave: Gazetted Holiday entitlement (${tok}) has been permanently forfeited.`);
+          showErrorModal(`Cannot assign leave: Gazetted Holiday entitlement (${tok}) has been permanently forfeited.`, 'Transaction Blocked');
           setSubmitting(false);
           return;
         }
       }
       for (const [rawLtId, days] of Object.entries(allocatedDays)) {
         if (days > 0 && (employeeForfeitures[rawLtId] || employeeForfeitures[`${selectedEmployee.employeeId}_${rawLtId}`])) {
-          setStepError(`Cannot assign leave: Selected leave opportunity (${rawLtId}) has been permanently forfeited.`);
+          showErrorModal(`Cannot assign leave: Selected leave opportunity (${rawLtId}) has been permanently forfeited.`, 'Transaction Blocked');
           setSubmitting(false);
           return;
         }
@@ -3665,22 +3917,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       await withExponentialBackoff(() => batch.commit());
       invalidateDashboardCache('assign-leave');
 
-      onSuccess(`Leave successfully assigned! Leave ID: ${leaveId} (${totalAssignedDays} Days). Status: ${leaveStatus}.`);
+      const successMsg = `Leave successfully assigned! Leave ID: ${leaveId} (${totalAssignedDays} Days). Status: ${leaveStatus}.`;
+      onSuccess(successMsg, { silentBanner: true });
 
-      // Reset Wizard state completely
-      setCurrentStep(1);
-      setSelectedEmpId('');
-      setSelectedEmployee(null);
-      setEmployeeEncashments({});
-      setAllocatedDays({});
-      setSelectedMonthlyOffTokens([]);
-      setSelectedGazettedTokens([]);
-      setRemarks('');
-      setBookNo('');
-      setSerialNo('');
-      setEmpSearchFilter('');
-      setIsSuggestionsOpen(false);
-      setHighlightedIndex(-1);
+      // Reset Wizard state completely and display Success Modal
+      resetWizardFormFields();
+      showSuccessModal(successMsg, 'Leave Assignment Successful', {
+        dedupeKey: `assign_success:${leaveId}`,
+      });
     } catch (err) {
       logFirestoreError(
         err,
@@ -3689,7 +3933,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         auth.currentUser
       );
       console.error('Error assigning leave:', err);
-      setStepError('Failed to assign leave: ' + ((err as Error)?.message || ''));
+      showErrorModal(
+        'Failed to assign leave: ' + ((err as Error)?.message || 'Transaction processing error.'),
+        'Leave Assignment Failed'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -4518,143 +4765,261 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     );
   };
 
-  return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Success Notification Banner */}
-      {stepSuccess && (
-        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-start justify-between gap-3 text-xs text-emerald-800 animate-in fade-in">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
-            <div className="font-semibold">{stepSuccess}</div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setStepSuccess(null)}
-            className="text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
-            title="Dismiss notification"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+  const renderCumulativeDaysCounter = () => (
+    <div
+      data-wizard-days-counter="true"
+      aria-live="polite"
+      aria-label={`Total leave duration: ${totalAssignedDays} Days`}
+      className="inline-flex items-center justify-center min-w-[104px] sm:min-w-[108px] h-[38px] sm:h-[40px] px-2.5 rounded-xl bg-[#0F766E] border border-[#115E59] text-white shadow-xs shrink-0 select-none"
+    >
+      <span className="inline-flex items-baseline gap-1.5">
+        <span className="text-[22px] sm:text-[23px] font-bold leading-none tabular-nums tracking-tight">
+          {totalAssignedDays}
+        </span>
+        <span className="text-[11px] sm:text-[12px] font-medium leading-none text-teal-100">
+          Days
+        </span>
+      </span>
+    </div>
+  );
 
-      {/* Error Alert Banner */}
-      {stepError && !pendingClosureError && (
-        <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-3 text-xs text-rose-700">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <div className="flex-1 font-semibold">{stepError}</div>
-        </div>
-      )}
+  const renderStickyBottomActionBar = (stepNum: number) => {
+    const commonBtnClasses =
+      'inline-flex items-center justify-center gap-1 sm:gap-1.5 h-[38px] sm:h-[40px] px-2 sm:px-4 font-semibold text-xs rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1';
 
-      {/* Previous Leave Closure Pending Modal Dialog (Requirement 5) */}
-      {pendingClosureError && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pending-closure-title"
+    const backButton =
+      stepNum > 1 ? (
+        <button
+          type="button"
+          onClick={handleBack}
+          disabled={submitting || verifyingClosures}
+          className={`${commonBtnClasses} bg-[#16A34A] hover:bg-[#15803D] active:bg-[#166534] border border-[#15803D] text-white focus-visible:ring-[#16A34A]/60`}
         >
-          <div
-            className="bg-white rounded-2xl shadow-2xl border-2 border-rose-300 max-w-2xl w-full p-6 space-y-5 animate-in zoom-in-95 relative"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-rose-100 border border-rose-300 flex items-center justify-center text-rose-600 shrink-0 shadow-2xs">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <div className="flex-1 min-w-0 pr-6">
-                <h4 id="pending-closure-title" className="text-base font-extrabold text-rose-950">
-                  {pendingClosureError.title}
-                </h4>
-                <p className="text-xs text-rose-800 mt-1 font-medium leading-relaxed">
-                  {pendingClosureError.message}
-                </p>
-                {selectedEmployee && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs bg-rose-50/80 border border-rose-200 rounded-xl px-3 py-1.5 font-medium text-rose-900">
-                    <span>Employee: <strong className="font-bold text-slate-900">{selectedEmployee.employeeName}</strong></span>
-                    <span>•</span>
-                    <span>ID: <strong className="font-mono font-bold text-blue-700">{selectedEmployee.employeeId}</strong></span>
-                    {selectedEmployee.farm && (
-                      <>
-                        <span>•</span>
-                        <span>Farm: <strong className="font-bold text-slate-800">{selectedEmployee.farm}</strong></span>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-              {/* Dismiss 'X' Button */}
-              <button
-                type="button"
-                onClick={() => setPendingClosureError(null)}
-                className="absolute top-5 right-5 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                aria-label="Close dialog"
-              >
-                <X className="w-5 h-5" />
-              </button>
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+          <span>Back</span>
+        </button>
+      ) : null;
+
+    const cancelButton = (
+      <button
+        type="button"
+        onClick={handleCancelWizard}
+        disabled={submitting}
+        className={`${commonBtnClasses} bg-[#64748B] hover:bg-[#475569] active:bg-[#334155] border border-[#475569] text-white focus-visible:ring-[#64748B]/60`}
+      >
+        <X className="w-3.5 h-3.5 shrink-0" />
+        <span>Cancel</span>
+      </button>
+    );
+
+    const nextButton = (
+      <button
+        type="button"
+        onClick={handleNext}
+        disabled={verifyingClosures || submitting}
+        className={`${commonBtnClasses} bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] border border-[#1D4ED8] text-white focus-visible:ring-[#2563EB]/60`}
+      >
+        {verifyingClosures ? (
+          <>
+            <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
+            <span className="sm:hidden">Verifying...</span>
+            <span className="hidden sm:inline">Verifying Leave Closures...</span>
+          </>
+        ) : (
+          <>
+            <span>Next</span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+          </>
+        )}
+      </button>
+    );
+
+    return (
+      <div
+        data-wizard-sticky-bar="true"
+        data-wizard-nav={`step-${stepNum}`}
+        className="fixed bottom-0 left-0 md:left-64 right-0 z-30 bg-white/95 backdrop-blur-xs border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] print:hidden"
+      >
+        <div className="px-3 sm:px-6 md:px-8 py-2.5 sm:py-3">
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
+            <div className="flex items-center shrink-0">
+              {renderCumulativeDaysCounter()}
             </div>
-
-            {/* Unclosed Records List */}
-            {pendingClosureError.records && pendingClosureError.records.length > 0 && (
-              <div className="pt-3 border-t border-rose-200/80 space-y-2">
-                <span className="text-[11px] font-bold text-rose-900 uppercase tracking-wider block">
-                  Outstanding Unclosed Leave Record{pendingClosureError.records.length > 1 ? 's' : ''}:
-                </span>
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {pendingClosureError.records.map((r) => (
-                    <div
-                      key={r.leaveId}
-                      className="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-50 border border-rose-200 rounded-xl text-xs font-mono shadow-2xs"
-                    >
-                      <div className="flex flex-wrap items-center gap-3">
-                        <span className="font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md border border-blue-200">
-                          {r.leaveId}
-                        </span>
-                        <span className="text-slate-700 font-sans text-xs">
-                          Start Date: <strong className="font-mono text-slate-900">{formatDate(r.leaveStartDate)}</strong>
-                        </span>
-                        <span className="text-slate-700 font-sans text-xs">
-                          End Date / Expected Return: <strong className="font-mono text-slate-900">{formatDate(r.leaveEndDate || r.expectedReturnDate)}</strong>
-                        </span>
-                      </div>
-                      <span
-                        className={`font-sans text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                          r.status === 'Overdue'
-                            ? 'bg-rose-100 text-rose-800 border-rose-300'
-                            : r.status === 'Active'
-                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                            : 'bg-blue-100 text-blue-800 border-blue-300'
-                        }`}
-                      >
-                        {r.status} (Closure Pending)
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Modal Actions */}
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setPendingClosureError(null)}
-                className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => setPendingClosureError(null)}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"
-              >
-                OK
-              </button>
+            <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0">
+              {backButton}
+              {cancelButton}
+              {nextButton}
             </div>
           </div>
         </div>
-      )}
+      </div>
+    );
+  };
+
+  const renderStepNavigation = (stepNum: number) => {
+    const isFinalStep = stepNum === 6;
+
+    const backButton =
+      stepNum > 1 ? (
+        <button
+          type="button"
+          onClick={handleBack}
+          disabled={submitting || verifyingClosures}
+          className={`inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
+            isFinalStep ? 'w-full sm:w-auto' : ''
+          }`}
+        >
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+          <span>Back</span>
+        </button>
+      ) : null;
+
+    const cancelButton = (
+      <button
+        type="button"
+        onClick={handleCancelWizard}
+        disabled={submitting}
+        className={`inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-5 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 font-semibold text-xs rounded-xl transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
+          isFinalStep ? 'w-full sm:w-auto' : ''
+        }`}
+      >
+        <X className="w-3.5 h-3.5 shrink-0" />
+        <span>Cancel</span>
+      </button>
+    );
+
+    const assignButton = (
+      <button
+        type="button"
+        disabled={submitting || totalAssignedDays <= 0 || !selectedEmployee || !leavePassValidation.valid}
+        onClick={handleConfirmAndAssign}
+        className="inline-flex items-center justify-center gap-2 h-10 px-4 sm:px-6 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer whitespace-nowrap w-full sm:w-auto"
+      >
+        <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <span>{submitting ? 'Assigning leave, please wait...' : 'Assign Leave'}</span>
+      </button>
+    );
+
+    return (
+      <div
+        data-wizard-nav="step-6"
+        className="pt-2 flex flex-col gap-2.5 sm:grid sm:grid-cols-3 sm:items-center sm:gap-3 print:hidden"
+      >
+        <div className="sm:flex sm:justify-start">{backButton}</div>
+        <div className="sm:flex sm:justify-center">{cancelButton}</div>
+        <div className="sm:flex sm:justify-end">{assignButton}</div>
+      </div>
+    );
+  };
+
+  const modalPresentation: { modal: WizardMessageModalData | null; onClose: () => void } = (() => {
+    if (activeModal) {
+      return {
+        modal: activeModal,
+        onClose: dismissActiveModal,
+      };
+    }
+
+    if (forfeitTarget) {
+      return {
+        modal: {
+          category: 'error',
+          iconType: 'forfeit',
+          title: 'Permanently Forfeit Leave Opportunity?',
+          message:
+            'This action is permanent and irreversible. Once forfeited, this leave opportunity cannot be undone, restored, or assigned.',
+          metaCard: {
+            heading: 'Opportunity',
+            title: forfeitTarget.leaveTypeName,
+            details: [
+              { label: 'Category', value: forfeitTarget.category },
+              { label: 'FY', value: forfeitTarget.financialYearId },
+              ...(forfeitTarget.eventDateOrMonth
+                ? [{ label: 'Reference / Date', value: forfeitTarget.eventDateOrMonth }]
+                : []),
+            ],
+          },
+          secondaryAction: {
+            label: 'Cancel',
+            variant: 'secondary',
+            onClick: () => {
+              if (!forfeiting) setForfeitTarget(null);
+            },
+          },
+          primaryAction: {
+            label: 'Permanently Forfeit',
+            variant: 'danger',
+            onClick: () => handleConfirmForfeit(),
+          },
+          busy: forfeiting,
+          busyLabel: 'Forfeiting...',
+        },
+        onClose: () => {
+          if (!forfeiting) setForfeitTarget(null);
+        },
+      };
+    }
+
+    if (unforfeitTarget) {
+      return {
+        modal: {
+          category: 'success',
+          iconType: 'unforfeit',
+          title: 'Unforfeit & Restore Leave Opportunity?',
+          message:
+            'This will remove the forfeiture record and restore the leave opportunity, making it available for assignment again.',
+          metaCard: {
+            heading: 'Opportunity',
+            title: unforfeitTarget.leaveTypeName,
+            details: [
+              { label: 'Category', value: unforfeitTarget.category },
+              { label: 'FY / Hijri', value: unforfeitTarget.financialYearId },
+            ],
+          },
+          secondaryAction: {
+            label: 'Cancel',
+            variant: 'secondary',
+            onClick: () => {
+              if (!unforfeiting) setUnforfeitTarget(null);
+            },
+          },
+          primaryAction: {
+            label: 'Unforfeit & Restore',
+            variant: 'success',
+            onClick: async () => {
+              const target = unforfeitTarget;
+              setUnforfeitTarget(null);
+              if (target) {
+                await handleUnforfeit(
+                  target.opportunityId,
+                  target.category,
+                  target.leaveTypeName,
+                  target.financialYearId,
+                  target.leaveTypeId,
+                  target.extraEventId,
+                  target.holidayKey,
+                  target.hNum
+                );
+              }
+            },
+          },
+          busy: unforfeiting,
+          busyLabel: 'Restoring...',
+        },
+        onClose: () => {
+          if (!unforfeiting) setUnforfeitTarget(null);
+        },
+      };
+    }
+
+    return {
+      modal: null,
+      onClose: () => {},
+    };
+  })();
+
+  return (
+    <div className={`space-y-6 max-w-5xl mx-auto ${currentStep >= 1 && currentStep <= 5 ? 'pb-24 sm:pb-28' : ''}`}>
 
       {/* ========================================================================= */}
       {/* STEP 1: EMPLOYEE & BASIC LEAVE INFORMATION */}
@@ -4924,15 +5289,14 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                       if (quotaSetupChecked) {
                         return (
-                          <div className="col-span-2 pt-2.5 border-t border-blue-200/50">
-                            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-900">
-                              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                              <div className="space-y-0.5">
-                                <span className="font-bold block text-amber-950">Leave Quota Not Configured</span>
-                                <p className="text-[11px] text-amber-800 leading-snug">
-                                  Leave quota has not been configured for the selected employee for Financial Year ({targetFYId}).
-                                </p>
-                              </div>
+                          <div className="col-span-2 pt-2.5 border-t border-blue-200/50 text-xs">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <span className="font-bold text-[#000000]">
+                                Quota Setup ({targetFYId})
+                              </span>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                                Not Configured
+                              </span>
                             </div>
                           </div>
                         );
@@ -5042,18 +5406,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     comprehensiveOverlap ? 'border-rose-400 ring-2 ring-rose-400/20' : 'border-slate-300'
                   } rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`}
                 />
-                {comprehensiveOverlap && (
-                  <div className="mt-2 p-3 bg-rose-50 border border-rose-300 rounded-xl flex items-start gap-2.5 text-xs text-rose-800">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                    <div className="space-y-0.5">
-                      <span className="font-bold block text-rose-900">Leave Overlap Detected</span>
-                      <p className="text-[11px] text-rose-700 leading-snug">{comprehensiveOverlap.errorMessage}</p>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           </div>
+
         </div>
       )}
 
@@ -5094,6 +5450,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               {cardLeaves.map(renderLeaveTypeCard)}
             </div>
           )}
+
         </div>
       )}
 
@@ -5589,13 +5946,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           <span className="text-[11px] font-medium text-slate-500 shrink-0">days</span>
                         </div>
                       </div>
-
-                      {/* Inline Validation Error for Assign Textbox */}
-                      {inputErr && (
-                        <div className="mt-1 text-[10px] font-semibold text-rose-700 bg-rose-50 p-1.5 rounded-md border border-rose-200 leading-tight">
-                          {inputErr}
-                        </div>
-                      )}
                     </div>
                   </div>
                 );
@@ -5663,6 +6013,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               );
             })()
           )}
+
         </div>
       )}
 
@@ -5685,15 +6036,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
           {/* Employee Info Banner on Top */}
           {renderEmployeeBanner()}
-
-          {selectedEmployee && (selectedEmployee as any)?.gazettedEligible === false && (
-            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-2.5 text-xs text-amber-800">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                Employee <strong>{selectedEmployee.employeeName}</strong> is configured as <strong>Not Eligible</strong> for Gazetted Leaves in Employee Leave Setup. Selection is disabled.
-              </span>
-            </div>
-          )}
 
           {!selectedEmployee ? (
             <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
@@ -6212,6 +6554,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               );
             })()
           )}
+
         </div>
       )}
 
@@ -6234,15 +6577,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
           {/* Employee Info Banner on Top */}
           {renderEmployeeBanner()}
-
-          {selectedEmployee && (selectedEmployee as any)?.islamicEligible === false && (
-            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-2.5 text-xs text-amber-800">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                Employee <strong>{selectedEmployee.employeeName}</strong> is configured as <strong>Not Eligible</strong> for Islamic Holidays in Employee Leave Setup. Selection is disabled.
-              </span>
-            </div>
-          )}
 
           {!selectedEmployee ? (
             <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
@@ -6783,6 +7117,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               );
             })()
           )}
+
         </div>
       )}
 
@@ -6809,7 +7144,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             onSerialNoChange={setSerialNo}
             onDownloadPdf={() => {
               try {
-                setStepError(null);
                 downloadLeavePassPdf({
                   employeeId: selectedEmployee?.employeeId || '',
                   employeeName: selectedEmployee?.employeeName || '',
@@ -6829,10 +7163,11 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 });
               } catch (err: any) {
                 console.error('Failed to download Leave Pass PDF:', err);
-                setStepError(
+                showErrorModal(
                   err?.message
                     ? `Failed to generate Leave Pass PDF: ${err.message}`
-                    : 'Failed to generate Leave Pass PDF. Please try again.'
+                    : 'Failed to generate Leave Pass PDF. Please try again.',
+                  'PDF Export Failed'
                 );
               }
             }}
@@ -6840,230 +7175,13 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             balanceDetails={leavePassBalanceDetails}
           />
 
-          {/* Final Validation Status (Screen-only feedback) */}
-          <div className="print:hidden">
-            {leavePassValidation.valid ? (
-              <div className="px-3.5 py-2.5 bg-emerald-50 border border-emerald-300 rounded-xl flex items-center gap-2.5 text-xs text-emerald-900 shadow-2xs">
-                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                  <span className="font-bold text-xs text-emerald-950">
-                    Leave Pass Validated & Approved for Assignment
-                  </span>
-                  <span className="text-[11px] font-medium text-emerald-900">
-                    Entitlement, balance, request limits, tenure, and conflict checks verified.
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="px-3.5 py-2.5 bg-rose-50 border border-rose-300 rounded-xl flex items-center gap-2.5 text-xs text-rose-900 shadow-2xs">
-                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
-                <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                  <span className="font-bold text-xs text-rose-950">
-                    Validation Block: Cannot Proceed With Assignment
-                  </span>
-                  <span className="text-[11px] font-medium text-rose-900">
-                    {leavePassValidation.error || 'One or more leave validation constraints are not satisfied.'}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
+          {renderStepNavigation(6)}
         </div>
       )}
 
-      {/* Wizard Bottom Controls (Back & Next / Confirm) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
-        <div>
-          {currentStep > 1 && (
-            <button
-              type="button"
-              onClick={handleBack}
-              disabled={submitting}
-              className="flex items-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back</span>
-            </button>
-          )}
-        </div>
+      {currentStep >= 1 && currentStep <= 5 && renderStickyBottomActionBar(currentStep)}
 
-        <div className="flex items-center gap-3">
-          <div className="text-right hidden sm:block">
-            <span className="text-[10px] text-slate-400 uppercase font-semibold block">Total Allocated</span>
-            <span className="text-sm font-mono font-bold text-blue-600">{totalAssignedDays} Days</span>
-          </div>
-
-          {currentStep < 6 ? (
-            <button
-              type="button"
-              onClick={handleNext}
-              disabled={verifyingClosures || submitting}
-              className="flex items-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {verifyingClosures ? (
-                <>
-                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0"></span>
-                  <span>Verifying Leave Closures...</span>
-                </>
-              ) : (
-                <>
-                  <span>Next Step</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </>
-              )}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={submitting || totalAssignedDays <= 0 || !selectedEmployee || !leavePassValidation.valid}
-              onClick={handleConfirmAndAssign}
-              className="flex items-center gap-2 px-7 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{submitting ? 'Assigning leave, please wait...' : 'Assign Leave'}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* AUTHORITATIVE FORFEITURE CONFIRMATION MODAL */}
-      {/* ========================================================================= */}
-      {forfeitTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="forfeit-dialog-title"
-            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-rose-200 space-y-4 animate-in zoom-in-95 duration-150"
-          >
-            <div className="flex items-start gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
-                <Ban className="w-6 h-6" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h4 id="forfeit-dialog-title" className="text-base font-bold text-slate-900 leading-tight">
-                  Permanently Forfeit Leave Opportunity?
-                </h4>
-                <p className="text-xs text-slate-500 mt-1">
-                  This action is permanent and irreversible. Once forfeited, this leave opportunity cannot be undone, restored, or assigned.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-3.5 bg-rose-50/70 border border-rose-200 rounded-2xl space-y-1.5 text-xs text-rose-950">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-rose-700 block tracking-wider">Opportunity</span>
-                <span className="font-bold text-slate-900 text-sm">{forfeitTarget.leaveTypeName}</span>
-              </div>
-              <div className="flex justify-between items-center text-[11px] text-slate-600 pt-1 border-t border-rose-200/60">
-                <span>Category: <strong className="text-slate-800">{forfeitTarget.category}</strong></span>
-                <span>FY: <strong className="font-mono text-slate-800">{forfeitTarget.financialYearId}</strong></span>
-              </div>
-              {forfeitTarget.eventDateOrMonth && (
-                <div className="text-[11px] text-slate-600">
-                  <span>Reference / Date: <strong className="font-mono text-slate-800">{forfeitTarget.eventDateOrMonth}</strong></span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                disabled={forfeiting}
-                onClick={() => setForfeitTarget(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={forfeiting}
-                onClick={() => handleConfirmForfeit()}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <Ban className="w-3.5 h-3.5" />
-                <span>{forfeiting ? 'Forfeiting...' : 'Permanently Forfeit'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* AUTHORITATIVE UNFORFEIT CONFIRMATION MODAL */}
-      {/* ========================================================================= */}
-      {unforfeitTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="unforfeit-dialog-title"
-            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-emerald-200 space-y-4 animate-in zoom-in-95 duration-150"
-          >
-            <div className="flex items-start gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
-                <RotateCcw className="w-6 h-6" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h4 id="unforfeit-dialog-title" className="text-base font-bold text-slate-900 leading-tight">
-                  Unforfeit & Restore Leave Opportunity?
-                </h4>
-                <p className="text-xs text-slate-500 mt-1">
-                  This will remove the forfeiture record and restore the leave opportunity, making it available for assignment again.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1.5 text-xs text-emerald-950">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-emerald-700 block tracking-wider">Opportunity</span>
-                <span className="font-bold text-slate-900 text-sm">{unforfeitTarget.leaveTypeName}</span>
-              </div>
-              <div className="flex justify-between items-center text-[11px] text-slate-600 pt-1 border-t border-emerald-200/60">
-                <span>Category: <strong className="text-slate-800">{unforfeitTarget.category}</strong></span>
-                <span>FY / Hijri: <strong className="font-mono text-slate-800">{unforfeitTarget.financialYearId}</strong></span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                disabled={unforfeiting}
-                onClick={() => setUnforfeitTarget(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={unforfeiting}
-                onClick={async () => {
-                  const target = unforfeitTarget;
-                  setUnforfeitTarget(null);
-                  if (target) {
-                    await handleUnforfeit(
-                      target.opportunityId,
-                      target.category,
-                      target.leaveTypeName,
-                      target.financialYearId,
-                      target.leaveTypeId,
-                      target.extraEventId,
-                      target.holidayKey,
-                      target.hNum
-                    );
-                  }
-                }}
-                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{unforfeiting ? 'Restoring...' : 'Unforfeit & Restore'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
+      <WizardMessageModal modal={modalPresentation.modal} onClose={modalPresentation.onClose} />
     </div>
   );
 };

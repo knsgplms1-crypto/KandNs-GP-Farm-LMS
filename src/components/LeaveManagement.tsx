@@ -85,10 +85,16 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   >(initialTab);
 
   const [assignPreselectEmpId, setAssignPreselectEmpId] = useState<string | undefined>(undefined);
+  const [assignSourceTab, setAssignSourceTab] = useState<
+    'duty_status' | 'balance' | 'active_leaves' | 'transactions' | 'islamic_events' | 'monthly_off_config' | null
+  >(null);
 
   useEffect(() => {
     if (initialTab) {
       setActiveTab(initialTab);
+      if (initialTab !== 'assign') {
+        setAssignSourceTab(null);
+      }
     }
   }, [initialTab]);
 
@@ -273,13 +279,16 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     setClosurePreselectId(undefined);
     setClosureSourceTab(null);
     setAssignPreselectEmpId(undefined);
+    setAssignSourceTab(null);
     if (!userProfile) return;
     loadData();
   }, [userProfile, selectedFarmId, farmContextVersion]);
 
-  const handleSuccess = (msg: string) => {
+  const handleSuccess = (msg: string, options?: { silentBanner?: boolean }) => {
     invalidateDashboardCache('leave-management-success');
-    setNotification({ type: 'success', text: msg });
+    if (!options?.silentBanner) {
+      setNotification({ type: 'success', text: msg });
+    }
     loadData();
   };
 
@@ -318,6 +327,9 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
         text: 'Access denied: you do not have permission to assign leave for this employee.',
       });
       return;
+    }
+    if (activeTab !== 'assign' && activeTab !== 'closure') {
+      setAssignSourceTab(activeTab);
     }
     setAssignPreselectEmpId(employeeId);
     setActiveTab('assign');
@@ -431,6 +443,11 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
                   key={sub.id}
                   type="button"
                   onClick={() => {
+                    if (sub.id === 'assign' && activeTab !== 'assign' && activeTab !== 'closure') {
+                      setAssignSourceTab(activeTab);
+                    } else if (sub.id !== 'assign') {
+                      setAssignSourceTab(null);
+                    }
                     setActiveTab(sub.id);
                     setClosurePreselectId(undefined);
                     setClosureSourceTab(null);
@@ -497,6 +514,18 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           isPM={isAllFarms}
           userFarmId={userFarmId}
           onSuccess={handleSuccess}
+          onCancel={() => {
+            setAssignPreselectEmpId(undefined);
+            const fallbackTab =
+              assignSourceTab && SUBMODULES.some((s) => s.id === assignSourceTab)
+                ? assignSourceTab
+                : SUBMODULES.find((s) => s.id === 'duty_status')?.id ||
+                  SUBMODULES.find((s) => s.id !== 'assign')?.id;
+            setAssignSourceTab(null);
+            if (fallbackTab) {
+              setActiveTab(fallbackTab);
+            }
+          }}
           preselectedEmployeeId={assignPreselectEmpId}
         />
       )}
