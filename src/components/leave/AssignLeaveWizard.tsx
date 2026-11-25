@@ -4280,8 +4280,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                 aria-label={`Select ${lt.leaveTypeName} (Disabled)`}
               />
             )}
-            <div className="min-w-0">
-              <span className={`font-bold text-sm block leading-snug truncate ${cardStatusStyle.titleColor}`} title={lt.leaveTypeName}>
+            <div className="min-w-0 flex-1">
+              <span className={`font-bold text-sm block leading-snug whitespace-normal break-normal ${cardStatusStyle.titleColor}`} title={lt.leaveTypeName}>
                 {lt.leaveTypeName}
               </span>
               <span className={`text-[11px] font-mono font-bold block ${cardStatusStyle.codeColor}`}>
@@ -5429,9 +5429,6 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   Financial Year: {targetFYId}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Annual (AL), Casual (CL), Sick (SL), Leave Without Pay (LWP), and other card categories for {targetFYId}.
-              </p>
             </div>
             <div className="flex items-center gap-2">
               <div className="text-xs font-mono font-bold text-blue-700 bg-blue-50 px-3 py-1 rounded-xl border border-blue-200">
@@ -5774,8 +5771,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     } space-y-2`}
                   >
                     {/* Upper Section: Header (Checkbox + Monthly Off Heading + Status Label + Three-Dot Menu) */}
-                    <div className="flex items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
                         {isSelectable ? (
                           <input
                             type="checkbox"
@@ -5789,7 +5786,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className={`w-4 h-4 rounded cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
+                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${monthName}`}
                           />
                         ) : (
@@ -5797,12 +5794,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             type="checkbox"
                             disabled
                             checked={status === 'Assigned'}
-                            className="w-4 h-4 rounded text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
+                            className="w-4 h-4 rounded mt-0.5 text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
                             aria-label={`${monthName} (${status})`}
                           />
                         )}
                         <div className="min-w-0 flex-1">
-                          <span className={`font-bold text-sm leading-snug truncate block ${cardStyle.titleColor}`} title={monthDisplayLabel}>
+                          <span className={`font-bold text-sm leading-snug whitespace-normal break-normal block ${cardStyle.titleColor}`} title={monthDisplayLabel}>
                             {monthDisplayLabel}
                           </span>
                         </div>
@@ -5810,28 +5807,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                       <div className="flex items-center gap-1 shrink-0">
                         {status === 'Forfeited' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <Ban className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Forfeited
                           </span>
                         ) : status === 'Assigned' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Assigned
                           </span>
                         ) : isSelected ? (
-                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded-md font-mono whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md font-mono whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Selected ({selectedQty}d)
                           </span>
                         ) : !isEligible ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
-                            <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
+                          <span className="inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
                             Not Eligible
                           </span>
                         ) : (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Available
                           </span>
                         )}
@@ -6320,8 +6312,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     } space-y-2`}
                   >
                     {/* Card Header (Left: Checkbox + Title, Right: Status Label + Three-Dot Menu) */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
                         {isSelectable ? (
                           <input
                             type="checkbox"
@@ -6340,7 +6332,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }));
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className={`w-4 h-4 rounded cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
+                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${ev.eventName}`}
                           />
                         ) : (
@@ -6348,7 +6340,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             type="checkbox"
                             disabled
                             checked={status === 'Assigned'}
-                            className="w-4 h-4 rounded text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
+                            className="w-4 h-4 rounded mt-0.5 text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
                             aria-label={`${ev.eventName} (${status})`}
                           />
                         )}
@@ -6367,7 +6359,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               return `${day} ${shortMonth} - GL (${year})`;
                             })();
                             return (
-                              <span className={`font-bold text-sm block leading-snug truncate ${cardStyle.titleColor}`} title={gazDisplayLabel}>
+                              <span className={`font-bold text-sm block leading-snug whitespace-normal break-normal ${cardStyle.titleColor}`} title={gazDisplayLabel}>
                                 {gazDisplayLabel}
                               </span>
                             );
@@ -6377,28 +6369,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                       <div className="flex items-center gap-1 shrink-0">
                         {status === 'Forfeited' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <Ban className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Forfeited
                           </span>
                         ) : status === 'Assigned' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Assigned
                           </span>
                         ) : isSelected ? (
-                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md font-mono whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Selected (1d)
                           </span>
                         ) : !isEligible ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
-                            <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
+                          <span className="inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
                             Not Eligible
                           </span>
                         ) : (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Available
                           </span>
                         )}
@@ -6864,8 +6851,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     } space-y-2`}
                   >
                     {/* Card Header (Left: Checkbox + Title, Right: Status Label + Three-Dot Menu) */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
                         {status === 'Pending' && isEligible ? (
                           <input
                             type="checkbox"
@@ -6885,7 +6872,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               }
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            className={`w-4 h-4 rounded cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
+                            className={`w-4 h-4 rounded mt-0.5 cursor-pointer shrink-0 ${isSelected ? 'accent-[#245A8D] text-[#245A8D]' : 'accent-[#145C2E] text-[#145C2E]'}`}
                             aria-label={`Select ${ev.eventName}`}
                           />
                         ) : (
@@ -6893,12 +6880,12 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                             type="checkbox"
                             disabled
                             checked={status === 'Assigned'}
-                            className="w-4 h-4 rounded text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
+                            className="w-4 h-4 rounded mt-0.5 text-slate-300 border-slate-300 cursor-not-allowed shrink-0 opacity-50"
                             aria-label={`${ev.eventName} (${status})`}
                           />
                         )}
                         <div className="min-w-0 flex-1">
-                          <span className={`font-bold text-sm block leading-snug truncate ${cardStyle.titleColor}`} title={ev.eventName}>
+                          <span className={`font-bold text-sm block leading-snug whitespace-normal break-normal ${cardStyle.titleColor}`} title={ev.eventName}>
                             {ev.eventName}
                           </span>
                         </div>
@@ -6906,28 +6893,23 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
 
                       <div className="flex items-center gap-1 shrink-0">
                         {status === 'Forfeited' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <Ban className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Forfeited
                           </span>
                         ) : status === 'Assigned' ? (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Assigned
                           </span>
                         ) : isSelected ? (
-                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md font-mono whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Selected ({ev.approvedDays}d)
                           </span>
                         ) : !isEligible ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
-                            <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
+                          <span className="inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
                             Not Eligible
                           </span>
                         ) : (
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            <CheckCircle2 className="w-3 h-3 text-white shrink-0" />
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
                             Available
                           </span>
                         )}
