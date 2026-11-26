@@ -4102,7 +4102,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             </ul>
           </div>
 
-          <div className={`grid grid-cols-1 ${uploadedFileName ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3`}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
               disabled={isImporting}
@@ -4121,32 +4121,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
             >
               <FileSpreadsheet className="w-4 h-4" />
               Upload Sample File
-            </button>
-
-            {uploadedFileName && (
-              <button
-                type="button"
-                onClick={handleCancelBulkImport}
-                disabled={isImporting}
-                className="px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <X className="w-4 h-4" />
-                Cancel / Close
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-testid="bulk-import-submit-btn-top"
-              disabled={!validationResults || validationResults.failedRows > 0 || isImporting || importProgress?.status === 'completed'}
-              onClick={handleConfirmBulkImport}
-              className={`px-4 py-2.5 font-semibold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 ${
-                validationResults && validationResults.failedRows === 0 && !isImporting && importProgress?.status !== 'completed'
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
-                  : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-              }`}
-            >
-              {isImporting ? 'Importing Employees... Please Wait' : importProgress?.status === 'completed' ? 'Import Completed' : 'Import Employees'}
             </button>
           </div>
 
@@ -4186,15 +4160,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({ initialS
                       {importProgress?.statusMessage || (validationResults && validationResults.failedRows > 0 ? 'Validation Error' : 'Ready to Import')}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCancelBulkImport}
-                    disabled={isImporting}
-                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 rounded-lg transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Cancel / Close</span>
-                  </button>
                 </div>
               </div>
 
