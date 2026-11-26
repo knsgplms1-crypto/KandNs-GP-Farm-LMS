@@ -7,7 +7,7 @@ import {
   fetchEmployeeLeaveCardData,
   LeaveCardQuotaCell,
 } from '../../utils/leaveCardUtils';
-import { exportLeaveCardToExcel } from '../../utils/leaveCardExcel';
+import { exportLeaveCardToPdf } from '../../utils/leaveCardPdf';
 import { formatDate } from '../../utils/dateUtils';
 
 interface LeaveCardPageProps {
@@ -112,11 +112,11 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [employee.employeeId]);
 
-  const handleDownloadExcel = async () => {
+  const handleDownloadPdf = async () => {
     if (loading || error || !cardModel || exporting) return;
     setExporting(true);
     try {
-      await exportLeaveCardToExcel(cardModel);
+      await exportLeaveCardToPdf(cardModel);
     } finally {
       setExporting(false);
     }
@@ -135,7 +135,7 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
   return (
     <div className="space-y-6 pb-8">
       {/* ===================================================================== */}
-      {/* TOP HEADER: LEFT (Back) | CENTER (Leave Card) | RIGHT (Download Excel) */}
+      {/* TOP HEADER: LEFT (Back) | CENTER (Leave Card) | RIGHT (Download PDF) */}
       {/* ===================================================================== */}
       <header className="bg-white border border-slate-300 rounded-xl px-4 py-3.5 sm:px-6 shadow-2xs">
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
@@ -156,11 +156,11 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
             Leave Card
           </h1>
 
-          {/* RIGHT: Download Excel Button */}
+          {/* RIGHT: Download PDF Button */}
           <div className="justify-self-end">
             <button
               type="button"
-              onClick={handleDownloadExcel}
+              onClick={handleDownloadPdf}
               disabled={!canExport}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl border border-emerald-700 disabled:border-emerald-300 transition cursor-pointer shadow-xs whitespace-nowrap"
               title={
@@ -168,11 +168,11 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
                   ? 'Please wait until Leave Card data finishes loading'
                   : error
                   ? 'Export disabled due to data load error'
-                  : `Download Leave_Card_${empInfo.employeeId}.xlsx`
+                  : `Download Leave_Card_${empInfo.employeeId}.pdf`
               }
             >
               <Download className="w-4 h-4 shrink-0" />
-              <span>{exporting ? 'Exporting...' : 'Download Excel'}</span>
+              <span>{exporting ? 'Exporting...' : 'Download PDF'}</span>
             </button>
           </div>
         </div>

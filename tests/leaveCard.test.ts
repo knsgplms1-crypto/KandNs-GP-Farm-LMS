@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import {
@@ -6,6 +9,7 @@ import {
   LeaveCardRawData,
 } from '../src/utils/leaveCardUtils';
 import { buildLeaveCardFilename, buildLeaveCardWorkbook } from '../src/utils/leaveCardExcel';
+import { buildLeaveCardPdfDocument, buildLeaveCardPdfFilename } from '../src/utils/leaveCardPdf';
 import {
   CarryForwardRecord,
   Employee,
@@ -915,8 +919,174 @@ assert(
     'Excel FY Summary stores Opening, Total Assigned, and Closing as numeric cell values'
   );
 
+  // 5. Professional PDF Export Verification (comparing completeness & accuracy against model & Excel)
+  assert(
+    buildLeaveCardPdfFilename('EMP-101') === 'Leave_Card_EMP-101.pdf',
+    'PDF filename follows Leave_Card_<EmployeeID>.pdf'
+  );
+
+  // Verify LeaveCardPage UI switched from Download Excel to Download PDF
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+  const leaveCardPageSrc = fs.readFileSync(
+    path.resolve(__dirname, '../src/components/leave/LeaveCardPage.tsx'),
+    'utf8'
+  );
+  assert(
+    leaveCardPageSrc.includes('Download PDF') &&
+      leaveCardPageSrc.includes('exportLeaveCardToPdf') &&
+      !leaveCardPageSrc.includes('Download Excel') &&
+      !leaveCardPageSrc.includes('exportLeaveCardToExcel'),
+    'LeaveCardPage replaces Download Excel button & handler with Download PDF'
+  );
+
+  // Build uncompressed PDF for exact stream text verification + normal compressed PDF for byte output
+  const pdfDoc = buildLeaveCardPdfDocument(model);
+  const pdfBytes = new Uint8Array(pdfDoc.output('arraybuffer'));
+  const pdfMagic = String.fromCharCode(...pdfBytes.slice(0, 5));
+  assert(pdfMagic === '%PDF-', 'Generated PDF starts with valid %PDF- binary header');
+  assert(pdfBytes.length > 2000, `Generated PDF has valid content size (${pdfBytes.length} bytes)`);
+
+  // Inspect PDF page objects & content streams (decompressing FlateDecode or inspecting uncompressed streams)
+  const zlib = await import('zlib');
+  const rawPdfLatin1 = Buffer.from(pdfBytes).toString('latin1');
+  const extractPdfStreamText = (pdfStr: string): string => {
+    const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    const chunks: string[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = streamRegex.exec(pdfStr)) !== null) {
+      const buf = Buffer.from(match[1], 'latin1');
+      let rawStream = match[1];
+      try {
+        rawStream = zlib.inflateSync(buf).toString('latin1');
+      } catch {
+        // Keep raw uncompressed stream if not zlib-compressed
+      }
+      const unescaped = rawStream
+        .replace(/\\\(/g, '(')
+        .replace(/\\\)/g, ')')
+        .replace(/\\\\/g, '\\')
+        .replace(/\x96/g, '–')
+        .replace(/\x97/g, '—');
+      chunks.push(unescaped);
+    }
+    return chunks.join('\n');
+  };
+
+  const normalizedPdfText = extractPdfStreamText(rawPdfLatin1);
+  const modelPages = pdfDoc.getNumberOfPages();
+
+  assert(
+    normalizedPdfText.includes('Employee Leave Card') &&
+      normalizedPdfText.includes('EMP-101') &&
+      normalizedPdfText.includes('Muhammad Tariq') &&
+      normalizedPdfText.includes('Flock Supervisor') &&
+      normalizedPdfText.includes('15/03/2023'),
+    'PDF includes complete Employee Information (ID, Name, Designation, Joining Date)'
+  );
+
+  assert(
+    normalizedPdfText.includes('Financial Year: 2026–2027') &&
+      normalizedPdfText.includes('Financial Year: 2025–2026') &&
+      normalizedPdfText.includes('Financial Year Summary (2026–2027)') &&
+      normalizedPdfText.includes('Financial Year Summary (2025–2026)'),
+    'PDF includes all Financial Year banners and Financial Year Summary headings'
+  );
+
+  assert(
+    normalizedPdfText.includes('Start Date') &&
+      normalizedPdfText.includes('End Date') &&
+      normalizedPdfText.includes('AL') &&
+      normalizedPdfText.includes('CL') &&
+      normalizedPdfText.includes('SL') &&
+      normalizedPdfText.includes('LWP') &&
+      normalizedPdfText.includes('MO') &&
+      normalizedPdfText.includes('GL') &&
+      normalizedPdfText.includes('Islamic Holidays'),
+    'PDF includes all 9 transaction table column headers'
+  );
+
+  assert(
+    normalizedPdfText.includes('12/08/2026') &&
+      normalizedPdfText.includes('23/08/2026') &&
+      normalizedPdfText.includes('JUL 2026') &&
+      normalizedPdfText.includes('AUG 2026') &&
+      normalizedPdfText.includes('14 AUG 2026') &&
+      normalizedPdfText.includes('Eid-ul-Fitr (1-3 Shawwal 1448 AH)') &&
+      normalizedPdfText.includes('Annual Leave (AL)') &&
+      normalizedPdfText.includes('Casual Leave (CL)') &&
+      normalizedPdfText.includes('Sick Leave (SL)') &&
+      normalizedPdfText.includes('Leave Without Pay (LWP)') &&
+      normalizedPdfText.includes('AL Closing Balance reflects 2 encashed days'),
+    'PDF preserves all transaction dates, MO, GL, Islamic Holidays, FY Summary labels, and encashment note'
+  );
+
+  assert(
+    modelPages === 2 &&
+      normalizedPdfText.includes('Page 1 of 2') &&
+      normalizedPdfText.includes('Page 2 of 2'),
+    `PDF includes accurate Page X of Y numbering across ${modelPages} pages`
+  );
+
+  // Empty-state PDF test
+  const emptyPdfDoc = buildLeaveCardPdfDocument(emptyModel);
+  const emptyPdfStream = extractPdfStreamText(
+    Buffer.from(emptyPdfDoc.output('arraybuffer')).toString('latin1')
+  );
+  assert(
+    emptyPdfStream.includes('No Leave Transactions Found for This Employee.'),
+    'PDF handles zero-transaction employee cleanly'
+  );
+
+  // Multi-page pagination test (25 transactions in one FY to trigger multiple pages & repeated headers)
+  const manyLeaveRecords: LeaveRecord[] = Array.from({ length: 25 }, (_, i) => {
+    const day = String((i % 20) + 1).padStart(2, '0');
+    const month = String(((Math.floor(i / 2) % 10) + 7) > 12 ? ((Math.floor(i / 2) % 10) - 5) : (Math.floor(i / 2) % 10) + 7).padStart(2, '0');
+    const year = Number(month) >= 7 ? '2026' : '2027';
+    return {
+      leaveId: `LV-PAGE-${i + 1}`,
+      employeeId: 'EMP-101',
+      employeeName: 'Muhammad Tariq',
+      farmId: 'FARM-01',
+      designation: 'Flock Supervisor',
+      leaveStartDate: `${year}-${month}-${day}`,
+      leaveEndDate: `${year}-${month}-${day}`,
+      expectedReturnDate: `${year}-${month}-${day}`,
+      totalLeaveDays: 1,
+      selectedLeaveTypes: [{ leaveTypeId: 'LT-001', leaveTypeName: 'Annual Leave', days: 1 }],
+      status: 'Returned',
+      createdBy: 'PM',
+      createdDate: `${year}-${month}-${day}T08:00:00Z`,
+    };
+  });
+  const multiPageModel = buildEmployeeLeaveCardModel({
+    ...raw,
+    leaveRecords: manyLeaveRecords,
+    leavesTransactions: [],
+    extensions: [],
+    closures: [],
+  });
+  const multiPdfDoc = buildLeaveCardPdfDocument(multiPageModel);
+  const totalPdfPages = multiPdfDoc.getNumberOfPages();
+  assert(
+    totalPdfPages >= 3,
+    `Long transaction table paginates cleanly across multiple pages (got ${totalPdfPages} pages)`
+  );
+  const multiPdfText = extractPdfStreamText(
+    Buffer.from(multiPdfDoc.output('arraybuffer')).toString('latin1')
+  );
+  const repeatedHeaderMatches = multiPdfText.match(/\(Islamic Holidays\) Tj/g) || [];
+  assert(
+    repeatedHeaderMatches.length >= totalPdfPages - 1,
+    `PDF repeats transaction table headers across paginated transaction pages (${repeatedHeaderMatches.length} across ${totalPdfPages} total pages)`
+  );
+  assert(
+    multiPdfText.includes(`Page 1 of ${totalPdfPages}`) &&
+      multiPdfText.includes(`Page ${totalPdfPages} of ${totalPdfPages}`) &&
+      multiPdfText.includes('Financial Year Summary (2026–2027)'),
+    'Multi-page PDF renders accurate Page X of Y numbering and keeps Financial Year Summary intact'
+  );
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
-  if (failed > 0) {
-    process.exit(1);
-  }
+  process.exit(failed > 0 ? 1 : 0);
 })();
