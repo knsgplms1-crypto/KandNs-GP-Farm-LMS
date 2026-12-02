@@ -430,8 +430,24 @@ export const AttendanceManagement: React.FC = () => {
       throw new Error('Permission Denied: You do not have permission to create attendance records.');
     }
 
+    const sanitizeForFirestore = (val: unknown): unknown => {
+      if (Array.isArray(val)) {
+        return val.map(sanitizeForFirestore).filter((item) => item !== undefined);
+      }
+      if (val && typeof val === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+          if (v !== undefined) {
+            out[k] = sanitizeForFirestore(v);
+          }
+        }
+        return out;
+      }
+      return val;
+    };
+
     const docRef = doc(db, 'AttendanceRecords', record.id);
-    await setDoc(docRef, record, { merge: true });
+    await setDoc(docRef, sanitizeForFirestore(record) as AttendanceRecord);
 
     // Update local state and memory cache smoothly
     setAttendanceRecords((prev) => {

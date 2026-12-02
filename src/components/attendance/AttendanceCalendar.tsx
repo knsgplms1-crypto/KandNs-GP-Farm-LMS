@@ -22,15 +22,8 @@ import {
 } from '../../utils/attendanceColorUtils';
 import {
   Info,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  Sparkles,
-  Calendar,
   X,
-  User,
-  ShieldCheck,
-  AlertCircle,
+  Eraser,
 } from 'lucide-react';
 
 /**
@@ -110,11 +103,13 @@ interface AttendanceCalendarProps {
   onMarkAttendance?: (dateStr: string, status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | '') => void;
   readOnly?: boolean;
   cardColors?: AttendanceCalendarColors;
+  shortcutsDisabled?: boolean;
 }
 
 interface ContextMenuOptionConfig {
   code: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT';
   menuName: string;
+  shortcutKey: string;
   status: string;
   dotColorClass: string;
 }
@@ -123,40 +118,55 @@ const CONTEXT_MENU_OPTIONS: ContextMenuOptionConfig[] = [
   {
     code: 'P',
     menuName: 'Present (P)',
+    shortcutKey: 'P',
     status: 'Present',
     dotColorClass: 'bg-emerald-800 border-emerald-900',
   },
   {
     code: 'A',
     menuName: 'Absent (A)',
+    shortcutKey: 'A',
     status: 'Absent',
     dotColorClass: 'bg-red-600 border-red-700',
   },
   {
     code: 'OD',
     menuName: 'Out Duty (OD)',
+    shortcutKey: 'O',
     status: 'Out Duty',
     dotColorClass: 'bg-emerald-400 border-emerald-500',
   },
   {
     code: 'TRF',
     menuName: 'Transferred (TRF)',
+    shortcutKey: 'T',
     status: 'Transferred',
     dotColorClass: 'bg-teal-600 border-teal-700',
   },
   {
     code: 'RES',
     menuName: 'Resigned (RES)',
+    shortcutKey: 'R',
     status: 'Resigned',
     dotColorClass: 'bg-orange-600 border-orange-700',
   },
   {
     code: 'LFT',
     menuName: 'Left (LFT)',
+    shortcutKey: 'L',
     status: 'Left',
     dotColorClass: 'bg-slate-700 border-slate-800',
   },
 ];
+
+const KEYBOARD_STATUS_SHORTCUTS: Record<string, 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT'> = {
+  p: 'P',
+  a: 'A',
+  o: 'OD',
+  t: 'TRF',
+  r: 'RES',
+  l: 'LFT',
+};
 
 export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
   year,
@@ -173,6 +183,7 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
   onMarkAttendance,
   readOnly = false,
   cardColors,
+  shortcutsDisabled = false,
 }) => {
   // Centralized effective card colors
   const effectiveColors = React.useMemo(() => {
@@ -184,6 +195,12 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
     return getCalendarDaysForMonth(year, monthNumber);
   }, [year, monthNumber]);
 
+  // Selected Date Card State
+  const [selectedDateStr, setSelectedDateStr] = useState<string | null>(null);
+  const calendarContainerRef = useRef<HTMLDivElement | null>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const isCalendarActiveRef = useRef<boolean>(false);
+
   // Context Menu State
   const [contextMenu, setContextMenu] = useState<{
     visible: boolean;
@@ -193,79 +210,267 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
     resolved: ResolvedAttendanceDay;
   } | null>(null);
 
-  // Cell Details Modal State
-  const [detailModalDay, setDetailModalDay] = useState<ResolvedAttendanceDay | null>(null);
-
   // Long-press timer and tracking for mobile press-and-hold
-  const touchTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const isLongPressActiveRef = useRef<boolean>(false);
+  const longPressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Clear stale selection/context menu when month, year, or employee changes
+  useEffect(() => {
+    setSelectedDateStr((prev) => {
+      if (!prev) return null;
+      return days.some((d) => d.dateStr === prev) ? prev : null;
+    });
+    setContextMenu(null);
+  }, [days, employee.employeeId]);
+
+  // Clean up touch timers on unmount
+  useEffect(() => {
+    return () => {
+      if (touchTimerRef.current) {
+        clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = null;
+      }
+      if (longPressResetTimerRef.current) {
+        clearTimeout(longPressResetTimerRef.current);
+        longPressResetTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Track active interaction context (deactivate keyboard shortcuts when user clicks outside calendar)
+  useEffect(() => {
+    const handleDocumentPointerDown = (e: PointerEvent) => {
+      if (
+        calendarContainerRef.current &&
+        !calendarContainerRef.current.contains(e.target as Node)
+      ) {
+        isCalendarActiveRef.current = false;
+      }
+    };
+    document.addEventListener('pointerdown', handleDocumentPointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleDocumentPointerDown);
+    };
+  }, []);
+
+  // Keep latest props/state in a ref for single-registration keyboard listener
+  const latestKeyStateRef = useRef({
+    days,
+    selectedDateStr,
+    readOnly,
+    shortcutsDisabled,
+    contextMenuVisible: Boolean(contextMenu?.visible),
+    employee,
+    leaveRecords,
+    combinedTransactions,
+    leaveTypes,
+    holidayEvents,
+    islamicEvents,
+    manualAttendance,
+    onMarkAttendance,
+  });
+  latestKeyStateRef.current = {
+    days,
+    selectedDateStr,
+    readOnly,
+    shortcutsDisabled,
+    contextMenuVisible: Boolean(contextMenu?.visible),
+    employee,
+    leaveRecords,
+    combinedTransactions,
+    leaveTypes,
+    holidayEvents,
+    islamicEvents,
+    manualAttendance,
+    onMarkAttendance,
+  };
+
+  // Desktop Keyboard Arrow Navigation & Attendance Shortcuts
+  useEffect(() => {
+    const isEditableElement = (el: Element | null): boolean => {
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') {
+        return true;
+      }
+      if ((el as HTMLElement).isContentEditable) {
+        return true;
+      }
+      return Boolean(el.closest('[contenteditable="true"]'));
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const state = latestKeyStateRef.current;
+
+      if (state.shortcutsDisabled) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const targetEl = e.target as Element | null;
+      const activeEl = document.activeElement;
+      if (isEditableElement(targetEl) || isEditableElement(activeEl)) {
+        return;
+      }
+
+      if (document.querySelector('[role="dialog"]')) {
+        return;
+      }
+
+      if (e.key === 'Escape' && state.contextMenuVisible) {
+        e.preventDefault();
+        setContextMenu(null);
+        return;
+      }
+
+      if (!state.selectedDateStr) return;
+
+      const isInsideCalendar =
+        isCalendarActiveRef.current ||
+        Boolean(calendarContainerRef.current && calendarContainerRef.current.contains(activeEl));
+      if (!isInsideCalendar) return;
+
+      const currentIdx = state.days.findIndex((d) => d.dateStr === state.selectedDateStr);
+      if (currentIdx === -1) return;
+
+      // 1. Arrow Key Navigation (strictly within current displayed month)
+      let arrowDelta: number | null = null;
+      if (e.key === 'ArrowRight') arrowDelta = 1;
+      else if (e.key === 'ArrowLeft') arrowDelta = -1;
+      else if (e.key === 'ArrowDown') arrowDelta = 7;
+      else if (e.key === 'ArrowUp') arrowDelta = -7;
+
+      if (arrowDelta !== null) {
+        e.preventDefault();
+        const targetIdx = currentIdx + arrowDelta;
+        if (targetIdx >= 0 && targetIdx < state.days.length) {
+          const nextDateStr = state.days[targetIdx].dateStr;
+          setContextMenu(null);
+          setSelectedDateStr(nextDateStr);
+          const targetNode = cardRefs.current[nextDateStr];
+          if (targetNode) {
+            targetNode.focus({ preventScroll: true });
+            targetNode.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        }
+        return;
+      }
+
+      // 2. Attendance Status Keyboard Shortcuts (P, A, O, T, R, L, Delete)
+      if (state.readOnly) return;
+
+      let mappedStatus: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | '' | undefined;
+      if (e.key === 'Delete') {
+        mappedStatus = '';
+      } else {
+        mappedStatus = KEYBOARD_STATUS_SHORTCUTS[e.key.toLowerCase()];
+      }
+
+      if (mappedStatus === undefined) return;
+
+      e.preventDefault();
+      const resolved = resolveDateAttendanceStatus({
+        dateStr: state.selectedDateStr,
+        employee: state.employee,
+        leaveRecords: state.leaveRecords,
+        combinedTransactions: state.combinedTransactions,
+        leaveTypes: state.leaveTypes,
+        holidayEvents: state.holidayEvents,
+        islamicEvents: state.islamicEvents,
+        manualAttendance: state.manualAttendance,
+      });
+
+      if (!resolved.canManualMark) {
+        return;
+      }
+
+      setContextMenu(null);
+      state.onMarkAttendance?.(state.selectedDateStr, mappedStatus);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   // Close context menu on window click or scroll
   useEffect(() => {
-    const handleClose = () => {
-      if (contextMenu?.visible) {
-        setContextMenu(null);
-      }
+    if (!contextMenu?.visible) return;
+    const handleWindowClick = () => {
+      if (isLongPressActiveRef.current) return;
+      setContextMenu(null);
     };
-    window.addEventListener('click', handleClose);
-    window.addEventListener('scroll', handleClose, true);
+    const handleWindowScroll = () => {
+      if (isLongPressActiveRef.current) return;
+      setContextMenu(null);
+    };
+    window.addEventListener('click', handleWindowClick);
+    window.addEventListener('scroll', handleWindowScroll, true);
     return () => {
-      window.removeEventListener('click', handleClose);
-      window.removeEventListener('scroll', handleClose, true);
+      window.removeEventListener('click', handleWindowClick);
+      window.removeEventListener('scroll', handleWindowScroll, true);
     };
   }, [contextMenu]);
 
-  // Handle right-click (desktop) -> opens 6-option context menu
+  const computeMenuPosition = (clientX: number, clientY: number) => {
+    const menuWidth = 220;
+    const menuHeight = 330;
+    const adjustedX =
+      clientX + menuWidth > window.innerWidth ? Math.max(10, window.innerWidth - menuWidth - 10) : clientX;
+    const adjustedY =
+      clientY + menuHeight > window.innerHeight ? Math.max(10, window.innerHeight - menuHeight - 10) : clientY;
+    return { x: adjustedX, y: adjustedY };
+  };
+
+  // Handle right-click (desktop) -> selects card and opens 7-option context menu
   const handleCellContextMenu = (e: React.MouseEvent, resolved: ResolvedAttendanceDay) => {
     e.preventDefault();
     e.stopPropagation();
 
-    if (readOnly) {
+    isCalendarActiveRef.current = true;
+    setSelectedDateStr(resolved.dateStr);
+
+    if (readOnly || isLongPressActiveRef.current) {
       return;
     }
 
-    const clickX = e.clientX;
-    const clickY = e.clientY;
-    const menuWidth = 210;
-    const menuHeight = 280;
-    const adjustedX =
-      clickX + menuWidth > window.innerWidth ? Math.max(10, window.innerWidth - menuWidth - 10) : clickX;
-    const adjustedY =
-      clickY + menuHeight > window.innerHeight ? Math.max(10, window.innerHeight - menuHeight - 10) : clickY;
-
+    const { x, y } = computeMenuPosition(e.clientX, e.clientY);
     setContextMenu({
       visible: true,
-      x: adjustedX,
-      y: adjustedY,
+      x,
+      y,
       dateStr: resolved.dateStr,
       resolved,
     });
   };
 
-  // Mobile Touch Handlers (Press-and-hold) -> opens 6-option context menu
+  // Mobile Touch Handlers (Press-and-hold) -> opens 7-option context menu
   const handleTouchStart = (e: React.TouchEvent, resolved: ResolvedAttendanceDay) => {
     if (readOnly) return;
+    if (touchTimerRef.current) {
+      clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+    }
     const touch = e.touches[0];
+    if (!touch) return;
     touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
     isLongPressActiveRef.current = false;
 
     touchTimerRef.current = setTimeout(() => {
       isLongPressActiveRef.current = true;
+      isCalendarActiveRef.current = true;
+      setSelectedDateStr(resolved.dateStr);
+
       const currentTouch = touchStartPosRef.current;
       const clickX = currentTouch ? currentTouch.x : touch.clientX;
       const clickY = currentTouch ? currentTouch.y : touch.clientY;
-      const menuWidth = 210;
-      const menuHeight = 280;
-      const adjustedX =
-        clickX + menuWidth > window.innerWidth ? Math.max(10, window.innerWidth - menuWidth - 10) : clickX;
-      const adjustedY =
-        clickY + menuHeight > window.innerHeight ? Math.max(10, window.innerHeight - menuHeight - 10) : clickY;
+      const { x, y } = computeMenuPosition(clickX, clickY);
 
       setContextMenu({
         visible: true,
-        x: adjustedX,
-        y: adjustedY,
+        x,
+        y,
         dateStr: resolved.dateStr,
         resolved,
       });
@@ -278,23 +483,40 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
     }, 500);
   };
 
-  const handleTouchEnd = () => {
+  const handleTouchEnd = (e: React.TouchEvent) => {
     if (touchTimerRef.current) {
       clearTimeout(touchTimerRef.current);
       touchTimerRef.current = null;
     }
     touchStartPosRef.current = null;
-    // Keep isLongPressActiveRef true momentarily so subsequent click event is swallowed
+    // Keep isLongPressActiveRef true momentarily so subsequent synthetic click/contextmenu is swallowed
     if (isLongPressActiveRef.current) {
-      setTimeout(() => {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      if (longPressResetTimerRef.current) {
+        clearTimeout(longPressResetTimerRef.current);
+      }
+      longPressResetTimerRef.current = setTimeout(() => {
         isLongPressActiveRef.current = false;
-      }, 350);
+        longPressResetTimerRef.current = null;
+      }, 400);
     }
+  };
+
+  const handleTouchCancel = () => {
+    if (touchTimerRef.current) {
+      clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+    }
+    touchStartPosRef.current = null;
+    isLongPressActiveRef.current = false;
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
     if (!touchStartPosRef.current) return;
     const touch = e.touches[0];
+    if (!touch) return;
     const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
     const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
     // If finger moves more than 10px, cancel long-press
@@ -306,34 +528,39 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
     }
   };
 
-  // Normal click / single tap handler -> opens existing Details modal
-  const handleCardClick = (e: React.MouseEvent, resolved: ResolvedAttendanceDay) => {
+  // Normal click / single tap handler -> selects date card only (Date Information popup disabled)
+  const handleCardClick = (e: React.MouseEvent<HTMLDivElement>, resolved: ResolvedAttendanceDay) => {
     e.preventDefault();
     e.stopPropagation();
 
-    // Prevent long-press release from triggering normal tap action
+    // Prevent long-press release from triggering normal tap action or closing menu
     if (isLongPressActiveRef.current) {
       return;
     }
 
     setContextMenu(null);
-    setDetailModalDay(resolved);
+    isCalendarActiveRef.current = true;
+    setSelectedDateStr(resolved.dateStr);
+    e.currentTarget.focus({ preventScroll: true });
   };
 
-  // Context Menu Status Selection Handler
+  // Context Menu Status Selection Handler (includes Clear via '')
   const handleSelectStatus = (
     e: React.MouseEvent,
     dateStr: string,
-    status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT'
+    status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | ''
   ) => {
     e.preventDefault();
     e.stopPropagation();
     setContextMenu(null);
+    isCalendarActiveRef.current = true;
+    setSelectedDateStr(dateStr);
+    cardRefs.current[dateStr]?.focus({ preventScroll: true });
     onMarkAttendance?.(dateStr, status);
   };
 
   return (
-    <div className="space-y-4">
+    <div ref={calendarContainerRef} className="space-y-4">
       {/* Calendar Header / Period Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
         <div>
@@ -356,7 +583,9 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
           <span className="flex items-center gap-1.5 font-medium">
             <Info className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span>
-              <strong>Right-click</strong> (desktop) or <strong>press and hold</strong> (mobile) on any cell to open attendance options. <strong>Click or tap</strong> to view details.
+              <strong>Click or tap</strong> a date card to select it. <strong>Right-click</strong> (desktop),{' '}
+              <strong>press and hold</strong> (mobile), or use <strong>arrow keys + shortcuts</strong>{' '}
+              (P, A, O, T, R, L, Delete) to update attendance.
             </span>
           </span>
         </div>
@@ -404,32 +633,57 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
               effectiveColors
             );
 
+            const isSelected = selectedDateStr === day.dateStr;
+
             return (
               <div
                 key={day.dateStr}
+                ref={(el) => {
+                  cardRefs.current[day.dateStr] = el;
+                }}
+                data-date={day.dateStr}
+                data-selected={isSelected ? 'true' : 'false'}
+                aria-selected={isSelected}
+                tabIndex={isSelected ? 0 : -1}
                 onClick={(e) => handleCardClick(e, resolved)}
                 onContextMenu={(e) => handleCellContextMenu(e, resolved)}
                 onTouchStart={(e) => handleTouchStart(e, resolved)}
                 onTouchEnd={handleTouchEnd}
+                onTouchCancel={handleTouchCancel}
                 onTouchMove={handleTouchMove}
-                style={
-                  cardStyle.isConfigured
+                style={{
+                  ...(cardStyle.isConfigured
                     ? {
                         backgroundColor: cardStyle.bgColor,
                         color: cardStyle.textColor,
                         borderColor: cardStyle.borderColor,
                       }
-                    : undefined
-                }
-                className={`relative min-h-[85px] sm:min-h-[105px] rounded-xl p-1.5 sm:p-2 border transition-all select-none flex flex-col justify-between shadow-2xs group cursor-pointer ${
+                    : undefined),
+                  WebkitTouchCallout: 'none',
+                  WebkitUserSelect: 'none',
+                  userSelect: 'none',
+                  touchAction: 'pan-y',
+                }}
+                className={`relative min-h-[85px] sm:min-h-[105px] rounded-xl p-1.5 sm:p-2 border transition-all select-none flex flex-col justify-between shadow-2xs group cursor-pointer focus:outline-none ${
                   cardStyle.isConfigured ? '' : resolved.bgColorClass
+                } ${
+                  isSelected
+                    ? 'ring-4 ring-blue-600 ring-offset-2 ring-offset-slate-100 shadow-lg z-10 scale-[1.02]'
+                    : ''
                 }`}
               >
-                {/* Top Row: Date Number at Top-Left Corner */}
+                {/* Top Row: Date Number at Top-Left Corner + Clear Selection Indicator at Top-Right */}
                 <div className="flex items-start justify-between leading-none">
                   <span className="text-xs sm:text-sm font-extrabold tracking-tight">
                     {day.dayNumber}
                   </span>
+                  {isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white shadow-xs shrink-0"
+                      title="Selected Date"
+                    />
+                  )}
                 </div>
 
                 {/* Center: Attendance / Leave Code Centered, with Details Text Directly Below */}
@@ -459,7 +713,7 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
         </div>
       </div>
 
-      {/* Desktop / Mobile Context Menu (Exactly 6 options in specified order) */}
+      {/* Desktop / Mobile Context Menu (Exactly 7 options in specified order) */}
       {contextMenu && contextMenu.visible && (
         <>
           {/* Backdrop to close context menu on click or tap outside */}
@@ -468,6 +722,7 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              if (isLongPressActiveRef.current) return;
               setContextMenu(null);
             }}
             onTouchStart={(e) => {
@@ -483,8 +738,9 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
 
           <div
             style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
-            className="fixed z-50 w-52 bg-white border border-slate-300 rounded-2xl shadow-2xl p-1.5 text-xs text-slate-800 space-y-1 animate-fadeIn"
+            className="fixed z-50 w-56 bg-white border border-slate-300 rounded-2xl shadow-2xl p-1.5 text-xs text-slate-800 space-y-1 animate-fadeIn select-none"
             onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
           >
             <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
               <span className="font-bold text-slate-900">{formatDate(contextMenu.dateStr)}</span>
@@ -518,10 +774,24 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
                         />
                         <span className="text-xs font-semibold text-slate-800">{opt.menuName}</span>
                       </div>
-                      <span className="text-[10px] font-mono font-bold text-slate-400">{opt.code}</span>
+                      <span className="text-[10px] font-mono font-bold text-slate-400">{opt.shortcutKey}</span>
                     </button>
                   );
                 })}
+
+                <div className="border-t border-slate-100 my-1 pt-1">
+                  <button
+                    type="button"
+                    onClick={(e) => handleSelectStatus(e, contextMenu.dateStr, '')}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-50 flex items-center justify-between cursor-pointer font-medium text-slate-800 transition-colors"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Eraser className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span className="text-xs font-semibold text-slate-800">Clear</span>
+                    </div>
+                    <span className="text-[10px] font-mono font-bold text-slate-400">Del</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="px-2.5 py-2 text-[11px] text-amber-700 bg-amber-50 rounded-lg">
@@ -530,172 +800,6 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
             )}
           </div>
         </>
-      )}
-
-      {/* Existing Date Details Modal (Preserved exactly) */}
-      {detailModalDay && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl border border-slate-200 animate-fadeIn">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Calendar className="w-5 h-5 text-blue-600" />
-                <h3 className="font-bold text-slate-900 text-base">Date Information</h3>
-              </div>
-              <button
-                onClick={() => setDetailModalDay(null)}
-                className="p-1 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Modal Content */}
-            <div className="space-y-4 text-xs">
-              {/* Employee & Date Snapshot */}
-              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Employee ID:</span>
-                  <span className="font-mono font-bold text-slate-900">{employee.employeeId}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Employee Name:</span>
-                  <span className="font-bold text-slate-900">{employee.employeeName}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Date:</span>
-                  <span className="font-bold text-blue-700">{formatDate(detailModalDay.dateStr)}</span>
-                </div>
-              </div>
-
-              {/* Exact Information breakdown */}
-              {detailModalDay.isLeave ? (
-                /* LEAVE DETAILS */
-                <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-blue-950">Leave Type:</span>
-                    <span className="font-bold text-blue-900">{detailModalDay.leaveTypeName}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-blue-950">Short Code:</span>
-                    {(() => {
-                      const leaveBadge = getAttendanceCardStyle(
-                        detailModalDay.displayCode,
-                        detailModalDay.category,
-                        detailModalDay.displayLabel,
-                        effectiveColors
-                      );
-                      return (
-                        <span
-                          style={
-                            leaveBadge.isConfigured
-                              ? {
-                                  backgroundColor: leaveBadge.bgColor,
-                                  color: leaveBadge.textColor,
-                                  borderColor: leaveBadge.borderColor,
-                                }
-                              : undefined
-                          }
-                          className="font-mono font-bold px-2 py-0.5 rounded border border-blue-300 text-blue-800 shadow-2xs"
-                        >
-                          {detailModalDay.displayCode}
-                        </span>
-                      );
-                    })()}
-                  </div>
-                  {detailModalDay.eventLabel && (
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-blue-950">Event Name:</span>
-                      <span className="font-bold text-indigo-700">{detailModalDay.eventLabel}</span>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-blue-950">Transaction Status:</span>
-                    <span className="font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px]">
-                      {detailModalDay.leaveStatus || 'Active'}
-                    </span>
-                  </div>
-                  {detailModalDay.leaveRecord?.leaveId && (
-                    <div className="flex items-center justify-between pt-2 border-t border-blue-200/60 text-[11px] text-slate-500">
-                      <span>Leave Pass ID:</span>
-                      <span className="font-mono font-semibold text-slate-700">
-                        {detailModalDay.leaveRecord.leaveId}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              ) : ['P', 'A', 'OD', 'TRF', 'RES', 'LFT'].includes(detailModalDay.displayCode) ? (
-                /* MANUAL ATTENDANCE (P, A, OD, TRF, RES, LFT) */
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-700">Attendance Status:</span>
-                    {(() => {
-                      const manualBadge = getAttendanceCardStyle(
-                        detailModalDay.displayCode,
-                        detailModalDay.category,
-                        detailModalDay.displayLabel,
-                        effectiveColors
-                      );
-                      return (
-                        <span
-                          style={
-                            manualBadge.isConfigured
-                              ? {
-                                  backgroundColor: manualBadge.bgColor,
-                                  color: manualBadge.textColor,
-                                  borderColor: manualBadge.borderColor,
-                                }
-                              : undefined
-                          }
-                          className="font-bold px-2.5 py-1 rounded-full text-xs shadow-2xs border"
-                        >
-                          {detailModalDay.displayLabel}
-                        </span>
-                      );
-                    })()}
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-700">Short Code:</span>
-                    <span className="font-mono font-bold text-slate-900">{detailModalDay.displayCode}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 pt-1">
-                    Marked manually by authorized user in muster roll.
-                  </div>
-                </div>
-              ) : detailModalDay.isBeforeJoining ? (
-                /* BEFORE JOINING */
-                <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-2 text-amber-900">
-                  <div className="font-bold flex items-center gap-1.5 text-amber-950">
-                    <AlertCircle className="w-4 h-4 text-amber-600" />
-                    <span>Before Joining</span>
-                  </div>
-                  <p className="text-[11px] text-amber-800">
-                    This date precedes the employee's official joining date ({formatDate(employee.joiningDate)}). You can still mark attendance through the context menu if authorized.
-                  </p>
-                </div>
-              ) : (
-                /* EMPTY DATE - EXACT REQUIRED MESSAGE */
-                <div className="p-5 bg-slate-50 border border-slate-200 rounded-2xl text-center space-y-2">
-                  <Clock className="w-6 h-6 text-slate-400 mx-auto" />
-                  <p className="text-slate-600 font-medium">
-                    No details available. Please mark attendance or wait for a leave record.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Close Button */}
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => setDetailModalDay(null)}
-                className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

@@ -800,6 +800,84 @@ export function resolveDateAttendanceStatus(params: {
 }
 
 /**
+ * Idempotently initializes default Present ('P') status for genuinely empty,
+ * unassigned date cards in a given month without overwriting:
+ * - Leave Transactions (AL, CL, SL, LWP, MO, GL, etc.)
+ * - Before Joining dates
+ * - Existing saved manual attendance statuses (P, A, OD, TRF, RES, LFT)
+ * - Dates explicitly cleared by the user (clearedDates)
+ */
+export function computeDefaultPresentAttendance(params: {
+  year: number;
+  monthNumber: number;
+  employee: Employee;
+  leaveRecords: LeaveRecord[];
+  combinedTransactions?: CombinedLeaveTransaction[];
+  leaveTypes: LeaveType[];
+  holidayEvents?: GazettedHolidayEvent[];
+  islamicEvents?: IslamicHolidayEvent[];
+  manualAttendance?: Record<string, string>;
+  clearedDates?: string[];
+}): {
+  manualAttendance: Record<string, string>;
+  addedCount: number;
+} {
+  const {
+    year,
+    monthNumber,
+    employee,
+    leaveRecords,
+    combinedTransactions = [],
+    leaveTypes,
+    holidayEvents = [],
+    islamicEvents = [],
+    manualAttendance = {},
+    clearedDates = [],
+  } = params;
+
+  const clearedSet = new Set(clearedDates);
+  const nextManual: Record<string, string> = { ...manualAttendance };
+  let addedCount = 0;
+
+  const { days } = getCalendarDaysForMonth(year, monthNumber);
+  for (const day of days) {
+    const { dateStr } = day;
+    if (clearedSet.has(dateStr)) {
+      continue;
+    }
+    const existingManual = nextManual[dateStr];
+    if (existingManual && existingManual.trim() !== '') {
+      continue;
+    }
+
+    const resolved = resolveDateAttendanceStatus({
+      dateStr,
+      employee,
+      leaveRecords,
+      combinedTransactions,
+      leaveTypes,
+      holidayEvents,
+      islamicEvents,
+      manualAttendance: nextManual,
+    });
+
+    if (resolved.isLeave || resolved.isBeforeJoining) {
+      continue;
+    }
+
+    if (resolved.displayCode === '') {
+      nextManual[dateStr] = 'P';
+      addedCount++;
+    }
+  }
+
+  return {
+    manualAttendance: nextManual,
+    addedCount,
+  };
+}
+
+/**
  * Counts monthly summary breakdown for an attendance calendar
  */
 export function calculateMonthlyAttendanceSummary(resolvedDays: ResolvedAttendanceDay[]): {

@@ -640,6 +640,8 @@ export interface AttendanceRecord {
   status: AttendanceFinalizeStatus;
   // Manual attendance marking for dates (YYYY-MM-DD): 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT'
   manualAttendance: Record<string, ManualAttendanceStatus | string>;
+  // Dates explicitly cleared by user so default Present initialization does not restore them
+  clearedDates?: string[];
   monthlySummary?: MonthlyAttendanceSummary;
   createdDate: string;
   createdBy: string;

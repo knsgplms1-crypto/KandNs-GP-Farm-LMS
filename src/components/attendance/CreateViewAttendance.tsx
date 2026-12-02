@@ -18,6 +18,7 @@ import {
   getCalendarYearForMonth,
   getDaysInMonth,
   resolveDateAttendanceStatus,
+  computeDefaultPresentAttendance,
   exportAttendanceToExcel,
   calculateMonthlyAttendanceSummary,
   calculateAttendanceSummaryFromCalendar,
@@ -404,6 +405,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // Active Record being worked on in Step 2
   const [activeRecord, setActiveRecord] = useState<AttendanceRecord | null>(null);
+  const activeRecordRef = useRef<AttendanceRecord | null>(null);
+  const defaultInitPersistedRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeRecordRef.current = activeRecord;
+  }, [activeRecord]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savingStatus, setSavingStatus] = useState<boolean>(false);
 
@@ -746,6 +752,19 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     const nowIso = new Date().toISOString();
 
     const canonicalFarmId = resolveCanonicalFarmId(emp.farm, farms) || emp.farm;
+    const defaultInit = computeDefaultPresentAttendance({
+      year,
+      monthNumber: mInfo.monthNumber,
+      employee: emp,
+      leaveRecords,
+      combinedTransactions,
+      leaveTypes,
+      holidayEvents,
+      islamicEvents,
+      manualAttendance: {},
+      clearedDates: [],
+    });
+
     const record: AttendanceRecord = {
       id: newRecordId,
       employeeId: emp.employeeId,
@@ -757,13 +776,16 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       monthNumber: mInfo.monthNumber,
       year,
       status: 'Unfinalized',
-      manualAttendance: {},
+      manualAttendance: defaultInit.manualAttendance,
+      clearedDates: [],
       createdDate: nowIso,
       createdBy: userName || 'Authorized Staff',
       lastModified: nowIso,
       lastModifiedBy: userName || 'Authorized Staff',
     };
 
+    defaultInitPersistedRef.current = null;
+    activeRecordRef.current = record;
     setActiveRecord(record);
     setWizardStep(2);
   };
@@ -891,32 +913,131 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setWizardOpen(true);
   };
 
-  // Mark Attendance Status (P, A, OD, TRF, RES, LFT)
+  // Reset default init guard when closing wizard or switching record
+  useEffect(() => {
+    if (!wizardOpen || wizardStep !== 2) {
+      defaultInitPersistedRef.current = null;
+    }
+  }, [wizardOpen, wizardStep]);
+
+  // Idempotent Default Present Initialization when Step 2 Calendar loads (after Tier 2 leave data is ready)
+  useEffect(() => {
+    if (!wizardOpen || wizardStep !== 2 || !activeRecord || !selectedEmployeeObj || isTier2Loading) {
+      return;
+    }
+    if (activeRecord.status === 'Finalized' || !canEdit) {
+      return;
+    }
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, activeRecord.farmId)) {
+      return;
+    }
+
+    const { manualAttendance: nextManual, addedCount } = computeDefaultPresentAttendance({
+      year: activeMonthInfo.year,
+      monthNumber: activeMonthInfo.monthNumber,
+      employee: selectedEmployeeObj,
+      leaveRecords,
+      combinedTransactions,
+      leaveTypes,
+      holidayEvents,
+      islamicEvents,
+      manualAttendance: activeRecord.manualAttendance || {},
+      clearedDates: activeRecord.clearedDates || [],
+    });
+
+    if (addedCount === 0) {
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedSummary = calculateAttendanceSummaryFromCalendar({
+      year: activeMonthInfo.year,
+      monthNumber: activeMonthInfo.monthNumber,
+      employee: selectedEmployeeObj,
+      leaveRecords,
+      combinedTransactions,
+      leaveTypes,
+      holidayEvents,
+      islamicEvents,
+      manualAttendance: nextManual,
+      customComFormula: savedComFormula,
+    });
+
+    const updatedRecord: AttendanceRecord = {
+      ...activeRecord,
+      manualAttendance: nextManual,
+      monthlySummary: updatedSummary,
+      lastModified: nowIso,
+      lastModifiedBy: userName || 'Authorized Staff',
+    };
+
+    activeRecordRef.current = updatedRecord;
+    setActiveRecord(updatedRecord);
+
+    const isExistingRecord = attendanceRecords.some((r) => r.id === activeRecord.id);
+    if (isExistingRecord && defaultInitPersistedRef.current !== activeRecord.id) {
+      defaultInitPersistedRef.current = activeRecord.id;
+      onSaveAttendanceRecord(updatedRecord).catch((err) => {
+        console.error('Default Present persistence error:', err);
+      });
+    }
+  }, [
+    wizardOpen,
+    wizardStep,
+    activeRecord,
+    selectedEmployeeObj,
+    isTier2Loading,
+    canEdit,
+    userProfile,
+    selectedFarmId,
+    activeMonthInfo.year,
+    activeMonthInfo.monthNumber,
+    leaveRecords,
+    combinedTransactions,
+    leaveTypes,
+    holidayEvents,
+    islamicEvents,
+    savedComFormula,
+    userName,
+    attendanceRecords,
+    onSaveAttendanceRecord,
+  ]);
+
+  // Mark Attendance Status (P, A, OD, TRF, RES, LFT, or '' for Clear)
   const handleMarkAttendance = async (
     dateStr: string,
     status: 'P' | 'A' | 'OD' | 'TRF' | 'RES' | 'LFT' | ''
   ) => {
-    if (!activeRecord) return;
-    const isExistingRec = attendanceRecords.some((r) => r.id === activeRecord.id);
+    const currentRecord = activeRecordRef.current || activeRecord;
+    if (!currentRecord) return;
+    if (currentRecord.status === 'Finalized') {
+      return;
+    }
+    const isExistingRec = attendanceRecords.some((r) => r.id === currentRecord.id);
     if ((isExistingRec && !canEdit) || (!isExistingRec && !canCreate && !canEdit)) {
       setSaveError('Permission Denied: You do not have permission to edit attendance records.');
       return;
     }
-    if (!isInActiveFarmScope(userProfile, selectedFarmId, activeRecord.farmId)) {
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, currentRecord.farmId)) {
       setSaveError('Permission Denied: You cannot edit attendance records outside your active farm scope.');
       return;
     }
     setSaveError(null);
 
-    const updatedManual = { ...activeRecord.manualAttendance };
+    const updatedManual = { ...currentRecord.manualAttendance };
+    const existingCleared = currentRecord.clearedDates || [];
+    let updatedCleared: string[];
+
     if (status === '') {
       delete updatedManual[dateStr];
+      updatedCleared = Array.from(new Set([...existingCleared, dateStr])).sort();
     } else {
       updatedManual[dateStr] = status;
+      updatedCleared = existingCleared.filter((d) => d !== dateStr);
     }
 
     const nowIso = new Date().toISOString();
-    let updatedSummary = activeRecord.monthlySummary;
+    let updatedSummary = currentRecord.monthlySummary;
     if (selectedEmployeeObj) {
       updatedSummary = calculateAttendanceSummaryFromCalendar({
         year: activeMonthInfo.year,
@@ -933,19 +1054,20 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     }
 
     const updatedRecord: AttendanceRecord = {
-      ...activeRecord,
+      ...currentRecord,
       manualAttendance: updatedManual,
+      clearedDates: updatedCleared,
       monthlySummary: updatedSummary,
       lastModified: nowIso,
       lastModifiedBy: userName || 'Authorized Staff',
     };
 
-    // Update activeRecord state in memory
+    // Update activeRecord state in memory immediately (and ref synchronously for rapid shortcuts)
+    activeRecordRef.current = updatedRecord;
     setActiveRecord(updatedRecord);
 
     // If editing an existing record that already exists on file, persist immediately
-    const isExistingRecord = attendanceRecords.some((r) => r.id === activeRecord.id);
-    if (isExistingRecord) {
+    if (isExistingRec) {
       setSavingStatus(true);
       try {
         await onSaveAttendanceRecord(updatedRecord);
@@ -1835,6 +1957,12 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 onMarkAttendance={handleMarkAttendance}
                 readOnly={!canEdit || activeRecord.status === 'Finalized'}
                 cardColors={cardColors}
+                shortcutsDisabled={
+                  showFinalizeModal ||
+                  Boolean(recordToUnfinalize) ||
+                  Boolean(recordToDelete) ||
+                  isFormulaModalOpen
+                }
               />
 
               {/* Monthly Attendance Summary */}
