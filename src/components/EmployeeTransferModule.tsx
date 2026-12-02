@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { collection, getDocs, doc, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, getDocs, doc, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -16,6 +16,7 @@ import { invalidateDashboardCache } from '../utils/dashboardCache';
 import { Employee, Farm, FarmTransferRecord, Designation } from '../types';
 import { formatDate, parseDateToISO } from '../utils/validation';
 import { calculateTimeSpentAtFarm, calculateTimeInCurrentFarm } from '../utils/serviceCalculator';
+import { validateEmployeeTransferMonthlyAttendance } from '../utils/transferAttendanceValidation';
 import { DateInput, DateInputValidityState } from './common/DateInput';
 import {
   ArrowRightLeft,
@@ -70,6 +71,8 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
   const [dateResetKey, setDateResetKey] = useState(0);
   const [transferRemarks, setTransferRemarks] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const isTransferSubmittingRef = useRef(false);
+  const [attendanceRequiredModalOpen, setAttendanceRequiredModalOpen] = useState(false);
 
   // Searchable Employee Dropdown State (Requirement 5 - NO magnifying glass icons per UI_DESIGN_RULES.md)
   const [employeeDropdownOpen, setEmployeeDropdownOpen] = useState(false);
@@ -248,95 +251,110 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
 
   // Handle Transfer Submission
   const handleExecuteTransfer = async () => {
+    if (isTransferSubmittingRef.current) {
+      return;
+    }
+    isTransferSubmittingRef.current = true;
     setNotification(null);
+    setAttendanceRequiredModalOpen(false);
     setIsProcessing(true);
 
-    if (!canTransfer) {
-      setNotification({ type: 'error', text: 'You do not have permission to execute employee farm transfers.' });
-      setIsProcessing(false);
-      return;
-    }
-
-    if (!selectedEmpId) {
-      setNotification({ type: 'error', text: 'Please select an employee to transfer.' });
-      setIsProcessing(false);
-      return;
-    }
-
-    if (!selectedEmployee) {
-      setNotification({ type: 'error', text: 'Selected employee record not found.' });
-      setIsProcessing(false);
-      return;
-    }
-
-    if (!isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
-      setNotification({
-        type: 'error',
-        text: `You are not authorized to transfer employees from farm "${selectedEmployee.farm}" in the active farm scope.`,
-      });
-      setIsProcessing(false);
-      return;
-    }
-
-    if (!newFarmId) {
-      setNotification({ type: 'error', text: 'Please select a destination GP Farm.' });
-      setIsProcessing(false);
-      return;
-    }
-
-    const canonicalDestFarmId =
-      resolveCanonicalFarmId(newFarmId, allFarmsList) || newFarmId.trim();
-
-    const validDestFarm = allFarmsList.find(
-      (f) => f.farmId.trim().toLowerCase() === canonicalDestFarmId.toLowerCase()
-    );
-
-    if (!validDestFarm) {
-      setNotification({
-        type: 'error',
-        text: `Destination farm "${canonicalDestFarmId}" does not exist in the system.`,
-      });
-      setIsProcessing(false);
-      return;
-    }
-
-    if (canonicalDestFarmId.toLowerCase() === (selectedEmployee.farm || '').trim().toLowerCase()) {
-      setNotification({ type: 'error', text: "Destination farm must be different from the employee's current farm." });
-      setIsProcessing(false);
-      return;
-    }
-
-    const validTransferIso = transferDateValidity.isValid ? parseDateToISO(transferDate) : '';
-    if (!transferDate || !validTransferIso) {
-      setNotification({
-        type: 'error',
-        text:
-          transferDateValidity.error ||
-          'Please enter or pick a valid Transfer Date in DD/MM/YYYY format.',
-      });
-      setIsProcessing(false);
-      return;
-    }
-
-    const validOnsiteIso = onsiteDateValidity.isValid ? parseDateToISO(onSiteAttendanceDate) : '';
-    if (!onSiteAttendanceDate || !validOnsiteIso) {
-      setNotification({
-        type: 'error',
-        text:
-          onsiteDateValidity.error ||
-          'Please enter or pick a valid On-site Attendance Date in DD/MM/YYYY format.',
-      });
-      setIsProcessing(false);
-      return;
-    }
-
     try {
+      if (!canTransfer) {
+        setNotification({ type: 'error', text: 'You do not have permission to execute employee farm transfers.' });
+        return;
+      }
+
+      if (!selectedEmpId) {
+        setNotification({ type: 'error', text: 'Please select an employee to transfer.' });
+        return;
+      }
+
+      if (!selectedEmployee) {
+        setNotification({ type: 'error', text: 'Selected employee record not found.' });
+        return;
+      }
+
+      if (!isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm)) {
+        setNotification({
+          type: 'error',
+          text: `You are not authorized to transfer employees from farm "${selectedEmployee.farm}" in the active farm scope.`,
+        });
+        return;
+      }
+
+      if (!newFarmId) {
+        setNotification({ type: 'error', text: 'Please select a destination GP Farm.' });
+        return;
+      }
+
+      const canonicalDestFarmId =
+        resolveCanonicalFarmId(newFarmId, allFarmsList) || newFarmId.trim();
+
+      const validDestFarm = allFarmsList.find(
+        (f) => f.farmId.trim().toLowerCase() === canonicalDestFarmId.toLowerCase()
+      );
+
+      if (!validDestFarm) {
+        setNotification({
+          type: 'error',
+          text: `Destination farm "${canonicalDestFarmId}" does not exist in the system.`,
+        });
+        return;
+      }
+
+      if (canonicalDestFarmId.toLowerCase() === (selectedEmployee.farm || '').trim().toLowerCase()) {
+        setNotification({ type: 'error', text: "Destination farm must be different from the employee's current farm." });
+        return;
+      }
+
+      const validTransferIso = transferDateValidity.isValid ? parseDateToISO(transferDate) : '';
+      if (!transferDate || !validTransferIso) {
+        setNotification({
+          type: 'error',
+          text:
+            transferDateValidity.error ||
+            'Please enter or pick a valid Transfer Date in DD/MM/YYYY format.',
+        });
+        return;
+      }
+
+      const validOnsiteIso = onsiteDateValidity.isValid ? parseDateToISO(onSiteAttendanceDate) : '';
+      if (!onSiteAttendanceDate || !validOnsiteIso) {
+        setNotification({
+          type: 'error',
+          text:
+            onsiteDateValidity.error ||
+            'Please enter or pick a valid On-site Attendance Date in DD/MM/YYYY format.',
+        });
+        return;
+      }
+
+      // Capture the employee's current (old) Farm ID BEFORE executing the transfer
+      const oldFarmId =
+        resolveCanonicalFarmId(selectedEmployee.farm, allFarmsList) ||
+        (selectedEmployee.farm || '').trim();
+
+      // Monthly Attendance Validation:
+      // - 1st day of month -> skip check completely
+      // - Any other day -> require AttendanceRecord matching employeeId, oldFarmId, Transfer Date month & year
+      const attendanceCheck = await validateEmployeeTransferMonthlyAttendance({
+        employeeId: selectedEmployee.employeeId,
+        oldFarmId,
+        transferDate: validTransferIso,
+        farms: allFarmsList,
+      });
+
+      if (!attendanceCheck.allowed) {
+        setAttendanceRequiredModalOpen(true);
+        return;
+      }
+
       const now = new Date().toISOString();
       const transferId = `TF-${Date.now()}`;
       const targetDesig = newDesignation || selectedEmployee.designation;
       const targetEmpDocId = await resolveEmployeeDocId(db, selectedEmployee.employeeId, selectedEmployee.docId);
 
-      // 1. Save FarmTransferHistory record
       const transferRecord: FarmTransferRecord = {
         transferId,
         employeeId: selectedEmployee.employeeId,
@@ -354,17 +372,36 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
         createdDate: now,
       };
 
-      await setDoc(doc(db, 'FarmTransferHistory', transferId), transferRecord);
+      const empRef = doc(db, 'Employees', targetEmpDocId);
+      const tfRef = doc(db, 'FarmTransferHistory', transferId);
 
-      // 2. Update Employee profile (farm, designation, transferDate, onSiteAttendanceDate)
-      await updateDoc(doc(db, 'Employees', targetEmpDocId), {
-        farm: canonicalDestFarmId,
-        designation: targetDesig,
-        transferDate: validTransferIso,
-        lastTransferDate: validTransferIso,
-        onSiteAttendanceDate: validOnsiteIso,
-        lastUpdated: now,
+      // Atomically create FarmTransferHistory record and update Employee farm assignment
+      await runTransaction(db, async (tx) => {
+        const empSnap = await tx.get(empRef);
+        if (!empSnap.exists()) {
+          throw new Error('Selected employee record no longer exists.');
+        }
+        const liveEmpData = empSnap.data() as Employee;
+        const liveFarm =
+          resolveCanonicalFarmId(liveEmpData.farm, allFarmsList) ||
+          (liveEmpData.farm || '').trim();
+        if (liveFarm.toLowerCase() !== oldFarmId.toLowerCase()) {
+          throw new Error(
+            `Employee farm assignment changed concurrently (current farm is now "${liveEmpData.farm}"). Please refresh and retry.`
+          );
+        }
+
+        tx.set(tfRef, transferRecord);
+        tx.update(empRef, {
+          farm: canonicalDestFarmId,
+          designation: targetDesig,
+          transferDate: validTransferIso,
+          lastTransferDate: validTransferIso,
+          onSiteAttendanceDate: validOnsiteIso,
+          lastUpdated: now,
+        });
       });
+
       invalidateDashboardCache('employee-transfer-module');
 
       setNotification({
@@ -385,6 +422,7 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
       console.error('Error executing farm transfer:', err);
       setNotification({ type: 'error', text: 'Failed to execute transfer: ' + (err.message || '') });
     } finally {
+      isTransferSubmittingRef.current = false;
       setIsProcessing(false);
     }
   };
@@ -781,6 +819,51 @@ export const EmployeeTransferModule: React.FC<EmployeeTransferModuleProps> = ({ 
           <span>K&N's GP Poultry Farm Audit Trail</span>
         </div>
       </div>
+
+      {/* ATTENDANCE REQUIRED MODAL POPUP */}
+      {attendanceRequiredModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="attendance-required-modal-title"
+          aria-describedby="attendance-required-modal-desc"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 animate-fadeIn">
+            <div className="flex items-center gap-3 text-amber-600">
+              <AlertTriangle className="w-6 h-6 shrink-0" aria-hidden="true" />
+              <h3
+                id="attendance-required-modal-title"
+                className="font-bold text-slate-900 text-base"
+              >
+                Attendance Required
+              </h3>
+            </div>
+
+            <div
+              id="attendance-required-modal-desc"
+              className="text-xs text-slate-600 space-y-3 leading-relaxed"
+            >
+              <p>
+                Attendance record not found for this employee for the selected transfer month under the current farm.
+              </p>
+              <p>
+                Please create attendance before transferring this employee.
+              </p>
+            </div>
+
+            <div className="pt-2 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setAttendanceRequiredModalOpen(false)}
+                className="px-5 py-2 bg-[#2563EB] bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer transition"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
