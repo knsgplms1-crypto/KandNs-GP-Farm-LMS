@@ -11,6 +11,9 @@ export default defineConfig(() => {
         '@': fileURLToPath(new URL('.', import.meta.url)),
       },
     },
+    optimizeDeps: {
+      include: ['exceljs'],
+    },
     build: {
       target: ['es2020', 'chrome80', 'firefox78', 'edge80'],
       cssTarget: ['chrome80', 'firefox78', 'edge80'],

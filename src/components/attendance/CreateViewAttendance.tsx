@@ -131,7 +131,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   }, [financialYears]);
 
   // Auth context and formula authorization
-  const { userProfile, selectedFarmId, systemSettings, refreshAuth } = useAuth();
+  const { userProfile, selectedFarmId, assignedFarm, systemSettings, refreshAuth } = useAuth();
   const effectiveAllFarms = hasAllFarmsAccess(userProfile);
   const effectiveScope = useMemo(
     () => getEffectiveFarmScopeIds(userProfile, selectedFarmId),
@@ -412,6 +412,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   }, [activeRecord]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savingStatus, setSavingStatus] = useState<boolean>(false);
+  const [downloadingMonthly, setDownloadingMonthly] = useState<boolean>(false);
 
   // Finalize Confirmation Modal State
   const [showFinalizeModal, setShowFinalizeModal] = useState<boolean>(false);
@@ -1379,6 +1380,69 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     sortDirection,
   ]);
 
+  // Download Monthly Attendance Excel (all accessible Finalized records, independent of table filters)
+  const handleDownloadMonthlyAttendance = async () => {
+    if (downloadingMonthly) return;
+    if (!canExport) {
+      setSaveError('Permission Denied: You do not have permission to export attendance records.');
+      return;
+    }
+
+    setDownloadingMonthly(true);
+    setSaveError(null);
+    try {
+      const {
+        filterEligibleFinalizedRecords,
+        resolveMonthlyAttendanceReportMeta,
+        buildMonthlyAttendanceRows,
+        exportMonthlyAttendanceToExcel,
+      } = await import('../../utils/monthlyAttendanceExport');
+
+      const finalizedRecords = filterEligibleFinalizedRecords({
+        attendanceRecords,
+        employees,
+        userProfile,
+        selectedFarmId,
+        filterFarm,
+        filterMonth,
+        filterFY,
+        filterStatus,
+        currentFYId,
+        financialYears,
+      });
+
+      if (finalizedRecords.length === 0) {
+        setSaveError('No Finalized Attendance Records Found.');
+        return;
+      }
+
+      const meta = resolveMonthlyAttendanceReportMeta({
+        farms,
+        availableFarms,
+        assignedFarm,
+        selectedFarmId,
+        filterFarm,
+        filterMonth,
+        filterFY,
+        currentFYId,
+        financialYears,
+      });
+
+      const { rows, grandTotals } = buildMonthlyAttendanceRows(finalizedRecords, employees);
+
+      await exportMonthlyAttendanceToExcel({
+        meta,
+        rows,
+        grandTotals,
+      });
+    } catch (err: any) {
+      console.error('Error downloading monthly attendance Excel:', err);
+      setSaveError('Failed to download monthly attendance Excel: ' + (err?.message || 'Unexpected error'));
+    } finally {
+      setDownloadingMonthly(false);
+    }
+  };
+
   // Handle Header Column Sort Toggle
   const handleSortToggle = (field: SortField) => {
     if (sortField === field) {
@@ -2186,10 +2250,12 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
           {canExport && (
             <button
               type="button"
-              className="px-4 py-2.5 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-2"
+              onClick={handleDownloadMonthlyAttendance}
+              disabled={downloadingMonthly}
+              className="px-4 py-2.5 h-10 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-2"
             >
-              <Download className="w-4 h-4" />
-              <span>Download Monthly Attendance</span>
+              <Download className={`w-4 h-4 ${downloadingMonthly ? 'animate-pulse' : ''}`} />
+              <span>{downloadingMonthly ? 'Downloading...' : 'Download Monthly Attendance'}</span>
             </button>
           )}
         </div>
