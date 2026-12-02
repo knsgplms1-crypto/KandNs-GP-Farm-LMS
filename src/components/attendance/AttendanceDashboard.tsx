@@ -1,6 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { Employee, FinancialYear, AttendanceRecord } from '../../types';
-import { FY_MONTHS, getCurrentAttendancePeriod } from '../../utils/attendanceUtils';
+import { Employee, FinancialYear, AttendanceRecord, Farm, FarmTransferRecord, UserProfile } from '../../types';
+import {
+  FY_MONTHS,
+  getCurrentAttendancePeriod,
+  computeFarmScopedAttendanceDashboardStats,
+} from '../../utils/attendanceUtils';
 import {
   Users,
   UserCheck,
@@ -14,22 +18,32 @@ import {
 
 interface AttendanceDashboardProps {
   employees: Employee[];
+  eligibleEmployees?: Employee[];
+  farms?: Farm[];
+  transferHistory?: FarmTransferRecord[];
   financialYears: FinancialYear[];
   attendanceRecords: AttendanceRecord[];
   currentFYId: string;
   canCreate?: boolean;
   isAllFarms?: boolean;
+  userProfile?: UserProfile | null;
+  selectedFarmId?: string | null;
   onNavigateToTab: (tab: 'create_view', filterFY?: string, filterMonth?: string, filterStatus?: string) => void;
   onOpenCreateWizard: (fyId: string, month: string) => void;
 }
 
 export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
   employees,
+  eligibleEmployees,
+  farms = [],
+  transferHistory = [],
   financialYears,
   attendanceRecords,
   currentFYId,
   canCreate = true,
   isAllFarms = true,
+  userProfile,
+  selectedFarmId,
   onNavigateToTab,
   onOpenCreateWizard,
 }) => {
@@ -48,42 +62,42 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
     }
   }, [currentFYId]);
 
-  // 1. EMPLOYEE SUMMARY
-  // Total Employees must include both Active and Inactive
-  const totalEmployees = employees.length;
-  const activeEmployees = employees.filter((e) => (e.employmentStatus || 'Active') === 'Active');
-  const inactiveEmployees = employees.filter((e) => (e.employmentStatus || 'Active') === 'Inactive');
+  // Compute strict Farm-specific employee and period attendance metrics
+  const stats = useMemo(
+    () =>
+      computeFarmScopedAttendanceDashboardStats({
+        employees,
+        eligibleEmployees,
+        attendanceRecords,
+        financialYearId: selectedFY,
+        month: selectedMonth,
+        userProfile,
+        selectedFarmId,
+        farms,
+        transferHistory,
+      }),
+    [
+      employees,
+      eligibleEmployees,
+      attendanceRecords,
+      selectedFY,
+      selectedMonth,
+      userProfile,
+      selectedFarmId,
+      farms,
+      transferHistory,
+    ]
+  );
 
-  // Active employees eligible for attendance in selected period
-  const activeEmployeeIds = useMemo(() => {
-    return new Set(activeEmployees.map((e) => e.employeeId));
-  }, [activeEmployees]);
-
-  // 2. ATTENDANCE SUMMARY FOR SELECTED PERIOD
-  // Scoped to active employees eligible for attendance in selected period
-  const recordsForPeriod = useMemo(() => {
-    return attendanceRecords.filter(
-      (r) => r.financialYearId === selectedFY && r.month === selectedMonth
-    );
-  }, [attendanceRecords, selectedFY, selectedMonth]);
-
-  // Active employees who have an attendance record for this period
-  const activeRecordsForPeriod = useMemo(() => {
-    return recordsForPeriod.filter((r) => activeEmployeeIds.has(r.employeeId));
-  }, [recordsForPeriod, activeEmployeeIds]);
-
-  const attendanceCreatedCount = activeRecordsForPeriod.length;
-  const finalizedCount = activeRecordsForPeriod.filter((r) => r.status === 'Finalized').length;
-  const unfinalizedCount = activeRecordsForPeriod.filter(
-    (r) => r.status === 'Unfinalized' || r.status === 'Pending Finalization'
-  ).length;
-  // Not Created: Eligible Active Employees without an attendance record for selected period
-  const notCreatedCount = Math.max(0, activeEmployees.length - attendanceCreatedCount);
-
-  const completionPercentage =
-    activeEmployees.length > 0
-      ? Math.round((finalizedCount / activeEmployees.length) * 100)
-      : 0;
+  const totalEmployees = stats.totalEmployees;
+  const activeEmployeesCount = stats.activeEmployeesCount;
+  const inactiveEmployeesCount = stats.inactiveEmployeesCount;
+  const expectedEligibleCount = stats.expectedEligibleCount;
+  const attendanceCreatedCount = stats.attendanceCreatedCount;
+  const finalizedCount = stats.finalizedCount;
+  const unfinalizedCount = stats.unfinalizedCount;
+  const notCreatedCount = stats.notCreatedCount;
+  const completionPercentage = stats.completionPercentage;
 
   return (
     <div className="space-y-6">
@@ -171,7 +185,7 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
             <div>
               <span className="text-xs font-semibold text-emerald-700 block">Active Employees</span>
               <span className="text-2xl font-extrabold text-emerald-600 mt-1 block font-mono">
-                {activeEmployees.length}
+                {activeEmployeesCount}
               </span>
               <span className="text-[11px] text-slate-400 block mt-0.5">Eligible for attendance</span>
             </div>
@@ -185,7 +199,7 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
             <div>
               <span className="text-xs font-semibold text-slate-500 block">Inactive Employees</span>
               <span className="text-2xl font-extrabold text-slate-600 mt-1 block font-mono">
-                {inactiveEmployees.length}
+                {inactiveEmployeesCount}
               </span>
               <span className="text-[11px] text-slate-400 block mt-0.5">Historical records preserved</span>
             </div>
@@ -224,7 +238,7 @@ export const AttendanceDashboard: React.FC<AttendanceDashboardProps> = ({
                   {attendanceCreatedCount}
                 </span>
                 <span className="text-[11px] text-slate-400 block mt-0.5">
-                  of {activeEmployees.length} active staff
+                  of {expectedEligibleCount} active staff
                 </span>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center group-hover:scale-105 transition">

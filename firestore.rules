@@ -1206,11 +1206,8 @@ service cloud.firestore {
         uIsActive(u) &&
         'permissions' in u &&
         u.permissions is map && (
-          rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'view') ||
-          rawHasSubModulePerm(u.permissions, 'employees', 'farm_transfer', 'transfer') ||
-          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'view') ||
-          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'edit') ||
-          rawHasSubModulePerm(u.permissions, 'employees', 'directory', 'delete') ||
+          canReadEmployeesPerms(u.permissions) ||
+          canReadAttendancePerms(u.permissions) ||
           rawHasModulePerm(u.permissions, 'backup_restore', 'export')
         )
       );

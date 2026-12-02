@@ -1,10 +1,13 @@
-import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import {
   collection,
   getDocs,
   doc,
   setDoc,
   deleteDoc,
+  query,
+  where,
+  runTransaction,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
@@ -20,7 +23,10 @@ import {
 import {
   queryByActiveFarmScope,
   queryByFarmScopeWithTransfers,
+  chunkArray,
+  FIRESTORE_IN_BATCH_LIMIT,
 } from '../../utils/farmQueryUtils';
+import { buildFarmQueryTokens } from '../../utils/farmQueryHelpers';
 import {
   Employee,
   FinancialYear,
@@ -32,6 +38,7 @@ import {
   IslamicHolidayEvent,
   EmployeeQuotaSetup,
   Farm,
+  FarmTransferRecord,
   AttendanceCalendarColors,
 } from '../../types';
 import { AttendanceDashboard } from './AttendanceDashboard';
@@ -40,7 +47,13 @@ import {
   loadAttendanceSettingsFromDb,
   getEffectiveCalendarCardColors,
 } from '../../utils/attendanceColorUtils';
-import { getCurrentAttendancePeriod } from '../../utils/attendanceUtils';
+import {
+  getCurrentAttendancePeriod,
+  findDuplicateAttendanceRecord,
+  validateEmployeeFarmAttendanceEligibility,
+  normalizeAttendanceFarmId,
+  buildAttendanceDuplicateCompositeKey,
+} from '../../utils/attendanceUtils';
 import {
   LayoutDashboard,
   FileSpreadsheet,
@@ -60,6 +73,8 @@ interface AttendanceCache {
   userKey: string;
   timestamp: number;
   employees: Employee[];
+  historicalTransferEmployees: Employee[];
+  transferHistory: FarmTransferRecord[];
   farms: Farm[];
   financialYears: FinancialYear[];
   attendanceRecords: AttendanceRecord[];
@@ -131,6 +146,12 @@ export const AttendanceManagement: React.FC = () => {
   const [employees, setEmployees] = useState<Employee[]>(() =>
     hasValidCache ? attendanceCache!.employees : []
   );
+  const [historicalTransferEmployees, setHistoricalTransferEmployees] = useState<Employee[]>(() =>
+    hasValidCache ? attendanceCache!.historicalTransferEmployees : []
+  );
+  const [transferHistory, setTransferHistory] = useState<FarmTransferRecord[]>(() =>
+    hasValidCache ? attendanceCache!.transferHistory : []
+  );
   const [farms, setFarms] = useState<Farm[]>(() =>
     hasValidCache ? attendanceCache!.farms : []
   );
@@ -140,6 +161,9 @@ export const AttendanceManagement: React.FC = () => {
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(() =>
     hasValidCache ? attendanceCache!.attendanceRecords : []
   );
+
+  // Concurrency guard for new attendance record saves
+  const inFlightCreateKeysRef = useRef<Set<string>>(new Set());
 
   // Tier 2 Data Collections (Deferred for Calendar & Leave calculations)
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>(() =>
@@ -258,6 +282,8 @@ export const AttendanceManagement: React.FC = () => {
 
     if (cacheValidNow && attendanceCache) {
       setEmployees(attendanceCache.employees);
+      setHistoricalTransferEmployees(attendanceCache.historicalTransferEmployees);
+      setTransferHistory(attendanceCache.transferHistory);
       setFarms(attendanceCache.farms);
       setFinancialYears(attendanceCache.financialYears);
       setAttendanceRecords(attendanceCache.attendanceRecords);
@@ -267,7 +293,11 @@ export const AttendanceManagement: React.FC = () => {
       setLoading(false);
       // Re-trigger background Tier 2 if operational attendance tabs are accessible and not yet loaded
       if (needsAttendanceData && !attendanceCache.tier2Loaded) {
-        loadTier2Data(attendanceCache.employees);
+        const mergedPool = [
+          ...attendanceCache.employees,
+          ...attendanceCache.historicalTransferEmployees,
+        ];
+        loadTier2Data(mergedPool);
       } else if (!needsAttendanceData) {
         setIsTier2Loading(false);
       } else {
@@ -294,6 +324,8 @@ export const AttendanceManagement: React.FC = () => {
         const loadedColors = settingsDoc.calendarCardColors;
         setCardColors(loadedColors);
         setEmployees([]);
+        setHistoricalTransferEmployees([]);
+        setTransferHistory([]);
         setFarms([]);
         setFinancialYears([]);
         setAttendanceRecords([]);
@@ -303,6 +335,8 @@ export const AttendanceManagement: React.FC = () => {
           userKey: currentUserKey,
           timestamp: Date.now(),
           employees: [],
+          historicalTransferEmployees: [],
+          transferHistory: [],
           farms: [],
           financialYears: [],
           attendanceRecords: [],
@@ -320,14 +354,58 @@ export const AttendanceManagement: React.FC = () => {
       }
 
       // Execute foundational operational collections and attendance settings queries in parallel
-      const [rawEmps, farmSnap, fySnap, settingsDoc] = await Promise.all([
+      const fetchInitialTransfers = async (): Promise<FarmTransferRecord[]> => {
+        try {
+          if (effectiveScope === 'ALL') {
+            const snap = await getDocs(collection(db, 'FarmTransferHistory'));
+            return snap.docs.map((d) => ({ ...(d.data() as FarmTransferRecord), docId: d.id } as any));
+          }
+          const tokens = buildFarmQueryTokens(effectiveScope);
+          if (tokens.length === 0) return [];
+          const tokenChunks = chunkArray(tokens, FIRESTORE_IN_BATCH_LIMIT);
+          const [prevSnaps, newSnaps] = await Promise.all([
+            Promise.all(
+              tokenChunks.map((chunk) =>
+                getDocs(
+                  chunk.length === 1
+                    ? query(collection(db, 'FarmTransferHistory'), where('previousFarmId', '==', chunk[0]))
+                    : query(collection(db, 'FarmTransferHistory'), where('previousFarmId', 'in', chunk))
+                )
+              )
+            ),
+            Promise.all(
+              tokenChunks.map((chunk) =>
+                getDocs(
+                  chunk.length === 1
+                    ? query(collection(db, 'FarmTransferHistory'), where('newFarmId', '==', chunk[0]))
+                    : query(collection(db, 'FarmTransferHistory'), where('newFarmId', 'in', chunk))
+                )
+              )
+            ),
+          ]);
+          const byKey = new Map<string, FarmTransferRecord>();
+          for (const snap of [...prevSnaps, ...newSnaps]) {
+            for (const d of snap.docs) {
+              const data = d.data() as FarmTransferRecord;
+              const k = data.transferId || d.id;
+              if (!byKey.has(k)) byKey.set(k, data);
+            }
+          }
+          return Array.from(byKey.values());
+        } catch {
+          return [];
+        }
+      };
+
+      const [rawEmps, farmSnap, fySnap, settingsDoc, initialTransfers] = await Promise.all([
         queryByActiveFarmScope<Employee>('Employees', 'farm', userProfile, selectedFarmId),
         getDocs(collection(db, 'Farms')),
         getDocs(collection(db, 'FinancialYears')),
         loadAttendanceSettingsFromDb(),
+        fetchInitialTransfers(),
       ]);
 
-      // 1. Employees
+      // 1. Employees (current active farm scope roster)
       const eList = filterByActiveFarmScope(rawEmps, userProfile, selectedFarmId, (e) => e.farm);
       setEmployees(eList);
 
@@ -343,23 +421,132 @@ export const AttendanceManagement: React.FC = () => {
       const fyList = fySnap.docs.map((d) => d.data() as FinancialYear);
       setFinancialYears(fyList);
 
-      // 4. Attendance Records (includes historical records for employees transferred into active farm)
-      const rawAtt = await queryByFarmScopeWithTransfers<AttendanceRecord>(
+      // 4. Complete Transfer History & Transferred-Out Employees (when scoped to subset of farms)
+      let tfList = initialTransfers;
+      let transferredOutEmps: Employee[] = [];
+      if (effectiveScope !== 'ALL') {
+        const eIdLowerSet = new Set(
+          eList.map((e) => (e.employeeId || '').trim().toLowerCase()).filter(Boolean)
+        );
+        const scopeLowerSet = new Set(effectiveScope.map((id) => id.trim().toLowerCase()));
+
+        // Collect all employeeIds mentioned in scoped transfer records + current roster
+        const relevantEmpIds = Array.from(
+          new Set([
+            ...eList.map((e) => (e.employeeId || '').trim()).filter(Boolean),
+            ...tfList.map((t) => (t.employeeId || '').trim()).filter(Boolean),
+          ])
+        );
+
+        // Fetch full transfer chain for multi-hop timeline completeness
+        if (relevantEmpIds.length > 0) {
+          try {
+            const empChunks = chunkArray(relevantEmpIds, FIRESTORE_IN_BATCH_LIMIT);
+            const fullTfSnaps = await Promise.all(
+              empChunks.map((chunk) =>
+                getDocs(
+                  chunk.length === 1
+                    ? query(collection(db, 'FarmTransferHistory'), where('employeeId', '==', chunk[0]))
+                    : query(collection(db, 'FarmTransferHistory'), where('employeeId', 'in', chunk))
+                )
+              )
+            );
+            const mergedTf = new Map<string, FarmTransferRecord>();
+            for (const t of tfList) {
+              if (t.transferId) mergedTf.set(t.transferId, t);
+            }
+            for (const s of fullTfSnaps) {
+              for (const d of s.docs) {
+                const data = d.data() as FarmTransferRecord;
+                const k = data.transferId || d.id;
+                if (!mergedTf.has(k)) mergedTf.set(k, data);
+              }
+            }
+            tfList = Array.from(mergedTf.values());
+          } catch {
+            // Keep initialTransfers if per-employee lookup is skipped
+          }
+        }
+
+        // Load Employee docs for transferred-out employees who worked on a farm in effectiveScope
+        const prevScopeEmpIds = Array.from(
+          new Set(
+            tfList
+              .filter(
+                (t) =>
+                  t.employeeId &&
+                  scopeLowerSet.has((t.previousFarmId || '').trim().toLowerCase()) &&
+                  !eIdLowerSet.has(t.employeeId.trim().toLowerCase())
+              )
+              .map((t) => t.employeeId.trim())
+          )
+        );
+
+        if (prevScopeEmpIds.length > 0) {
+          const loadedByEmpLower = new Map<string, Employee>();
+          try {
+            const empChunks = chunkArray(prevScopeEmpIds, FIRESTORE_IN_BATCH_LIMIT);
+            const empSnaps = await Promise.all(
+              empChunks.map((chunk) =>
+                getDocs(
+                  chunk.length === 1
+                    ? query(collection(db, 'Employees'), where('employeeId', '==', chunk[0]))
+                    : query(collection(db, 'Employees'), where('employeeId', 'in', chunk))
+                ).catch(() => null)
+              )
+            );
+            for (const snap of empSnaps) {
+              if (!snap) continue;
+              for (const d of snap.docs) {
+                const empData = { ...(d.data() as Employee), docId: d.id };
+                if (empData.employeeId) {
+                  loadedByEmpLower.set(empData.employeeId.trim().toLowerCase(), empData);
+                }
+              }
+            }
+          } catch {
+            // Single-farm General Users cannot read cross-farm Employees PII docs; synthesize safe metadata from transfer history below
+          }
+
+          transferredOutEmps = prevScopeEmpIds.map((empId) => {
+            const existing = loadedByEmpLower.get(empId.toLowerCase());
+            if (existing) return existing;
+            const matchingTf =
+              tfList.find(
+                (t) =>
+                  t.employeeId.trim().toLowerCase() === empId.toLowerCase() &&
+                  scopeLowerSet.has((t.previousFarmId || '').trim().toLowerCase())
+              ) || tfList.find((t) => t.employeeId.trim().toLowerCase() === empId.toLowerCase());
+            return {
+              employeeId: empId,
+              employeeName: matchingTf?.employeeName || empId,
+              designation: matchingTf?.previousDesignation || matchingTf?.newDesignation || '',
+              farm: matchingTf?.previousFarmId || '',
+              joiningDate: '',
+              employeeStatus: 'Active',
+              employmentStatus: 'Active',
+              createdDate: matchingTf?.createdDate || '',
+            } as Employee;
+          });
+        }
+      }
+
+      setTransferHistory(tfList);
+      setHistoricalTransferEmployees(transferredOutEmps);
+
+      // 5. Attendance Records (strictly scoped to active Farm IDs so transferred records on other Farms never bleed in)
+      const rawAtt = await queryByActiveFarmScope<AttendanceRecord>(
         'AttendanceRecords',
         'farmId',
         userProfile,
-        selectedFarmId,
-        eList
+        selectedFarmId
       );
-      const eIdSet = new Set(eList.map((e) => (e.employeeId || '').trim().toLowerCase()).filter(Boolean));
-      const aList = rawAtt.filter(
-        (a) =>
-          isInActiveFarmScope(userProfile, selectedFarmId, a.farmId) ||
-          eIdSet.has((a.employeeId || '').trim().toLowerCase())
+      const aList = rawAtt.filter((a) =>
+        isInActiveFarmScope(userProfile, selectedFarmId, a.farmId)
       );
       setAttendanceRecords(aList);
 
-      // 5. Attendance Settings Colors
+      // 6. Attendance Settings Colors
       const loadedColors = settingsDoc.calendarCardColors;
       setCardColors(loadedColors);
 
@@ -368,6 +555,8 @@ export const AttendanceManagement: React.FC = () => {
         userKey: currentUserKey,
         timestamp: Date.now(),
         employees: eList,
+        historicalTransferEmployees: transferredOutEmps,
+        transferHistory: tfList,
         farms: fList,
         financialYears: fyList,
         attendanceRecords: aList,
@@ -385,7 +574,7 @@ export const AttendanceManagement: React.FC = () => {
       setLoading(false);
 
       // Immediately launch Tier 2 in the background (non-blocking)
-      loadTier2Data(eList);
+      loadTier2Data([...eList, ...transferredOutEmps]);
     } catch (err: any) {
       console.error('Error fetching Attendance module foundational data:', err);
       setError(err?.message || 'Failed to load Attendance data from server.');
@@ -416,10 +605,29 @@ export const AttendanceManagement: React.FC = () => {
     return getCurrentAttendancePeriod(new Date(), financialYears).financialYearId;
   }, [financialYears]);
 
+  // Combined employee pool (current roster + transferred-out employees eligible for active farm scope)
+  const allEligibleEmployeesPool = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Employee[] = [];
+    for (const emp of [...employees, ...historicalTransferEmployees]) {
+      const k = (emp?.employeeId || '').trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      combined.push(emp);
+    }
+    return combined;
+  }, [employees, historicalTransferEmployees]);
+
   // Persistence handler for Attendance Record
   const handleSaveAttendanceRecord = async (record: AttendanceRecord) => {
-    const isExisting = attendanceRecords.some((r) => r.id === record.id);
-    if (!isInActiveFarmScope(userProfile, selectedFarmId, record.farmId)) {
+    const canonicalFarmId = normalizeAttendanceFarmId(record.farmId, farms) || record.farmId;
+    const normalizedRecord: AttendanceRecord = {
+      ...record,
+      farmId: canonicalFarmId,
+    };
+
+    const isExisting = attendanceRecords.some((r) => r.id === normalizedRecord.id);
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, normalizedRecord.farmId)) {
       throw new Error('Permission Denied: You cannot modify attendance records outside your active farm scope.');
     }
     if (isExisting) {
@@ -446,15 +654,109 @@ export const AttendanceManagement: React.FC = () => {
       return val;
     };
 
-    const docRef = doc(db, 'AttendanceRecords', record.id);
-    await setDoc(docRef, sanitizeForFirestore(record) as AttendanceRecord);
+    const payload = sanitizeForFirestore(normalizedRecord) as AttendanceRecord;
+    const docRef = doc(db, 'AttendanceRecords', normalizedRecord.id);
+
+    if (!isExisting) {
+      // 1. Validate 4-key duplicate rule (Employee + FY + Month + Farm) against in-memory state
+      const localDuplicate = findDuplicateAttendanceRecord(attendanceRecords, {
+        employeeId: normalizedRecord.employeeId,
+        financialYearId: normalizedRecord.financialYearId,
+        month: normalizedRecord.month,
+        farmId: normalizedRecord.farmId,
+        farms,
+      });
+      if (localDuplicate) {
+        throw new Error(
+          `An attendance record for ${normalizedRecord.employeeName} (${normalizedRecord.employeeId}) already exists for ${normalizedRecord.month} (${normalizedRecord.financialYearId}) at Farm ${normalizedRecord.farmId}.`
+        );
+      }
+
+      // 2. Validate Farm Transfer History & joining date eligibility before committing
+      const targetEmp = allEligibleEmployeesPool.find(
+        (e) =>
+          (e.employeeId || '').trim().toLowerCase() ===
+          (normalizedRecord.employeeId || '').trim().toLowerCase()
+      );
+      if (targetEmp) {
+        const eligibility = validateEmployeeFarmAttendanceEligibility({
+          employee: targetEmp,
+          targetFarmId: normalizedRecord.farmId,
+          financialYearId: normalizedRecord.financialYearId,
+          month: normalizedRecord.month,
+          transferHistory,
+          farms,
+        });
+        if (!eligibility.eligible) {
+          throw new Error(
+            eligibility.reason ||
+              `Employee ${normalizedRecord.employeeId} is not eligible for attendance on Farm ${normalizedRecord.farmId} for ${normalizedRecord.month} (${normalizedRecord.financialYearId}).`
+          );
+        }
+      }
+
+      // 3. In-flight concurrency lock + authoritative backend Firestore check + transaction
+      const lockKey = buildAttendanceDuplicateCompositeKey({
+        employeeId: normalizedRecord.employeeId,
+        financialYearId: normalizedRecord.financialYearId,
+        month: normalizedRecord.month,
+        farmId: normalizedRecord.farmId,
+        farms,
+      });
+      if (inFlightCreateKeysRef.current.has(lockKey)) {
+        throw new Error(
+          `An attendance save request is already in progress for ${normalizedRecord.employeeId} at Farm ${normalizedRecord.farmId} (${normalizedRecord.month} ${normalizedRecord.financialYearId}).`
+        );
+      }
+
+      inFlightCreateKeysRef.current.add(lockKey);
+      try {
+        // Query Firestore by employeeId (single-field index) to catch legacy doc IDs or remote creates on the same Farm
+        const empAttSnap = await getDocs(
+          query(collection(db, 'AttendanceRecords'), where('employeeId', '==', normalizedRecord.employeeId))
+        );
+        const remoteRecords = empAttSnap.docs.map((d) => ({
+          ...(d.data() as AttendanceRecord),
+          id: (d.data() as AttendanceRecord).id || d.id,
+        }));
+        const remoteDuplicate = findDuplicateAttendanceRecord(remoteRecords, {
+          employeeId: normalizedRecord.employeeId,
+          financialYearId: normalizedRecord.financialYearId,
+          month: normalizedRecord.month,
+          farmId: normalizedRecord.farmId,
+          farms,
+        });
+        if (remoteDuplicate) {
+          throw new Error(
+            `An attendance record for ${normalizedRecord.employeeName} (${normalizedRecord.employeeId}) already exists for ${normalizedRecord.month} (${normalizedRecord.financialYearId}) at Farm ${normalizedRecord.farmId}.`
+          );
+        }
+
+        // Atomic transaction prevents concurrent duplicate document creation on the exact same Farm/Month/FY/Employee
+        await runTransaction(db, async (tx) => {
+          const existingSnap = await tx.get(docRef);
+          if (existingSnap.exists()) {
+            throw new Error(
+              `An attendance record for ${normalizedRecord.employeeName} (${normalizedRecord.employeeId}) already exists for ${normalizedRecord.month} (${normalizedRecord.financialYearId}) at Farm ${normalizedRecord.farmId}.`
+            );
+          }
+          tx.set(docRef, payload);
+        });
+      } finally {
+        inFlightCreateKeysRef.current.delete(lockKey);
+      }
+    } else {
+      // Updating existing record preserves original ID and replaces full record cleanly
+      await setDoc(docRef, payload);
+    }
 
     // Update local state and memory cache smoothly
     setAttendanceRecords((prev) => {
-      const idx = prev.findIndex((r) => r.id === record.id);
-      const updated = idx >= 0
-        ? prev.map((item, i) => (i === idx ? record : item))
-        : [record, ...prev];
+      const idx = prev.findIndex((r) => r.id === normalizedRecord.id);
+      const updated =
+        idx >= 0
+          ? prev.map((item, i) => (i === idx ? normalizedRecord : item))
+          : [normalizedRecord, ...prev];
       if (attendanceCache) {
         attendanceCache.attendanceRecords = updated;
       }
@@ -613,11 +915,16 @@ export const AttendanceManagement: React.FC = () => {
       {activeTab === 'dashboard' && canViewDashboard && (
         <AttendanceDashboard
           employees={employees}
+          eligibleEmployees={allEligibleEmployeesPool}
+          farms={farms}
+          transferHistory={transferHistory}
           financialYears={financialYears}
           attendanceRecords={attendanceRecords}
           currentFYId={currentFYId}
           canCreate={canCreate}
           isAllFarms={effectiveScope === 'ALL'}
+          userProfile={userProfile}
+          selectedFarmId={selectedFarmId}
           onNavigateToTab={handleDashboardNavigate}
           onOpenCreateWizard={handleOpenCreateWizard}
         />
@@ -637,6 +944,8 @@ export const AttendanceManagement: React.FC = () => {
         >
           <CreateViewAttendance
             employees={employees}
+            allEligibleEmployees={allEligibleEmployeesPool}
+            transferHistory={transferHistory}
             farms={farms}
             financialYears={financialYears}
             attendanceRecords={attendanceRecords}

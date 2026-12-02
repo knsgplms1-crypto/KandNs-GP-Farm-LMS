@@ -12,6 +12,7 @@ import {
   Farm,
   AttendanceCalendarColors,
   MonthlyAttendanceSummary,
+  FarmTransferRecord,
 } from '../../types';
 import {
   FY_MONTHS,
@@ -23,6 +24,10 @@ import {
   calculateMonthlyAttendanceSummary,
   calculateAttendanceSummaryFromCalendar,
   getCurrentAttendancePeriod,
+  buildFarmSpecificAttendanceRecordId,
+  findDuplicateAttendanceRecord,
+  validateEmployeeFarmAttendanceEligibility,
+  normalizeAttendanceFarmId,
 } from '../../utils/attendanceUtils';
 import { formatDate } from '../../utils/dateUtils';
 import {
@@ -41,7 +46,6 @@ import {
   getAccessibleFarms,
   isInActiveFarmScope,
 } from '../../utils/permissionUtils';
-import { resolveCanonicalFarmId } from '../../utils/farmQueryUtils';
 import { ComFormulaEditorModal } from './ComFormulaEditorModal';
 import { DEFAULT_COM_FORMULA } from '../../utils/comFormulaEngine';
 import {
@@ -72,6 +76,8 @@ import {
 
 interface CreateViewAttendanceProps {
   employees: Employee[];
+  allEligibleEmployees?: Employee[];
+  transferHistory?: FarmTransferRecord[];
   farms: Farm[];
   financialYears: FinancialYear[];
   attendanceRecords: AttendanceRecord[];
@@ -100,6 +106,8 @@ interface CreateViewAttendanceProps {
 
 export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   employees,
+  allEligibleEmployees,
+  transferHistory = [],
   farms,
   financialYears,
   attendanceRecords,
@@ -391,28 +399,139 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     return defaultCurrentMonth;
   });
+
+  // Combined employee pool (current roster + transferred-out employees eligible for active farm scope)
+  const employeesPool = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: Employee[] = [];
+    for (const e of [...employees, ...(allEligibleEmployees || [])]) {
+      const key = (e?.employeeId || '').trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(e);
+    }
+    return merged;
+  }, [employees, allEligibleEmployees]);
+
+  // Available farms list for dropdown filter & Step 1 Farm selection
+  const availableFarms = useMemo(() => {
+    if (farms && farms.length > 0) {
+      const authFarms = getAccessibleFarms(userProfile, farms);
+      if (effectiveScope === 'ALL') return authFarms;
+      return authFarms.filter((f) =>
+        effectiveScope.some(
+          (id) =>
+            id.toLowerCase() === f.farmId.toLowerCase() ||
+            normalizeAttendanceFarmId(id, farms).toLowerCase() ===
+              normalizeAttendanceFarmId(f.farmId, farms).toLowerCase()
+        )
+      );
+    }
+    // Fallback: collect unique accessible farm names from employees list
+    const uniqueFarms = Array.from(
+      new Set(
+        employeesPool
+          .map((e) => e.farm)
+          .filter((f) => Boolean(f) && isInActiveFarmScope(userProfile, selectedFarmId, f))
+      )
+    );
+    return uniqueFarms.map((f) => ({
+      farmId: f,
+      farmName: f,
+      farmLocation: '',
+      farmStatus: 'Active' as const,
+      createdBy: '',
+      createdDate: '',
+      lastUpdated: '',
+    }));
+  }, [farms, employeesPool, userProfile, selectedFarmId, effectiveScope]);
+
+  const resolveDefaultWizardFarmId = (): string => {
+    if (effectiveScope !== 'ALL' && effectiveScope.length === 1) {
+      const normalizedSingle = normalizeAttendanceFarmId(effectiveScope[0], farms) || effectiveScope[0];
+      const matched = availableFarms.find(
+        (f) =>
+          f.farmId.toLowerCase() === normalizedSingle.toLowerCase() ||
+          normalizeAttendanceFarmId(f.farmId, farms).toLowerCase() === normalizedSingle.toLowerCase()
+      );
+      return matched ? matched.farmId : normalizedSingle;
+    }
+    if (filterFarm && filterFarm !== 'ALL') {
+      const normalizedFilter = normalizeAttendanceFarmId(filterFarm, farms) || filterFarm;
+      const matched = availableFarms.find(
+        (f) =>
+          f.farmId.toLowerCase() === normalizedFilter.toLowerCase() ||
+          normalizeAttendanceFarmId(f.farmId, farms).toLowerCase() === normalizedFilter.toLowerCase()
+      );
+      if (matched) return matched.farmId;
+    }
+    return availableFarms[0]?.farmId || '';
+  };
+
+  const getFarmDisplayLabel = (farmIdVal: string): string => {
+    const clean = normalizeAttendanceFarmId(farmIdVal, farms) || farmIdVal;
+    const matched = availableFarms.find(
+      (f) =>
+        f.farmId.toLowerCase() === clean.toLowerCase() ||
+        normalizeAttendanceFarmId(f.farmId, farms).toLowerCase() === clean.toLowerCase()
+    );
+    if (matched?.farmName && matched.farmName.toLowerCase() !== matched.farmId.toLowerCase()) {
+      return `${matched.farmName} (${matched.farmId})`;
+    }
+    return matched?.farmName || clean;
+  };
+
+  const [wizardFarmId, setWizardFarmId] = useState<string>(() => resolveDefaultWizardFarmId());
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
   const [employeeSearchTerm, setEmployeeSearchTerm] = useState<string>('');
   const [employeeDropdownOpen, setEmployeeDropdownOpen] = useState<boolean>(false);
 
-  // Immediate duplicate validation warning state
+  // Immediate duplicate & transfer eligibility validation warning states
   const [duplicateWarning, setDuplicateWarning] = useState<{
     employeeId: string;
     employeeName: string;
     month: string;
     financialYearId: string;
+    farmId: string;
+    farmLabel: string;
   } | null>(null);
+  const [eligibilityWarning, setEligibilityWarning] = useState<string | null>(null);
 
   // Active Record being worked on in Step 2
   const [activeRecord, setActiveRecord] = useState<AttendanceRecord | null>(null);
   const activeRecordRef = useRef<AttendanceRecord | null>(null);
   const defaultInitPersistedRef = useRef<string | null>(null);
+  const proceedingRef = useRef<boolean>(false);
+  const savingRef = useRef<boolean>(false);
   useEffect(() => {
     activeRecordRef.current = activeRecord;
   }, [activeRecord]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savingStatus, setSavingStatus] = useState<boolean>(false);
+  const [proceedingStep2, setProceedingStep2] = useState<boolean>(false);
   const [downloadingMonthly, setDownloadingMonthly] = useState<boolean>(false);
+
+  // Keep wizardFarmId synchronized with active single-farm scope or available farms
+  useEffect(() => {
+    if (effectiveScope !== 'ALL' && effectiveScope.length === 1) {
+      const single = resolveDefaultWizardFarmId();
+      if (single && wizardFarmId !== single) {
+        setWizardFarmId(single);
+      }
+      return;
+    }
+    if (availableFarms.length > 0) {
+      const stillAvailable = availableFarms.some(
+        (f) =>
+          f.farmId.toLowerCase() === wizardFarmId.toLowerCase() ||
+          normalizeAttendanceFarmId(f.farmId, farms).toLowerCase() ===
+            normalizeAttendanceFarmId(wizardFarmId, farms).toLowerCase()
+      );
+      if (!wizardFarmId || !stillAvailable) {
+        setWizardFarmId(resolveDefaultWizardFarmId());
+      }
+    }
+  }, [effectiveScope, availableFarms, farms]);
 
   // Finalize Confirmation Modal State
   const [showFinalizeModal, setShowFinalizeModal] = useState<boolean>(false);
@@ -446,9 +565,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     if (initialWizardState) {
       setSelectedFY(initialWizardState.fyId);
       setSelectedMonth(initialWizardState.month);
+      setWizardFarmId(resolveDefaultWizardFarmId());
       setWizardStep(1);
       setActiveRecord(null);
       setDuplicateWarning(null);
+      setEligibilityWarning(null);
       setSelectedEmployeeId('');
       setWizardOpen(true);
       onClearInitialWizard?.();
@@ -466,34 +587,21 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Filter Active Employees only for new attendance creation (within active farm scope)
+  // Filter Active Employees eligible for the selected Wizard Farm, Month, and Financial Year via Farm Transfer History
   const activeEmployees = useMemo(() => {
-    return employees.filter(
-      (e) => (e.employmentStatus || 'Active') === 'Active' && isInActiveFarmScope(userProfile, selectedFarmId, e.farm)
+    if (!wizardFarmId) return [];
+    return employeesPool.filter(
+      (e) =>
+        validateEmployeeFarmAttendanceEligibility({
+          employee: e,
+          targetFarmId: wizardFarmId,
+          financialYearId: selectedFY,
+          month: selectedMonth,
+          transferHistory,
+          farms,
+        }).eligible
     );
-  }, [employees, userProfile, selectedFarmId]);
-
-  // Available farms list for dropdown filter
-  const availableFarms = useMemo(() => {
-    if (farms && farms.length > 0) {
-      const authFarms = getAccessibleFarms(userProfile, farms);
-      if (effectiveScope === 'ALL') return authFarms;
-      return authFarms.filter((f) => effectiveScope.some((id) => id.toLowerCase() === f.farmId.toLowerCase()));
-    }
-    // Fallback: collect unique accessible farm names from employees list
-    const uniqueFarms = Array.from(
-      new Set(employees.map((e) => e.farm).filter((f) => Boolean(f) && isInActiveFarmScope(userProfile, selectedFarmId, f)))
-    );
-    return uniqueFarms.map((f) => ({
-      farmId: f,
-      farmName: f,
-      farmLocation: '',
-      farmStatus: 'Active' as const,
-      createdBy: '',
-      createdDate: '',
-      lastUpdated: '',
-    }));
-  }, [farms, employees, userProfile, selectedFarmId, effectiveScope]);
+  }, [employeesPool, wizardFarmId, selectedFY, selectedMonth, transferHistory, farms]);
 
   // Quota configuration lookup
   const isEmployeeQuotaConfigured = (empId: string, fyId: string): boolean => {
@@ -504,8 +612,8 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
   // Selected employee object for the active wizard
   const selectedEmployeeObj = useMemo(() => {
     const targetId = activeRecord ? activeRecord.employeeId : selectedEmployeeId;
-    return employees.find((e) => e.employeeId === targetId) || null;
-  }, [employees, activeRecord, selectedEmployeeId]);
+    return employeesPool.find((e) => e.employeeId === targetId) || null;
+  }, [employeesPool, activeRecord, selectedEmployeeId]);
 
   // Calendar year and monthNumber for active wizard
   const activeMonthInfo = useMemo(() => {
@@ -625,13 +733,78 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     );
   }, [activeEmployees, employeeSearchTerm]);
 
-  // Check for duplicate record
-  const checkDuplicateRecord = (empId: string, fyId: string, month: string): AttendanceRecord | null => {
-    return (
-      attendanceRecords.find(
-        (r) => r.employeeId === empId && r.financialYearId === fyId && r.month === month
-      ) || null
-    );
+  // Check for duplicate record using all 4 required identifiers:
+  // 1. Employee ID, 2. Financial Year, 3. Month, 4. Farm ID
+  const checkDuplicateRecord = (
+    empId: string,
+    fyId: string,
+    month: string,
+    farmId: string = wizardFarmId
+  ): AttendanceRecord | null => {
+    return findDuplicateAttendanceRecord(attendanceRecords, {
+      employeeId: empId,
+      financialYearId: fyId,
+      month,
+      farmId,
+      farms,
+    });
+  };
+
+  const validateStep1Selection = (
+    empId: string,
+    fyId: string,
+    month: string,
+    farmId: string
+  ): boolean => {
+    const empObj = employeesPool.find((e) => e.employeeId === empId);
+    const canonicalFarm = normalizeAttendanceFarmId(farmId, farms) || farmId;
+
+    const existing = checkDuplicateRecord(empId, fyId, month, canonicalFarm);
+    if (existing) {
+      const empName = empObj ? empObj.employeeName : empId;
+      setEligibilityWarning(null);
+      setDuplicateWarning({
+        employeeId: empId,
+        employeeName: empName,
+        month,
+        financialYearId: fyId,
+        farmId: canonicalFarm,
+        farmLabel: getFarmDisplayLabel(canonicalFarm),
+      });
+      setSelectedEmployeeId('');
+      return false;
+    }
+
+    if (!empObj) {
+      setDuplicateWarning(null);
+      setEligibilityWarning('Selected employee record could not be found.');
+      setSelectedEmployeeId('');
+      return false;
+    }
+
+    const eligibility = validateEmployeeFarmAttendanceEligibility({
+      employee: empObj,
+      targetFarmId: canonicalFarm,
+      financialYearId: fyId,
+      month,
+      transferHistory,
+      farms,
+    });
+    if (!eligibility.eligible) {
+      setDuplicateWarning(null);
+      setEligibilityWarning(
+        eligibility.reason ||
+          `${empObj.employeeName} (${empId}) is not eligible for attendance on Farm ${getFarmDisplayLabel(
+            canonicalFarm
+          )} for ${month} (${fyId}).`
+      );
+      setSelectedEmployeeId('');
+      return false;
+    }
+
+    setDuplicateWarning(null);
+    setEligibilityWarning(null);
+    return true;
   };
 
   // Immediate validation handler when an employee is clicked or selected
@@ -639,73 +812,52 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setEmployeeDropdownOpen(false);
     setSaveError(null);
 
-    const existing = checkDuplicateRecord(empId, selectedFY, selectedMonth);
-    if (existing) {
-      const empObj = activeEmployees.find((e) => e.employeeId === empId);
-      const empName = empObj ? empObj.employeeName : empId;
-
-      // Immediately set warning & prevent employee from remaining selected
-      setDuplicateWarning({
-        employeeId: empId,
-        employeeName: empName,
-        month: selectedMonth,
-        financialYearId: selectedFY,
-      });
-      setSelectedEmployeeId('');
+    if (!validateStep1Selection(empId, selectedFY, selectedMonth, wizardFarmId)) {
       return;
     }
 
-    // No duplicate found: clear warning and accept selection
-    setDuplicateWarning(null);
     setSelectedEmployeeId(empId);
   };
 
-  // Handle FY or Month change in Step 1 (re-validate if an employee is currently selected)
+  // Handle FY, Month, or Farm change in Step 1 (re-validate if an employee is currently selected)
   const handleFYChange = (newFY: string) => {
     setSelectedFY(newFY);
+    setSaveError(null);
     if (selectedEmployeeId) {
-      const existing = checkDuplicateRecord(selectedEmployeeId, newFY, selectedMonth);
-      if (existing) {
-        const empObj = activeEmployees.find((e) => e.employeeId === selectedEmployeeId);
-        setDuplicateWarning({
-          employeeId: selectedEmployeeId,
-          employeeName: empObj ? empObj.employeeName : selectedEmployeeId,
-          month: selectedMonth,
-          financialYearId: newFY,
-        });
-        setSelectedEmployeeId('');
-      } else {
-        setDuplicateWarning(null);
-      }
+      validateStep1Selection(selectedEmployeeId, newFY, selectedMonth, wizardFarmId);
     } else {
       setDuplicateWarning(null);
+      setEligibilityWarning(null);
     }
   };
 
   const handleMonthChange = (newMonth: string) => {
     setSelectedMonth(newMonth);
+    setSaveError(null);
     if (selectedEmployeeId) {
-      const existing = checkDuplicateRecord(selectedEmployeeId, selectedFY, newMonth);
-      if (existing) {
-        const empObj = activeEmployees.find((e) => e.employeeId === selectedEmployeeId);
-        setDuplicateWarning({
-          employeeId: selectedEmployeeId,
-          employeeName: empObj ? empObj.employeeName : selectedEmployeeId,
-          month: newMonth,
-          financialYearId: selectedFY,
-        });
-        setSelectedEmployeeId('');
-      } else {
-        setDuplicateWarning(null);
-      }
+      validateStep1Selection(selectedEmployeeId, selectedFY, newMonth, wizardFarmId);
     } else {
       setDuplicateWarning(null);
+      setEligibilityWarning(null);
+    }
+  };
+
+  const handleWizardFarmChange = (newFarmId: string) => {
+    setWizardFarmId(newFarmId);
+    setSaveError(null);
+    if (selectedEmployeeId) {
+      validateStep1Selection(selectedEmployeeId, selectedFY, selectedMonth, newFarmId);
+    } else {
+      setDuplicateWarning(null);
+      setEligibilityWarning(null);
     }
   };
 
   // Start Step 1 -> Validate and open Step 2
   const handleProceedToStep2 = async () => {
+    if (proceedingRef.current) return;
     setSaveError(null);
+
     if (!canCreate) {
       setSaveError('Permission Denied: You do not have permission to create attendance records.');
       return;
@@ -718,77 +870,88 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       setSaveError('Please select a Month.');
       return;
     }
+    if (!wizardFarmId) {
+      setSaveError('Please select a Farm for attendance creation.');
+      return;
+    }
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, wizardFarmId)) {
+      setSaveError('Permission Denied: Selected Farm is outside your active farm scope.');
+      return;
+    }
     if (!selectedEmployeeId) {
       setSaveError('Please select an active employee.');
       return;
     }
 
-    if (onEnsureTier2Data) {
-      await onEnsureTier2Data();
-    }
+    proceedingRef.current = true;
+    setProceedingStep2(true);
+    try {
+      if (onEnsureTier2Data) {
+        await onEnsureTier2Data();
+      }
 
-    // Double check duplicate before proceeding
-    const existing = checkDuplicateRecord(selectedEmployeeId, selectedFY, selectedMonth);
-    if (existing) {
-      const empObj = activeEmployees.find((e) => e.employeeId === selectedEmployeeId);
-      setDuplicateWarning({
-        employeeId: selectedEmployeeId,
-        employeeName: empObj ? empObj.employeeName : selectedEmployeeId,
-        month: selectedMonth,
-        financialYearId: selectedFY,
+      if (!validateStep1Selection(selectedEmployeeId, selectedFY, selectedMonth, wizardFarmId)) {
+        return;
+      }
+
+      const emp = employeesPool.find((e) => e.employeeId === selectedEmployeeId);
+      if (!emp) {
+        setSaveError('Selected employee is not currently eligible.');
+        return;
+      }
+
+      const mInfo = FY_MONTHS.find((m) => m.monthName === selectedMonth) || FY_MONTHS[0];
+      const year = getCalendarYearForMonth(selectedFY, mInfo.monthNumber);
+      const canonicalFarmId = normalizeAttendanceFarmId(wizardFarmId, farms) || wizardFarmId;
+      const newRecordId = buildFarmSpecificAttendanceRecordId(
+        emp.employeeId,
+        selectedFY,
+        selectedMonth,
+        canonicalFarmId,
+        farms
+      );
+      const nowIso = new Date().toISOString();
+
+      const defaultInit = computeDefaultPresentAttendance({
+        year,
+        monthNumber: mInfo.monthNumber,
+        employee: emp,
+        leaveRecords,
+        combinedTransactions,
+        leaveTypes,
+        holidayEvents,
+        islamicEvents,
+        manualAttendance: {},
+        clearedDates: [],
       });
-      setSelectedEmployeeId('');
-      return;
+
+      const record: AttendanceRecord = {
+        id: newRecordId,
+        employeeId: emp.employeeId,
+        employeeName: emp.employeeName,
+        farmId: canonicalFarmId,
+        designation: emp.designation,
+        financialYearId: selectedFY,
+        month: selectedMonth,
+        monthNumber: mInfo.monthNumber,
+        year,
+        status: 'Unfinalized',
+        manualAttendance: defaultInit.manualAttendance,
+        clearedDates: [],
+        createdDate: nowIso,
+        createdBy: userName || 'Authorized Staff',
+        lastModified: nowIso,
+        lastModifiedBy: userName || 'Authorized Staff',
+      };
+
+      defaultInitPersistedRef.current = null;
+      activeRecordRef.current = record;
+      setActiveRecord(record);
+      setWizardStep(2);
+    } finally {
+      proceedingRef.current = false;
+      setProceedingStep2(false);
     }
-
-    const emp = activeEmployees.find((e) => e.employeeId === selectedEmployeeId);
-    if (!emp) {
-      setSaveError('Selected employee is not currently active.');
-      return;
-    }
-
-    const mInfo = FY_MONTHS.find((m) => m.monthName === selectedMonth) || FY_MONTHS[0];
-    const year = getCalendarYearForMonth(selectedFY, mInfo.monthNumber);
-    const newRecordId = `${emp.employeeId}_${selectedFY}_${selectedMonth}`;
-    const nowIso = new Date().toISOString();
-
-    const canonicalFarmId = resolveCanonicalFarmId(emp.farm, farms) || emp.farm;
-    const defaultInit = computeDefaultPresentAttendance({
-      year,
-      monthNumber: mInfo.monthNumber,
-      employee: emp,
-      leaveRecords,
-      combinedTransactions,
-      leaveTypes,
-      holidayEvents,
-      islamicEvents,
-      manualAttendance: {},
-      clearedDates: [],
-    });
-
-    const record: AttendanceRecord = {
-      id: newRecordId,
-      employeeId: emp.employeeId,
-      employeeName: emp.employeeName,
-      farmId: canonicalFarmId,
-      designation: emp.designation,
-      financialYearId: selectedFY,
-      month: selectedMonth,
-      monthNumber: mInfo.monthNumber,
-      year,
-      status: 'Unfinalized',
-      manualAttendance: defaultInit.manualAttendance,
-      clearedDates: [],
-      createdDate: nowIso,
-      createdBy: userName || 'Authorized Staff',
-      lastModified: nowIso,
-      lastModifiedBy: userName || 'Authorized Staff',
-    };
-
-    defaultInitPersistedRef.current = null;
-    activeRecordRef.current = record;
-    setActiveRecord(record);
-    setWizardStep(2);
   };
 
   // Cancel wizard and return cleanly to Attendance Records page without saving
@@ -796,6 +959,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setWizardOpen(false);
     setActiveRecord(null);
     setDuplicateWarning(null);
+    setEligibilityWarning(null);
     setSaveError(null);
     setWizardStep(1);
     setSelectedEmployeeId('');
@@ -807,36 +971,59 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
   // Save attendance record and return to Attendance Records page upon completion
   const handleSaveAndExit = async () => {
+    if (savingRef.current) return;
     if (!activeRecord || !selectedEmployeeObj) return;
     if (!isInActiveFarmScope(userProfile, selectedFarmId, activeRecord.farmId)) {
       setSaveError('Permission Denied: You cannot save attendance records outside your active farm scope.');
       return;
     }
-    const isNewDocCheck = !attendanceRecords.some((r) => r.id === activeRecord.id);
-    if (isNewDocCheck && !canCreate) {
+    const isNewDoc = !attendanceRecords.some((r) => r.id === activeRecord.id);
+    if (isNewDoc && !canCreate) {
       setSaveError('Permission Denied: You do not have permission to create attendance records.');
       return;
     }
-    if (!isNewDocCheck && !canEdit) {
+    if (!isNewDoc && !canEdit) {
       setSaveError('Permission Denied: You do not have permission to edit attendance records.');
       return;
     }
 
-    // Final duplicate check immediately before creation / saving
-    const existing = checkDuplicateRecord(
-      activeRecord.employeeId,
-      activeRecord.financialYearId,
-      activeRecord.month
-    );
-    const isNewDoc = !attendanceRecords.some((r) => r.id === activeRecord.id);
-
-    if (isNewDoc && existing) {
-      setSaveError(
-        `Attendance Record Already Exists! An attendance record for ${existing.employeeName} (${existing.employeeId}) already exists for ${existing.month} in Financial Year ${existing.financialYearId}.`
+    if (isNewDoc) {
+      // Final 4-key duplicate check & Farm Transfer History eligibility check immediately before saving
+      const existing = checkDuplicateRecord(
+        activeRecord.employeeId,
+        activeRecord.financialYearId,
+        activeRecord.month,
+        activeRecord.farmId
       );
-      return;
+      if (existing) {
+        setSaveError(
+          `Attendance Record Already Exists! An attendance record for ${existing.employeeName} (${existing.employeeId}) already exists for ${existing.month} (${existing.financialYearId}) at Farm ${getFarmDisplayLabel(
+            activeRecord.farmId
+          )}.`
+        );
+        return;
+      }
+
+      const eligibility = validateEmployeeFarmAttendanceEligibility({
+        employee: selectedEmployeeObj,
+        targetFarmId: activeRecord.farmId,
+        financialYearId: activeRecord.financialYearId,
+        month: activeRecord.month,
+        transferHistory,
+        farms,
+      });
+      if (!eligibility.eligible) {
+        setSaveError(
+          eligibility.reason ||
+            `Employee ${selectedEmployeeObj.employeeId} is not eligible for attendance on Farm ${getFarmDisplayLabel(
+              activeRecord.farmId
+            )} for ${activeRecord.month} (${activeRecord.financialYearId}).`
+        );
+        return;
+      }
     }
 
+    savingRef.current = true;
     setSavingStatus(true);
     setSaveError(null);
     try {
@@ -874,7 +1061,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       }
 
       const nowIso = new Date().toISOString();
-      // 6. Save all 12 values permanently in the existing attendance record in Firestore
+      // 6. Save all 12 values permanently in the attendance record in Firestore
       const recordToSave: AttendanceRecord = {
         ...activeRecord,
         monthlySummary: summaryToSave,
@@ -886,6 +1073,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       setWizardOpen(false);
       setActiveRecord(null);
       setDuplicateWarning(null);
+      setEligibilityWarning(null);
       setWizardStep(1);
       setSelectedEmployeeId('');
       setEmployeeSearchTerm('');
@@ -896,6 +1084,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       console.error('Error saving attendance record:', err);
       setSaveError('Failed to save attendance record: ' + (err?.message || 'Network error'));
     } finally {
+      savingRef.current = false;
       setSavingStatus(false);
     }
   };
@@ -908,8 +1097,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     setActiveRecord(record);
     setSelectedFY(record.financialYearId);
     setSelectedMonth(record.month);
+    setWizardFarmId(normalizeAttendanceFarmId(record.farmId, farms) || record.farmId);
     setSelectedEmployeeId(record.employeeId);
     setDuplicateWarning(null);
+    setEligibilityWarning(null);
     setWizardStep(step);
     setWizardOpen(true);
   };
@@ -1269,23 +1460,21 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     return yr * 100 + mInfo.monthNumber;
   };
 
-  // Filtered and Sorted attendance records for the table below
+  // Filtered and Sorted attendance records for the table below (strictly Farm-scoped)
   const filteredAndSortedRecords = useMemo(() => {
     const filtered = attendanceRecords.filter((rec) => {
-      const emp = employees.find((e) => e.employeeId === rec.employeeId);
-      const recordFarm = rec.farmId || emp?.farm || '';
+      const emp = employeesPool.find((e) => e.employeeId === rec.employeeId);
+      const recordFarm = normalizeAttendanceFarmId(rec.farmId || emp?.farm || '', farms);
 
-      // 0. Enforce active farm scope defensively (allow current-farm employees' pre-transfer history)
-      const isTransferredEmpInScope = Boolean(
-        emp && isInActiveFarmScope(userProfile, selectedFarmId, emp.farm)
-      );
-      if (!isInActiveFarmScope(userProfile, selectedFarmId, recordFarm) && !isTransferredEmpInScope) {
+      // 0. Enforce strict Farm-specific active farm scope (never mix another Farm's record)
+      if (!isInActiveFarmScope(userProfile, selectedFarmId, recordFarm)) {
         return false;
       }
 
       // 1. Farm Filter
       if (filterFarm !== 'ALL') {
-        if (recordFarm.toLowerCase() !== filterFarm.toLowerCase()) {
+        const canonicalFilterFarm = normalizeAttendanceFarmId(filterFarm, farms);
+        if (recordFarm.toLowerCase() !== canonicalFilterFarm.toLowerCase()) {
           return false;
         }
       }
@@ -1335,14 +1524,14 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
       } else if (sortField === 'employeeName') {
         result = (a.employeeName || '').localeCompare(b.employeeName || '');
       } else if (sortField === 'farm') {
-        const empA = employees.find((e) => e.employeeId === a.employeeId);
-        const empB = employees.find((e) => e.employeeId === b.employeeId);
+        const empA = employeesPool.find((e) => e.employeeId === a.employeeId);
+        const empB = employeesPool.find((e) => e.employeeId === b.employeeId);
         const farmA = a.farmId || empA?.farm || '';
         const farmB = b.farmId || empB?.farm || '';
         result = farmA.localeCompare(farmB);
       } else if (sortField === 'designation') {
-        const empA = employees.find((e) => e.employeeId === a.employeeId);
-        const empB = employees.find((e) => e.employeeId === b.employeeId);
+        const empA = employeesPool.find((e) => e.employeeId === a.employeeId);
+        const empB = employeesPool.find((e) => e.employeeId === b.employeeId);
         const desigA = a.designation || empA?.designation || '';
         const desigB = b.designation || empB?.designation || '';
         result = desigA.localeCompare(desigB);
@@ -1369,8 +1558,10 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
     });
   }, [
     attendanceRecords,
-    employees,
+    employeesPool,
+    farms,
     userProfile,
+    selectedFarmId,
     filterFarm,
     filterFY,
     filterMonth,
@@ -1400,7 +1591,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
 
       const finalizedRecords = filterEligibleFinalizedRecords({
         attendanceRecords,
-        employees,
+        employees: employeesPool,
         userProfile,
         selectedFarmId,
         filterFarm,
@@ -1428,7 +1619,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
         financialYears,
       });
 
-      const { rows, grandTotals } = buildMonthlyAttendanceRows(finalizedRecords, employees);
+      const { rows, grandTotals } = buildMonthlyAttendanceRows(finalizedRecords, employeesPool);
 
       await exportMonthlyAttendanceToExcel({
         meta,
@@ -1802,7 +1993,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
           {/* STEP 1: SELECT ATTENDANCE DETAILS */}
           {wizardStep === 1 && (
             <div className="space-y-5 max-w-2xl mx-auto py-2">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {/* 1. Financial Year */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -1846,9 +2037,34 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                     ))}
                   </select>
                 </div>
+
+                {/* 3. Target Farm */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Farm <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={wizardFarmId}
+                    onChange={(e) => handleWizardFarmChange(e.target.value)}
+                    disabled={effectiveScope !== 'ALL' && effectiveScope.length <= 1}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer disabled:opacity-80 disabled:cursor-default"
+                  >
+                    {availableFarms.length > 0 ? (
+                      availableFarms.map((f) => (
+                        <option key={f.farmId} value={f.farmId}>
+                          {f.farmName && f.farmName !== f.farmId
+                            ? `${f.farmName} (${f.farmId})`
+                            : f.farmId}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={wizardFarmId}>{wizardFarmId || '-- Select Farm --'}</option>
+                    )}
+                  </select>
+                </div>
               </div>
 
-              {/* 3. Employee Searchable Dropdown */}
+              {/* 4. Employee Searchable Dropdown */}
               <div className="relative" ref={employeeDropdownRef}>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Select Active Employee <span className="text-rose-500">*</span>
@@ -1867,7 +2083,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                         <div className="flex items-center gap-2 truncate">
                           <span className="font-mono font-bold text-blue-700">{emp.employeeId}</span>
                           <span className="font-bold text-slate-900 truncate">{emp.employeeName}</span>
-                          <span className="text-slate-400">({emp.farm})</span>
+                          <span className="text-slate-400">({getFarmDisplayLabel(wizardFarmId)})</span>
                           {!quotaConfigured && (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                               Quota Not Configured
@@ -1901,14 +2117,18 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                     <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
                       {filteredEmployeesForDropdown.length === 0 ? (
                         <div className="p-4 text-center text-xs text-slate-500">
-                          No active employees match "{employeeSearchTerm}".
+                          {employeeSearchTerm.trim()
+                            ? `No eligible active employees match "${employeeSearchTerm}".`
+                            : `No active employees are eligible for ${getFarmDisplayLabel(
+                                wizardFarmId
+                              )} in ${selectedMonth} (${selectedFY}).`}
                         </div>
                       ) : (
                         filteredEmployeesForDropdown.map((emp) => {
                           const quotaConfigured = isEmployeeQuotaConfigured(emp.employeeId, selectedFY);
                           const isSelected = emp.employeeId === selectedEmployeeId;
                           const hasDuplicate = Boolean(
-                            checkDuplicateRecord(emp.employeeId, selectedFY, selectedMonth)
+                            checkDuplicateRecord(emp.employeeId, selectedFY, selectedMonth, wizardFarmId)
                           );
 
                           return (
@@ -1933,8 +2153,12 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                                   <span>{emp.designation}</span>
                                   <span>•</span>
                                   <span>{emp.farm}</span>
-                                  <span>•</span>
-                                  <span>Joining: {formatDate(emp.joiningDate)}</span>
+                                  {emp.joiningDate && (
+                                    <>
+                                      <span>•</span>
+                                      <span>Joining: {formatDate(emp.joiningDate)}</span>
+                                    </>
+                                  )}
                                 </div>
                               </div>
 
@@ -1966,14 +2190,29 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                       </strong>
                       <p className="mt-1 text-amber-900 leading-relaxed">
                         An attendance record for <strong>{duplicateWarning.employeeName}</strong> (Employee ID:{' '}
-                        <strong>{duplicateWarning.employeeId}</strong>) already exists for{' '}
-                        <strong>{duplicateWarning.month}</strong> in Financial Year{' '}
-                        <strong>{duplicateWarning.financialYearId}</strong>.
+                        <strong>{duplicateWarning.employeeId}</strong>) already exists for the selected Month (
+                        <strong>{duplicateWarning.month}</strong>) and Financial Year (
+                        <strong>{duplicateWarning.financialYearId}</strong>) at this Farm (
+                        <strong>{duplicateWarning.farmLabel}</strong>).
                       </p>
                       <p className="mt-1.5 text-amber-800 text-[11px] font-semibold">
-                        You cannot create another attendance record for this employee for the same month and
-                        financial year. Please select another employee.
+                        You cannot create another attendance record for the same employee, Farm, and Month.
                       </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TRANSFER HISTORY / JOINING DATE ELIGIBILITY WARNING BANNER */}
+              {eligibilityWarning && (
+                <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl space-y-1.5 animate-fadeIn">
+                  <div className="flex items-start gap-2.5 text-xs text-rose-900">
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block text-rose-950 font-bold text-sm">
+                        Employee Not Eligible for Selected Farm
+                      </strong>
+                      <p className="mt-1 text-rose-800 leading-relaxed">{eligibilityWarning}</p>
                     </div>
                   </div>
                 </div>
@@ -1992,7 +2231,15 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 <button
                   type="button"
                   onClick={handleProceedToStep2}
-                  disabled={!selectedEmployeeId || !selectedFY || !selectedMonth}
+                  disabled={
+                    !selectedEmployeeId ||
+                    !selectedFY ||
+                    !selectedMonth ||
+                    !wizardFarmId ||
+                    Boolean(duplicateWarning) ||
+                    Boolean(eligibilityWarning) ||
+                    proceedingStep2
+                  }
                   className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
                 >
                   <span>Next: Open Calendar</span>
@@ -2232,9 +2479,11 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 const curPeriod = getCurrentAttendancePeriod(new Date(), financialYears);
                 setSelectedFY(currentFYId || curPeriod.financialYearId);
                 setSelectedMonth(curPeriod.monthName);
+                setWizardFarmId(resolveDefaultWizardFarmId());
                 setWizardStep(1);
                 setActiveRecord(null);
                 setDuplicateWarning(null);
+                setEligibilityWarning(null);
                 setSelectedEmployeeId('');
                 setEmployeeSearchTerm('');
                 setWizardOpen(true);
@@ -2485,7 +2734,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                 </tr>
               ) : (
                 filteredAndSortedRecords.map((rec) => {
-                  const emp = employees.find((e) => e.employeeId === rec.employeeId);
+                  const emp = employeesPool.find((e) => e.employeeId === rec.employeeId);
                   const farmDisplay = rec.farmId || emp?.farm || '—';
                   const desigDisplay = rec.designation || emp?.designation || '—';
                   const isFinal = rec.status === 'Finalized';
@@ -2547,7 +2796,7 @@ export const CreateViewAttendance: React.FC<CreateViewAttendanceProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const targetEmp = employees.find((e) => e.employeeId === rec.employeeId);
+                                  const targetEmp = employeesPool.find((e) => e.employeeId === rec.employeeId);
                                   handleInitiateFinalize(rec, targetEmp);
                                 }}
                                 className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer shadow-2xs shrink-0"

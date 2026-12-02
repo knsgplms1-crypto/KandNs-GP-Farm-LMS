@@ -9,9 +9,14 @@ import {
   AttendanceRecord,
   DailyAttendanceStatus,
   MonthlyAttendanceSummary,
+  Farm,
+  FarmTransferRecord,
+  UserProfile,
 } from '../types';
 import { formatDate } from './dateUtils';
 import { getMonthlyOffDisplayName } from './monthlyOffUtils';
+import { getEffectiveFarmScopeIds, isInActiveFarmScope } from './permissionUtils';
+import { resolveCanonicalFarmId } from './farmQueryHelpers';
 
 export interface FYMonthOption {
   monthName: string;
@@ -1321,3 +1326,628 @@ export function exportAttendanceToExcel(params: {
 
   XLSX.writeFile(wb, filename);
 }
+
+// ============================================================================
+// FARM-SPECIFIC ATTENDANCE DUPLICATE, TRANSFER ELIGIBILITY & DASHBOARD LOGIC
+// ============================================================================
+
+export function toISODateString(value?: string | null): string {
+  const clean = String(value || '').trim();
+  if (!clean) return '';
+  const match = clean.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+}
+
+export function addDaysToISODate(isoDate: string, deltaDays: number): string {
+  const clean = toISODateString(isoDate);
+  if (!clean) return '';
+  const [y, m, d] = clean.split('-').map((n) => parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function normalizeAttendanceFarmId(
+  rawFarmId?: string | null,
+  farms?: Array<Pick<Farm, 'farmId'>>
+): string {
+  const clean = String(rawFarmId || '').trim();
+  if (!clean) return '';
+  return resolveCanonicalFarmId(clean, farms) || clean;
+}
+
+export function buildFarmSpecificAttendanceRecordId(
+  employeeId: string,
+  financialYearId: string,
+  month: string,
+  farmId: string,
+  farms?: Array<Pick<Farm, 'farmId'>>
+): string {
+  const cleanEmp = String(employeeId || '').trim().replace(/\//g, '-');
+  const cleanFy = String(financialYearId || '').trim().replace(/\//g, '-');
+  const cleanMonth = String(month || '').trim().replace(/\//g, '-');
+  const canonicalFarm = normalizeAttendanceFarmId(farmId, farms).replace(/\//g, '-');
+  if (!canonicalFarm) {
+    return `${cleanEmp}_${cleanFy}_${cleanMonth}`;
+  }
+  return `${cleanEmp}_${cleanFy}_${cleanMonth}_${canonicalFarm}`;
+}
+
+export function buildAttendanceDuplicateCompositeKey(params: {
+  employeeId?: string | null;
+  financialYearId?: string | null;
+  month?: string | null;
+  farmId?: string | null;
+  farms?: Array<Pick<Farm, 'farmId'>>;
+}): string {
+  const emp = String(params.employeeId || '').trim().toLowerCase();
+  const fy = String(params.financialYearId || '').trim().toLowerCase();
+  const mo = String(params.month || '').trim().toLowerCase();
+  const farm = normalizeAttendanceFarmId(params.farmId, params.farms).toLowerCase();
+  return `${emp}|${fy}|${mo}|${farm}`;
+}
+
+/**
+ * Finds an existing Monthly Attendance Record matching all 4 required identifiers:
+ * 1. Employee ID
+ * 2. Financial Year
+ * 3. Month
+ * 4. Farm ID
+ */
+export function findDuplicateAttendanceRecord(
+  records: AttendanceRecord[],
+  params: {
+    employeeId?: string | null;
+    financialYearId?: string | null;
+    month?: string | null;
+    farmId?: string | null;
+    farms?: Array<Pick<Farm, 'farmId'>>;
+    excludeRecordId?: string;
+  }
+): AttendanceRecord | null {
+  const empLower = String(params.employeeId || '').trim().toLowerCase();
+  const fyLower = String(params.financialYearId || '').trim().toLowerCase();
+  const monthLower = String(params.month || '').trim().toLowerCase();
+  const targetFarmLower = normalizeAttendanceFarmId(params.farmId, params.farms).toLowerCase();
+
+  if (!empLower || !fyLower || !monthLower || !targetFarmLower) {
+    return null;
+  }
+
+  for (const r of records || []) {
+    if (!r) continue;
+    if (params.excludeRecordId && r.id === params.excludeRecordId) continue;
+
+    const rEmp = String(r.employeeId || '').trim().toLowerCase();
+    const rFy = String(r.financialYearId || '').trim().toLowerCase();
+    const rMonth = String(r.month || '').trim().toLowerCase();
+    const rFarm = normalizeAttendanceFarmId(r.farmId, params.farms).toLowerCase();
+
+    if (rEmp === empLower && rFy === fyLower && rMonth === monthLower && rFarm === targetFarmLower) {
+      return r;
+    }
+  }
+
+  return null;
+}
+
+export function hasDuplicateAttendanceRecord(
+  records: AttendanceRecord[],
+  params: {
+    employeeId?: string | null;
+    financialYearId?: string | null;
+    month?: string | null;
+    farmId?: string | null;
+    farms?: Array<Pick<Farm, 'farmId'>>;
+    excludeRecordId?: string;
+  }
+): boolean {
+  return Boolean(findDuplicateAttendanceRecord(records, params));
+}
+
+export function getMonthDateBounds(
+  financialYearId: string,
+  monthName: string
+): {
+  year: number;
+  monthNumber: number;
+  monthStartISO: string;
+  monthEndISO: string;
+} {
+  const cleanMonth = String(monthName || '').trim().toLowerCase();
+  const found =
+    FY_MONTHS.find((m) => m.monthName.toLowerCase() === cleanMonth) || FY_MONTHS[0];
+  const year = getCalendarYearForMonth(financialYearId, found.monthNumber);
+  const daysInMonth = getDaysInMonth(year, found.monthNumber);
+  const mm = String(found.monthNumber).padStart(2, '0');
+  const ddEnd = String(daysInMonth).padStart(2, '0');
+
+  return {
+    year,
+    monthNumber: found.monthNumber,
+    monthStartISO: `${year}-${mm}-01`,
+    monthEndISO: `${year}-${mm}-${ddEnd}`,
+  };
+}
+
+export interface EmployeeFarmAssignmentSegment {
+  farmId: string;
+  canonicalFarmId: string;
+  startDate: string; // YYYY-MM-DD (or '0000-01-01' when unknown joiningDate)
+  endDate: string; // YYYY-MM-DD (or '9999-12-31' for open-ended current assignment)
+  transferId?: string;
+}
+
+/**
+ * Reconstructs chronological inclusive Farm assignment intervals for an employee
+ * from FarmTransferHistory and employee joining/transfer metadata.
+ */
+export function buildEmployeeFarmTimeline(
+  employee: Employee,
+  transferHistory: FarmTransferRecord[] = [],
+  farms?: Array<Pick<Farm, 'farmId'>>
+): EmployeeFarmAssignmentSegment[] {
+  const empIdLower = String(employee?.employeeId || '').trim().toLowerCase();
+  const empJoinISO = toISODateString(employee?.joiningDate);
+
+  const empTransfers = (transferHistory || []).filter(
+    (tf) => tf && String(tf.employeeId || '').trim().toLowerCase() === empIdLower
+  );
+
+  const initRecords = empTransfers
+    .filter((tf) => !String(tf.previousFarmId || '').trim() && String(tf.newFarmId || '').trim())
+    .sort((a, b) => (a.createdDate || '').localeCompare(b.createdDate || ''));
+
+  const interTransfers = empTransfers
+    .filter((tf) => Boolean(String(tf.previousFarmId || '').trim()) && Boolean(String(tf.newFarmId || '').trim()))
+    .sort((a, b) => {
+      const aEff = toISODateString(a.onSiteAttendanceDate) || toISODateString(a.transferDate);
+      const bEff = toISODateString(b.onSiteAttendanceDate) || toISODateString(b.transferDate);
+      if (aEff !== bEff) return aEff.localeCompare(bEff);
+      const aTf = toISODateString(a.transferDate);
+      const bTf = toISODateString(b.transferDate);
+      if (aTf !== bTf) return aTf.localeCompare(bTf);
+      const aCreated = String(a.createdDate || '');
+      const bCreated = String(b.createdDate || '');
+      if (aCreated !== bCreated) return aCreated.localeCompare(bCreated);
+      return String(a.transferId || '').localeCompare(String(b.transferId || ''));
+    });
+
+  const latestInit = initRecords.length > 0 ? initRecords[initRecords.length - 1] : undefined;
+  const initialStart = empJoinISO || toISODateString(latestInit?.transferDate) || '0000-01-01';
+
+  const makeSeg = (
+    rawFarmId: string,
+    startDate: string,
+    endDate: string,
+    transferId?: string
+  ): EmployeeFarmAssignmentSegment | null => {
+    const cleanRaw = String(rawFarmId || '').trim();
+    if (!cleanRaw) return null;
+    const canonical = normalizeAttendanceFarmId(cleanRaw, farms);
+    return {
+      farmId: cleanRaw,
+      canonicalFarmId: canonical,
+      startDate,
+      endDate,
+      transferId,
+    };
+  };
+
+  if (interTransfers.length === 0) {
+    const currentRawFarm = latestInit?.newFarmId || employee.farm || employee.farmId || '';
+    const singleSeg = makeSeg(currentRawFarm, initialStart, '9999-12-31', latestInit?.transferId);
+    return singleSeg ? [singleSeg] : [];
+  }
+
+  const segments: EmployeeFarmAssignmentSegment[] = [];
+
+  // Segment 0: Initial Farm prior to first inter-farm transfer
+  const firstTf = interTransfers[0];
+  const firstDestStart =
+    toISODateString(firstTf.onSiteAttendanceDate) || toISODateString(firstTf.transferDate);
+  const firstPrevRaw = String(firstTf.previousFarmId || latestInit?.newFarmId || '').trim();
+  const firstPrevEnd = firstDestStart ? addDaysToISODate(firstDestStart, -1) : '9999-12-31';
+
+  if (firstPrevRaw && initialStart <= firstPrevEnd) {
+    const seg0 = makeSeg(firstPrevRaw, initialStart, firstPrevEnd, latestInit?.transferId);
+    if (seg0) segments.push(seg0);
+  }
+
+  // Subsequent transfer segments
+  for (let i = 0; i < interTransfers.length; i++) {
+    const cur = interTransfers[i];
+    const rawStart =
+      toISODateString(cur.onSiteAttendanceDate) || toISODateString(cur.transferDate) || initialStart;
+    const clampedStart = empJoinISO && rawStart < empJoinISO ? empJoinISO : rawStart;
+
+    let segEnd = '9999-12-31';
+    if (i < interTransfers.length - 1) {
+      const next = interTransfers[i + 1];
+      const nextStart =
+        toISODateString(next.onSiteAttendanceDate) || toISODateString(next.transferDate);
+      if (nextStart) {
+        segEnd = addDaysToISODate(nextStart, -1);
+      }
+    }
+
+    if (clampedStart <= segEnd || i === interTransfers.length - 1) {
+      const effectiveEnd = clampedStart <= segEnd ? segEnd : clampedStart;
+      const seg = makeSeg(cur.newFarmId, clampedStart, effectiveEnd, cur.transferId);
+      if (seg) segments.push(seg);
+    }
+  }
+
+  // Defensive sync: if employee.farm differs from latest transfer's newFarmId (e.g., direct update without history)
+  const currentEmpCanonical = normalizeAttendanceFarmId(employee.farm || employee.farmId, farms);
+  if (currentEmpCanonical && segments.length > 0) {
+    const lastSeg = segments[segments.length - 1];
+    if (lastSeg.canonicalFarmId.toLowerCase() !== currentEmpCanonical.toLowerCase()) {
+      const empChangeStart =
+        toISODateString(employee.onSiteAttendanceDate) ||
+        toISODateString(employee.transferDate) ||
+        toISODateString(employee.lastTransferDate);
+      if (empChangeStart && empChangeStart >= lastSeg.startDate) {
+        lastSeg.endDate = addDaysToISODate(empChangeStart, -1);
+        if (lastSeg.startDate > lastSeg.endDate) {
+          segments.pop();
+        }
+        const tailSeg = makeSeg(employee.farm || employee.farmId || '', empChangeStart, '9999-12-31');
+        if (tailSeg) segments.push(tailSeg);
+      }
+    }
+  }
+
+  return segments;
+}
+
+export type FarmEligibilityErrorCode =
+  | 'OK'
+  | 'INACTIVE_EMPLOYEE'
+  | 'MISSING_FARM'
+  | 'BEFORE_JOINING'
+  | 'NOT_ASSIGNED_IN_MONTH';
+
+export interface FarmAttendanceEligibilityResult {
+  eligible: boolean;
+  code: FarmEligibilityErrorCode;
+  reason?: string;
+  eligibleIntervals?: EmployeeFarmAssignmentSegment[];
+}
+
+/**
+ * Validates whether an employee is eligible to receive Monthly Attendance for a
+ * specific target Farm, Month, and Financial Year based on active status, joining date,
+ * and Farm Transfer History effective assignment dates.
+ */
+export function validateEmployeeFarmAttendanceEligibility(params: {
+  employee: Employee;
+  targetFarmId: string;
+  financialYearId: string;
+  month: string;
+  transferHistory?: FarmTransferRecord[];
+  farms?: Array<Pick<Farm, 'farmId'>>;
+}): FarmAttendanceEligibilityResult {
+  const {
+    employee,
+    targetFarmId,
+    financialYearId,
+    month,
+    transferHistory = [],
+    farms,
+  } = params;
+
+  const empStatus = employee.employmentStatus || employee.employeeStatus || 'Active';
+  if (empStatus === 'Inactive') {
+    return {
+      eligible: false,
+      code: 'INACTIVE_EMPLOYEE',
+      reason: `${employee.employeeName} (${employee.employeeId}) is Inactive and cannot receive attendance.`,
+    };
+  }
+
+  const canonicalTarget = normalizeAttendanceFarmId(targetFarmId, farms);
+  if (!canonicalTarget) {
+    return {
+      eligible: false,
+      code: 'MISSING_FARM',
+      reason: 'Please select a valid target Farm before choosing an employee.',
+    };
+  }
+
+  const { monthStartISO, monthEndISO } = getMonthDateBounds(financialYearId, month);
+  const empJoinISO = toISODateString(employee.joiningDate);
+
+  if (empJoinISO && empJoinISO > monthEndISO) {
+    return {
+      eligible: false,
+      code: 'BEFORE_JOINING',
+      reason: `${employee.employeeName} (${employee.employeeId}) joined on ${formatDate(
+        empJoinISO
+      )}, which is after ${month} (${financialYearId}). Attendance cannot be created before the joining date.`,
+    };
+  }
+
+  const activeWindowStart =
+    empJoinISO && empJoinISO > monthStartISO ? empJoinISO : monthStartISO;
+  const activeWindowEnd = monthEndISO;
+
+  const timeline = buildEmployeeFarmTimeline(employee, transferHistory, farms);
+  const targetLower = canonicalTarget.toLowerCase();
+
+  const overlapping = timeline.filter(
+    (seg) =>
+      seg.canonicalFarmId.toLowerCase() === targetLower &&
+      seg.startDate <= activeWindowEnd &&
+      seg.endDate >= activeWindowStart
+  );
+
+  if (overlapping.length === 0) {
+    return {
+      eligible: false,
+      code: 'NOT_ASSIGNED_IN_MONTH',
+      reason: `${employee.employeeName} (${employee.employeeId}) has no official Farm assignment or transfer history for Farm ${canonicalTarget} during ${month} (${financialYearId}).`,
+    };
+  }
+
+  return {
+    eligible: true,
+    code: 'OK',
+    eligibleIntervals: overlapping,
+  };
+}
+
+export interface FarmScopedDashboardStats {
+  totalEmployees: number;
+  activeEmployeesCount: number;
+  inactiveEmployeesCount: number;
+  expectedEligibleCount: number;
+  attendanceCreatedCount: number;
+  finalizedCount: number;
+  unfinalizedCount: number;
+  notCreatedCount: number;
+  completionPercentage: number;
+  recordsForPeriod: AttendanceRecord[];
+  activeRecordsForPeriod: AttendanceRecord[];
+}
+
+/**
+ * Computes Farm-specific Attendance Dashboard statistics strictly scoped to the
+ * active Farm ID(s), preventing attendance records from another Farm from inflating
+ * or hiding the active Farm's created, finalized, unfinalized, or pending counts.
+ */
+export function computeFarmScopedAttendanceDashboardStats(params: {
+  employees: Employee[]; // Current roster for active farm scope
+  eligibleEmployees?: Employee[]; // Current roster + transferred-out employees when available
+  attendanceRecords: AttendanceRecord[];
+  financialYearId: string;
+  month: string;
+  userProfile?: UserProfile | null;
+  selectedFarmId?: string | null;
+  farms?: Array<Pick<Farm, 'farmId'>>;
+  transferHistory?: FarmTransferRecord[];
+}): FarmScopedDashboardStats {
+  const {
+    employees = [],
+    eligibleEmployees,
+    attendanceRecords = [],
+    financialYearId,
+    month,
+    userProfile,
+    selectedFarmId,
+    farms = [],
+    transferHistory = [],
+  } = params;
+
+  const rosterEmployees = employees;
+  const totalEmployees = rosterEmployees.length;
+  const activeRoster = rosterEmployees.filter(
+    (e) => (e.employmentStatus || e.employeeStatus || 'Active') === 'Active'
+  );
+  const inactiveRoster = rosterEmployees.filter(
+    (e) => (e.employmentStatus || e.employeeStatus || 'Active') === 'Inactive'
+  );
+
+  // Build combined lookup map of all known employees (preserving roster priority)
+  const employeeByIdLower = new Map<string, Employee>();
+  for (const e of [...rosterEmployees, ...(eligibleEmployees || [])]) {
+    const key = String(e?.employeeId || '').trim().toLowerCase();
+    if (key && !employeeByIdLower.has(key)) {
+      employeeByIdLower.set(key, e);
+    }
+  }
+
+  const fyLower = String(financialYearId || '').trim().toLowerCase();
+  const monthLower = String(month || '').trim().toLowerCase();
+
+  // Determine whether userProfile context is provided or infer single farm scope if needed
+  const hasAuthContext = Boolean(userProfile);
+  const effectiveScope = userProfile
+    ? getEffectiveFarmScopeIds(userProfile, selectedFarmId)
+    : selectedFarmId &&
+      !['ALL', 'ALL_ASSIGNED'].includes(String(selectedFarmId).trim().toUpperCase())
+    ? [String(selectedFarmId).trim()]
+    : ('ALL' as const);
+
+  const isRecordFarmInScope = (recordFarmId: string): boolean => {
+    const cleanFarm = normalizeAttendanceFarmId(recordFarmId, farms);
+    if (!cleanFarm) {
+      return effectiveScope === 'ALL';
+    }
+    if (hasAuthContext) {
+      return isInActiveFarmScope(userProfile, selectedFarmId, cleanFarm);
+    }
+    if (effectiveScope === 'ALL') return true;
+    const cleanLower = cleanFarm.toLowerCase();
+    return effectiveScope.some(
+      (id) => normalizeAttendanceFarmId(id, farms).toLowerCase() === cleanLower
+    );
+  };
+
+  // Deduplicate period records by exact 4-key identity: Employee + FY + Month + Farm
+  const periodMap = new Map<string, AttendanceRecord>();
+  for (const r of attendanceRecords) {
+    if (!r) continue;
+    if (String(r.financialYearId || '').trim().toLowerCase() !== fyLower) continue;
+    if (String(r.month || '').trim().toLowerCase() !== monthLower) continue;
+
+    const emp = employeeByIdLower.get(String(r.employeeId || '').trim().toLowerCase());
+    const recFarm = normalizeAttendanceFarmId(r.farmId || emp?.farm || '', farms);
+    if (!isRecordFarmInScope(recFarm)) continue;
+
+    const key = buildAttendanceDuplicateCompositeKey({
+      employeeId: r.employeeId,
+      financialYearId: r.financialYearId,
+      month: r.month,
+      farmId: recFarm,
+      farms,
+    });
+    if (!periodMap.has(key)) {
+      periodMap.set(key, r);
+    }
+  }
+
+  const recordsForPeriod = Array.from(periodMap.values());
+
+  // Filter out records belonging to explicitly Inactive employees
+  const activeRecordsForPeriod = recordsForPeriod.filter((r) => {
+    const emp = employeeByIdLower.get(String(r.employeeId || '').trim().toLowerCase());
+    if (!emp) {
+      // Transferred-out historical employee whose record belongs to this Farm
+      return true;
+    }
+    return (emp.employmentStatus || emp.employeeStatus || 'Active') === 'Active';
+  });
+
+  const activeRecordKeySet = new Set(
+    activeRecordsForPeriod.map((r) => {
+      const emp = employeeByIdLower.get(String(r.employeeId || '').trim().toLowerCase());
+      return buildAttendanceDuplicateCompositeKey({
+        employeeId: r.employeeId,
+        financialYearId: r.financialYearId,
+        month: r.month,
+        farmId: r.farmId || emp?.farm || '',
+        farms,
+      });
+    })
+  );
+
+  // Determine expected (employeeId, farmId) pairs in active scope for Not Created count
+  const { monthEndISO } = getMonthDateBounds(financialYearId, month);
+  const targetFarmScopeList: string[] = (() => {
+    if (effectiveScope === 'ALL') {
+      const farmSet = new Set<string>();
+      for (const f of farms) {
+        if (f?.farmId) farmSet.add(normalizeAttendanceFarmId(f.farmId, farms));
+      }
+      for (const emp of employeeByIdLower.values()) {
+        if (emp.farm) farmSet.add(normalizeAttendanceFarmId(emp.farm, farms));
+      }
+      for (const tf of transferHistory) {
+        if (tf.previousFarmId) farmSet.add(normalizeAttendanceFarmId(tf.previousFarmId, farms));
+        if (tf.newFarmId) farmSet.add(normalizeAttendanceFarmId(tf.newFarmId, farms));
+      }
+      return Array.from(farmSet).filter(Boolean);
+    }
+    return Array.from(
+      new Set(effectiveScope.map((id) => normalizeAttendanceFarmId(id, farms)).filter(Boolean))
+    );
+  })();
+
+  const expectedPairKeys = new Set<string>();
+  const transferEmpIds = new Set(
+    transferHistory.map((tf) => String(tf?.employeeId || '').trim().toLowerCase()).filter(Boolean)
+  );
+
+  for (const emp of employeeByIdLower.values()) {
+    const status = emp.employmentStatus || emp.employeeStatus || 'Active';
+    if (status !== 'Active') continue;
+
+    const joinISO = toISODateString(emp.joiningDate);
+    if (joinISO && joinISO > monthEndISO) continue;
+
+    const empIdLower = String(emp.employeeId || '').trim().toLowerCase();
+    const hasTransfers =
+      transferEmpIds.has(empIdLower) ||
+      Boolean((emp.transferDate || '').trim() || (emp.lastTransferDate || '').trim());
+
+    if (hasTransfers) {
+      for (const targetFarm of targetFarmScopeList) {
+        const res = validateEmployeeFarmAttendanceEligibility({
+          employee: emp,
+          targetFarmId: targetFarm,
+          financialYearId,
+          month,
+          transferHistory,
+          farms,
+        });
+        if (res.eligible) {
+          expectedPairKeys.add(
+            buildAttendanceDuplicateCompositeKey({
+              employeeId: emp.employeeId,
+              financialYearId,
+              month,
+              farmId: targetFarm,
+              farms,
+            })
+          );
+        }
+      }
+    } else {
+      const empFarm = normalizeAttendanceFarmId(emp.farm || emp.farmId, farms);
+      if (empFarm && isRecordFarmInScope(empFarm)) {
+        expectedPairKeys.add(
+          buildAttendanceDuplicateCompositeKey({
+            employeeId: emp.employeeId,
+            financialYearId,
+            month,
+            farmId: empFarm,
+            farms,
+          })
+        );
+      }
+    }
+  }
+
+  // Ensure any already-created active records in scope are also represented in expected set
+  for (const key of activeRecordKeySet) {
+    expectedPairKeys.add(key);
+  }
+
+  let notCreatedCount = 0;
+  for (const expectedKey of expectedPairKeys) {
+    if (!activeRecordKeySet.has(expectedKey)) {
+      notCreatedCount++;
+    }
+  }
+
+  const attendanceCreatedCount = activeRecordsForPeriod.length;
+  const finalizedCount = activeRecordsForPeriod.filter((r) => r.status === 'Finalized').length;
+  const unfinalizedCount = activeRecordsForPeriod.filter(
+    (r) => r.status === 'Unfinalized' || r.status === 'Pending Finalization'
+  ).length;
+
+  const expectedEligibleCount = expectedPairKeys.size;
+
+  const completionPercentage =
+    expectedEligibleCount > 0
+      ? Math.min(100, Math.round((finalizedCount / expectedEligibleCount) * 100))
+      : 0;
+
+  return {
+    totalEmployees,
+    activeEmployeesCount: activeRoster.length,
+    inactiveEmployeesCount: inactiveRoster.length,
+    expectedEligibleCount,
+    attendanceCreatedCount,
+    finalizedCount,
+    unfinalizedCount,
+    notCreatedCount,
+    completionPercentage,
+    recordsForPeriod,
+    activeRecordsForPeriod,
+  };
+}
+

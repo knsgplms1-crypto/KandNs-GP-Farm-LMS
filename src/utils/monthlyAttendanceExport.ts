@@ -211,11 +211,8 @@ export function filterEligibleFinalizedRecords(params: {
       : undefined;
     const recordFarm = String(rec.farmId || emp?.farm || '').trim();
 
-    // Enforce user authorization / active farm scope
-    const isTransferredEmpInScope = Boolean(
-      emp && isInActiveFarmScope(userProfile, selectedFarmId, emp.farm)
-    );
-    if (!isInActiveFarmScope(userProfile, selectedFarmId, recordFarm) && !isTransferredEmpInScope) {
+    // Enforce strict Farm-specific user authorization / active farm scope
+    if (!isInActiveFarmScope(userProfile, selectedFarmId, recordFarm)) {
       continue;
     }
 
@@ -237,7 +234,7 @@ export function filterEligibleFinalizedRecords(params: {
     }
 
     const dedupKey = (
-      rec.id || `${rec.employeeId}_${rec.financialYearId}_${rec.month}`
+      rec.id || `${rec.employeeId}_${rec.financialYearId}_${rec.month}_${recordFarm}`
     )
       .trim()
       .toLowerCase();
