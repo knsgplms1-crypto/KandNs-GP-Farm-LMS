@@ -198,6 +198,20 @@ service cloud.firestore {
         );
     }
 
+    function uAuthoritativeEmpFarmAllowed(u, data) {
+      return uHasAllFarms(u) ||
+        (
+          (
+            'employeeId' in data &&
+            data.employeeId is string &&
+            data.employeeId != '' &&
+            exists(/databases/$(database)/documents/Employees/$(data.employeeId))
+          )
+            ? uAssignedFarmOnly(u, empDocFarm(get(/databases/$(database)/documents/Employees/$(data.employeeId)).data))
+            : (docFarmId(data) == '' || uAssignedFarmOnly(u, docFarmId(data)))
+        );
+    }
+
     function optionalFarmAllowed(data) {
       return docFarmId(data) == '' || isAssignedFarm(docFarmId(data));
     }
@@ -430,7 +444,9 @@ service cloud.firestore {
     function canReadEmployeesPerms(p) {
       return ('modules' in p && p.modules is map && p.modules.get('employees', false) == true) ||
         ('modules' in p && p.modules is map && p.modules.get('dashboard', false) == true) ||
-        ('employees' in p);
+        ('modules' in p && p.modules is map && p.modules.get('leaves', false) == true) ||
+        ('employees' in p) ||
+        ('leaves' in p && p['leaves'] is map && hasLeavesModuleAny(p['leaves']));
     }
 
     function canReadLeavesPerms(p) {
@@ -1236,7 +1252,7 @@ service cloud.firestore {
     }
 
     function getLeavesUser(u, res) {
-      return uCanReadLeaves(u) && (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+      return uCanReadLeaves(u) && (res == null || uAuthoritativeEmpFarmAllowed(u, res.data));
     }
 
     function getLeavesOrEncashmentGate(res) {
@@ -1250,7 +1266,7 @@ service cloud.firestore {
 
     function getLeavesOrEncashmentUser(u, res) {
       return uCanReadLeaves(u) &&
-        (res == null || uExistingEmpRefFarmAllowed(u, res.data));
+        (res == null || uAuthoritativeEmpFarmAllowed(u, res.data));
     }
 
     function getQuotasGate(res) {

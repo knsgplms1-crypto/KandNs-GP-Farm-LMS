@@ -5,10 +5,14 @@ import { useAuth } from '../../context/AuthContext';
 import {
   getAccessibleFarms,
   getEffectiveFarmScopeIds,
-  isInActiveFarmScope,
   filterByActiveFarmScope,
   hasSubModulePermission,
 } from '../../utils/permissionUtils';
+import {
+  buildEmployeeCurrentFarmMap,
+  getEmployeeCurrentFarmId,
+  isRecordVisibleByCurrentEmployeeFarm,
+} from '../../utils/farmQueryHelpers';
 import {
   formatDate,
   formatMonthYearDisplay,
@@ -160,29 +164,22 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
     return map;
   }, [allExtensions]);
 
-  const empFarmMap = useMemo(() => {
-    const map = new Map<string, string>();
-    employees.forEach((e) => {
-      if (e.employeeId) map.set(e.employeeId.trim().toLowerCase(), e.farm || '');
-    });
-    return map;
-  }, [employees]);
+  const empFarmMap = useMemo(() => buildEmployeeCurrentFarmMap(employees), [employees]);
 
   // Filtered dataset using Farms, Leave Status, Month From, Month To, and Search
   const filteredRecords = useMemo(() => {
     return leaveRecords.filter((rec) => {
-      // 1. Farm scope & Farm filter (includes historical records of transferred employees)
-      const ownerFarm = empFarmMap.get((rec.employeeId || '').trim().toLowerCase()) || '';
-      const inScope = userProfile
-        ? isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) ||
-          Boolean(ownerFarm && isInActiveFarmScope(userProfile, selectedFarmId, ownerFarm))
-        : !(!isPM && userFarmId && rec.farmId !== userFarmId && ownerFarm !== userFarmId);
+      // 1. Farm scope & Farm filter (strictly authoritative Employee current Farm ID; never historical rec.farmId)
+      const ownerFarm = getEmployeeCurrentFarmId(rec.employeeId, empFarmMap);
+      const inScope = isRecordVisibleByCurrentEmployeeFarm(
+        rec,
+        empFarmMap,
+        userProfile,
+        selectedFarmId,
+        { isPM, userFarmId }
+      );
       if (!inScope) return false;
-      if (
-        farmFilter !== 'ALL' &&
-        (rec.farmId || '').toLowerCase() !== farmFilter.toLowerCase() &&
-        ownerFarm.toLowerCase() !== farmFilter.toLowerCase()
-      ) {
+      if (farmFilter !== 'ALL' && ownerFarm.toLowerCase() !== farmFilter.toLowerCase()) {
         return false;
       }
 
@@ -227,7 +224,7 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
         const matchEmpId = rec.employeeId?.toLowerCase().includes(q);
         const matchEmpName = rec.employeeName?.toLowerCase().includes(q);
         const matchDesig = rec.designation?.toLowerCase().includes(q);
-        const matchFarm = rec.farmId?.toLowerCase().includes(q);
+        const matchFarm = rec.farmId?.toLowerCase().includes(q) || ownerFarm.toLowerCase().includes(q);
         const matchClosureId = closure?.returnId?.toLowerCase().includes(q);
         if (
           !matchId &&
@@ -1011,7 +1008,13 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                       canCloseLeaves &&
                       !isClosed &&
                       liveStatus !== 'Cancelled' &&
-                      (userProfile ? isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId) : (isPM || !userFarmId || rec.farmId === userFarmId));
+                      isRecordVisibleByCurrentEmployeeFarm(
+                        rec,
+                        empFarmMap,
+                        userProfile,
+                        selectedFarmId,
+                        { isPM, userFarmId }
+                      );
 
                     const authoritativeEmployeeId =
                       rec.employeeId ||
@@ -1122,7 +1125,15 @@ export const LeavesTransactionsTable: React.FC<LeavesTransactionsTableProps> = (
                                 <span>Preview</span>
                               </button>
 
-                              {!isGuest && canDeleteLeaves && (!userProfile || isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) && (
+                              {!isGuest &&
+                                canDeleteLeaves &&
+                                isRecordVisibleByCurrentEmployeeFarm(
+                                  rec,
+                                  empFarmMap,
+                                  userProfile,
+                                  selectedFarmId,
+                                  { isPM, userFarmId }
+                                ) && (
                                 <button
                                   type="button"
                                   onClick={() => onDelete(rec)}

@@ -27,6 +27,9 @@ import {
   resolveCanonicalFarmId,
   resolveCanonicalFarmList,
   buildFarmQueryTokens,
+  buildEmployeeCurrentFarmMap,
+  getEmployeeCurrentFarmId,
+  isRecordVisibleByCurrentEmployeeFarm,
   extractTransferredEmployeeIdsFromSources,
   mergeAndDeduplicateClosures,
   collectOpenLeaveEmployeeIds,
@@ -40,6 +43,9 @@ export {
   chunkArray,
   resolveCanonicalFarmId,
   resolveCanonicalFarmList,
+  buildEmployeeCurrentFarmMap,
+  getEmployeeCurrentFarmId,
+  isRecordVisibleByCurrentEmployeeFarm,
   extractTransferredEmployeeIdsFromSources,
   mergeAndDeduplicateClosures,
   collectOpenLeaveEmployeeIds,
@@ -193,6 +199,13 @@ export async function queryByActiveFarmScope<T = DocumentData>(
  * Fetches documents from a farm-scoped collection AND merges historical pre-transfer records
  * ONLY for employees in `scopedEmployees` who have transfer history, batching `in` queries
  * up to 30 and skipping empty/redundant queries.
+ *
+ * When `options.currentEmployeeFarmOnly` is true (authoritative Employee Current Farm ID mode):
+ * - Production Manager (`effectiveScope === 'ALL'`) retains full-collection access.
+ * - Farm-scoped General Users query ONLY by batched `employeeId` of `scopedEmployees` (employees
+ *   whose current `farm` belongs to the active authorized Farm Scope), so transferred-out
+ *   employees' historical records are never fetched from Firestore and transferred-in employees'
+ *   full historical + new records are always retrieved regardless of `FarmTransferHistory`.
  */
 export async function queryByFarmScopeWithTransfers<T = DocumentData>(
   collectionName: string,
@@ -200,9 +213,66 @@ export async function queryByFarmScopeWithTransfers<T = DocumentData>(
   userProfile: UserProfile | null | undefined,
   selectedFarmId: string | null | undefined,
   scopedEmployees: Array<Pick<Employee, 'employeeId' | 'farm'> & { transferDate?: string; lastTransferDate?: string }>,
-  options?: { transferredEmpIds?: Set<string> }
+  options?: { transferredEmpIds?: Set<string>; currentEmployeeFarmOnly?: boolean }
 ): Promise<T[]> {
   if (!userProfile) return [];
+
+  const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
+
+  if (options?.currentEmployeeFarmOnly) {
+    if (effectiveScope === 'ALL') {
+      const snap = await getDocs(collection(db, collectionName));
+      return snap.docs.map((d) => ({ ...d.data(), docId: d.id } as unknown as T));
+    }
+
+    if (effectiveScope.length === 0 || !Array.isArray(scopedEmployees) || scopedEmployees.length === 0) {
+      return [];
+    }
+
+    const empFarmMap = buildEmployeeCurrentFarmMap(scopedEmployees);
+    const activeScopedEmpIds: string[] = [];
+    const empIdsLower = new Set<string>();
+    for (const emp of scopedEmployees) {
+      const eid = (emp?.employeeId || '').trim();
+      const currentFarm = (emp?.farm || (emp as any)?.farmId || '').trim();
+      if (!eid || !currentFarm || !isInActiveFarmScope(userProfile, selectedFarmId, currentFarm)) {
+        continue;
+      }
+      const lower = eid.toLowerCase();
+      if (!empIdsLower.has(lower)) {
+        empIdsLower.add(lower);
+        activeScopedEmpIds.push(eid);
+      }
+    }
+
+    if (activeScopedEmpIds.length === 0) {
+      return [];
+    }
+
+    const chunks = chunkArray(activeScopedEmpIds, FIRESTORE_IN_BATCH_LIMIT);
+    const empSnaps = await Promise.all(
+      chunks.map((chunk) =>
+        getDocs(
+          chunk.length === 1
+            ? query(collection(db, collectionName), where('employeeId', '==', chunk[0]))
+            : query(collection(db, collectionName), where('employeeId', 'in', chunk))
+        )
+      )
+    );
+
+    const byId = new Map<string, T & Record<string, any>>();
+    for (const snap of empSnaps) {
+      snap.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+        if (byId.has(docSnap.id)) return;
+        const data = { ...docSnap.data(), docId: docSnap.id } as unknown as T & Record<string, any>;
+        if (isRecordVisibleByCurrentEmployeeFarm(data as any, empFarmMap, userProfile, selectedFarmId)) {
+          byId.set(docSnap.id, data);
+        }
+      });
+    }
+
+    return Array.from(byId.values());
+  }
 
   const farmScopedRecords = await queryByActiveFarmScope<T>(
     collectionName,
@@ -211,7 +281,6 @@ export async function queryByFarmScopeWithTransfers<T = DocumentData>(
     selectedFarmId
   );
 
-  const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
   if (effectiveScope === 'ALL' || !Array.isArray(scopedEmployees) || scopedEmployees.length === 0) {
     return farmScopedRecords;
   }

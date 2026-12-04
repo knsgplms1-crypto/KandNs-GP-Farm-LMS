@@ -4,10 +4,14 @@ import { useAuth } from '../../context/AuthContext';
 import {
   getAccessibleFarms,
   getEffectiveFarmScopeIds,
-  isInActiveFarmScope,
   filterByActiveFarmScope,
   hasSubModulePermission,
 } from '../../utils/permissionUtils';
+import {
+  buildEmployeeCurrentFarmMap,
+  getEmployeeCurrentFarmId,
+  isRecordVisibleByCurrentEmployeeFarm,
+} from '../../utils/farmQueryHelpers';
 import { formatDate, calculateLeaveEndDate } from '../../utils/dateUtils';
 import { getAuthoritativeLeaveStatus } from '../../utils/leaveCalculations';
 import {
@@ -91,13 +95,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
     return map;
   }, [allClosures]);
 
-  const empFarmMap = useMemo(() => {
-    const map = new Map<string, string>();
-    employees.forEach((e) => {
-      if (e.employeeId) map.set(e.employeeId.trim().toLowerCase(), e.farm || '');
-    });
-    return map;
-  }, [employees]);
+  const empFarmMap = useMemo(() => buildEmployeeCurrentFarmMap(employees), [employees]);
 
   // Active / Open leaves list
   const activeLeavesList = useMemo(() => {
@@ -116,18 +114,17 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
         return false;
       }
 
-      // Farm filter (includes historical leaves of transferred employees now in active farm)
-      const ownerFarm = empFarmMap.get((r.employeeId || '').trim().toLowerCase()) || '';
-      const inScope = userProfile
-        ? isInActiveFarmScope(userProfile, selectedFarmId, r.farmId) ||
-          Boolean(ownerFarm && isInActiveFarmScope(userProfile, selectedFarmId, ownerFarm))
-        : !(!isPM && userFarmId && r.farmId !== userFarmId && ownerFarm !== userFarmId);
+      // Farm scope & Farm filter (strictly authoritative Employee current Farm ID; never historical r.farmId)
+      const ownerFarm = getEmployeeCurrentFarmId(r.employeeId, empFarmMap);
+      const inScope = isRecordVisibleByCurrentEmployeeFarm(
+        r,
+        empFarmMap,
+        userProfile,
+        selectedFarmId,
+        { isPM, userFarmId }
+      );
       if (!inScope) return false;
-      if (
-        farmFilter !== 'ALL' &&
-        (r.farmId || '').toLowerCase() !== farmFilter.toLowerCase() &&
-        ownerFarm.toLowerCase() !== farmFilter.toLowerCase()
-      ) {
+      if (farmFilter !== 'ALL' && ownerFarm.toLowerCase() !== farmFilter.toLowerCase()) {
         return false;
       }
 
@@ -147,7 +144,7 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
         const matchEmpId = r.employeeId?.toLowerCase().includes(q);
         const matchEmpName = r.employeeName?.toLowerCase().includes(q);
         const matchDesig = r.designation?.toLowerCase().includes(q);
-        const matchFarm = r.farmId?.toLowerCase().includes(q);
+        const matchFarm = r.farmId?.toLowerCase().includes(q) || ownerFarm.toLowerCase().includes(q);
         if (!matchId && !matchEmpId && !matchEmpName && !matchDesig && !matchFarm) {
           return false;
         }
@@ -529,7 +526,15 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
                             </button>
 
                             {/* Button 2: Return Closure (Green, Text Only, Stacked Below Preview) */}
-                            {!isGuest && canCloseLeaves && (!userProfile || isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) && (
+                            {!isGuest &&
+                              canCloseLeaves &&
+                              isRecordVisibleByCurrentEmployeeFarm(
+                                rec,
+                                empFarmMap,
+                                userProfile,
+                                selectedFarmId,
+                                { isPM, userFarmId }
+                              ) && (
                               <button
                                 type="button"
                                 onClick={() => onReturn(rec)}

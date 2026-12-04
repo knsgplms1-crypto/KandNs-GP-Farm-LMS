@@ -227,15 +227,15 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
         return;
       }
 
-      // 4. Leave Records, Extensions & Closures (farm-scoped + historical records of transferred employees currently on active farm)
+      // 4. Leave Records, Extensions & Closures (strictly scoped by Employees' CURRENT Farm ID; PM keeps ALL access)
       const [rawRecs, rawExts, rawCls] = await Promise.all([
-        queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList).catch(tagErr('LeaveRecords')),
-        queryByFarmScopeWithTransfers<LeaveExtension>('LeaveExtensions', 'farmId', userProfile, selectedFarmId, empList).catch(tagErr('LeaveExtensions')),
-        queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures', 'farmId', userProfile, selectedFarmId, empList).catch(tagErr('LeaveClosures')),
+        queryByFarmScopeWithTransfers<LeaveRecord>('LeaveRecords', 'farmId', userProfile, selectedFarmId, empList, { currentEmployeeFarmOnly: true }).catch(tagErr('LeaveRecords')),
+        queryByFarmScopeWithTransfers<LeaveExtension>('LeaveExtensions', 'farmId', userProfile, selectedFarmId, empList, { currentEmployeeFarmOnly: true }).catch(tagErr('LeaveExtensions')),
+        queryByFarmScopeWithTransfers<LeaveClosure>('LeaveClosures', 'farmId', userProfile, selectedFarmId, empList, { currentEmployeeFarmOnly: true }).catch(tagErr('LeaveClosures')),
       ]);
 
       const recList = rawRecs.filter((r) => {
-        if (isInActiveFarmScope(userProfile, selectedFarmId, r.farmId)) return true;
+        if (isAllFarms) return true;
         if (r.employeeId && accessibleEmpIds.has(r.employeeId.trim().toLowerCase())) return true;
         return false;
       });
@@ -243,21 +243,19 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
       setLeaveRecords(recList);
       const accessibleLeaveIds = new Set(recList.map((r) => r.leaveId));
 
-      // 5. Extensions & Closures (scoped strictly to active farm selection / records / active-farm employees)
+      // 5. Extensions & Closures (scoped strictly to active-farm employees / PM ALL scope)
       const extList = rawExts.filter((ext) => {
+        if (isAllFarms) return true;
         if (ext.employeeId && accessibleEmpIds.has(ext.employeeId.trim().toLowerCase())) return true;
         if (ext.leaveId && accessibleLeaveIds.has(ext.leaveId)) return true;
-        if (ext.farmId) return isInActiveFarmScope(userProfile, selectedFarmId, ext.farmId);
-        if (isAllFarms) return true;
         return false;
       });
       setAllExtensions(extList);
 
       const clsList = rawCls.filter((cls) => {
+        if (isAllFarms) return true;
         if (cls.employeeId && accessibleEmpIds.has(cls.employeeId.trim().toLowerCase())) return true;
         if (cls.leaveId && accessibleLeaveIds.has(cls.leaveId)) return true;
-        if (cls.farmId) return isInActiveFarmScope(userProfile, selectedFarmId, cls.farmId);
-        if (isAllFarms) return true;
         return false;
       });
       setAllClosures(clsList);
@@ -293,7 +291,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
   };
 
   const isLeaveRecordAccessible = (rec: LeaveRecord) => {
-    if (isInActiveFarmScope(userProfile, selectedFarmId, rec.farmId)) return true;
+    if (isAllFarms) return true;
     const ownerEmp = employees.find(
       (e) => (e.employeeId || '').trim().toLowerCase() === (rec.employeeId || '').trim().toLowerCase()
     );

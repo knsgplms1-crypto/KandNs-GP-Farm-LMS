@@ -1,4 +1,5 @@
-import { Employee, Farm, FarmTransferRecord, LeaveClosure, LeaveRecord } from '../types';
+import { Employee, Farm, FarmTransferRecord, LeaveClosure, LeaveRecord, UserProfile } from '../types';
+import { getEffectiveFarmScopeIds, isInActiveFarmScope } from './permissionUtils';
 
 export const FIRESTORE_IN_BATCH_LIMIT = 30;
 
@@ -104,6 +105,73 @@ export function buildFarmQueryTokens(farmIds: string[]): string[] {
     }
   }
   return tokens;
+}
+
+/**
+ * Builds a lookup map from normalized `employeeId` to the Employee's CURRENT authoritative Farm ID.
+ */
+export function buildEmployeeCurrentFarmMap(
+  employees: Array<Pick<Employee, 'employeeId' | 'farm'> & { farmId?: string }>
+): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!Array.isArray(employees)) return map;
+  for (const emp of employees) {
+    const empId = (emp?.employeeId || '').trim().toLowerCase();
+    if (!empId) continue;
+    const currentFarm = (emp.farm || emp.farmId || '').trim();
+    map.set(empId, currentFarm);
+  }
+  return map;
+}
+
+/**
+ * Resolves the Employee's CURRENT authoritative Farm ID from `empFarmMap`.
+ * Never falls back to historical transaction/leave `farmId`.
+ */
+export function getEmployeeCurrentFarmId(
+  employeeId: string | null | undefined,
+  empFarmMap: Map<string, string>
+): string {
+  const key = (employeeId || '').trim().toLowerCase();
+  if (!key) return '';
+  return (empFarmMap.get(key) || '').trim();
+}
+
+/**
+ * Authoritative Farm Scope visibility check using ONLY the Employee's CURRENT Farm ID.
+ * - Production Manager (`effectiveScope === 'ALL'`) retains full access.
+ * - General Users see records ONLY when the owning Employee's current Farm ID is inside
+ *   their active authorized Farm Scope (single-farm, multi-farm, or selected farm filter).
+ * - Historical `record.farmId` is intentionally ignored for visibility decisions.
+ */
+export function isRecordVisibleByCurrentEmployeeFarm(
+  record: Pick<LeaveRecord, 'employeeId'>,
+  empFarmMap: Map<string, string>,
+  userProfile: UserProfile | null | undefined,
+  selectedFarmId?: string | null,
+  legacyContext?: { isPM?: boolean; userFarmId?: string }
+): boolean {
+  if (userProfile) {
+    const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
+    if (effectiveScope === 'ALL') {
+      return true;
+    }
+    if (effectiveScope.length === 0) {
+      return false;
+    }
+    const ownerFarm = getEmployeeCurrentFarmId(record?.employeeId, empFarmMap);
+    return Boolean(ownerFarm) && isInActiveFarmScope(userProfile, selectedFarmId, ownerFarm);
+  }
+
+  if (legacyContext?.isPM) {
+    return true;
+  }
+  const cleanLegacyFarm = (legacyContext?.userFarmId || '').trim().toLowerCase();
+  if (!cleanLegacyFarm) {
+    return false;
+  }
+  const ownerFarm = getEmployeeCurrentFarmId(record?.employeeId, empFarmMap).toLowerCase();
+  return Boolean(ownerFarm) && ownerFarm === cleanLegacyFarm;
 }
 
 /**
