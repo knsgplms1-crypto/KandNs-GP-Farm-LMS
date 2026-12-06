@@ -15,47 +15,48 @@ interface LeaveCardPageProps {
   onBack: () => void;
 }
 
+const TXN_ROW_SEPARATOR_CELL_CLASS =
+  'border-b-[4px]! border-b-[#000000]! border-solid!';
+
+const SECONDARY_COL_TYPOGRAPHY =
+  'font-sans not-italic text-xs font-semibold text-slate-800 text-left tabular-nums';
+
+const SECONDARY_COL_EMPTY_TYPOGRAPHY =
+  'font-sans not-italic text-xs font-semibold text-slate-300 text-left select-none';
+
 const QuotaTransactionCellView: React.FC<{ cell: LeaveCardQuotaCell }> = ({ cell }) => {
-  const showOpening = cell.isAssigned && cell.opening !== null;
+  const openingValue = cell.opening !== null ? cell.opening : cell.closing;
   const showAssigned = cell.isAssigned && cell.assigned !== null;
 
   return (
     <div className="inline-flex flex-col items-stretch justify-center py-0.5 min-w-[92px] w-full max-w-[116px] mx-auto">
-      {/* 1. Opening Balance — Blue (Empty in Case B, never 0/dash/placeholder) */}
+      {/* 1. Opening Balance — Blue (Always visible) */}
       <div
         className="min-h-[18px] flex items-center justify-between gap-2 px-0.5"
-        title={showOpening ? 'Historical opening balance immediately before this transaction' : undefined}
+        title="Historical opening balance immediately before this transaction"
       >
-        {showOpening && (
-          <>
-            <span className="text-[10px] font-semibold text-blue-600 leading-none">
-              Opening
-            </span>
-            <span className="text-blue-700 font-bold text-xs leading-none tabular-nums font-mono">
-              {cell.opening}
-            </span>
-          </>
-        )}
+        <span className="text-[10px] font-semibold text-blue-600 leading-none">
+          Opening
+        </span>
+        <span className="text-blue-700 font-bold text-xs leading-none tabular-nums font-mono">
+          {openingValue !== null ? openingValue : '—'}
+        </span>
       </div>
 
       {/* 2. First Horizontal Separator Line (Always Visible) */}
       <span className="w-full border-t border-slate-300 my-1 block" aria-hidden="true" />
 
-      {/* 3. Assigned — Green, slightly larger font (Empty in Case B, never 0/dash/placeholder) */}
+      {/* 3. Assigned — Green, slightly larger font (Dash when not assigned in this transaction) */}
       <div
         className="min-h-[22px] flex items-center justify-between gap-2 px-0.5"
-        title={showAssigned ? 'Leave days assigned in this transaction' : undefined}
+        title={showAssigned ? 'Leave days assigned in this transaction' : 'Not assigned in this transaction'}
       >
-        {showAssigned && (
-          <>
-            <span className="text-[10px] font-semibold text-emerald-700 leading-none">
-              Assigned
-            </span>
-            <span className="text-emerald-700 font-extrabold text-[15px] leading-none tabular-nums font-mono">
-              {cell.assigned}
-            </span>
-          </>
-        )}
+        <span className="text-[10px] font-semibold text-emerald-700 leading-none">
+          Assigned
+        </span>
+        <span className="text-emerald-700 font-extrabold text-[15px] leading-none tabular-nums font-mono">
+          {showAssigned ? cell.assigned : '—'}
+        </span>
       </div>
 
       {/* 4. Second Horizontal Separator Line (Always Visible) */}
@@ -314,7 +315,7 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
                           <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[106px]">
                             SL
                           </th>
-                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[64px]">
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200 min-w-[64px]">
                             LWP
                           </th>
                           <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200 min-w-[105px]">
@@ -328,81 +329,84 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200 text-slate-800">
+                      <tbody className="text-slate-800">
                         {section.transactions.map((txn) => (
-                          <tr key={txn.leaveId} className="hover:bg-slate-50/80 transition align-middle">
+                          <tr
+                            key={txn.leaveId}
+                            className="hover:bg-slate-50/80 transition align-middle border-b-[4px]! border-b-[#000000]! border-solid!"
+                          >
                             {/* 1. Start Date */}
-                            <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-slate-100">
+                            <td className={`px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.startDateDisplay}
                             </td>
 
                             {/* 2. End Date */}
-                            <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-slate-100">
+                            <td className={`px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.endDateDisplay}
                             </td>
 
                             {/* 3. AL */}
-                            <td className="px-3 py-2 text-center border-r border-slate-100">
+                            <td className={`px-3 py-2 text-center border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               <QuotaTransactionCellView cell={txn.al} />
                             </td>
 
                             {/* 4. CL */}
-                            <td className="px-3 py-2 text-center border-r border-slate-100">
+                            <td className={`px-3 py-2 text-center border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               <QuotaTransactionCellView cell={txn.cl} />
                             </td>
 
                             {/* 5. SL */}
-                            <td className="px-3 py-2 text-center border-r border-slate-100">
+                            <td className={`px-3 py-2 text-center border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               <QuotaTransactionCellView cell={txn.sl} />
                             </td>
 
                             {/* 6. LWP */}
-                            <td className="px-3 py-2.5 text-center font-mono border-r border-slate-100">
+                            <td className={`px-3 py-2.5 text-left border-r border-slate-100 align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.lwp !== null ? (
-                                <span className="font-bold text-slate-900 tabular-nums">
+                                <span className={SECONDARY_COL_TYPOGRAPHY}>
                                   {txn.lwp}
                                 </span>
                               ) : (
-                                <span className="text-slate-300 select-none">—</span>
+                                <span className={SECONDARY_COL_EMPTY_TYPOGRAPHY}>—</span>
                               )}
                             </td>
 
                             {/* 7. MO */}
-                            <td className="px-3 py-2.5 border-r border-slate-100 align-top">
+                            <td className={`px-3 py-2.5 text-left border-r border-slate-100 align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.mo.length > 0 ? (
-                                <div className="space-y-0.5 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                                <div className={`space-y-0.5 whitespace-nowrap ${SECONDARY_COL_TYPOGRAPHY}`}>
                                   {txn.mo.map((line, idx) => (
                                     <div key={`${txn.leaveId}-mo-${idx}`}>{line}</div>
                                   ))}
                                 </div>
                               ) : (
-                                <span className="text-slate-300 select-none">—</span>
+                                <span className={SECONDARY_COL_EMPTY_TYPOGRAPHY}>—</span>
                               )}
                             </td>
 
                             {/* 8. GL */}
-                            <td className="px-3 py-2.5 border-r border-slate-100 align-top">
+                            <td className={`px-3 py-2.5 text-left border-r border-slate-100 align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.gl.length > 0 ? (
-                                <div className="space-y-0.5 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                                <div className={`space-y-0.5 whitespace-nowrap ${SECONDARY_COL_TYPOGRAPHY}`}>
                                   {txn.gl.map((line, idx) => (
                                     <div key={`${txn.leaveId}-gl-${idx}`}>{line}</div>
                                   ))}
                                 </div>
                               ) : (
-                                <span className="text-slate-300 select-none">—</span>
+                                <span className={SECONDARY_COL_EMPTY_TYPOGRAPHY}>—</span>
                               )}
                             </td>
 
                             {/* 9. Islamic Holidays */}
-                            <td className="px-3 py-2.5 align-top">
+                            <td className={`px-3 py-2.5 text-left align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.islamicHolidays.length > 0 ? (
-                                <div className="space-y-0.5 font-semibold text-slate-800">
+                                <div className={`space-y-0.5 ${SECONDARY_COL_TYPOGRAPHY}`}>
                                   {txn.islamicHolidays.map((line, idx) => (
                                     <div key={`${txn.leaveId}-isl-${idx}`}>{line}</div>
                                   ))}
                                 </div>
                               ) : (
-                                <span className="text-slate-300 select-none">—</span>
+                                <span className={SECONDARY_COL_EMPTY_TYPOGRAPHY}>—</span>
                               )}
                             </td>
                           </tr>
