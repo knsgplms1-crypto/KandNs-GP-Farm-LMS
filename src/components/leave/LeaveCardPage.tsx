@@ -295,36 +295,36 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
                 </div>
 
                 {/* Nine-Column Transaction Table */}
-                <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <div className="border border-[#000000] rounded-lg overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px] tracking-wider">
-                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200">
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-r-[#666666] border-t-0!">
                             Start Date
                           </th>
-                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200">
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-r-[#666666] border-t-0!">
                             End Date
                           </th>
-                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[106px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-r-[#666666] border-t-0! min-w-[106px]">
                             AL
                           </th>
-                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[106px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-r-[#666666] border-t-0! min-w-[106px]">
                             CL
                           </th>
-                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-slate-200 min-w-[106px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-r-[#666666] border-t-0! min-w-[106px]">
                             SL
                           </th>
-                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200 min-w-[64px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-r-[#666666] border-t-0! min-w-[64px]">
                             LWP
                           </th>
-                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200 min-w-[105px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-r-[#666666] border-t-0! min-w-[105px]">
                             MO
                           </th>
-                          <th className="px-3 py-2.5 text-left whitespace-nowrap border-r border-slate-200 min-w-[120px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-r border-r-[#666666] border-t-0! min-w-[120px]">
                             GL
                           </th>
-                          <th className="px-3 py-2.5 text-left whitespace-nowrap min-w-[200px]">
+                          <th className="px-3 py-2.5 text-center whitespace-nowrap border-t-0! min-w-[200px]">
                             Islamic Holidays
                           </th>
                         </tr>
@@ -336,32 +336,32 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
                             className="hover:bg-slate-50/80 transition align-middle border-b-[4px]! border-b-[#000000]! border-solid!"
                           >
                             {/* 1. Start Date */}
-                            <td className={`px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
+                            <td className={`px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-r-[#666666] ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.startDateDisplay}
                             </td>
 
                             {/* 2. End Date */}
-                            <td className={`px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
+                            <td className={`px-3 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap border-r border-r-[#666666] ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.endDateDisplay}
                             </td>
 
                             {/* 3. AL */}
-                            <td className={`px-3 py-2 text-center border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
+                            <td className={`px-3 py-2 text-center border-r border-r-[#666666] ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               <QuotaTransactionCellView cell={txn.al} />
                             </td>
 
                             {/* 4. CL */}
-                            <td className={`px-3 py-2 text-center border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
+                            <td className={`px-3 py-2 text-center border-r border-r-[#666666] ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               <QuotaTransactionCellView cell={txn.cl} />
                             </td>
 
                             {/* 5. SL */}
-                            <td className={`px-3 py-2 text-center border-r border-slate-100 ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
+                            <td className={`px-3 py-2 text-center border-r border-r-[#666666] ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               <QuotaTransactionCellView cell={txn.sl} />
                             </td>
 
                             {/* 6. LWP */}
-                            <td className={`px-3 py-2.5 text-left border-r border-slate-100 align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
+                            <td className={`px-3 py-2.5 text-left border-r border-r-[#666666] align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.lwp !== null ? (
                                 <span className={SECONDARY_COL_TYPOGRAPHY}>
                                   {txn.lwp}
@@ -372,7 +372,7 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
                             </td>
 
                             {/* 7. MO */}
-                            <td className={`px-3 py-2.5 text-left border-r border-slate-100 align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
+                            <td className={`px-3 py-2.5 text-left border-r border-r-[#666666] align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.mo.length > 0 ? (
                                 <div className={`space-y-0.5 whitespace-nowrap ${SECONDARY_COL_TYPOGRAPHY}`}>
                                   {txn.mo.map((line, idx) => (
@@ -385,7 +385,7 @@ export const LeaveCardPage: React.FC<LeaveCardPageProps> = ({ employee, onBack }
                             </td>
 
                             {/* 8. GL */}
-                            <td className={`px-3 py-2.5 text-left border-r border-slate-100 align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
+                            <td className={`px-3 py-2.5 text-left border-r border-r-[#666666] align-top! ${TXN_ROW_SEPARATOR_CELL_CLASS}`}>
                               {txn.gl.length > 0 ? (
                                 <div className={`space-y-0.5 whitespace-nowrap ${SECONDARY_COL_TYPOGRAPHY}`}>
                                   {txn.gl.map((line, idx) => (
