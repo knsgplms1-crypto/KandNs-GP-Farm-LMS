@@ -25,9 +25,11 @@ import {
 } from '../../types';
 import {
   calculateAuthoritativeLeaveUsage,
-  getFinancialYearDateRange,
-  getFinancialYearFromDate,
 } from '../../utils/leaveCalculations';
+import {
+  validateEmployeeJoiningDateForFY,
+  type JoiningDateFYValidationDetails,
+} from './quotaUtils';
 import { parseDateToISO } from '../../utils/dateUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { commitChunkedOperations } from '../../utils/firestoreUtils';
@@ -165,6 +167,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   const [validationWarning, setValidationWarning] = useState<{
     title: string;
     message: string;
+    joiningDetails?: JoiningDateFYValidationDetails;
   } | null>(null);
 
   // Sync FY from props
@@ -351,33 +354,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
   }, [selectedEmpId, wizardFYId, quotaSetups, quotas]);
 
-  // Helper for Validation 2: Date of Joining vs Selected Financial Year
-  const checkValidationJoiningDate = (joiningDateStr: string, selectedFYId: string): boolean => {
-    if (!joiningDateStr) return false;
-    const joiningIso = parseDateToISO(joiningDateStr);
-    if (!joiningIso) return false;
-
-    const selectedFYRange = getFinancialYearDateRange(selectedFYId);
-    const joiningFYId = getFinancialYearFromDate(joiningIso);
-    const joiningFYRange = getFinancialYearDateRange(joiningFYId);
-
-    // 1. Block if selected FY is strictly earlier than employee's joining FY
-    if (selectedFYRange.startDate < joiningFYRange.startDate) {
-      return false;
-    }
-
-    // 2. Block if joining date is before 1 July of selected FY starting year (e.g. 30-Jun-2025 < 2025-07-01 for FY-2025-26)
-    if (joiningIso < selectedFYRange.startDate && selectedFYRange.startDate.startsWith(joiningIso.slice(0, 4))) {
-      return false;
-    }
-
-    // 3. Block if joining date is before selected FY start date for selectedFY == joiningFY
-    if (joiningIso < selectedFYRange.startDate && selectedFYId === joiningFYId) {
-      return false;
-    }
-
-    return true;
-  };
 
   // Action: Row-level Quota Setup Entry Point — performs 2 mandatory validations before opening wizard
   const handleStartQuotaSetup = (empId: string) => {
@@ -441,11 +417,18 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       return; // Stop immediately.
     }
 
-    const isValidJoiningDate = checkValidationJoiningDate(emp.joiningDate, wizardFYId);
-    if (!isValidJoiningDate) {
+    const joiningValidation = validateEmployeeJoiningDateForFY(
+      emp.joiningDate,
+      wizardFYId,
+      financialYears
+    );
+    if (!joiningValidation.allowed) {
       setValidationWarning({
-        title: 'Quota Setup Not Allowed',
-        message: "Quota setup cannot be performed because the selected financial year starts before the employee's Date of Joining. Quota setup is only allowed from the employee's joining financial year onwards.",
+        title: joiningValidation.warningTitle || 'Quota Setup Not Allowed',
+        message:
+          joiningValidation.warningMessage ||
+          "Quota setup cannot be performed because the employee's Date of Joining is missing or invalid.",
+        joiningDetails: joiningValidation.joiningDetails,
       });
       return; // Stop immediately.
     }
@@ -1671,18 +1654,63 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       {/* Warning Card Dialog Box for Mandatory Quota Setup Validations */}
       {validationWarning && (
         <div className="fixed inset-0 z-[60] bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-amber-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div
+            className={`bg-white border border-amber-200 rounded-2xl w-full p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-150 ${
+              validationWarning.joiningDetails ? 'max-w-lg' : 'max-w-md'
+            }`}
+          >
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-200">
                 <AlertTriangle className="w-5 h-5" />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-2.5 min-w-0 flex-1">
                 <h3 className="text-base font-bold text-slate-900 leading-tight">
                   {validationWarning.title}
                 </h3>
-                <p className="text-xs text-slate-600 leading-relaxed pt-1">
-                  {validationWarning.message}
-                </p>
+                {validationWarning.joiningDetails ? (
+                  <div className="space-y-3 pt-0.5 text-xs text-slate-600">
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                        Employee Details
+                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Date of Joining:</span>
+                        <span className="font-semibold text-slate-900">
+                          {validationWarning.joiningDetails.joiningDateDisplay}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Selected Financial Year:</span>
+                        <span className="font-semibold text-rose-700">
+                          {validationWarning.joiningDetails.selectedFYLabel}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Eligible From:</span>
+                        <span className="font-semibold text-emerald-700">
+                          {validationWarning.joiningDetails.eligibleFromFYLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                        Reason
+                      </p>
+                      <p className="leading-relaxed text-slate-600">
+                        {validationWarning.joiningDetails.reason}
+                      </p>
+                    </div>
+
+                    <p className="leading-relaxed font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                      {validationWarning.joiningDetails.instruction}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-600 leading-relaxed pt-1">
+                    {validationWarning.message}
+                  </p>
+                )}
               </div>
             </div>
             <div className="pt-2 flex justify-end">

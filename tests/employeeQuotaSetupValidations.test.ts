@@ -1,41 +1,62 @@
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFinancialYearDateRange, getFinancialYearFromDate } from '../src/utils/leaveCalculations';
-import { parseDateToISO } from '../src/utils/dateUtils';
+import {
+  validateEmployeeJoiningDateForFY,
+  type JoiningDateFYValidationDetails,
+} from '../src/components/quota/quotaUtils';
+import type { FinancialYear } from '../src/types';
 
-console.log('=== RUNNING UPDATED TWO-VALIDATION EMPLOYEE QUOTA SETUP TEST SUITE ===\n');
+console.log('=== RUNNING EMPLOYEE QUOTA SETUP VALIDATION & JOINING DATE FY TEST SUITE ===\n');
 
-// -----------------------------------------------------------------------------
-// 1. RE-IMPLEMENTATION OF TWO-VALIDATION LOGIC FOR DIRECT UNIT TESTING
-// -----------------------------------------------------------------------------
-
-function checkValidationJoiningDate(joiningDateStr: string, selectedFYId: string): boolean {
-  if (!joiningDateStr) return false;
-  const joiningIso = parseDateToISO(joiningDateStr);
-  if (!joiningIso) return false;
-
-  const selectedFYRange = getFinancialYearDateRange(selectedFYId);
-  const joiningFYId = getFinancialYearFromDate(joiningIso);
-  const joiningFYRange = getFinancialYearDateRange(joiningFYId);
-
-  // 1. Block if selected FY starts before employee's joining FY
-  if (selectedFYRange.startDate < joiningFYRange.startDate) {
-    return false;
-  }
-
-  // 2. Block if joining date is before 1 July of selected FY starting year
-  if (joiningIso < selectedFYRange.startDate && selectedFYRange.startDate.startsWith(joiningIso.slice(0, 4))) {
-    return false;
-  }
-
-  // 3. Block if joining date is before selected FY start date for selectedFY == joiningFY
-  if (joiningIso < selectedFYRange.startDate && selectedFYId === joiningFYId) {
-    return false;
-  }
-
-  return true;
-}
+const sampleFinancialYears: FinancialYear[] = [
+  {
+    id: 'FY-2024-25',
+    yearName: 'FY 2024-25',
+    startDate: '2024-07-01',
+    endDate: '2025-06-30',
+    status: 'Closed',
+    createdBy: 'System Default',
+    createdDate: '2024-07-01T00:00:00.000Z',
+  },
+  {
+    id: 'FY-2025-26',
+    yearName: 'FY 2025-26',
+    startDate: '2025-07-01',
+    endDate: '2026-06-30',
+    status: 'Closed',
+    createdBy: 'System Default',
+    createdDate: '2025-07-01T00:00:00.000Z',
+  },
+  {
+    id: 'FY-2026-27',
+    yearName: 'FY 2026-27',
+    startDate: '2026-07-01',
+    endDate: '2027-06-30',
+    status: 'Current',
+    isDefault: true,
+    createdBy: 'System Default',
+    createdDate: '2026-07-01T00:00:00.000Z',
+  },
+  {
+    id: 'FY-2027-28',
+    yearName: 'FY 2027-28',
+    startDate: '2027-07-01',
+    endDate: '2028-06-30',
+    status: 'Upcoming',
+    createdBy: 'System Default',
+    createdDate: '2027-07-01T00:00:00.000Z',
+  },
+  {
+    id: 'FY-2028-29',
+    yearName: 'FY 2028-29',
+    startDate: '2028-07-01',
+    endDate: '2029-06-30',
+    status: 'Upcoming',
+    createdBy: 'System Default',
+    createdDate: '2028-07-01T00:00:00.000Z',
+  },
+];
 
 interface TestEmployee {
   employeeId: string;
@@ -48,11 +69,13 @@ interface QuotaValidationResult {
   blockedByValidation?: 1 | 2;
   warningTitle?: string;
   warningMessage?: string;
+  joiningDetails?: JoiningDateFYValidationDetails;
 }
 
 function validateEmployeeQuotaSetup(
   emp: TestEmployee,
-  selectedFYId: string
+  selectedFYId: string,
+  fys: FinancialYear[] = sampleFinancialYears
 ): QuotaValidationResult {
   // Validation 1: Payroll Status (Block Daily Wager; Allow Casual & Permanent)
   const payrollStatus = (emp.payrollStatus || '').trim().toLowerCase();
@@ -61,7 +84,8 @@ function validateEmployeeQuotaSetup(
       allowed: false,
       blockedByValidation: 1,
       warningTitle: 'Quota Setup Not Allowed',
-      warningMessage: "Quota setup cannot be performed for this employee because the employee's Payroll Status is Daily Wager.",
+      warningMessage:
+        "Quota setup cannot be performed for this employee because the employee's Payroll Status is Daily Wager.",
     };
   }
 
@@ -71,17 +95,19 @@ function validateEmployeeQuotaSetup(
       allowed: false,
       blockedByValidation: 2,
       warningTitle: 'Quota Setup Not Allowed',
-      warningMessage: "Quota setup cannot be performed because the employee's Date of Joining is missing or invalid.",
+      warningMessage:
+        "Quota setup cannot be performed because the employee's Date of Joining is missing or invalid.",
     };
   }
 
-  const isValidJoiningDate = checkValidationJoiningDate(emp.joiningDate, selectedFYId);
-  if (!isValidJoiningDate) {
+  const joiningResult = validateEmployeeJoiningDateForFY(emp.joiningDate, selectedFYId, fys);
+  if (!joiningResult.allowed) {
     return {
       allowed: false,
       blockedByValidation: 2,
-      warningTitle: 'Quota Setup Not Allowed',
-      warningMessage: "Quota setup cannot be performed because the selected financial year starts before the employee's Date of Joining. Quota setup is only allowed from the employee's joining financial year onwards.",
+      warningTitle: joiningResult.warningTitle,
+      warningMessage: joiningResult.warningMessage,
+      joiningDetails: joiningResult.joiningDetails,
     };
   }
 
@@ -89,118 +115,157 @@ function validateEmployeeQuotaSetup(
 }
 
 // -----------------------------------------------------------------------------
-// 2. TEST SCENARIOS SPECIFIED IN SECTION 6
+// SECTION A: PRESERVED EXISTING VALIDATIONS (DAILY WAGER, CASUAL, PERMANENT, MISSING DOJ)
 // -----------------------------------------------------------------------------
+console.log('--- TEST SECTION A: PRESERVED VALIDATIONS ---');
 
-console.log('--- TEST SECTION A: SECTION 6 TEST SCENARIOS ---');
-
-// Test 1: Daily Wager | Prev AL: 0 | Joining: 01-Jul-2025 -> Block — Validation 1
-const res1 = validateEmployeeQuotaSetup(
+const resDailyWager = validateEmployeeQuotaSetup(
   { employeeId: 'E1', payrollStatus: 'Daily Wager', joiningDate: '2025-07-01' },
   'FY-2025-26'
 );
-assert.strictEqual(res1.allowed, false, 'Daily Wager must be blocked');
-assert.strictEqual(res1.blockedByValidation, 1, 'Daily Wager must be blocked by Validation 1');
-assert.strictEqual(res1.warningTitle, 'Quota Setup Not Allowed');
+assert.strictEqual(resDailyWager.allowed, false);
+assert.strictEqual(resDailyWager.blockedByValidation, 1);
+assert.strictEqual(resDailyWager.warningTitle, 'Quota Setup Not Allowed');
 assert.strictEqual(
-  res1.warningMessage,
+  resDailyWager.warningMessage,
   "Quota setup cannot be performed for this employee because the employee's Payroll Status is Daily Wager."
 );
-console.log('✓ Test 1 Passed: Daily Wager status blocked at Validation 1.');
+assert.strictEqual(resDailyWager.joiningDetails, undefined);
+console.log('✓ Daily Wager status blocked at Validation 1 with unchanged message.');
 
-// Test 2: Casual | Prev AL: 5 | Joining: 01-Jul-2025 -> Allow
-const res2 = validateEmployeeQuotaSetup(
-  { employeeId: 'E2', payrollStatus: 'Casual', joiningDate: '2025-07-01' },
-  'FY-2025-26'
+const resMissingDOJ = validateEmployeeQuotaSetup(
+  { employeeId: 'E2', payrollStatus: 'Permanent', joiningDate: '' },
+  'FY-2026-27'
 );
-assert.strictEqual(res2.allowed, true, 'Casual employee with prev AL 5 must be ALLOWED under new 2-validation rules');
-console.log('✓ Test 2 Passed: Casual employee with previous AL balance = 5 ALLOWED.');
-
-// Test 3: Permanent | Prev AL: 10 | Joining: 01-Jul-2025 -> Allow
-const res3 = validateEmployeeQuotaSetup(
-  { employeeId: 'E3', payrollStatus: 'Permanent', joiningDate: '2025-07-01' },
-  'FY-2025-26'
-);
-assert.strictEqual(res3.allowed, true, 'Permanent employee with prev AL 10 must be ALLOWED under new 2-validation rules');
-console.log('✓ Test 3 Passed: Permanent employee with previous AL balance = 10 ALLOWED.');
-
-// Test 4: Casual | Prev AL: -2 | Joining: 30-Jun-2025 -> Block — Date of Joining
-const res4 = validateEmployeeQuotaSetup(
-  { employeeId: 'E4', payrollStatus: 'Casual', joiningDate: '2025-06-30' },
-  'FY-2025-26'
-);
-assert.strictEqual(res4.allowed, false, 'Joining date 30-Jun-2025 must be blocked for FY-2025-26 at Validation 2 (Joining Date)');
-assert.strictEqual(res4.blockedByValidation, 2, 'Must be blocked by Date of Joining validation');
+assert.strictEqual(resMissingDOJ.allowed, false);
+assert.strictEqual(resMissingDOJ.blockedByValidation, 2);
 assert.strictEqual(
-  res4.warningMessage,
-  "Quota setup cannot be performed because the selected financial year starts before the employee's Date of Joining. Quota setup is only allowed from the employee's joining financial year onwards."
+  resMissingDOJ.warningMessage,
+  "Quota setup cannot be performed because the employee's Date of Joining is missing or invalid."
 );
-console.log('✓ Test 4 Passed: Casual employee with joining date 30-Jun-2025 blocked at Date of Joining validation.');
+console.log('✓ Missing Date of Joining blocked with unchanged message.');
 
-// Test 5: Permanent | Prev AL: 0 | Joining: 15-Nov-2025 -> Allow
-const res5 = validateEmployeeQuotaSetup(
-  { employeeId: 'E5', payrollStatus: 'Permanent', joiningDate: '2025-11-15' },
+const resCasual = validateEmployeeQuotaSetup(
+  { employeeId: 'E3', payrollStatus: 'Casual', joiningDate: '2025-07-01' },
   'FY-2025-26'
 );
-assert.strictEqual(res5.allowed, true, 'Permanent employee joining mid-year 15-Nov-2025 must be allowed');
-console.log('✓ Test 5 Passed: Permanent employee joining mid-year allowed.');
+assert.strictEqual(resCasual.allowed, true);
+console.log('✓ Casual employee allowed.');
 
-// Test 6: Casual | Prev AL: 100 | Joining: 02-Jul-2025 -> Allow
-const res6 = validateEmployeeQuotaSetup(
-  { employeeId: 'E6', payrollStatus: 'Casual', joiningDate: '2025-07-02' },
+const resPermanent = validateEmployeeQuotaSetup(
+  { employeeId: 'E4', payrollStatus: 'Permanent', joiningDate: '2025-11-15' },
   'FY-2025-26'
 );
-assert.strictEqual(res6.allowed, true, 'Casual employee with prev AL 100 must be ALLOWED');
-console.log('✓ Test 6 Passed: Casual employee with high previous AL balance (100) allowed.');
-
-// Test 7: Permanent | Prev AL: -5 | Joining: 02-Jul-2025 -> Allow
-const res7 = validateEmployeeQuotaSetup(
-  { employeeId: 'E7', payrollStatus: 'Permanent', joiningDate: '2025-07-02' },
-  'FY-2025-26'
-);
-assert.strictEqual(res7.allowed, true, 'Permanent employee with negative prev AL balance (-5) must be allowed');
-console.log('✓ Test 7 Passed: Permanent employee with negative AL balance allowed.');
+assert.strictEqual(resPermanent.allowed, true);
+console.log('✓ Permanent employee joining mid-year allowed.');
 
 // -----------------------------------------------------------------------------
-// 3. CODE INSPECTION OF EmployeeQuotaSetupTab.tsx
+// SECTION B: PRIMARY BUG FIX & ALL ACCEPTANCE TEST CASES (SECTION 10)
 // -----------------------------------------------------------------------------
+console.log('\n--- TEST SECTION B: ACCEPTANCE TEST CASES 1–5 ---');
 
-console.log('\n--- TEST SECTION B: CODE STRUCTURE INSPECTION ---');
+// Test Case 1 — Primary Bug Fix (Joining Date: 03 March 2026 -> Joining FY: FY 2025-26)
+for (const dojInput of ['2026-03-03', '03/03/2026']) {
+  const tc1Fy2425 = validateEmployeeQuotaSetup(
+    { employeeId: 'EMP-TC1', payrollStatus: 'Permanent', joiningDate: dojInput },
+    'FY-2024-25'
+  );
+  assert.strictEqual(tc1Fy2425.allowed, false, `TC1 (${dojInput}): FY-2024-25 must NOT be allowed`);
+  assert.strictEqual(tc1Fy2425.warningTitle, 'Quota Setup Not Allowed');
+  assert.ok(tc1Fy2425.joiningDetails, 'TC1: Ineligible FY must include dynamic joiningDetails');
+  assert.strictEqual(tc1Fy2425.joiningDetails.joiningDateDisplay, '03 March 2026');
+  assert.strictEqual(tc1Fy2425.joiningDetails.selectedFYLabel, 'FY 2024-25');
+  assert.strictEqual(tc1Fy2425.joiningDetails.eligibleFromFYLabel, 'FY 2025-26');
+  assert.ok(tc1Fy2425.joiningDetails.reason.includes('FY 2025-26'));
+  assert.ok(tc1Fy2425.joiningDetails.instruction.includes('FY 2025-26'));
+
+  for (const allowedFY of ['FY-2025-26', 'FY-2026-27', 'FY-2027-28', 'FY-2028-29']) {
+    const res = validateEmployeeQuotaSetup(
+      { employeeId: 'EMP-TC1', payrollStatus: 'Permanent', joiningDate: dojInput },
+      allowedFY
+    );
+    assert.strictEqual(res.allowed, true, `TC1 (${dojInput}): ${allowedFY} MUST be allowed`);
+    assert.strictEqual(res.joiningDetails, undefined, `TC1 (${dojInput}): ${allowedFY} must not show warning`);
+  }
+}
+console.log('✓ Test Case 1 Passed: 03 March 2026 -> FY 2024-25 blocked (with dynamic warning), FY 2025-26 / 2026-27 / 2027-28 / 2028-29 allowed.');
+
+// Test Case 2 — Joining Date: 15 August 2025 -> Joining FY: FY 2025-26
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC2', payrollStatus: 'Casual', joiningDate: '2025-08-15' }, 'FY-2024-25').allowed,
+  false
+);
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC2', payrollStatus: 'Casual', joiningDate: '2025-08-15' }, 'FY-2025-26').allowed,
+  true
+);
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC2', payrollStatus: 'Casual', joiningDate: '2025-08-15' }, 'FY-2026-27').allowed,
+  true
+);
+console.log('✓ Test Case 2 Passed: 15 August 2025 -> FY 2024-25 blocked, FY 2025-26 & 2026-27 allowed.');
+
+// Test Case 3 — Joining Date: 30 June 2026 (Last day of FY 2025-26)
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC3', payrollStatus: 'Permanent', joiningDate: '2026-06-30' }, 'FY-2024-25').allowed,
+  false
+);
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC3', payrollStatus: 'Permanent', joiningDate: '2026-06-30' }, 'FY-2025-26').allowed,
+  true
+);
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC3', payrollStatus: 'Permanent', joiningDate: '2026-06-30' }, 'FY-2026-27').allowed,
+  true
+);
+console.log('✓ Test Case 3 Passed: 30 June 2026 -> FY 2025-26 & 2026-27 allowed.');
+
+// Test Case 4 — Joining Date: 01 July 2026 (First day of FY 2026-27)
+const tc4Blocked = validateEmployeeQuotaSetup(
+  { employeeId: 'EMP-TC4', payrollStatus: 'Permanent', joiningDate: '2026-07-01' },
+  'FY-2025-26'
+);
+assert.strictEqual(tc4Blocked.allowed, false);
+assert.strictEqual(tc4Blocked.joiningDetails?.joiningDateDisplay, '01 July 2026');
+assert.strictEqual(tc4Blocked.joiningDetails?.selectedFYLabel, 'FY 2025-26');
+assert.strictEqual(tc4Blocked.joiningDetails?.eligibleFromFYLabel, 'FY 2026-27');
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC4', payrollStatus: 'Permanent', joiningDate: '2026-07-01' }, 'FY-2026-27').allowed,
+  true
+);
+console.log('✓ Test Case 4 Passed: 01 July 2026 -> FY 2025-26 blocked (with dynamic FY 2026-27 warning), FY 2026-27 allowed.');
+
+// Test Case 5 — Joining Date: 10 January 2027 (Mid FY 2026-27)
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC5', payrollStatus: 'Casual', joiningDate: '2027-01-10' }, 'FY-2025-26').allowed,
+  false
+);
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC5', payrollStatus: 'Casual', joiningDate: '2027-01-10' }, 'FY-2026-27').allowed,
+  true
+);
+assert.strictEqual(
+  validateEmployeeQuotaSetup({ employeeId: 'EMP-TC5', payrollStatus: 'Casual', joiningDate: '2027-01-10' }, 'FY-2027-28').allowed,
+  true
+);
+console.log('✓ Test Case 5 Passed: 10 January 2027 -> FY 2025-26 blocked, FY 2026-27 & 2027-28 allowed.');
+
+// -----------------------------------------------------------------------------
+// SECTION C: CODE INSPECTION OF EmployeeQuotaSetupTab.tsx
+// -----------------------------------------------------------------------------
+console.log('\n--- TEST SECTION C: CODE STRUCTURE INSPECTION ---');
 
 const filePath = path.resolve(process.cwd(), 'src/components/quota/EmployeeQuotaSetupTab.tsx');
 const content = fs.readFileSync(filePath, 'utf-8');
 
-assert.ok(
-  content.includes('VALIDATION 1 — EMPLOYEE PAYROLL STATUS'),
-  'Validation 1 section exists'
-);
-assert.ok(
-  content.includes("payrollStatus === 'daily wager'") || content.includes("payrollStatus === 'dailywager'"),
-  'Validation 1 checks for daily wager payroll status'
-);
-assert.ok(
-  content.includes("employee's Payroll Status is Daily Wager"),
-  'Validation 1 contains exact warning message for Daily Wager'
-);
-assert.ok(
-  content.includes('VALIDATION 2 — DATE OF JOINING VS. SELECTED FINANCIAL YEAR'),
-  'Validation 2 section for Date of Joining exists'
-);
-assert.ok(
-  !content.includes('getPreviousFYALBalance'),
-  'Previous FY AL balance helper must be completely removed from EmployeeQuotaSetupTab.tsx'
-);
-assert.ok(
-  !content.includes('PREVIOUS FINANCIAL YEAR ANNUAL LEAVE BALANCE'),
-  'Previous FY AL balance validation section header must be completely removed'
-);
-assert.ok(
-  !content.includes('outstanding Annual Leave (AL) balance exists in the previous financial year'),
-  'Previous FY AL balance error message must be completely removed'
-);
+assert.ok(content.includes('VALIDATION 1 — EMPLOYEE PAYROLL STATUS'), 'Validation 1 section exists');
+assert.ok(content.includes("employee's Payroll Status is Daily Wager"), 'Validation 1 message preserved');
+assert.ok(content.includes('VALIDATION 2 — DATE OF JOINING VS. SELECTED FINANCIAL YEAR'), 'Validation 2 section exists');
+assert.ok(content.includes('validateEmployeeJoiningDateForFY'), 'Uses validateEmployeeJoiningDateForFY helper');
+assert.ok(content.includes('validationWarning.joiningDetails'), 'Renders structured dynamic joiningDetails warning');
+assert.ok(!content.includes('getPreviousFYALBalance'), 'Previous FY AL balance helper remains removed');
 
-console.log('✓ Code structure inspection passed: Previous FY AL balance validation completely removed, exactly 2 validations remain.');
-
+console.log('✓ Code structure inspection passed.');
 console.log('\n================================================================');
-console.log('ALL TWO-VALIDATION EMPLOYEE QUOTA SETUP TESTS PASSED PERFECTLY!');
+console.log('ALL EMPLOYEE QUOTA SETUP JOINING DATE FY TESTS PASSED!');
 console.log('================================================================\n');
