@@ -867,8 +867,11 @@ export const calculateEmployeeIslamicEntitlements = ({
   // Filter valid leave records for this employee in this FY
   const validRecords = leaveRecords.filter((rec) => {
     if (rec.employeeId !== employeeId) return false;
-    const st = rec.status as string;
-    if (st === 'Cancelled' || st === 'Rejected') return false;
+    const st = String(rec.status || '').toLowerCase();
+    const sanc = String((rec as any).sanctioned || '').toLowerCase();
+    if (st === 'cancelled' || st === 'rejected' || st === 'deleted' || st === 'voided' || st === 'reversed' || sanc === 'cancelled' || sanc === 'deleted') {
+      return false;
+    }
     return rec.leaveStartDate >= fyStart && rec.leaveStartDate <= fyEnd;
   });
 
@@ -1125,7 +1128,8 @@ export const calculateEmployeeIslamicSchedule = ({
     if (rec.employeeId !== employee?.employeeId) return false;
     if (excludeLeaveId && rec.leaveId === excludeLeaveId) return false;
     const st = String(rec.status || '').toLowerCase();
-    return st !== 'cancelled' && st !== 'rejected';
+    const sanc = String((rec as any).sanctioned || '').toLowerCase();
+    return st !== 'cancelled' && st !== 'rejected' && st !== 'deleted' && st !== 'voided' && st !== 'reversed' && sanc !== 'cancelled' && sanc !== 'deleted';
   });
 
   const validRecordIds = new Set(validRecords.map((r) => r.leaveId));
@@ -1310,7 +1314,9 @@ export const calculateEmployeeIslamicSchedule = ({
     } as LeaveType);
 
     const matchingEvent = findConfiguredEvent(prevHijriNum, hKey, matchingLt);
-    const approvedDays = matchingEvent?.approvedDays || matchingEvent?.declaredDays || (matchingEvent?.eventDates ? matchingEvent.eventDates.length : 0) || defaults.defaultDays;
+    const approvedDays = matchingEvent
+      ? (matchingEvent.approvedDays || matchingEvent.declaredDays || (matchingEvent.eventDates ? matchingEvent.eventDates.length : 0) || defaults.defaultDays)
+      : (matchingLt.maxAllowedPerRequest || defaults.defaultDays);
 
     const usedDays = prevYearUsedMap[hKey] || 0;
     const remainingDays = Math.max(0, approvedDays - usedDays);
@@ -1355,7 +1361,7 @@ export const calculateEmployeeIslamicSchedule = ({
       isServiceEligible,
       isEmployeeEligible,
       isUnlimited: false,
-      maxAllowedPerRequest: matchingLt.maxAllowedPerRequest || approvedDays,
+      maxAllowedPerRequest: matchingEvent ? approvedDays : (matchingLt.maxAllowedPerRequest || approvedDays),
       lockReason,
       matchingEvent,
       leaveType: matchingLt,
@@ -1380,7 +1386,9 @@ export const calculateEmployeeIslamicSchedule = ({
     } as LeaveType);
 
     const matchingEvent = findConfiguredEvent(curHijriNum, hKey, matchingLt);
-    const approvedDays = matchingEvent?.approvedDays || matchingEvent?.declaredDays || (matchingEvent?.eventDates ? matchingEvent.eventDates.length : 0) || defaults.defaultDays;
+    const approvedDays = matchingEvent
+      ? (matchingEvent.approvedDays || matchingEvent.declaredDays || (matchingEvent.eventDates ? matchingEvent.eventDates.length : 0) || defaults.defaultDays)
+      : (matchingLt.maxAllowedPerRequest || defaults.defaultDays);
 
     const usedDays = curYearUsedMap[hKey] || 0;
     const remainingDays = Math.max(0, approvedDays - usedDays);
@@ -1425,7 +1433,7 @@ export const calculateEmployeeIslamicSchedule = ({
       isServiceEligible,
       isEmployeeEligible,
       isUnlimited: false,
-      maxAllowedPerRequest: matchingLt.maxAllowedPerRequest || approvedDays,
+      maxAllowedPerRequest: matchingEvent ? approvedDays : (matchingLt.maxAllowedPerRequest || approvedDays),
       lockReason,
       matchingEvent,
       leaveType: matchingLt,
@@ -1447,5 +1455,110 @@ export const calculateEmployeeIslamicSchedule = ({
     totalCarriedForward: cfEntitlements.reduce((sum, e) => sum + e.entitledDays, 0),
   };
 };
+
+export interface IslamicCustomInputValidationResult {
+  valid: boolean;
+  quantity: number;
+  errorMessage?: string;
+}
+
+/**
+ * Validates custom numeric day-assignment input for a single Islamic Holiday card in Step 5.
+ * Accepts whole numbers >= 0; empty string or 0 clears selection without creating an assignment.
+ * Rejects negative numbers, decimals, non-numeric input, and quantities exceeding remaining availability.
+ */
+export const validateIslamicCustomAssignmentInput = (
+  rawValue: string,
+  remainingAvailable: number,
+  approvedDays: number,
+  displayName = 'this Islamic Holiday'
+): IslamicCustomInputValidationResult => {
+  const trimmed = String(rawValue ?? '').trim();
+
+  if (trimmed === '') {
+    return { valid: true, quantity: 0 };
+  }
+
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      valid: false,
+      quantity: 0,
+      errorMessage: 'Only positive whole numbers are allowed.',
+    };
+  }
+
+  const num = parseInt(trimmed, 10);
+  if (num === 0) {
+    return { valid: true, quantity: 0 };
+  }
+
+  const safeRemaining = Math.max(0, remainingAvailable);
+  if (num > safeRemaining) {
+    const errorMessage =
+      safeRemaining < approvedDays
+        ? `Entered quantity (${num}) exceeds remaining available days (${safeRemaining} of ${approvedDays} Approved Days) for "${displayName}".`
+        : `Entered quantity (${num}) exceeds Approved Days limit of ${approvedDays} day(s) for "${displayName}".`;
+    return {
+      valid: false,
+      quantity: 0,
+      errorMessage,
+    };
+  }
+
+  return { valid: true, quantity: num };
+};
+
+export type IslamicHolidayCardStatus = 'Available' | 'Partially Assigned' | 'Assigned' | 'Forfeited';
+
+export interface IslamicHolidayCardState {
+  status: IslamicHolidayCardStatus;
+  totalApprovedDays: number;
+  previouslyAssignedDays: number;
+  remainingAvailableDays: number;
+  isSelectable: boolean;
+  isBlocked: boolean;
+}
+
+/**
+ * Computes authoritative status and availability state for an individual Islamic Holiday card in Step 5.
+ * A card becomes Assigned and blocked only when Remaining Available Days reaches zero.
+ * Partially Assigned cards (assigned > 0 and remaining > 0) remain selectable for future assignments.
+ */
+export const getIslamicHolidayCardState = ({
+  totalApprovedDays,
+  previouslyAssignedDays,
+  isForfeited,
+  isEligible,
+}: {
+  totalApprovedDays: number;
+  previouslyAssignedDays: number;
+  isForfeited: boolean;
+  isEligible: boolean;
+}): IslamicHolidayCardState => {
+  const safeApproved = Math.max(0, Number(totalApprovedDays || 0));
+  const safeAssigned = Math.max(0, Number(previouslyAssignedDays || 0));
+  const remainingAvailableDays = Math.max(0, safeApproved - safeAssigned);
+
+  const status: IslamicHolidayCardStatus = isForfeited
+    ? 'Forfeited'
+    : remainingAvailableDays <= 0
+    ? 'Assigned'
+    : safeAssigned > 0
+    ? 'Partially Assigned'
+    : 'Available';
+
+  const isBlocked = status === 'Forfeited' || status === 'Assigned' || !isEligible;
+  const isSelectable = !isBlocked && remainingAvailableDays > 0;
+
+  return {
+    status,
+    totalApprovedDays: safeApproved,
+    previouslyAssignedDays: safeAssigned,
+    remainingAvailableDays,
+    isSelectable,
+    isBlocked,
+  };
+};
+
 
 

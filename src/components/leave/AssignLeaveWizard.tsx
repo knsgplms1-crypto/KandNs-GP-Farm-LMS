@@ -89,6 +89,8 @@ import {
   parseIslamicEventToken,
   isRecordMatchForIslamicEvent,
   getHijriYearFromRecord,
+  validateIslamicCustomAssignmentInput,
+  getIslamicHolidayCardState,
 } from '../../utils/islamicLeaveUtils';
 import { LeaveBreakdownTable } from '../LeaveBreakdownTable';
 import {
@@ -292,6 +294,10 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const [moInputValues, setMoInputValues] = useState<Record<string, string>>({});
   const [moInputErrors, setMoInputErrors] = useState<Record<string, string>>({});
 
+  // Input string state and validation error state for Islamic Holiday Custom Assign Days textboxes
+  const [islInputValues, setIslInputValues] = useState<Record<string, string>>({});
+  const [islInputErrors, setIslInputErrors] = useState<Record<string, string>>({});
+
   // Centralized Modal Queue State & Helpers
   const [modals, setModals] = useState<QueuedWizardModal[]>([]);
   const activeModal = modals[0] || null;
@@ -432,6 +438,16 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         });
         setIslamicDayCounts((idc) => {
           const copy = { ...idc };
+          delete copy[key];
+          return copy;
+        });
+        setIslInputValues((prev) => {
+          const copy = { ...prev };
+          delete copy[key];
+          return copy;
+        });
+        setIslInputErrors((prev) => {
+          const copy = { ...prev };
           delete copy[key];
           return copy;
         });
@@ -778,6 +794,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
         setAllocatedDays({});
         setEditingAllocatedDays({});
         setIslamicDayCounts({});
+        setIslInputValues({});
+        setIslInputErrors({});
         setBookNo('');
         setSerialNo('');
       } else {
@@ -802,6 +820,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
       setSelectedGazettedTokens([]);
       setMoInputValues({});
       setMoInputErrors({});
+      setIslInputValues({});
+      setIslInputErrors({});
       setEmployeeExtensions([]);
       setEmployeeClosures([]);
       setEmployeeQuotaSetup(null);
@@ -2009,7 +2029,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           isUnlimited,
           isCarriedForward: isCF,
           sourceFinancialYearId: sourceFYIdFromToken,
-          maxAllowedPerRequest: lt?.maxAllowedPerRequest || islInfo.event?.approvedDays || islInfo.event?.declaredDays,
+          maxAllowedPerRequest: isIsl
+            ? (islInfo.event?.approvedDays || islInfo.event?.declaredDays || (islInfo.event?.eventDates?.length || 0) || lt?.maxAllowedPerRequest)
+            : (lt?.maxAllowedPerRequest || islInfo.event?.approvedDays || islInfo.event?.declaredDays),
         };
       });
   }, [
@@ -2136,7 +2158,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           };
         }
 
-        const maxReq = islInfo.leaveType?.maxAllowedPerRequest || islInfo.event?.approvedDays || islInfo.event?.declaredDays;
+        const maxReq = islInfo.event?.approvedDays || islInfo.event?.declaredDays || (islInfo.event?.eventDates?.length || 0) || islInfo.leaveType?.maxAllowedPerRequest;
         if (!isUnlimited && maxReq && requested > maxReq) {
           return {
             valid: false,
@@ -2406,6 +2428,63 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
   const handleAssignInputBlur = (token: string, currentSelectedQty: number) => {
     if (!moInputErrors[token]) {
       setMoInputValues((prev) => ({ ...prev, [token]: String(currentSelectedQty) }));
+    }
+  };
+
+  // Handle manual custom quantity input changes in Step 5 Islamic Holiday Card Assign textbox
+  const handleIslamicAssignInputChange = (
+    key: string,
+    rawValue: string,
+    remainingAvailable: number,
+    totalApprovedDays: number,
+    displayName: string
+  ) => {
+    setIslInputValues((prev) => ({ ...prev, [key]: rawValue }));
+
+    const result = validateIslamicCustomAssignmentInput(
+      rawValue,
+      remainingAvailable,
+      totalApprovedDays,
+      displayName
+    );
+
+    if (!result.valid) {
+      const errMsg = result.errorMessage || 'Invalid Custom Assign Days input.';
+      setIslInputErrors((prev) => ({ ...prev, [key]: errMsg }));
+      showErrorModal(errMsg, 'Invalid Islamic Holiday Input', {
+        dedupeKey: `isl_input:${key}:${errMsg}`,
+      });
+      setAllocatedDays((prev) => {
+        if (!(key in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+      return;
+    }
+
+    setIslInputErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+    if (result.quantity <= 0) {
+      setAllocatedDays((prev) => {
+        if (!(key in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+    } else {
+      setAllocatedDays((prev) => ({ ...prev, [key]: result.quantity }));
+    }
+  };
+
+  const handleIslamicAssignInputBlur = (key: string, currentSelectedQty: number) => {
+    if (!islInputErrors[key]) {
+      setIslInputValues((prev) => ({ ...prev, [key]: String(currentSelectedQty) }));
     }
   };
 
@@ -2694,36 +2773,65 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     // 5. Validate Islamic / Eid Holiday Entitlements Selection
     const hasIslamicInStep = typesList.some(isEidIslamicCategory);
     if (hasIslamicInStep) {
+      if (Object.keys(islInputErrors).length > 0) {
+        const firstErr = Object.values(islInputErrors)[0];
+        showErrorModal(firstErr || 'Please resolve invalid Islamic Holiday custom quantity inputs before proceeding.', 'Invalid Islamic Holiday Input');
+        return false;
+      }
+
       const eidDays = calculateSubtotal(typesList.filter(isEidIslamicCategory));
       if (eidDays > 0 && (selectedEmployee as any)?.islamicEligible === false) {
         showErrorModal('This employee is configured as Not Eligible for Islamic Holidays in Employee Leave Setup.', 'Eligibility Requirement Blocked');
         return false;
       }
-      for (const lt of typesList.filter(isEidIslamicCategory)) {
-        const requested = allocatedDays[lt.leaveTypeId] || 0;
-        if (requested > 0) {
-          const isUnlimited = lt.quotaType === 'Unlimited';
-          if (!isUnlimited && lt.maxAllowedPerRequest && requested > lt.maxAllowedPerRequest) {
+
+      for (const [rawKey, requested] of Object.entries(allocatedDays)) {
+        if (!isIslamicAllocationKey(rawKey)) continue;
+        if (!requested || requested === 0) continue;
+
+        const islInfo = resolveIslamicEventInfo(rawKey, targetFYId);
+        if (!islInfo.isIslamic) continue;
+
+        const displayName = `${islInfo.event?.eventName || islInfo.leaveType?.leaveTypeName || rawKey} (${islInfo.hijriYear || (islInfo.isCarriedForward ? prevHijriYear : curHijriYear)})`;
+
+        if (!Number.isInteger(requested) || requested < 0) {
+          showErrorModal(`Invalid quantity (${requested}) for "${displayName}". Only positive whole numbers are allowed.`, 'Invalid Islamic Holiday Input');
+          return false;
+        }
+
+        if (islInfo.leaveType && selectedEmployee) {
+          const serviceCheck = checkLeaveServiceEligibility(selectedEmployee, islInfo.leaveType, leaveStartDate);
+          if (!serviceCheck.eligible) {
             showErrorModal(
-              `Maximum allowed days per request for "${lt.leaveTypeName}" is ${lt.maxAllowedPerRequest} days (requested: ${requested}).`,
-              'Leave Duration Limit Exceeded'
+              serviceCheck.reason || `Employee does not meet Minimum Service Days requirement for "${displayName}".`,
+              'Eligibility Requirement Blocked'
             );
             return false;
           }
         }
-      }
-      if (islamicSchedule?.cfEntitlements) {
-        for (const cfEnt of islamicSchedule.cfEntitlements) {
-          const cfRequested = allocatedDays[cfEnt.token] || 0;
-          if (cfRequested > 0) {
-            if (cfEnt.maxAllowedPerRequest && cfRequested > cfEnt.maxAllowedPerRequest) {
-              showErrorModal(
-                `Maximum allowed days per request for "${cfEnt.leaveTypeName} (${cfEnt.sourceLabel})" is ${cfEnt.maxAllowedPerRequest} days (requested: ${cfRequested}).`,
-                'Leave Duration Limit Exceeded'
-              );
-              return false;
-            }
-          }
+
+        if (islInfo.event && islInfo.event.status === 'Inactive') {
+          showErrorModal(`Islamic Holiday event "${displayName}" is not active or approved for assignment.`, 'Validation Error');
+          return false;
+        }
+
+        const isUnlimited = islInfo.leaveType?.quotaType === 'Unlimited';
+        const remaining = getIslamicLeaveRemainingBalance(rawKey);
+        if (!isUnlimited && requested > remaining) {
+          showErrorModal(
+            `Requested ${requested} day(s) for "${displayName}" exceeds remaining available entitlement (${remaining} day(s) remaining).`,
+            'Leave Duration Limit Exceeded'
+          );
+          return false;
+        }
+
+        const maxReq = islInfo.event?.approvedDays || islInfo.event?.declaredDays || (islInfo.event?.eventDates?.length || 0) || islInfo.leaveType?.maxAllowedPerRequest;
+        if (!isUnlimited && maxReq && requested > maxReq) {
+          showErrorModal(
+            `Maximum allowed days per request for "${displayName}" is ${maxReq} days (requested: ${requested}).`,
+            'Leave Duration Limit Exceeded'
+          );
+          return false;
         }
       }
     }
@@ -2887,7 +2995,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
           };
         }
 
-        const maxReq = islInfo.leaveType?.maxAllowedPerRequest || islInfo.event?.approvedDays || islInfo.event?.declaredDays;
+        const maxReq = islInfo.event?.approvedDays || islInfo.event?.declaredDays || (islInfo.event?.eventDates?.length || 0) || islInfo.leaveType?.maxAllowedPerRequest;
         if (!isUnlimited && maxReq && requested > maxReq) {
           return {
             ok: false,
@@ -3138,6 +3246,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
     setSelectedGazettedTokens([]);
     setMoInputValues({});
     setMoInputErrors({});
+    setIslInputValues({});
+    setIslInputErrors({});
     setIslamicDayCounts({});
     setRemarks('');
     setBookNo('');
@@ -3446,30 +3556,51 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
             : null;
 
           const remaining = islInfo.isCarriedForward
-            ? (cfEnt ? cfEnt.remainingDays : 0)
+            ? (cfEnt ? cfEnt.remainingDays : getIslamicLeaveRemainingBalance(rawLtId))
             : (curEnt ? curEnt.remainingDays : getIslamicLeaveRemainingBalance(rawLtId));
+
+          const authoritativeApprovedDays =
+            islInfo.event?.approvedDays ||
+            islInfo.event?.declaredDays ||
+            (islInfo.event?.eventDates?.length || 0) ||
+            (islInfo.isCarriedForward ? cfEnt?.entitledDays : curEnt?.entitledDays) ||
+            lt?.maxAllowedPerRequest;
 
           const displayName = `${islInfo.event?.eventName || islInfo.leaveType?.leaveTypeName || rawLtId} (${islInfo.hijriYear || (islInfo.isCarriedForward ? prevHijriYear : curHijriYear)})`;
 
-          const isAlreadyAssigned = (freshExisting || []).some((rec) => {
-            if (!rec || rec.employeeId !== selectedEmployee.employeeId) return false;
-            const st = String(rec.status || '').toLowerCase();
-            if (st === 'cancelled' || st === 'rejected') return false;
-            const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
-            return allocs.some((a: any) => {
-              if (!a || Number(a.days || 0) <= 0) return false;
-              if (a.eventId && islInfo.event?.eventId && a.eventId === islInfo.event.eventId) {
-                const aHNum = getHijriYearFromRecord(a);
-                if (!aHNum || aHNum === hNum) return true;
-              }
-              return isRecordMatchForIslamicEvent(a, islInfo.event, hNum, holidayKey || undefined);
-            });
-          });
+          if (!Number.isInteger(requested) || requested <= 0) {
+            showErrorModal(
+              `Invalid Custom Assignment quantity (${requested}) for "${displayName}". Only positive whole numbers are allowed.`,
+              'Validation Error'
+            );
+            setSubmitting(false);
+            return;
+          }
 
-          if (isAlreadyAssigned || (!isUnlimited && requested > remaining)) {
+          if (islInfo.event && islInfo.event.status === 'Inactive') {
+            showErrorModal(
+              `Islamic Holiday event "${displayName}" is inactive and cannot be assigned.`,
+              'Validation Error'
+            );
+            setSubmitting(false);
+            return;
+          }
+
+          if (!isUnlimited && (remaining <= 0 || requested > remaining)) {
             showWarningModal(
-              `Authoritative Duplicate Check Failed: "${displayName}" has already been assigned or exceeds available entitlement (${remaining} day(s) remaining).`,
+              remaining <= 0
+                ? `Authoritative Balance Check Failed: "${displayName}" has already reached its Approved Days limit (0 day(s) remaining).`
+                : `Authoritative Balance Check Failed: Requested ${requested} day(s) for "${displayName}" exceeds remaining available entitlement (${remaining} day(s) remaining).`,
               'Duplicate Transaction Warning'
+            );
+            setSubmitting(false);
+            return;
+          }
+
+          if (!isUnlimited && authoritativeApprovedDays && requested > authoritativeApprovedDays) {
+            showWarningModal(
+              `Authoritative Limit Check Failed: Requested ${requested} day(s) for "${displayName}" exceeds Approved Days limit (${authoritativeApprovedDays} day(s)).`,
+              'Leave Duration Limit Exceeded'
             );
             setSubmitting(false);
             return;
@@ -6654,8 +6785,8 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
               const prevIslEvents = buildHijriEvents(prevHijriYear, prevHijriNum);
               const curIslEvents = buildHijriEvents(curHijriYear, curHijriNum);
 
-              const getIslStatus = (ev: any): 'Pending' | 'Assigned' | 'Forfeited' => {
-                if (!selectedEmployee) return 'Pending';
+              const getIslForfeited = (ev: any): boolean => {
+                if (!selectedEmployee) return false;
                 const keysToCheck = [
                   ev.token,
                   `${selectedEmployee.employeeId}_${ev.token}`,
@@ -6663,7 +6794,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   `${selectedEmployee.employeeId}_${ev.eventId}`,
                 ].filter(Boolean);
 
-                const isForfeited = keysToCheck.some((k) => {
+                return keysToCheck.some((k) => {
                   const rec = employeeForfeitures[k];
                   if (!rec) return false;
                   if (rec.category && String(rec.category) !== 'Islamic Holidays' && String(rec.category) !== 'Eid Leaves') {
@@ -6675,62 +6806,88 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   if (recFY && ev.hijriYear && recFY !== ev.hijriYear && recFY !== ev.financialYearId) return false;
                   return true;
                 });
-                if (isForfeited) return 'Forfeited';
+              };
 
-                const assigned = (allLeaveRecords || []).some((rec) => {
+              const getDirectIslamicUsedDays = (ev: any): number => {
+                if (!selectedEmployee) return 0;
+                let totalUsed = 0;
+                const validRecs = (allLeaveRecords || []).filter((rec) => {
                   if (!rec || rec.employeeId !== selectedEmployee.employeeId) return false;
                   const st = String(rec.status || '').toLowerCase();
-                  if (st === 'cancelled' || st === 'rejected') return false;
-                  const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
-                  if (!Array.isArray(allocs)) return false;
-                  return allocs.some((a: any) => {
-                    if (!a || Number(a.days || 0) <= 0) return false;
-                    const aLtId = String(a.leaveTypeId || '').toUpperCase().trim();
-                    if (
-                      aLtId === 'LT-001' ||
-                      aLtId === 'LT-002' ||
-                      aLtId === 'LT-003' ||
-                      aLtId === 'LT-004' ||
-                      aLtId === 'LT-005' ||
-                      aLtId === 'AL' ||
-                      aLtId === 'CL' ||
-                      aLtId === 'SL' ||
-                      aLtId === 'LWP' ||
-                      aLtId.startsWith('LT-MO') ||
-                      aLtId.startsWith('LT-GZ') ||
-                      aLtId.startsWith('MO-') ||
-                      aLtId.startsWith('GZ-')
-                    ) {
-                      return false;
-                    }
-                    const aCat = String(a.category || '').toLowerCase();
-                    if (aCat.includes('card') || aCat.includes('monthly') || aCat.includes('gazetted')) return false;
-
-                    // Direct Event ID and Hijri Year Match
-                    if (a.eventId && ev.eventId && a.eventId === ev.eventId) {
-                      const aHNum = getHijriYearFromRecord(a);
-                      if (!aHNum || aHNum === ev.hNum) return true;
-                    }
-
-                    // Authoritative validation match
-                    return isRecordMatchForIslamicEvent(
-                      a,
-                      ev.matchingEvent || { eventId: ev.eventId, holidayKey: ev.holidayKey, hijriYear: ev.hijriYear, financialYearId: ev.financialYearId },
-                      ev.hNum,
-                      ev.holidayKey
-                    );
-                  });
+                  const sanc = String((rec as any).sanctioned || '').toLowerCase();
+                  return st !== 'cancelled' && st !== 'rejected' && st !== 'deleted' && st !== 'voided' && st !== 'reversed' && sanc !== 'cancelled' && sanc !== 'deleted';
                 });
-                return assigned ? 'Assigned' : 'Pending';
+                const validIds = new Set(validRecs.map((r) => r.leaveId));
+                const eventObj = ev.matchingEvent || { eventId: ev.eventId, holidayKey: ev.holidayKey, hijriYear: ev.hijriYear, financialYearId: ev.financialYearId };
+
+                const doesSltMatch = (slt: any): boolean => {
+                  if (!slt || Number(slt.days || 0) <= 0) return false;
+                  const aLtId = String(slt.leaveTypeId || '').toUpperCase().trim();
+                  if (
+                    aLtId === 'LT-001' || aLtId === 'LT-002' || aLtId === 'LT-003' || aLtId === 'LT-004' || aLtId === 'LT-005' ||
+                    aLtId === 'AL' || aLtId === 'CL' || aLtId === 'SL' || aLtId === 'LWP' ||
+                    aLtId.startsWith('LT-MO') || aLtId.startsWith('LT-GZ') ||
+                    aLtId.startsWith('MO-') || aLtId.startsWith('GZ-')
+                  ) {
+                    return false;
+                  }
+                  const aCat = String(slt.category || '').toLowerCase();
+                  if (aCat.includes('card') || aCat.includes('monthly') || aCat.includes('gazetted')) return false;
+                  if (slt.eventId && ev.eventId && slt.eventId === ev.eventId) {
+                    const aHNum = getHijriYearFromRecord(slt);
+                    if (!aHNum || aHNum === ev.hNum) return true;
+                  }
+                  return isRecordMatchForIslamicEvent(slt, eventObj, ev.hNum, ev.holidayKey);
+                };
+
+                validRecs.forEach((rec) => {
+                  const allocs = rec.selectedLeaveTypes || (rec as any).leaveTypes || [];
+                  if (Array.isArray(allocs)) {
+                    allocs.forEach((a: any) => {
+                      if (doesSltMatch(a)) totalUsed += Number(a.days || 0);
+                    });
+                  }
+                });
+
+                (employeeExtensions || []).forEach((ext) => {
+                  if (ext.employeeId !== selectedEmployee.employeeId || !validIds.has(ext.leaveId)) return;
+                  const list = ext.extensionLeaveTypes || (ext as any).selectedLeaveTypes || [];
+                  if (Array.isArray(list)) {
+                    list.forEach((elt: any) => {
+                      if (doesSltMatch(elt)) totalUsed += Number(elt.days || 0);
+                    });
+                  }
+                });
+
+                (employeeClosures || []).forEach((cls) => {
+                  if (cls.employeeId !== selectedEmployee.employeeId || !validIds.has(cls.leaveId)) return;
+                  if (cls.unusedDaysRestored && cls.unusedDaysRestored > 0) {
+                    const parentRec = validRecs.find((r) => r.leaveId === cls.leaveId);
+                    if (parentRec && Array.isArray(parentRec.selectedLeaveTypes)) {
+                      let remToRestore = cls.unusedDaysRestored;
+                      for (let i = parentRec.selectedLeaveTypes.length - 1; i >= 0 && remToRestore > 0; i--) {
+                        const slt = parentRec.selectedLeaveTypes[i];
+                        const toRestore = Math.min(Number(slt.days || 0), remToRestore);
+                        if (doesSltMatch(slt)) {
+                          totalUsed = Math.max(0, totalUsed - toRestore);
+                        }
+                        remToRestore -= toRestore;
+                      }
+                    }
+                  }
+                });
+
+                return totalUsed;
               };
 
               const renderIslCard = (ev: any, hYearLabel: string, isSectionB: boolean = false) => {
                 const targetOpportunityId = ev.token || ev.eventId;
-                const status = getIslStatus(ev);
+                const isForfeited = getIslForfeited(ev);
                 const lt = ev.leaveType;
                 const key = targetOpportunityId;
                 const assignedDays = allocatedDays[key] || 0;
                 const isSelected = assignedDays > 0;
+
                 const islMinService = typeof lt?.minimumServiceDays === 'number' && !isNaN(lt.minimumServiceDays)
                   ? Math.max(0, lt.minimumServiceDays)
                   : 1;
@@ -6752,13 +6909,30 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                   ineligibleReason = serviceCheck.reason || `Minimum service required: ${islMinService} days. Employee service: ${totalServiceDays} day${totalServiceDays === 1 ? '' : 's'}.`;
                 }
 
+                const schedPool = isSectionB ? islamicSchedule?.currentFyEntitlements : islamicSchedule?.cfEntitlements;
+                const schedEnt = schedPool?.find(
+                  (e) =>
+                    (ev.hNum && ev.holidayKey && e.hNum === ev.hNum && e.holidayKey === ev.holidayKey) ||
+                    e.token === ev.token ||
+                    (e.matchingEvent && e.matchingEvent.eventId === ev.eventId)
+                );
+                const previouslyAssignedDays = schedEnt ? schedEnt.usedDays : getDirectIslamicUsedDays(ev);
+                const cardState = getIslamicHolidayCardState({
+                  totalApprovedDays: ev.approvedDays,
+                  previouslyAssignedDays,
+                  isForfeited,
+                  isEligible,
+                });
+                const status = cardState.status;
+                const remainingAvailableDays = cardState.remainingAvailableDays;
+                const isSelectable = cardState.isSelectable;
+
                 const gregDate = ev.startDate || '';
                 const displayGregDate = gregDate
                   ? formatDateToDDMonYYYY(gregDate)
                   : ev.eventDates && ev.eventDates.length > 0
                   ? ev.eventDates.map(formatDateToDDMonYYYY).join(', ')
                   : 'Date not configured';
-                const hijriDateStr = ev.hijriDateStr || ev.hijriDate || `${hYearLabel} Event`;
 
                 const cardStyle = isSelected
                   ? {
@@ -6798,7 +6972,9 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       bg: '#B9E8C5',
                       border: '#145C2E',
                       titleColor: 'text-[#0B2D17]',
-                      badgeBg: 'bg-[#145C2E] text-white border border-[#0d3d1e]',
+                      badgeBg: status === 'Partially Assigned'
+                        ? 'bg-amber-600 text-white border border-amber-800'
+                        : 'bg-[#145C2E] text-white border border-[#0d3d1e]',
                       boxBg: 'bg-white/90 border-[#145C2E]/30',
                       labelColor: 'text-[#145C2E]',
                       valueColor: 'text-slate-900 font-bold',
@@ -6815,22 +6991,26 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       actionColor: 'text-slate-400',
                     };
 
+                const inputVal =
+                  islInputValues[key] !== undefined
+                    ? islInputValues[key]
+                    : assignedDays > 0
+                    ? String(assignedDays)
+                    : '0';
+                const inputErr = islInputErrors[key];
+
                 return (
                   <div
                     key={`${hYearLabel}_${targetOpportunityId}`}
                     onClick={() => {
-                      if (status === 'Pending' && isEligible) {
-                        const currentAssigned = allocatedDays[key] || 0;
-                        if (currentAssigned > 0) {
-                          setAllocatedDays((prev) => {
-                            const copy = { ...prev };
-                            delete copy[key];
-                            return copy;
-                          });
-                        } else {
-                          const approvedDaysToAssign = ev.approvedDays || 2;
-                          setAllocatedDays((prev) => ({ ...prev, [key]: approvedDaysToAssign }));
-                        }
+                      if (isSelectable && assignedDays === 0) {
+                        handleIslamicAssignInputChange(
+                          key,
+                          '1',
+                          remainingAvailableDays,
+                          ev.approvedDays,
+                          `${ev.eventName} (${hYearLabel})`
+                        );
                       }
                     }}
                     style={
@@ -6853,22 +7033,28 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     {/* Card Header (Left: Checkbox + Title, Right: Status Label + Three-Dot Menu) */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-start gap-2 min-w-0 flex-1">
-                        {status === 'Pending' && isEligible ? (
+                        {isSelectable ? (
                           <input
                             type="checkbox"
                             checked={isSelected}
                             onChange={(e) => {
                               e.stopPropagation();
-                              const currentAssigned = allocatedDays[key] || 0;
-                              if (currentAssigned > 0) {
-                                setAllocatedDays((prev) => {
-                                  const copy = { ...prev };
-                                  delete copy[key];
-                                  return copy;
-                                });
+                              if (isSelected) {
+                                handleIslamicAssignInputChange(
+                                  key,
+                                  '0',
+                                  remainingAvailableDays,
+                                  ev.approvedDays,
+                                  `${ev.eventName} (${hYearLabel})`
+                                );
                               } else {
-                                const approvedDaysToAssign = ev.approvedDays || 2;
-                                setAllocatedDays((prev) => ({ ...prev, [key]: approvedDaysToAssign }));
+                                handleIslamicAssignInputChange(
+                                  key,
+                                  '1',
+                                  remainingAvailableDays,
+                                  ev.approvedDays,
+                                  `${ev.eventName} (${hYearLabel})`
+                                );
                               }
                             }}
                             onClick={(e) => e.stopPropagation()}
@@ -6902,11 +7088,15 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                           </span>
                         ) : isSelected ? (
                           <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md font-mono whitespace-nowrap ${cardStyle.badgeBg}`}>
-                            Selected ({ev.approvedDays}d)
+                            Selected ({assignedDays}d)
                           </span>
                         ) : !isEligible ? (
                           <span className="inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
                             Not Eligible
+                          </span>
+                        ) : status === 'Partially Assigned' ? (
+                          <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
+                            Partially Assigned
                           </span>
                         ) : (
                           <span className={`inline-flex items-center text-[11px] leading-tight font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap ${cardStyle.badgeBg}`}>
@@ -6972,7 +7162,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                     </div>
 
                     {/* In-Card Ineligibility Reason Banner */}
-                    {!isEligible && ineligibleReason && status === 'Pending' && (
+                    {!isEligible && ineligibleReason && status !== 'Assigned' && status !== 'Forfeited' && (
                       <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 space-y-1">
                         <div className="flex items-center gap-1.5 font-bold text-rose-800">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
@@ -7016,12 +7206,59 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                         </span>
                       </div>
 
-                      {/* 5. Selected Days */}
-                      <div className="flex justify-between items-center gap-2 text-slate-600 border-t border-slate-200/60 pt-1.5">
-                        <span className={`${cardStyle.labelColor} font-medium text-[11px]`}>Selected Days</span>
-                        <span className={`font-mono font-bold shrink-0 ${cardStyle.valueColor}`}>
-                          {isSelected ? `${allocatedDays[key] ?? ev.approvedDays ?? 1} ${(allocatedDays[key] ?? ev.approvedDays ?? 1) === 1 ? 'Day' : 'Days'}` : 'Not Selected'}
-                        </span>
+                      {/* 5. Assigned Days & Available Days */}
+                      <div className="pt-1.5 border-t border-slate-200/60">
+                        <div className="grid grid-cols-2 gap-1 text-[11px]">
+                          <div className="flex items-center gap-1">
+                            <span className="text-slate-500 font-medium">Assigned Days:</span>
+                            <span className={`font-mono font-bold tabular-nums ${cardStyle.valueColor}`}>{previouslyAssignedDays}</span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <span className="text-slate-500 font-medium">Available Days:</span>
+                            <span className={`font-mono font-bold tabular-nums ${cardStyle.valueColor}`}>{remainingAvailableDays}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 6. Custom Assign Days Numeric Input */}
+                      <div
+                        className="pt-1.5 border-t border-slate-200/60 space-y-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor={`isl-assign-input-${hYearLabel}-${targetOpportunityId}`} className="text-[11px] font-bold text-slate-700 shrink-0">
+                            Custom Assign Days
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              id={`isl-assign-input-${hYearLabel}-${targetOpportunityId}`}
+                              type="number"
+                              min={0}
+                              max={remainingAvailableDays}
+                              step={1}
+                              disabled={!isSelectable}
+                              value={inputVal}
+                              onChange={(e) =>
+                                handleIslamicAssignInputChange(
+                                  key,
+                                  e.target.value,
+                                  remainingAvailableDays,
+                                  ev.approvedDays,
+                                  `${ev.eventName} (${hYearLabel})`
+                                )
+                              }
+                              onBlur={() => handleIslamicAssignInputBlur(key, assignedDays)}
+                              className={`w-14 text-center font-mono font-extrabold text-xs py-0.5 px-1.5 rounded-lg border bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition shadow-2xs ${
+                                inputErr ? 'border-rose-500 ring-1 ring-rose-500 text-rose-900' : 'border-slate-300'
+                              }`}
+                              aria-label={`Custom Assign Days for ${ev.eventName} (${hYearLabel})`}
+                            />
+                            <span className="text-[11px] font-medium text-slate-500 shrink-0">days</span>
+                          </div>
+                        </div>
+                        {inputErr && (
+                          <p className="text-[10px] font-semibold text-rose-700 leading-tight">{inputErr}</p>
+                        )}
                       </div>
                     </div>
                   </div>
