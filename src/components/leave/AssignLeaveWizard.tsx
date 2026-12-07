@@ -7227,7 +7227,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <label htmlFor={`isl-assign-input-${hYearLabel}-${targetOpportunityId}`} className="text-[11px] font-bold text-slate-700 shrink-0">
-                            Custom Assign Days
+                            Assign Days
                           </label>
                           <div className="flex items-center gap-1.5">
                             <input
@@ -7251,7 +7251,7 @@ export const AssignLeaveWizard: React.FC<AssignLeaveWizardProps> = ({
                               className={`w-14 text-center font-mono font-extrabold text-xs py-0.5 px-1.5 rounded-lg border bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition shadow-2xs ${
                                 inputErr ? 'border-rose-500 ring-1 ring-rose-500 text-rose-900' : 'border-slate-300'
                               }`}
-                              aria-label={`Custom Assign Days for ${ev.eventName} (${hYearLabel})`}
+                              aria-label={`Assign Days for ${ev.eventName} (${hYearLabel})`}
                             />
                             <span className="text-[11px] font-medium text-slate-500 shrink-0">days</span>
                           </div>

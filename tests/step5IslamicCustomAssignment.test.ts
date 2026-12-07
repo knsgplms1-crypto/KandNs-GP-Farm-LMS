@@ -643,7 +643,7 @@ console.log('--- TEST 9: Existing Card Labels & Custom Controls Verification ---
     'Approved Days',
     'Assigned Days:',
     'Available Days:',
-    'Custom Assign Days',
+    'Assigned Days',
     'Partially Assigned',
     'Selected ({assignedDays}d)',
     'handleIslamicAssignInputChange',
@@ -653,8 +653,16 @@ console.log('--- TEST 9: Existing Card Labels & Custom Controls Verification ---
     assert.ok(wizardSrc.includes(requiredLabel), `AssignLeaveWizard.tsx must include "${requiredLabel}"`);
   }
 
+  assert.ok(
+    !wizardSrc.includes('>\n                            Custom Assign Days\n'),
+    'Step 5 Islamic Holiday cards must not retain the old "Custom Assign Days" label'
+  );
+  assert.ok(
+    !wizardSrc.includes('aria-label={`Custom Assign Days for'),
+    'Step 5 Islamic Holiday card input aria-label must be updated to Assigned Days'
+  );
   assert.ok(!wizardSrc.includes('isAlreadyAssigned'), 'Blanket isAlreadyAssigned block must be removed for partial Islamic re-assignment');
-  console.log('✓ TEST 9 PASSED: All 4 existing labels preserved alongside Assigned/Available/Custom Assign Days\n');
+  console.log('✓ TEST 9 PASSED: All existing labels preserved and input label updated to Assigned Days\n');
 }
 
 // ============================================================================
