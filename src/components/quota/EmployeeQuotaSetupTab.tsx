@@ -34,6 +34,7 @@ import { parseDateToISO } from '../../utils/dateUtils';
 import { removeUndefinedFields } from '../../utils/formUtils';
 import { commitChunkedOperations } from '../../utils/firestoreUtils';
 import { ResetQuotaModal } from './ResetQuotaModal';
+import { WizardMessageModal, type WizardMessageModalData } from '../leave/WizardMessageModal';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -160,8 +161,10 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   // State flags
   const [existingSetupFound, setExistingSetupFound] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+  const savingRef = useRef<boolean>(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [successNotification, setSuccessNotification] = useState<WizardMessageModalData | null>(null);
 
   // Modal Warning Dialog State for Mandatory Quota Setup Validations
   const [validationWarning, setValidationWarning] = useState<{
@@ -434,6 +437,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
     }
 
     // Both validations passed! Initialize employee setup data and open modal overlay.
+    setSuccessNotification(null);
     setNotification(null);
     setSelectedEmpId(empId);
     loadEmployeeSetupData(empId, wizardFYId);
@@ -514,7 +518,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
   // Single-Step Confirmation & Save with real async processing feedback
   const handleConfirmAndAssignQuota = async () => {
     if (!selectedEmployee) return;
-    if (saving) return; // Prevent duplicate submissions
+    if (saving || savingRef.current) return; // Prevent duplicate submissions
 
     if (!canSetupQuota || (userProfile && !isInActiveFarmScope(userProfile, selectedFarmId, selectedEmployee.farm))) {
       setStepError('Permission Denied: You are not authorized to assign quota for this employee.');
@@ -523,6 +527,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
 
     if (!validateQuotaInputs()) return;
 
+    savingRef.current = true;
     setSaving(true);
     setStepError(null);
 
@@ -612,11 +617,6 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
       // Commit in paced chunks of 15 operations with 150ms backoff
       await commitChunkedOperations(db, operations, 15, 150);
 
-      setNotification({
-        type: 'success',
-        text: `Quota Setup successfully saved and assigned for ${selectedEmployee.employeeName} (${selectedEmployee.employeeId}) in ${wizardFYId}!`,
-      });
-
       // Targeted parent state update (avoids full 9-collection reload)
       if (onUpdateEmployeeQuota) {
         onUpdateEmployeeQuota(setupData, savedQuotas);
@@ -624,11 +624,26 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         await onRefreshData();
       }
 
-      // Mark existing setup as found so the UI reflects "Existing Configuration Loaded"
-      setExistingSetupFound(true);
+      // Close the currently open Quota Configuration Form / Window and show separate Success Notification
+      setEditingBasicQuotas({});
+      setStepError(null);
+      setNotification(null);
+      setSelectedEmpId('');
+      setIsWizardActive(false);
+      if (onClose) {
+        onClose();
+      }
 
-      // Preserve the current Employee Quota Setup screen after successful assignment as mandated.
-      // Do not reset the wizard or clear selected employee unexpectedly.
+      setSuccessNotification({
+        category: 'success',
+        title: 'Quota Assigned Successfully!',
+        message: 'Employee quota has been successfully saved.',
+        primaryAction: {
+          label: 'OK',
+          variant: 'success',
+          onClick: () => setSuccessNotification(null),
+        },
+      });
     } catch (err: any) {
       console.error('Failed to save quota setup:', err);
       const errMsg = err?.message || 'An unexpected error occurred while assigning quota.';
@@ -638,6 +653,7 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
         text: `Quota assignment failed: ${errMsg}. You can verify your settings and retry.`,
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -1725,6 +1741,11 @@ export const EmployeeQuotaSetupTab: React.FC<EmployeeQuotaSetupTabProps> = ({
           </div>
         </div>
       )}
+      {/* Separate Success Notification Modal after Quota Configuration Form closes */}
+      <WizardMessageModal
+        modal={successNotification}
+        onClose={() => setSuccessNotification(null)}
+      />
     </div>
   );
 };
