@@ -248,11 +248,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <Building2 className="w-5 h-5 text-blue-600" />
-            GP Farm-Wise Operational Strength
+            Farm Wise Operational Strength
           </h2>
-          <span className="text-xs text-slate-500 font-medium hidden sm:inline">
-            Active staff breakdown per breeding farm
-          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -279,16 +276,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
                 key={farm.farmId}
                 className="dashboard-card bg-white p-5 rounded-2xl space-y-4 transition-all"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-extrabold text-slate-900 text-sm tracking-tight">{farm.farmName}</span>
-                  <span className="font-mono text-xs text-blue-700 font-extrabold bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200 shadow-2xs">
-                    {farm.farmId}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-xs text-slate-500 pt-0.5 border-t border-slate-100">
-                  <span className="font-medium">Active Roster</span>
-                  <span className="font-bold text-slate-700">{farmActiveEmployees.length} Total Staff</span>
+                  <span className="text-xs font-bold text-slate-700 shrink-0">{farmActiveEmployees.length} Total Staff</span>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2.5">
