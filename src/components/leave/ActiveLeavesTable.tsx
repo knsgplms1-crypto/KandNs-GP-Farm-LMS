@@ -32,6 +32,8 @@ interface ActiveLeavesTableProps {
   isPM: boolean;
   isGuest: boolean;
   userFarmId: string;
+  initialStatusFilter?: string;
+  filterSyncKey?: number;
   onView: (record: LeaveRecord) => void;
   onEdit?: (record: LeaveRecord) => void;
   onReturn: (record: LeaveRecord) => void;
@@ -50,6 +52,8 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
   isPM,
   isGuest,
   userFarmId,
+  initialStatusFilter = 'ALL',
+  filterSyncKey = 0,
   onView,
   onEdit,
   onReturn,
@@ -71,12 +75,17 @@ export const ActiveLeavesTable: React.FC<ActiveLeavesTableProps> = ({
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [farmFilter, setFarmFilter] = useState(defaultFarmFilter);
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'ALL');
   const [leaveTypeFilter, setLeaveTypeFilter] = useState('ALL');
 
   useEffect(() => {
     setFarmFilter(defaultFarmFilter);
   }, [defaultFarmFilter]);
+
+  useEffect(() => {
+    setStatusFilter(initialStatusFilter || 'ALL');
+    setCurrentPage(1);
+  }, [initialStatusFilter, filterSyncKey]);
 
   // Sorting
   const [sortField, setSortField] = useState<SortField>('leaveId');

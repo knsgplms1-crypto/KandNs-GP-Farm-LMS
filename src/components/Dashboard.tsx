@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Employee, LeaveRecord, LeaveClosure, MainNavModule } from '../types';
-import { formatDate } from '../utils/dateUtils';
+import {
+  formatDate,
+  parseDateToISO,
+  getLeavePeriodBoundaries,
+  getRecordActualLeaveEndDate,
+} from '../utils/dateUtils';
 import {
   getAccessibleFarms,
   filterByActiveFarmScope,
@@ -31,7 +36,7 @@ import {
 } from 'lucide-react';
 
 interface DashboardProps {
-  onNavigate: (module: MainNavModule, subTab?: string) => void;
+  onNavigate: (module: MainNavModule, subTab?: string, filter?: string) => void;
   isVisible?: boolean;
 }
 
@@ -148,11 +153,73 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
   void employeesUnavailable;
   void leaveStatusUnavailable;
 
-  // Unclosed Overdue Transactions for "Leaves without Closure Overview" section (Section 5)
+  // Unclosed Overdue Transactions for "Overdue Leaves" section (Section 5)
   const unclosedOverdueItems = getUnclosedOverdueTransactions(leaveRecords, allClosures, employees, todayStr);
 
-  // Calculate Leave End Date for Overview Table
+  // Expected Return Today Transactions (unclosed, active employees whose expectedReturnDate === todayStr)
+  const expectedReturnTodayItems = React.useMemo(() => {
+    const empMap = new Map<string, Employee>();
+    employees.forEach((e) => empMap.set(e.employeeId, e));
+
+    const seenLeaveIds = new Set<string>();
+    const items: LeaveRecord[] = [];
+
+    leaveRecords.forEach((r) => {
+      if (!r) return;
+      if (r.leaveId && seenLeaveIds.has(r.leaveId)) return;
+
+      const st = (r.status || '').trim();
+      if (
+        st === 'Cancelled' ||
+        st === 'Rejected' ||
+        st === 'Returned' ||
+        st === 'Closed' ||
+        st === 'Deleted' ||
+        st === 'Voided'
+      ) {
+        return;
+      }
+
+      const hasClosure = allClosures.some(
+        (c) => c && (c.leaveId === r.leaveId || (c as any).recordId === r.leaveId)
+      );
+      if (hasClosure) return;
+
+      const emp = empMap.get(r.employeeId);
+      if (emp && !isEmployeeActive(emp)) {
+        return;
+      }
+
+      const startIso = parseDateToISO(r.leaveStartDate);
+      if (!startIso || startIso > todayStr) {
+        return;
+      }
+
+      let expIso = r.expectedReturnDate ? parseDateToISO(r.expectedReturnDate) : '';
+      if (!expIso) {
+        const boundaries = getLeavePeriodBoundaries(r);
+        expIso = boundaries?.returnDate || '';
+      }
+
+      if (expIso === todayStr) {
+        if (r.leaveId) seenLeaveIds.add(r.leaveId);
+        items.push(r);
+      }
+    });
+
+    items.sort((a, b) => {
+      const nameA = (a.employeeName || empMap.get(a.employeeId)?.employeeName || a.employeeId || '').trim();
+      const nameB = (b.employeeName || empMap.get(b.employeeId)?.employeeName || b.employeeId || '').trim();
+      return nameA.localeCompare(nameB, undefined, { numeric: true, sensitivity: 'base' });
+    });
+
+    return items;
+  }, [leaveRecords, allClosures, employees, todayStr]);
+
+  // Calculate Leave End Date for Overview Tables
   const getLeaveEndDateDisplay = (rec: LeaveRecord) => {
+    const actualEnd = getRecordActualLeaveEndDate(rec);
+    if (actualEnd) return formatDate(actualEnd);
     if ((rec as any).leaveEndDate) return formatDate((rec as any).leaveEndDate);
     if (rec.expectedReturnDate) {
       const d = new Date(rec.expectedReturnDate);
@@ -227,7 +294,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
 
         {/* Overdue */}
         <div
-          onClick={() => canNavLeaves && onNavigate('Leave Management', 'duty_status')}
+          onClick={() => canNavLeaves && onNavigate('Leave Management', 'active_leaves', 'Overdue')}
           className={`dashboard-card bg-white p-5 rounded-2xl transition-all space-y-3 ${canNavLeaves ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
         >
           <div className="flex items-center justify-between">
@@ -318,18 +385,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
         </div>
       </div>
 
-      {/* Overdue Leaves Details Table */}
+      {/* Overdue Leaves Table */}
       <div className="bg-white border border-[#D1D5DB] rounded-2xl p-6 space-y-4 dashboard-section-shadow">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <CalendarCheck className="w-5 h-5 text-blue-600" />
-            Overdue Leaves Details
+            Overdue Leaves
           </h2>
           <button
-            onClick={() => onNavigate('Leave Management', 'active_leaves')}
-            className="text-xs text-blue-600 hover:text-blue-700 font-bold cursor-pointer hover:underline"
+            type="button"
+            onClick={() => canNavLeaves && onNavigate('Leave Management', 'active_leaves', 'Overdue')}
+            className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition cursor-pointer shrink-0"
           >
-            View All Leaves Without Closure →
+            View Details
           </button>
         </div>
 
@@ -340,9 +408,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
                 <th className="px-4 py-3">Employee Name</th>
                 <th className="px-4 py-3">Farm</th>
                 <th className="px-4 py-3">Designation</th>
-                <th className="px-4 py-3">Leave Start Date</th>
-                <th className="px-4 py-3">Leave End Date</th>
-                <th className="px-4 py-3 text-center">Total Leave Days</th>
+                <th className="px-4 py-3">Start Date</th>
+                <th className="px-4 py-3">End Date</th>
+                <th className="px-4 py-3 text-center">Total Leaves</th>
                 <th className="px-4 py-3 text-center text-rose-700 font-extrabold">Overdue Days</th>
                 <th className="px-4 py-3 text-center">Leave Status</th>
               </tr>
@@ -387,6 +455,80 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-xs text-slate-400 italic">
                     No overdue leave records without closure found.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Expected Return Today Table */}
+      <div className="bg-white border border-[#D1D5DB] rounded-2xl p-6 space-y-4 dashboard-section-shadow">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
+            <CalendarCheck className="w-5 h-5 text-blue-600" />
+            Expected Return Today
+          </h2>
+          <button
+            type="button"
+            onClick={() => canNavLeaves && onNavigate('Leave Management', 'duty_status')}
+            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition cursor-pointer shrink-0"
+          >
+            View Details
+          </button>
+        </div>
+
+        <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
+          <table className="w-full text-left text-xs border-collapse bg-white">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px] font-bold">
+                <th className="px-4 py-3 text-center">EMPLOYEE NAME</th>
+                <th className="px-4 py-3 text-center">FARM</th>
+                <th className="px-4 py-3 text-center">DESIGNATION</th>
+                <th className="px-4 py-3 text-center">START DATE</th>
+                <th className="px-4 py-3 text-center">END DATE</th>
+                <th className="px-4 py-3 text-center">TOTAL LEAVES</th>
+                <th className="px-4 py-3 text-center">RETURN STATUS</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 font-medium text-slate-800 bg-white">
+              {expectedReturnTodayItems.map((l) => {
+                const emp = employees.find((e) => e.employeeId === l.employeeId);
+                const empName = l.employeeName || emp?.employeeName || l.employeeId;
+                const empId = l.employeeId || emp?.employeeId || '';
+                const farmName = getFarmDisplayName(l.farmId || emp?.farm);
+                const desig = l.designation || emp?.designation || '—';
+
+                return (
+                  <tr key={l.leaveId} className="hover:bg-slate-50/80 transition">
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-slate-900">{empName}</div>
+                      {empId && (
+                        <div className="text-[11px] font-bold text-blue-900 font-mono tracking-wide mt-0.5">
+                          {empId}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-medium text-slate-700">{farmName}</td>
+                    <td className="px-4 py-3 text-slate-600">{desig}</td>
+                    <td className="px-4 py-3 font-mono text-slate-700">{formatDate(l.leaveStartDate)}</td>
+                    <td className="px-4 py-3 font-mono text-slate-700">{getLeaveEndDateDisplay(l)}</td>
+                    <td className="px-4 py-3 font-mono font-bold text-center text-slate-900">
+                      {l.totalLeaveDays} Days
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      <span className="inline-block px-2.5 py-1 rounded-md text-[11px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                        TODAY
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+              {expectedReturnTodayItems.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-xs text-slate-400 italic">
+                    No employees expected to return from leave today.
                   </td>
                 </tr>
               )}

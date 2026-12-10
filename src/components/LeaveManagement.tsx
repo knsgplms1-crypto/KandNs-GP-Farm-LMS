@@ -53,9 +53,15 @@ import {
 
 interface LeaveManagementProps {
   initialTab?: 'duty_status' | 'balance' | 'assign' | 'active_leaves' | 'transactions' | 'closure' | 'islamic_events' | 'monthly_off_config';
+  initialStatusFilter?: string;
+  navTrigger?: number;
 }
 
-export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = 'duty_status' }) => {
+export const LeaveManagement: React.FC<LeaveManagementProps> = ({
+  initialTab = 'duty_status',
+  initialStatusFilter = 'ALL',
+  navTrigger = 0,
+}) => {
   const { userProfile, selectedFarmId, farmContextVersion } = useAuth();
   const effectiveScope = getEffectiveFarmScopeIds(userProfile, selectedFarmId);
   const isAllFarms = effectiveScope === 'ALL';
@@ -89,6 +95,9 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
     'duty_status' | 'balance' | 'active_leaves' | 'transactions' | 'islamic_events' | 'monthly_off_config' | null
   >(null);
 
+  const [activeLeavesInitialStatus, setActiveLeavesInitialStatus] = useState<string>(initialStatusFilter || 'ALL');
+  const [activeLeavesFilterSyncKey, setActiveLeavesFilterSyncKey] = useState<number>(navTrigger);
+
   useEffect(() => {
     if (initialTab) {
       setActiveTab(initialTab);
@@ -96,7 +105,12 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
         setAssignSourceTab(null);
       }
     }
-  }, [initialTab]);
+  }, [initialTab, navTrigger]);
+
+  useEffect(() => {
+    setActiveLeavesInitialStatus(initialStatusFilter || 'ALL');
+    setActiveLeavesFilterSyncKey((k) => k + 1);
+  }, [initialStatusFilter, initialTab, navTrigger]);
 
   // Master Data State
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -446,6 +460,8 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
                     } else if (sub.id !== 'assign') {
                       setAssignSourceTab(null);
                     }
+                    setActiveLeavesInitialStatus('ALL');
+                    setActiveLeavesFilterSyncKey((k) => k + 1);
                     setActiveTab(sub.id);
                     setClosurePreselectId(undefined);
                     setClosureSourceTab(null);
@@ -542,6 +558,8 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({ initialTab = '
           isPM={isAllFarms}
           isGuest={isGuest}
           userFarmId={userFarmId}
+          initialStatusFilter={activeLeavesInitialStatus}
+          filterSyncKey={activeLeavesFilterSyncKey}
           onView={(rec) => setViewTarget(rec)}
           onEdit={(rec) => {
             if (canEditLeaves && isLeaveRecordAccessible(rec)) setEditTarget(rec);

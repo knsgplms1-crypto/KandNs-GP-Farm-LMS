@@ -104,6 +104,8 @@ const MainApp: React.FC = () => {
   const { currentUser, userProfile, loading, selectedFarmId, farmContextVersion } = useAuth();
   const [currentModule, setCurrentModule] = useState<MainNavModule>('Dashboard');
   const [leaveInitialTab, setLeaveInitialTab] = useState<'duty_status' | 'assign' | 'active_leaves' | 'transactions' | 'balance' | 'closure' | 'islamic_events'>('duty_status');
+  const [leaveInitialStatusFilter, setLeaveInitialStatusFilter] = useState<string>('ALL');
+  const [leaveNavTrigger, setLeaveNavTrigger] = useState<number>(0);
   const [employeeInitialStatus, setEmployeeInitialStatus] = useState<string>('ALL');
   const [dashboardMounted, setDashboardMounted] = useState<boolean>(false);
   const islamicStartupCheckKeyRef = useRef<string>('');
@@ -175,13 +177,15 @@ const MainApp: React.FC = () => {
     void runStartupCheck();
   }, [userProfile?.uid, userProfile?.role, userProfile?.accountStatus]);
 
-  const handleNavigate = (mod: MainNavModule, param?: string) => {
+  const handleNavigate = (mod: MainNavModule, param?: string, filter?: string) => {
     if (!canAccessNavModule(userProfile, mod)) {
       return;
     }
     setCurrentModule(mod);
     if (mod === 'Leave Management') {
       setLeaveInitialTab((param as any) || 'duty_status');
+      setLeaveInitialStatusFilter(filter || 'ALL');
+      setLeaveNavTrigger((prev) => prev + 1);
     } else if (mod === 'Employee Management') {
       setEmployeeInitialStatus(param || 'ALL');
     }
@@ -223,7 +227,7 @@ const MainApp: React.FC = () => {
             <div className={currentModule === 'Dashboard' ? '' : 'hidden'}>
               <Dashboard
                 isVisible={currentModule === 'Dashboard'}
-                onNavigate={(mod, param) => handleNavigate(mod, param)}
+                onNavigate={(mod, param, filter) => handleNavigate(mod, param, filter)}
               />
             </div>
           )}
@@ -231,7 +235,13 @@ const MainApp: React.FC = () => {
             <React.Fragment key={contextKey}>
               {currentModule === 'Employee Management' && <EmployeeManagement initialStatusFilter={employeeInitialStatus} />}
               {currentModule === 'Employee Transfer' && <EmployeeTransferModule />}
-              {currentModule === 'Leave Management' && <LeaveManagement initialTab={leaveInitialTab} />}
+              {currentModule === 'Leave Management' && (
+                <LeaveManagement
+                  initialTab={leaveInitialTab}
+                  initialStatusFilter={leaveInitialStatusFilter}
+                  navTrigger={leaveNavTrigger}
+                />
+              )}
               {currentModule === 'Quota Management' && <QuotaManagement />}
               {currentModule === 'Annual Leave Encashment' && <AnnualLeaveEncashmentModule />}
               {currentModule === 'Leave Types' && <LeaveTypesModule />}
