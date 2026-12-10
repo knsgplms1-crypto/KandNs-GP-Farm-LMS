@@ -405,11 +405,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
           <table className="w-full text-left text-xs border-collapse bg-white">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px] font-bold">
-                <th className="px-4 py-3">Employee Name</th>
-                <th className="px-4 py-3">Farm</th>
-                <th className="px-4 py-3">Designation</th>
-                <th className="px-4 py-3">Start Date</th>
-                <th className="px-4 py-3">End Date</th>
+                <th className="px-4 py-3 text-center">Employee Name</th>
+                <th className="px-4 py-3 text-center">Farm</th>
+                <th className="px-4 py-3 text-center">Designation</th>
+                <th className="px-4 py-3 text-center">Start Date</th>
+                <th className="px-4 py-3 text-center">End Date</th>
                 <th className="px-4 py-3 text-center">Total Leaves</th>
                 <th className="px-4 py-3 text-center text-rose-700 font-extrabold">Overdue Days</th>
                 <th className="px-4 py-3 text-center">Leave Status</th>
@@ -463,16 +463,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate, isVisible = tr
         </div>
       </div>
 
-      {/* Expected Return Today Table */}
+      {/* Expected Return Table */}
       <div className="bg-white border border-[#D1D5DB] rounded-2xl p-6 space-y-4 dashboard-section-shadow">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <CalendarCheck className="w-5 h-5 text-blue-600" />
-            Expected Return Today
+            Expected Return
           </h2>
           <button
             type="button"
-            onClick={() => canNavLeaves && onNavigate('Leave Management', 'duty_status')}
+            onClick={() => canNavLeaves && onNavigate('Leave Management', 'active_leaves')}
             className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition cursor-pointer shrink-0"
           >
             View Details
